@@ -337,7 +337,7 @@ services:
 
   dockhand:
     <<: *service-defaults
-    image: fnsys/dockhand:v1.0.59
+    image: fnsys/dockhand:v1.0.60
     container_name: pi-dockhand
     profiles: ["dockhand", "all"]
     # Not frontend: it reads the Docker socket. Its bootstrap sets
