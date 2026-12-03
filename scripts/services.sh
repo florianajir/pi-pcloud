@@ -449,8 +449,12 @@ validate_service() {
 #                              one data volume). Stated once, reported on both
 #                              sides, space-separated if there is ever more
 #                              than one
-#   homepage.description=      the one-line description shown beside it
-#   profiles:                  a service listing others in its own profile list
+#   homepage.description=      the one-line description shown beside it;
+#   pi-pcloud.description=     the same, on a service with no dashboard tile:
+#                              Homepage logs an error on every page load for a
+#                              container whose homepage.* labels lack a name
+#                              and a group
+#   profiles:                 a service listing others in its own profile list
 #                              is a dependency they cannot run without (gluetun
 #                              for the containers sharing its network
 #                              namespace), reported as <needs>. A service with
@@ -516,9 +520,9 @@ compose_rows() {
             sub(/"[ \t]*$/, "", group)
             next
         }
-        /homepage\.description=/ {
+        /(homepage|pi-pcloud)\.description=/ {
             desc = $0
-            sub(/.*homepage\.description=/, "", desc)
+            sub(/.*(homepage|pi-pcloud)\.description=/, "", desc)
             sub(/"[ \t]*$/, "", desc)
             gsub(/\|/, "/", desc)
             next

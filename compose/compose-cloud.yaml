@@ -245,7 +245,7 @@ services:
     container_name: pi-immich-machine-learning
     profiles: ["immich-machine-learning", "all"]
     labels:
-      - "homepage.description=Face and object recognition for Immich"
+      - "pi-pcloud.description=Face and object recognition for Immich"
       - "pi-pcloud.companion-of=immich-server"
     image: ghcr.io/immich-app/immich-machine-learning:v3.4.2
     networks:
@@ -612,7 +612,7 @@ services:
       <<: *healthcheck-light
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/config.json"]
     labels:
-      - "homepage.description=Web client for the family chat"
+      - "pi-pcloud.description=Web client for the family chat"
       - "pi-pcloud.companion-of=tuwunel"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
@@ -700,7 +700,7 @@ services:
     container_name: pi-n8n-runners
     profiles: ["n8n-runners", "all"]
     labels:
-      - "homepage.description=Sandboxed task runner for n8n"
+      - "pi-pcloud.description=Sandboxed task runner for n8n"
       - "pi-pcloud.companion-of=n8n"
     environment:
       - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679

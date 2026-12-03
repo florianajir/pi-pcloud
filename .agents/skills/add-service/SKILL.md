@@ -177,9 +177,11 @@ by `scripts/homepage-widgets-bootstrap.sh`.
 `make config`, and `homepage.description` is the line shown beside it there. If
 the service is pointless on its own (an addon, a worker, a sidecar), also add
 `pi-pcloud.companion-of=<service>` so the picker nests it under the one it
-belongs to and toggles the two together — and still give it a description: a
-`homepage.*` label without `homepage.group` is discovered but never rendered,
-so it stays off the dashboard.
+belongs to and toggles the two together. Give it a description too, but as
+`pi-pcloud.description`, which the picker reads the same way. Without a
+dashboard tile it carries no `homepage.*` label at all: Homepage logs an error
+on every page load for a container whose `homepage.*` labels lack a name and a
+group, and `tests/compose-test.sh` fails on one.
 
 ## 10. First-run setup
 

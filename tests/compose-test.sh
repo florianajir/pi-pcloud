@@ -96,6 +96,11 @@ none "every Postgres-backed service owns a role" POSTGRES
 # optional service that has never started used to leave behind.
 none "every HOMEPAGE_FILE_ secret is guaranteed to exist" WIDGET
 
+# Homepage builds a tile from every container with a homepage.* label and logs
+# an error, on every page load, for each one missing a name or a group. A
+# service without a tile takes its picker text from pi-pcloud.description.
+none "every container Homepage discovers is one it can render" DASHBOARD
+
 # The failure that lasted longest: five `deploy: resources: reservations: cpus:`
 # tiers across 40 services, all of which compose drops outside swarm. It read as
 # policy for months while every container sat at the default cpu.weight.
@@ -178,6 +183,10 @@ catches "a public router with no tls label" TLS '{"services": {"exposed": {"imag
 catches "a Postgres-backed service with no role" POSTGRES '{"services":{
   "newthing": {"image": "x:1", "depends_on": {"postgres": {"condition": "service_started"}}}
 }}'
+
+catches "a homepage.* label on a service with no tile" DASHBOARD '{"services": {"sidecar": {
+  "image": "x:1", "labels": {"homepage.description": "a worker with no dashboard entry"}
+}}}'
 
 catches "a bare port that also binds [::]" PORT '{"services": {"exposed": {"image": "x:1",
   "ports": [{"mode": "ingress", "target": 443, "published": "443", "protocol": "tcp"}]}}}'
