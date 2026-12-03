@@ -679,7 +679,7 @@ services:
     container_name: pi-flaresolverr
     profiles: ["flaresolverr", "prowlarr", "all"]
     labels:
-      - "homepage.description=Cloudflare challenge solver for Prowlarr"
+      - "pi-pcloud.description=Cloudflare challenge solver for Prowlarr"
       - "pi-pcloud.companion-of=prowlarr"
     # Off frontend: its Chromium is unsandboxed and often behind on fixes.
     networks:

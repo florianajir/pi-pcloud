@@ -179,6 +179,7 @@ def project(service):
             for key, value in labels_of(service).items()
             if key.startswith("traefik.")
         },
+        "homepage_label_keys": sorted(key for key in labels_of(service) if key.startswith("homepage.")),
     }
 
 
@@ -883,6 +884,12 @@ def main():
         expected = {PG_ROLE_ALIAS.get(name, name) for name in backed}
         for role in sorted(roles - expected):
             report("POSTGRES", f"init-databases.sh creates role {role}, which no service depends on postgres for")
+
+    for name, service in sorted(services.items()):
+        keys = set(service["homepage_label_keys"])
+        missing = sorted({"homepage.name", "homepage.group"} - keys)
+        if keys and missing:
+            report("DASHBOARD", f"{name} has homepage.* labels but no {' or '.join(missing)}")
 
     # Homepage reads each of these files on every render, so one that no run
     # creates is an ENOENT thrown out of the dashboard page - which is what an

@@ -98,7 +98,7 @@ services:
     profiles: ["beszel-agent", "all"]
     labels:
       - "dockhand.update=false"
-      - "homepage.description=Host metrics collector for Beszel"
+      - "pi-pcloud.description=Host metrics collector for Beszel"
       - "pi-pcloud.companion-of=beszel"
     depends_on:
       beszel:
