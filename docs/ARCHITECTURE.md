@@ -310,13 +310,16 @@ seeding torrent's own data, and it always exits 0, since a failing hook fails th
 download. Its output is in Shelfmark's debug log, prefixed `epub-metadata:`.
 
 Shelfmark sits on `frontend`, not in gluetun's namespace, so it does not join the set of
-routers that disappear when gluetun goes unhealthy. Its direct downloads still egress
-through the tunnel, via gluetun's internal HTTP proxy (`HTTPPROXY=on`, port `8888`). The
-proxy is set in Shelfmark's `plugins/network.json` rather than as `HTTP_PROXY` in its
-environment, which the HTTP library would apply to every outbound call: this way only
-the release-source and download path uses the tunnel, while the Prowlarr API, the OIDC
-token exchange and the metadata providers stay direct — and a gluetun outage costs you
-direct downloads, not search or login. The proxy is addressed as `gluetun.docker`, an
+routers that disappear when gluetun goes unhealthy. Its outbound traffic still egresses
+through the tunnel, via gluetun's internal HTTP proxy (`HTTPPROXY=on`, port `8888`), set
+in Shelfmark's `plugins/network.json` (Settings → Network). Shelfmark applies that proxy
+to everything it sends: metadata lookups, the bypasser and the direct downloads. Docker
+service names (Prowlarr, FlareSolverr, ntfy, qBittorrent) go direct, and so does every
+host in its No Proxy list. `auth.<HOST_NAME>` is listed there by name, so the OIDC login
+reaches Authelia directly. A `*.<HOST_NAME>` pattern would not cover it: Shelfmark saves
+it back as `.<HOST_NAME>`, which its own matcher no longer applies to subdomains. A
+gluetun outage therefore costs you book search and direct downloads, but not login.
+The proxy is addressed as `gluetun.docker`, an
 alias `compose/compose-media.yaml` adds because Shelfmark's bundled bypasser rejects a
 proxy host with no dot in it.
 
