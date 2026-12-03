@@ -174,15 +174,16 @@ not necessarily work as a source — check Shelfmark's README before adding one.
 A search that returns empty while the log shows it still running is usually the
 challenge solve, not the mirror — a cold one takes a couple of minutes.
 
-**A mirror keeps challenging, or direct downloads fail while search still works.**
-Those are the two halves that go through the VPN: Shelfmark's bypasser and its direct
-downloads egress via gluetun's HTTP proxy, while search, login and metadata stay direct
+**A mirror keeps challenging, or book search and direct downloads fail together.**
+Both go through the VPN: Shelfmark sends its metadata lookups, its bypasser and its
+direct downloads through gluetun's HTTP proxy. Only the OIDC login and the Docker
+services it calls stay direct
 ([Architecture → Shelfmark](ARCHITECTURE.md#shelfmark)). Check gluetun first
 (`docker compose ps gluetun`). FlareSolverr is not in this path: it belongs to Prowlarr
 and cannot solve the DDoS-Guard challenge the direct-download mirror puts up, which is
 why Shelfmark carries its own browser.
 
-To take direct downloads off the tunnel and accept that they leave on the residential IP
+To take Shelfmark off the tunnel and accept that its traffic leaves on the residential IP
 (torrents are unaffected — they go through qBittorrent, which is inside gluetun):
 **changing `PROXY_MODE` under Settings → Network does not stick**, because
 `scripts/shelfmark-settings-bootstrap.sh` reconciles the proxy on every stack start.

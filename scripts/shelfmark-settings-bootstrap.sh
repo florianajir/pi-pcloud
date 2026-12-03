@@ -167,24 +167,18 @@ gluetun_selected() {
     compose config --services 2>/dev/null | grep -qx gluetun
 }
 
-# Direct downloads are plain HTTPS from this container, so unlike the torrents
-# they would leave on the residential IP. Routing them through gluetun's proxy
-# puts them back on the tunnel.
-#
-# In this file rather than in `environment:` on purpose: HTTP_PROXY and NO_PROXY
-# are also the names requests/urllib read straight out of the environment, so
-# setting them there would silently proxy every other outbound call too - the
-# Prowlarr API, the FlareSolverr hand-off, the OIDC token exchange - against a
-# matcher whose syntax differs from Shelfmark's. Here they reach only the
-# release-source and download paths, which are the ones that read
-# download/network.py get_proxies(). Nothing else breaks when gluetun is down.
+# Shelfmark's outbound calls are plain HTTPS from this container, so unlike the
+# torrents they would leave on the residential IP. Routing them through
+# gluetun's proxy puts them back on the tunnel. Shelfmark applies this proxy to
+# everything it sends: metadata lookups, the bypasser, direct downloads and the
+# OIDC calls. Docker service names and the No Proxy list are the exceptions.
 configure_proxy() {
     local host_name="" no_proxy=""
 
     if ! gluetun_selected; then
         # Only ever unwind our own setting: a proxy someone configured by hand
         # is theirs to keep.
-        log "gluetun is not enabled; direct downloads will leave on this host's own IP"
+        log "gluetun is not enabled; Shelfmark's traffic will leave on this host's own IP"
         apply network --arg proxy "$GLUETUN_HTTP_PROXY" \
             'if .HTTP_PROXY == $proxy then . + {PROXY_MODE: "none"} else . end'
         return 0
@@ -192,13 +186,22 @@ configure_proxy() {
 
     host_name="$(get_env_value HOST_NAME)"
     host_name="${host_name:-pi.lan}"
-    # Matched with fnmatch, so the glob is the right shape here.
-    no_proxy="localhost,127.0.0.1,gluetun,gluetun.docker,prowlarr,flaresolverr,ntfy,*.${host_name}"
+    # Matched with fnmatch, so the glob is the right shape here. But once its
+    # bypasser starts, Shelfmark saves the list back in its environment form:
+    # its own defaults first, and `*.` rewritten as `.`, which fnmatch never
+    # matches. auth is therefore listed by name, so the OIDC login does not go
+    # through the tunnel. The entries are compared rather than the whole string,
+    # because rewriting the value would only restart Shelfmark, which would
+    # convert it again on every run.
+    no_proxy="localhost,127.0.0.1,gluetun,gluetun.docker,prowlarr,flaresolverr,ntfy,auth.${host_name},*.${host_name}"
 
     apply network \
         --arg proxy "$GLUETUN_HTTP_PROXY" \
         --arg noproxy "$no_proxy" \
-        '. + {PROXY_MODE: "http", HTTP_PROXY: $proxy, NO_PROXY: $noproxy}'
+        'def entries: (. // "") | split(",") | map(ltrimstr("*"));
+         . + {PROXY_MODE: "http", HTTP_PROXY: $proxy}
+         | if (($noproxy | entries) - (.NO_PROXY | entries)) == [] then .
+           else .NO_PROXY = $noproxy end'
 }
 
 # Hardcover is the only metadata provider wired here that carries audiobook
