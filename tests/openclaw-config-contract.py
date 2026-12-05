@@ -16,11 +16,19 @@ plugins it enables anyway - is printed, not failed. This only reports: the
 read-only config is a security boundary, and a migration can change behaviour,
 so a person carries it over.
 
+Then one agent turn runs a tool loop against tests/openclaw-fake-upstream.mjs,
+a stand-in for agentgateway's Gemini route. Gemini refuses a tool loop whose
+tool-call id comes back without the thought signature agentgateway put in it,
+and only config/openclaw/plugins/agentgateway keeps OpenClaw from rewriting
+that id; a release that stops honouring the plugin fails here rather than in
+every conversation.
+
 Touches nothing of the running stack: throwaway containers with no network and
 no volumes. A candidate image can be checked before the bump is committed:
   make openclaw-check image=ghcr.io/openclaw/openclaw:<tag>
 """
 
+import copy
 import importlib.util
 import io
 import json
@@ -50,6 +58,10 @@ MOUNTS = [
 # fails at once instead of retrying DNS for minutes.
 DOCTOR_ENV = ["npm_config_offline=true"]
 DOCTOR_TIMEOUT = 600
+FAKE_UPSTREAM = ROOT / "tests" / "openclaw-fake-upstream.mjs"
+FAKE_UPSTREAM_PORT = 4000
+TOOL_LOOP_DONE = "TOOL-LOOP-OK"
+TOOL_LOOP_TIMEOUT = 300
 # Stamped on every write, so they would show in every diff.
 NOISE_PREFIXES = ("meta.lastTouchedVersion", "wizard.")
 
@@ -90,8 +102,8 @@ def ensure_image(image):
         sys.exit(f"openclaw-config-contract: could not pull {image}")
 
 
-def docker_args(env=()):
-    args = ["--network", "none", "--entrypoint", "node"]
+def docker_args(env=(), entrypoint="node"):
+    args = ["--network", "none", "--entrypoint", entrypoint]
     for name in SECRET_ENV:
         args += ["-e", f"{name}=contract-test"]
     for item in env:
@@ -227,11 +239,73 @@ def check(name, image, config):
     elif added:
         lines.append(f"  doctor would only add {len(added)} setting(s) of its own, e.g. {added[0].strip()[2:]}")
     print("\n".join(lines), flush=True)
+    if not passed:
+        write_summary(image, lines)
+    return passed
+
+
+def write_summary(image, lines):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary and not passed:
+    if summary:
         with open(summary, "a", encoding="utf-8") as out:
             out.write(f"### OpenClaw config contract\n\n{image}\n\n```\n" + "\n".join(lines) + "\n```\n\n")
-    return passed
+
+
+def tool_loop_failure(image, config, agent):
+    """None when one agent turn completes a tool loop against the stand-in for
+    agentgateway's Gemini route, else why it did not. The stand-in listens on
+    the loopback of the agent's own container, which still has no network."""
+    config = copy.deepcopy(config)
+    config["models"]["providers"]["agentgateway"]["baseUrl"] = f"http://127.0.0.1:{FAKE_UPSTREAM_PORT}/assistant/v1"
+    upstream = f"node /opt/fake-upstream.mjs {FAKE_UPSTREAM_PORT} {TOOL_LOOP_DONE}"
+    turn = f"node openclaw.mjs agent --local --agent {agent} --message hello --json --timeout {TOOL_LOOP_TIMEOUT}"
+    container = f"openclaw-contract-loop-{os.getpid()}"
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "openclaw.json"
+        path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        path.chmod(0o644)
+        Path(work).chmod(0o755)
+        mounts = ["-v", f"{path}:{CONFIG_PATH}:ro", "-v", f"{FAKE_UPSTREAM}:/opt/fake-upstream.mjs:ro"]
+        args = [*docker_args(DOCTOR_ENV, entrypoint="sh"), *mounts, "-e", "OPENCLAW_CONFIG_READONLY=1"]
+        try:
+            result = subprocess.run(
+                ["docker", "run", "--rm", "--name", container, *args, image, "-c", f"{upstream} & {turn}"],
+                capture_output=True,
+                text=True,
+                timeout=TOOL_LOOP_TIMEOUT + 60,
+            )
+        except subprocess.TimeoutExpired:
+            return f"no answer within {(TOOL_LOOP_TIMEOUT + 60) // 60} min"
+        finally:
+            subprocess.run(["docker", "rm", "-f", container], capture_output=True)
+    if result.returncode == 0 and TOOL_LOOP_DONE in result.stdout:
+        return None
+    try:
+        error = json.loads(result.stdout).get("error")
+    except (json.JSONDecodeError, AttributeError):
+        error = None
+    if isinstance(error, dict) and error.get("message"):
+        return error["message"]
+    return f"exit {result.returncode}: {result.stderr.strip()[-500:]}"
+
+
+def check_tool_loop(image):
+    """True when a tool loop survives the round trip through agentgateway."""
+    people, family_room = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room)
+    failure = tool_loop_failure(image, config, people[0]["agent"])
+    if failure is None:
+        print("PASS tool loop through agentgateway's Gemini route", flush=True)
+        return True
+    lines = [
+        "FAIL tool loop through agentgateway's Gemini route",
+        f"  {failure}",
+        "  The thought signature inside the tool-call id did not come back intact: check that",
+        "  config/openclaw/plugins/agentgateway still loads and that its replay policy is honoured.",
+    ]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
 
 
 def main():
@@ -243,8 +317,11 @@ def main():
         for name, (people, family_room) in FIXTURES.items()
         if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room))
     ]
+    tool_loop_passed = check_tool_loop(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
+    if not tool_loop_passed:
+        sys.exit("openclaw-config-contract: tool loops would fail on their second request")
 
 
 if __name__ == "__main__":

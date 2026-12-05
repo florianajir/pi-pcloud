@@ -486,8 +486,9 @@ services:
       - openclaw_state:/home/node/.openclaw
       - ${DATA_LOCATION:-./data}/openclaw/openclaw.json:/home/node/.openclaw/openclaw.json:ro
       - ./config/openclaw/skills:/opt/household-skills:ro
-      # The stack's Nextcloud plugin and the per-person app passwords it acts
-      # with, outside every workspace so no agent's file tools reach them.
+      # The stack's own plugins (Nextcloud, agentgateway) and the per-person
+      # app passwords the Nextcloud one acts with, outside every workspace so
+      # no agent's file tools reach them.
       - ./config/openclaw/plugins:/opt/household-plugins:ro
       - ${DATA_LOCATION:-./data}/openclaw/secrets/nextcloud:/run/nextcloud-tokens:ro
     depends_on:

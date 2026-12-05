@@ -1,0 +1,16 @@
+{
+  "id": "agentgateway",
+  "name": "agentgateway",
+  "description": "Replay policy for the stack's agentgateway model route: tool-call ids go back unchanged.",
+  "categories": ["models"],
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "providers": ["agentgateway"],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}
