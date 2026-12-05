@@ -5,10 +5,10 @@ Headscale is a self-hosted Tailscale control plane. You get the official Tailsca
 | Component | Where | Access |
 |-----------|-------|--------|
 | **headscale** | `https://headscale.<HOST_NAME>` | Public by necessity — clients must reach it from anywhere. Runs an embedded DERP relay (STUN on `3478/udp`), which relays only for enrolled nodes (`derp.server.verify_clients`) |
-| **headplane** | `https://headscale.<HOST_NAME>/admin` | Admin web UI — LAN-only, `admin` group, 2FA. Bare `https://headscale.<HOST_NAME>/` redirects here |
+| **headplane** | `https://headscale.<HOST_NAME>/admin` | Admin web UI — LAN-only, `admin` group, 2FA, and out of reach through the tailnet from outside ([why](#remote-networks-numbered-like-yours)). Bare `https://headscale.<HOST_NAME>/` redirects here |
 | **tailscale** | The Pi's own node, on the host network | WireGuard on `41641/udp` |
 
-The Pi's node starts with `--advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET} --ssh`, so exit-node use, LAN access and Tailscale SSH need nothing extra on the Pi — only per-client enabling. `scripts/headscale-init.sh` runs on stack start: it creates the Headscale user, registers the Pi with a short-lived preauth key tagged `tag:router`, and provisions Headplane's API key. The policy's `autoApprovers` approve that tag's LAN and exit routes.
+The Pi's node starts with `--advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --ssh` (the tailscale service's `TS_EXTRA_ARGS`), so exit-node use, LAN access and Tailscale SSH need nothing extra on the Pi — only per-client enabling. `scripts/headscale-init.sh` runs on stack start: it creates the Headscale user, registers the Pi with a short-lived preauth key tagged `tag:router` and the flags of that same `TS_EXTRA_ARGS`, and provisions Headplane's API key. The policy's `autoApprovers` approve that tag's LAN and exit routes.
 
 ## Connecting a device
 
@@ -52,6 +52,19 @@ Revoke reusable keys if they leak — they allow registration with no interactiv
   ```
 
 Details of the DNS side: [Networking → DNS on the VPN](NETWORKING.md#dns-on-the-vpn).
+
+### Remote networks numbered like yours
+
+Many ISP routers number their LAN `192.168.1.0/24`, so a device often joins from a network that reuses `HOST_LAN_SUBNET`. Two settings keep it working there:
+
+- **`headscale.<HOST_NAME>` resolves to your public address, through Pi-hole too.** It names the control plane and the embedded DERP region, which clients dial outside the tunnel: answered with `HOST_LAN_IP`, such a client dials a host on its own LAN, shows online and stays unreachable. Pi-hole forwards that one name upstream (`server=/headscale.<HOST_NAME>/#`) and still answers every other `*.<HOST_NAME>` with `HOST_LAN_IP`.
+- **The Pi advertises `HOST_LAN_IP/32` next to `HOST_LAN_SUBNET`.** The client's own `/24` route can win over the tailnet's; the `/32` is more specific, so traffic to the Pi takes the tunnel whatever the client's local routes. Headscale approves a route that falls inside an auto-approved prefix, so the policy needs no entry for it. A Linux client must accept routes (`tailscale set --accept-routes=true`); the other platforms do by default.
+
+What it costs:
+
+- **Headplane answers on the home LAN only.** From outside, `headscale.<HOST_NAME>` leads to the public address, where `lan@docker` refuses the request. At home the request hairpins through the router and passes on `WAN_HAIRPIN_IP` ([Networking](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)); home devices reach the control plane through that hairpin too.
+- **At home, a device that accepts routes reaches `HOST_LAN_IP` through the tunnel too**, over a direct path on the LAN.
+- **Only the Pi's own address is disambiguated.** For the rest of `HOST_LAN_SUBNET`, the client's OS decides between its own LAN and yours.
 
 ### The IPv6 half of the exit node
 

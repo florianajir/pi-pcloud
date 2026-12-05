@@ -21,7 +21,7 @@ make restart
 | `ADMIN_USER` | Stack-wide admin username | `admin` |
 | `PASSWORD` | LLDAP admin & Authelia password | `MySecurePassword123!` |
 | `EMAIL` | Admin email & sender address | `admin@example.com` |
-| `HOST_LAN_IP` | The Pi's static LAN IP — local DNS records point here | `192.168.1.30` |
+| `HOST_LAN_IP` | The Pi's static LAN IP — local DNS records point here, and the tailnet routes it as a `/32` | `192.168.1.30` |
 | `CLOUDFLARE_DNS_API_TOKEN` | Cloudflare API token, `Zone → DNS → Edit` on your domain | *(dashboard)* |
 | `CLOUDFLARE_ZONE_ID` | Your domain's zone ID | *(dashboard)* |
 

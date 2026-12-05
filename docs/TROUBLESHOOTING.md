@@ -117,7 +117,9 @@ Add the domain to the `ALLOW_LISTS` in `scripts/pihole-bootstrap.sh`, not only i
 
 **A device won't register.** `docker compose logs headscale | tail -30`. The login server must be `https://headscale.<HOST_NAME>` — port 443, valid TLS. A device registered before must be deleted before re-registering.
 
-**Services unreachable from the VPN.** Verify the client got a `100.64.x.x` address (`tailscale ip`) and that DNS is accepted (`tailscale dns status`). Then `nslookup nextcloud.<HOST_NAME>` should return the Pi's LAN IP.
+**Services unreachable from the VPN.** Verify the client got a `100.64.x.x` address (`tailscale ip`) and that DNS is accepted (`tailscale dns status`). Then `nslookup nextcloud.<HOST_NAME>` should return the Pi's LAN IP — and `headscale.<HOST_NAME>` your public address, on purpose.
+
+**A device online in the tailnet that nothing reaches, from a network numbered like yours.** Its LAN reuses `HOST_LAN_SUBNET` ([Tailscale → Remote networks numbered like yours](TAILSCALE.md#remote-networks-numbered-like-yours)). On the device, `nslookup headscale.<HOST_NAME>` must return the public address, `tailscale netcheck` must list the embedded region with a latency, and `tailscale ping <pi-tailnet-ip>` must answer. On the Pi, `docker compose exec headscale headscale nodes list-routes` must show `<HOST_LAN_IP>/32` approved and serving. A Linux client gets that route only with `--accept-routes`.
 
 **Connections relay instead of going direct.** Forward `41641/udp` (WireGuard) and `3478/udp` (STUN) on your router. Without them traffic still works, but rides the embedded DERP relay.
 
