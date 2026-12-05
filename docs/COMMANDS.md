@@ -45,6 +45,8 @@ The command is a symlink to `scripts/pi-pcloud` inside the checkout, so `git pul
 | `make openclaw-check [image=<ref>]` | Check the config `scripts/openclaw-pre-start.py` renders for OpenClaw against the pinned image, or a candidate: it must validate, and the image's own `doctor --fix` must not drop or change anything it sets. On a failure, prints what doctor would change, path by path ([Local AI](AI.md#isolated-rather-than-sandboxed)). Pulls the OpenClaw image, so it is not part of `make test`; its containers have no network and no volumes |
 | `make lint` | Run every static check CI runs: shell syntax and `shellcheck -s dash` over every tracked shell file, `yamllint`, `ruff`, the docs invariants (links, anchors, prose rules), `hadolint`, `actionlint` and a `gitleaks` history scan. A gate whose tool is missing is reported as skipped; `LINT_STRICT=1` makes a skip fail |
 
+**A failed init hook is the last thing the command says.** `make enable`, `make disable` and `make config` carry on past a post-start hook that fails, so the others still run. They then end by naming it, instead of ✅, and exit non-zero. The change itself stands. Every hook is idempotent, so once the cause is fixed, the same command finishes the job.
+
 ### VPN and credentials
 
 | Command | What it does |

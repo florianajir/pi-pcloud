@@ -530,4 +530,33 @@ ok       "a completed enable keeps its .env write"  "$rc" 0
 contains "  starting the service"                   "$out" "up -d kavita"
 contains "  and leaving it enabled"                 ",$(written_line)," ",kavita,"
 
+# --- a failed post-start hook is the last thing the run says -----------------
+#
+# Post-start hooks are tolerated, so a bootstrap that died half-way used to be
+# one warning line in the middle of the output, under a closing "✅ enabled".
+
+kavita_bootstrap_exiting() {
+    cat >"$WORK/scripts/kavita-bootstrap.sh" <<STUB
+#!/bin/sh
+echo "kavita bootstrap ran"
+exit $1
+STUB
+    chmod +x "$WORK/scripts/kavita-bootstrap.sh"
+}
+
+kavita_bootstrap_exiting 1
+run_live beszel enable kavita
+ok       "a failing post-start hook fails the enable"  "$rc" 1
+contains "  once it has run"                           "$out" "kavita bootstrap ran"
+contains "  naming it in the last lines"               "$(printf '%s\n' "$out" | tail -n 2)" \
+    "kavita enabled, but these hooks failed: kavita-bootstrap.sh"
+lacks    "  without the success tick"                  "$out" "✅ kavita enabled"
+contains "  and the service stays enabled"             ",$(written_line)," ",kavita,"
+
+kavita_bootstrap_exiting 0
+run_live beszel enable kavita
+ok       "a post-start hook that succeeds keeps the enable green" "$rc" 0
+contains "  with its tick"                             "$out" "✅ kavita enabled"
+lacks    "  and no failure line"                       "$out" "hooks failed"
+
 finish
