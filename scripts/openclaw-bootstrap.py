@@ -39,6 +39,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from urllib.parse import quote
 
@@ -122,6 +123,34 @@ def inspect(container, fmt):
     return docker("inspect", "--format", fmt, container).stdout.strip()
 
 
+# A gateway stopped mid-way through an upgrade's state migration finishes it
+# before it exits, which compose's 2 min stop_grace_period can cut short with a
+# SIGKILL; OpenClaw's own stop policy allows 330 s.
+GATEWAY_STOP_TIMEOUT = 330
+
+# That migration's last step holds the state's offline-maintenance lock until
+# the exit. From another container OpenClaw cannot tell whether the holder still
+# lives, so it refuses the state until the lock's heartbeat is 90 s old.
+STATE_LOCKED = "undergoing offline maintenance"
+STATE_LOCK_WAIT = 120
+STATE_LOCK_RETRY_INTERVAL = 15
+
+
+def stop_gateway():
+    proc = docker("stop", "-t", str(GATEWAY_STOP_TIMEOUT), CONTAINER, timeout=GATEWAY_STOP_TIMEOUT + 60)
+    return proc.returncode == 0
+
+
+def retry_while_state_locked(run):
+    deadline = time.monotonic() + STATE_LOCK_WAIT
+    while True:
+        proc = run()
+        if proc.returncode == 0 or STATE_LOCKED not in proc.stdout + proc.stderr or time.monotonic() >= deadline:
+            return proc
+        log(f"The state is still locked by the stopped gateway; retrying in {STATE_LOCK_RETRY_INTERVAL} s")
+        time.sleep(STATE_LOCK_RETRY_INTERVAL)
+
+
 def data_dir():
     return resolve_data_location_path() / "openclaw"
 
@@ -179,14 +208,15 @@ def ensure_plugins():
     # Stopped first: two OpenClaw processes on one state database contend for
     # its leases, and the running gateway logged ownership failures until it
     # was restarted (measured). main() starts it again.
-    docker("stop", CONTAINER, timeout=180)
+    if not stop_gateway():
+        die(f"could not stop {CONTAINER} for the plugin install")
     # The default bridge, for npm and GitHub: this container is the one that
     # may reach out, and it lives for this install only. A throwaway config
     # path, because the volume's openclaw.json is the root-owned mountpoint the
     # gateway's read-only bind leaves there - and the state dir spelled out,
     # because OpenClaw otherwise derives it from the config path and installs
     # into /tmp (measured).
-    proc = one_shot(image, volume, INSTALL, [version, *missing])
+    proc = retry_while_state_locked(lambda: one_shot(image, volume, INSTALL, [version, *missing]))
     if proc.returncode != 0:
         docker("start", CONTAINER)
         die(f"plugin install failed: {proc.stderr.strip()[-400:]}")
@@ -613,6 +643,16 @@ def memory_scope_changed(scope):
         return True
 
 
+def run_reindex():
+    docker("rm", "-f", REINDEX_CONTAINER)
+    return subprocess.run(
+        ["docker", "compose", "run", "--rm", "--no-deps", "-T", "--name", REINDEX_CONTAINER, "openclaw",
+         "node", "openclaw.mjs", "memory", "status", "--index", "--json"],
+        cwd=str(pilib.PROJECT_DIR), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600,
+        check=False,
+    )  # fmt: skip
+
+
 def rebuild_memory_indexes(scope):
     """OpenClaw leaves a memory index whose scope changed - the family room's
     paths added to every agent, a provider switched - serving stale results,
@@ -623,14 +663,8 @@ def rebuild_memory_indexes(scope):
     same volumes, read-only config and env file. Named, so one left behind by a
     timeout is removed rather than left to contend with the gateway for the
     state database."""
-    docker("rm", "-f", REINDEX_CONTAINER)
     try:
-        proc = subprocess.run(
-            ["docker", "compose", "run", "--rm", "--no-deps", "-T", "--name", REINDEX_CONTAINER, "openclaw",
-             "node", "openclaw.mjs", "memory", "status", "--index", "--json"],
-            cwd=str(pilib.PROJECT_DIR), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600,
-            check=False,
-        )  # fmt: skip
+        proc = retry_while_state_locked(run_reindex)
     except subprocess.TimeoutExpired:
         docker("rm", "-f", REINDEX_CONTAINER)
         log("WARNING: the memory index rebuild timed out; the next start retries")
@@ -646,7 +680,7 @@ def rebuild_memory_indexes(scope):
 
 def restart_gateway(reindex_scope):
     log(f"Restarting {CONTAINER} to apply the changes")
-    if docker("stop", CONTAINER, timeout=180).returncode != 0:
+    if not stop_gateway():
         die(f"could not stop {CONTAINER}")
     if reindex_scope:
         rebuild_memory_indexes(reindex_scope)
