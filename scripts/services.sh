@@ -449,6 +449,31 @@ run_post_start_hooks() {
     done
 }
 
+# The enabled services whose pi-pcloud.reconfigure-on label names one of $1,
+# the services being started or stopped, re-run their own hooks: OpenClaw's
+# pre-start renders maigret's tool only while maigret runs, and its bootstrap
+# restarts the gateway onto the new render. Tolerant, like every post-start
+# hook: the service toggled is already started or about to stop. A service
+# among $1 is skipped, since its own hooks run anyway; $2 is the known services,
+# as run_post_start_hooks takes them.
+reconfigure_dependents() {
+    _changed=" $1 "
+    for _dep in $(compose_rows | awk -F'|' -v changed="$_changed" '
+        {
+            n = split($11, on, " ")
+            for (i = 1; i <= n; i++)
+                if (index(changed, " " on[i] " ")) { print $4; break }
+        }'); do
+        case "$_changed" in
+            *" $_dep "*) continue ;;
+        esac
+        service_enabled "$_dep" >/dev/null 2>&1 || continue
+        run_hook "$_dep-pre-start.sh"
+        run_hook "$_dep-pre-start.py"
+        run_post_start_hooks "$_dep" "$2"
+    done
+}
+
 # Validate the service argument; on failure print usage plus the valid list.
 validate_service() {
     _svc="$1"
@@ -471,7 +496,7 @@ validate_service() {
 # One record per service in compose/*.yaml, pipe-separated, in the order the
 # files are read:
 #   <section>|<root>|<child>|<name>|<companion-of>|<needs>|<description>|
-#   <conflicts-with>|<ram-mib>|<optional>
+#   <conflicts-with>|<ram-mib>|<optional>|<reconfigure-on>
 # config_rows below turns the optional ones into the picker's rows;
 # always_on_ram_mib sums the rest. Everything comes out of compose/*.yaml, so
 # neither can drift from the stack:
@@ -483,6 +508,10 @@ validate_service() {
 #                              one data volume). Stated once, reported on both
 #                              sides, space-separated if there is ever more
 #                              than one
+#   pi-pcloud.reconfigure-on=  services whose enabling or disabling changes
+#                              what this one's hooks write (openclaw renders
+#                              maigret's tool only while maigret runs), so they
+#                              re-run its hooks; space-separated
 #   homepage.description=      the one-line description shown beside it;
 #   pi-pcloud.description=     the same, on a service with no dashboard tile:
 #                              Homepage logs an error on every page load for a
@@ -573,6 +602,12 @@ compose_rows() {
             sub(/"[ \t]*$/, "", conflict)
             next
         }
+        /pi-pcloud\.reconfigure-on=/ {
+            reconfigure = $0
+            sub(/.*pi-pcloud\.reconfigure-on=/, "", reconfigure)
+            sub(/"[ \t]*$/, "", reconfigure)
+            next
+        }
         END {
             collect()
             for (i = 1; i <= n; i++) {
@@ -606,7 +641,7 @@ compose_rows() {
                 # A sidecar carries no dashboard description of its own; saying
                 # what it runs with beats an empty column.
                 text = info[i] != "" ? info[i] : (comp[i] != "" ? "runs with " comp[i] : "")
-                printf "%s|%s|%d|%s|%s|%s|%s|%s|%d|%d\n", section[name[i]], root, child, name[i], comp[i], needs[name[i]], text, excl[name[i]], ram[i], optional[i]
+                printf "%s|%s|%d|%s|%s|%s|%s|%s|%d|%d|%s\n", section[name[i]], root, child, name[i], comp[i], needs[name[i]], text, excl[name[i]], ram[i], optional[i], reconf[i]
             }
         }
         function collect(   i, cnt, part) {
@@ -631,8 +666,9 @@ compose_rows() {
                 prof[n] = p
                 optional[n] = profiles != "" ? 1 : 0
                 confl[n] = conflict
+                reconf[n] = reconfigure
             }
-            svc = ""; profiles = ""; group = ""; companion = ""; desc = ""; conflict = ""
+            svc = ""; profiles = ""; group = ""; companion = ""; desc = ""; conflict = ""; reconfigure = ""
             mem = 0; merged = ""
         }
     ' "$PROJECT_DIR"/compose/*.yaml
@@ -1001,6 +1037,7 @@ cmd_enable() {
         run_post_start_hooks "$_svc" "$known"
     done
     sync_assistant_memory "$newly_on"
+    reconfigure_dependents "$newly_on" "$known"
     run_shared_post_start_hooks "$newly_on"
     [ -n "$failed_hooks" ] || echo "✅ $svc enabled"
     change_note "$newly_on" ""
@@ -1032,6 +1069,7 @@ cmd_disable() {
         echo "⚠️  $svc is still auto-enabled by another enabled service's profile — it will come back on the next stack restart"
     fi
     sync_assistant_memory "$svc"
+    reconfigure_dependents "$svc" "$known"
     echo "🛑 Stopping and removing $svc..."
     run_compose_quiet stop "$svc"
     run_compose_quiet rm -f "$svc"
@@ -1132,6 +1170,7 @@ cmd_config() {
 
     if [ -n "$newly_off" ]; then
         sync_assistant_memory "$newly_off"
+        reconfigure_dependents "$newly_off" "$known"
         echo "🛑 Stopping and removing$newly_off..."
         # shellcheck disable=SC2086 # service names, split on purpose
         run_compose_quiet stop $newly_off
@@ -1143,6 +1182,7 @@ cmd_config() {
         run_post_start_hooks "$svc" "$known"
     done
     sync_assistant_memory "$newly_on"
+    reconfigure_dependents "$newly_on" "$known"
     # Not gated on $newly_on: a pure disable is exactly when Uptime Kuma is
     # left polling a container that no longer exists. Only reached when
     # something actually changed - the no-change case returned above.
