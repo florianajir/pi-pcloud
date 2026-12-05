@@ -26,6 +26,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
+from urllib.parse import quote
 
 # --- Project paths (lib.sh's SCRIPT_DIR / PROJECT_DIR / ENV_FILE) ---
 
@@ -122,6 +123,14 @@ def is_truthy(value: str) -> bool:
     rule applies, behaves the same.
     """
     return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def service_enabled(service: str) -> bool:
+    """Whether COMPOSE_PROFILES selects the service. Asks run-if-enabled.sh, as
+    lib.sh's service_enabled does, so the rule for a missing, empty or listed
+    value lives in one script."""
+    proc = subprocess.run(["/bin/sh", str(SCRIPT_DIR / "run-if-enabled.sh"), service], capture_output=True, check=False)
+    return proc.returncode == 0
 
 
 def resolve_data_location_path() -> Path:
@@ -334,6 +343,78 @@ def docker_curl_json(*args: str, body: str | None = None, timeout: float = 60):
         return json.loads(out)
     except json.JSONDecodeError as exc:
         raise CurlError(list(args), 0, f"response was not JSON: {exc}") from exc
+
+
+# --- Matrix ---
+
+# Tuwunel's client-server API, as DOCKER_CURL_NETWORK reaches it.
+TUWUNEL = "http://tuwunel:8008"
+
+
+def matrix_api(token: str, method: str, path: str, body=None) -> tuple[int, dict]:
+    """One client-server call, as (status, parsed body); status 0 when Tuwunel
+    did not answer. curl takes its options as a config on stdin, so the access
+    token is in no argv on the host's process table."""
+
+    def quoted(value):
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    config = [
+        f"url = {quoted(TUWUNEL + path)}",
+        f"request = {quoted(method)}",
+        f"header = {quoted('Authorization: Bearer ' + token)}",
+        'header = "Content-Type: application/json"',
+    ]
+    if body is not None:
+        config.append(f"data-binary = {quoted(json.dumps(body))}")
+    try:
+        proc = subprocess.run(
+            ["docker", "run", "--rm", "-i", "--network", DOCKER_CURL_NETWORK, CURL_IMAGE,
+             "-sS", *CURL_TIMEOUTS, "-w", "\\n%{http_code}", "--config", "-"],
+            input="\n".join(config) + "\n", capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return 0, {}
+    payload, _, status = proc.stdout.rpartition("\n")
+    try:
+        parsed = json.loads(payload) if payload.strip() else {}
+    except json.JSONDecodeError:
+        parsed = {}
+    status = status.strip()
+    return (int(status) if status.isdigit() else 0), parsed
+
+
+def matrix_login(user_id: str, password: str, device_name: str) -> str:
+    """An access token for the account, or "" when the login is refused."""
+    body = {
+        "type": "m.login.password",
+        "identifier": {"type": "m.id.user", "user": user_id},
+        "password": password,
+        "initial_device_display_name": device_name,
+    }
+    try:
+        login = docker_curl_json(
+            "-H", "Content-Type: application/json", f"{TUWUNEL}/_matrix/client/v3/login", body=json.dumps(body)
+        )
+    except CurlError:
+        return ""
+    return login.get("access_token", "")
+
+
+def matrix_logout(token: str) -> None:
+    """Every login creates a device; leave none behind."""
+    if matrix_api(token, "POST", "/_matrix/client/v3/logout", {})[0] != 200:
+        log("WARNING: could not log a Matrix session out; a stale device is left on the account")
+
+
+def matrix_account_exists(user_id: str) -> bool:
+    """A Matrix account is created at its owner's first SSO sign-in, so an
+    LLDAP account may have none yet - and an invite to it would fail."""
+    try:
+        docker_curl_json(f"{TUWUNEL}/_matrix/client/v3/profile/{quote(user_id, safe='')}")
+    except CurlError:
+        return False
+    return True
 
 
 # --- OIDC ---

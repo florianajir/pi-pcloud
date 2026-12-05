@@ -540,6 +540,28 @@ room's agent does not get it: everyone in the room reads its replies.
   which CI runs when the image or the plugin changes, drives them against the pinned image the way
   the plugin does.
 
+### The weekly check
+
+`maigret-watch.timer` checks the email address of everyone the assistant answers, on Sunday mornings,
+and tells each person what is new in a message from `@assistant`. It runs while both `maigret` and
+`openclaw` do; `scripts/maigret-watch.py --dry-run` prints the messages instead of sending them.
+
+- **Data breaches**, from [XposedOrNot](https://xposedornot.com)'s free API: the breaches that exposed
+  the address, with the year and what each exposed. The address itself goes to XposedOrNot, which
+  offers no search by hash prefix for emails, and every message credits it, as its terms ask. A
+  person who asked XposedOrNot to hide their breaches gets none.
+- **Accounts**: maigret searches the part of the address before the `@` (a `+tag` dropped) on the 500
+  most visited sites, after a made-up name. A site that claims an account under that name is left out
+  until it has claimed none for 60 days.
+- **News once.** Each breach and account is reported the first time it is seen, and only to the person
+  it is about. An account missing from one run is not reported lost, since a site that failed looks
+  the same; one unseen for 60 days is forgotten. What is known is kept in
+  `${DATA_LOCATION}/maigret/watch`.
+- **Unencrypted.** The message arrives in a direct conversation of its own, named "Weekly check", that
+  `@assistant` opens with each person. It is not encrypted: a script cannot write into the encrypted
+  one the person talks to the assistant in. Leaving it stops the messages.
+- People without an email address in LLDAP or a chat account are not checked.
+
 ### The model behind `assistant`
 
 OpenClaw asks agentgateway for a model called `assistant`, on `/assistant/v1`. That route accepts

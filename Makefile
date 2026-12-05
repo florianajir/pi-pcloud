@@ -125,6 +125,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/compose-test.sh
 	@sh tests/trilium-api-contract.sh
 	@python3 tests/shelfmark-epub-hook-test.py
+	@python3 tests/maigret-watch-test.py
 	@sh tests/routing-test.sh
 	@sh tests/sarif-merge-test.sh
 
