@@ -2,7 +2,7 @@
 
 Pi Pcloud is a self-hosted personal cloud for the Raspberry Pi (arm64): Nextcloud, Immich, n8n, monitoring and more, run by Docker Compose behind Traefik and Authelia and reached remotely through Tailscale and Headscale. The repository is a public open-source distribution.
 
-A systemd unit runs `scripts/stack-up.sh`, which wraps `docker compose up` between the pre-start and post-start hooks listed in `scripts/run-hooks.sh`; `make update` and CI run the same sequence. `make test` and `make lint` run every check CI runs without touching the running stack: run both before proposing a change.
+A systemd unit runs `scripts/stack-up.sh`, which wraps `docker compose up` between the pre-start and post-start hooks listed in `scripts/run-hooks.sh`; `make update` and CI run the same sequence. `make lint` and `make test` run CI's static checks and test suites without touching the running stack: run both before proposing a change. CI also validates the Compose files, checks new images for arm64, boots the stack, and runs `make openclaw-check` when OpenClaw's config or image changes.
 
 ## Ground rules
 
@@ -24,7 +24,7 @@ The aim: an image bump is a tag change, and a new service is its own files plus 
 ### Shared mechanisms, fed by data
 
 - A service owns `config/<service>/` and `scripts/<service>-*.sh|.py`. The prefix is load-bearing: `scripts/changed-services.sh` maps changed files to the containers `make update` recreates, and a file matching no service recreates the whole stack (`tests/compose-test.sh` fails on it).
-- A service joins an integration by adding data — a Compose label, or one entry in an existing list (hooks, OIDC clients, Postgres roles, monitor groups) — never a new branch on its name in a shared script. When a mechanism cannot express what a service needs, extend it for every service in its own commit, then use it. Two shared scripts still need per-service code, `rotate-password.sh` and `homepage-widgets-bootstrap.sh`: follow their pattern, and add no third. The `add-service` skill lists the registration points.
+- A service joins an integration by adding data — a Compose label, or one entry in an existing list (hooks, OIDC clients, Postgres roles, monitor groups) — never a new branch on its name in a shared script. When a mechanism cannot express what a service needs, extend it for every service in its own commit, then use it. Three shared scripts still carry per-service code: `rotate-password.sh` and `homepage-widgets-bootstrap.sh`, where a new service follows the existing pattern, and `services.sh`, whose `sync_assistant_memory` runs the OpenClaw sync when Forgejo starts or stops. Add no fourth. The `add-service` skill lists the registration points.
 - A helper moves into `scripts/lib.sh` or `scripts/pilib.py` once a second script needs it; check both before writing one. Code that serves a single service stays in that service's script.
 - Declare a list or value once and derive the rest: `scripts/run-hooks.sh` is the only hook list, and `make help` is generated from the Makefile.
 
