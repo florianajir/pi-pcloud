@@ -4,10 +4,11 @@
   },
   "autoApprovers": {
     "routes": {
-      "__HOST_LAN_SUBNET__": ["tag:router"],
-      "0.0.0.0/0": ["tag:router"],
-      "::/0": ["tag:router"]
-    }
+      "__HOST_LAN_SUBNET__": ["tag:router"]
+    },
+    // Not a /0 under "routes": headscale reads that as approving any subnet
+    // route, never the exit node.
+    "exitNode": ["tag:router"]
   },
   "acls": [
     {
