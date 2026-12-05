@@ -528,7 +528,10 @@ Gemini API terms before relying on it.
   each request, which cuts the signature off. `config/openclaw/plugins/agentgateway` claims the
   `agentgateway` provider and gives it the replay policy OpenClaw would otherwise apply, without that
   rewrite. The plugin is one line in `plugins.allow` away from being off, and nothing in OpenClaw
-  reports it: without it, every conversation that uses a tool ends in the error above.
+  reports it: without it, every conversation that uses a tool ends in the error above. The same
+  happens if the checkout belongs to anyone but uid 1000 or root, which the rest of the stack
+  assumes anyway: OpenClaw then skips the plugin, and says so only in one "suspicious ownership"
+  line of its log.
 - **Flash-Lite, not Flash.** One message costs OpenClaw five to seven requests — its tool loop — so the
   free tier's per-minute and per-day *request* quotas are the limits that matter, which is why the chain
   uses Flash-Lite models rather than Flash. The quotas are per model and per project, listed on AI

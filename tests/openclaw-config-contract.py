@@ -102,13 +102,13 @@ def ensure_image(image):
         sys.exit(f"openclaw-config-contract: could not pull {image}")
 
 
-def docker_args(env=(), entrypoint="node"):
+def docker_args(env=(), entrypoint="node", mounts=MOUNTS):
     args = ["--network", "none", "--entrypoint", entrypoint]
     for name in SECRET_ENV:
         args += ["-e", f"{name}=contract-test"]
     for item in env:
         args += ["-e", item]
-    for source, target in MOUNTS:
+    for source, target in mounts:
         args += ["-v", f"{source}:{target}:ro"]
     return args
 
@@ -159,7 +159,7 @@ def doctor_fix(image, config):
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "openclaw.json"
         path.write_text(json.dumps(config, indent=2), encoding="utf-8")
-        # docker cp hands the file to root; doctor runs as node and rewrites it.
+        # docker cp keeps the host's owner, and doctor, running as node, rewrites it.
         path.chmod(0o666)
         doctor = ["openclaw.mjs", "doctor", "--fix", "--non-interactive", "--no-workspace-suggestions"]
         subprocess.run(
@@ -251,25 +251,51 @@ def write_summary(image, lines):
             out.write(f"### OpenClaw config contract\n\n{image}\n\n```\n" + "\n".join(lines) + "\n```\n\n")
 
 
+def copy_in_as_root(container, entries):
+    """Copies (source, target) pairs into a container with every file owned by
+    root. Plain docker cp keeps the owner the files have on the host."""
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w") as archive:
+        for source, target in entries:
+            archive.add(source, arcname=str(target).lstrip("/"), filter=owned_by_root)
+    subprocess.run(
+        ["docker", "cp", "-", f"{container}:/"], input=archive_bytes.getvalue(), capture_output=True, check=True
+    )
+
+
+def owned_by_root(member):
+    member.uid = member.gid = 0
+    member.uname = member.gname = "root"
+    return member
+
+
 def tool_loop_failure(image, config, agent):
     """None when one agent turn completes a tool loop against the stand-in for
     agentgateway's Gemini route, else why it did not. The stand-in listens on
-    the loopback of the agent's own container, which still has no network."""
+    the loopback of the agent's own container, which still has no network.
+
+    The plugins are copied in as root's, not mounted: OpenClaw refuses a
+    plugin whose files belong to neither its own uid nor root, and a CI
+    runner's checkout belongs to neither."""
     config = copy.deepcopy(config)
     config["models"]["providers"]["agentgateway"]["baseUrl"] = f"http://127.0.0.1:{FAKE_UPSTREAM_PORT}/assistant/v1"
     upstream = f"node /opt/fake-upstream.mjs {FAKE_UPSTREAM_PORT} {TOOL_LOOP_DONE}"
     turn = f"node openclaw.mjs agent --local --agent {agent} --message hello --json --timeout {TOOL_LOOP_TIMEOUT}"
     container = f"openclaw-contract-loop-{os.getpid()}"
+    args = docker_args([*DOCTOR_ENV, "OPENCLAW_CONFIG_READONLY=1"], entrypoint="sh", mounts=())
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "openclaw.json"
         path.write_text(json.dumps(config, indent=2), encoding="utf-8")
         path.chmod(0o644)
-        Path(work).chmod(0o755)
-        mounts = ["-v", f"{path}:{CONFIG_PATH}:ro", "-v", f"{FAKE_UPSTREAM}:/opt/fake-upstream.mjs:ro"]
-        args = [*docker_args(DOCTOR_ENV, entrypoint="sh"), *mounts, "-e", "OPENCLAW_CONFIG_READONLY=1"]
+        subprocess.run(
+            ["docker", "create", "--name", container, *args, image, "-c", f"{upstream} & {turn}"],
+            capture_output=True,
+            check=True,
+        )
         try:
+            copy_in_as_root(container, [*MOUNTS, (path, CONFIG_PATH), (FAKE_UPSTREAM, "/opt/fake-upstream.mjs")])
             result = subprocess.run(
-                ["docker", "run", "--rm", "--name", container, *args, image, "-c", f"{upstream} & {turn}"],
+                ["docker", "start", "--attach", container],
                 capture_output=True,
                 text=True,
                 timeout=TOOL_LOOP_TIMEOUT + 60,
