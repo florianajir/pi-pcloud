@@ -387,8 +387,20 @@ def render_config(people, host_name, timezone, family_room):
             # Nextcloud, with an app password picked by agent id in its code.
             # skill-workshop provides skill_workshop, which keeps a procedure
             # the person teaches as a skill.
-            "allow": ["matrix", "memory-core", "searxng", "document-extract", "nextcloud", "skill-workshop"],
-            "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/nextcloud"]},
+            # agentgateway is this stack's own too
+            # (config/openclaw/plugins/agentgateway): without it OpenClaw cuts
+            # the Gemini thought signature out of every tool-call id, and every
+            # tool loop fails on its second request.
+            "allow": [
+                "matrix",
+                "memory-core",
+                "searxng",
+                "document-extract",
+                "nextcloud",
+                "skill-workshop",
+                "agentgateway",
+            ],
+            "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/nextcloud", f"{HOUSEHOLD_PLUGINS}/agentgateway"]},
             "entries": {
                 # By container name, on the internal `assistant` network.
                 "nextcloud": {
@@ -399,6 +411,7 @@ def render_config(people, host_name, timezone, family_room):
                         "accounts": {person["agent"]: person["email"] for person in people if person.get("email")},
                     },
                 },
+                "agentgateway": {"enabled": True},
                 "matrix": {"enabled": True},
                 "memory-core": {"config": {"dreaming": {"enabled": False}}},
                 # Skills are saved when asked, never by a background review of

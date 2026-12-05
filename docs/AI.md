@@ -297,6 +297,7 @@ the heartbeat among them, and memory consolidation — are all switched **off**.
 | Rules every agent gets in its prompt | `config/openclaw/household/AGENTS.md` |
 | Skills: the knowledge base, web search | `config/openclaw/skills/` |
 | The Nextcloud tools | `config/openclaw/plugins/nextcloud/` |
+| How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 
 A conversation is one session that goes on until its person starts a new one — there is no
 automatic reset, and OpenClaw summarises older turns (compaction) as it nears the context window.
@@ -416,7 +417,9 @@ setting then either refuses the read-only file at boot or accepts it and ignores
 nothing reports. `make openclaw-check` — and CI, on a pull request that touches the image or the
 renderer — validates the rendered config against the pinned image and runs that image's doctor on a
 copy, offline: whatever doctor would drop or change is printed, path by path, to carry into
-`scripts/openclaw-pre-start.py`.
+`scripts/openclaw-pre-start.py`. It then runs one agent turn through a tool loop against
+`tests/openclaw-fake-upstream.mjs`, which stands in for [the Gemini route](#the-model-behind-assistant)
+and refuses a tool-call id that comes back without its signature, as Gemini does.
 
 ### Web search, and prompt injection
 
@@ -518,8 +521,17 @@ Gemini API terms before relying on it.
 - **The `gemini` provider, not `custom` on Google's OpenAI-compatible endpoint.** Gemini 3 refuses the
   second step of a tool loop with `400 Function call is missing a thought_signature` unless the
   signature it attached to the call comes back. The native provider carries it inside the `tool_call`
-  id, which OpenClaw echoes back within a turn; through the OpenAI-compatible endpoint it is lost, and
-  every tool loop fails on its second step.
+  id, as `<id>__thought__<signature>`; through the OpenAI-compatible endpoint it is lost, and every
+  tool loop fails on its second step.
+- **A provider plugin of our own, so the id comes back whole.** For an OpenAI-compatible provider
+  that no plugin owns, OpenClaw rewrites every tool-call id to at most 40 letters and digits before
+  each request, which cuts the signature off. `config/openclaw/plugins/agentgateway` claims the
+  `agentgateway` provider and gives it the replay policy OpenClaw would otherwise apply, without that
+  rewrite. The plugin is one line in `plugins.allow` away from being off, and nothing in OpenClaw
+  reports it: without it, every conversation that uses a tool ends in the error above. The same
+  happens if the checkout belongs to anyone but uid 1000 or root, which the rest of the stack
+  assumes anyway: OpenClaw then skips the plugin, and says so only in one "suspicious ownership"
+  line of its log.
 - **Flash-Lite, not Flash.** One message costs OpenClaw five to seven requests — its tool loop — so the
   free tier's per-minute and per-day *request* quotas are the limits that matter, which is why the chain
   uses Flash-Lite models rather than Flash. The quotas are per model and per project, listed on AI
