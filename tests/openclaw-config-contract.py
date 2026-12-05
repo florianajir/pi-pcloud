@@ -96,8 +96,9 @@ PEOPLE = [
 # Before the first bootstrap nobody is listed and there is no family room,
 # which renders a different config: both have to start.
 FIXTURES = {
-    "fresh install": ([], ""),
-    "household with a family room": (PEOPLE, "!family:chat.test.local"),
+    "fresh install": ([], "", False),
+    "household with a family room": (PEOPLE, "!family:chat.test.local", False),
+    "household with maigret": (PEOPLE, "!family:chat.test.local", True),
 }
 
 
@@ -373,7 +374,7 @@ def tool_loop_failure(image, config, agent):
 
 def check_tool_loop(image):
     """True when a tool loop survives the round trip through agentgateway."""
-    people, family_room = FIXTURES["household with a family room"]
+    people, family_room, _ = FIXTURES["household with a family room"]
     config = pre_start.render_config(people, "test.local", "UTC", family_room)
     failure = tool_loop_failure(image, config, people[0]["agent"])
     if failure is None:
@@ -397,8 +398,8 @@ def main():
     imports_ok = check_image_imports(image)
     failed = [
         name
-        for name, (people, family_room) in FIXTURES.items()
-        if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room))
+        for name, (people, family_room, maigret) in FIXTURES.items()
+        if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, maigret=maigret))
     ]
     tool_loop_passed = check_tool_loop(image)
     if failed:

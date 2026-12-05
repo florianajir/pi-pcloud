@@ -1,0 +1,36 @@
+{
+  "id": "maigret",
+  "name": "Maigret",
+  "description": "Search a username with maigret, on the person's request.",
+  "categories": [
+    "security"
+  ],
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "contracts": {
+    "tools": [
+      "maigret_search"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "maigretUrl",
+      "agents"
+    ],
+    "properties": {
+      "maigretUrl": {
+        "type": "string"
+      },
+      "agents": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

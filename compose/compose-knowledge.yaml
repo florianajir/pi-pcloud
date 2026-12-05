@@ -378,6 +378,9 @@ services:
     networks:
       # Traefik, and the checks themselves: outbound HTTP to thousands of sites.
       - frontend
+      # The assistant's maigret_search, from a gateway with no route out of its
+      # own.
+      - assistant
     expose:
       - 5000
     environment:
