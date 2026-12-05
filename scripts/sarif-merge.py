@@ -14,16 +14,21 @@ a CVE that has been fixed closes by itself.
 Usage: sarif-merge.py [--keep-tag TAG] <out.sarif> <in.sarif>...
 
 A rule is identified by its `id`, which for Trivy is the CVE, and the same CVE
-turns up in several images. The first spelling wins and every result is
+turns up in several images. The first spelling kept wins and every result is
 repointed at it, because `ruleIndex` is an offset into the run's own rules array
 and concatenating two runs' results without remapping would silently relabel
 findings with whatever rule happened to sit at that offset.
 
---keep-tag drops every finding whose rule does not carry that tag, and then the
-rules nothing points at any more. The image scan uploads CRITICAL alone:
-measured on this stack, HIGH and CRITICAL together are 4886 findings over 1050
-CVEs, of which four images are 93% - and 4886 individually tracked alerts is not
-alerting. The per-image counts for both severities go in the run summary.
+--keep-tag drops every finding whose rule, as spelled in its own file, does not
+carry that tag, and then the rules nothing points at any more. Trivy grades a
+CVE by each distribution's advisory, so one CVE can be CRITICAL in a Debian
+image and HIGH in an Ubuntu one: judged by another image's spelling, a finding
+would be kept or dropped by whichever image sorted first.
+
+The image scan uploads CRITICAL alone: measured on this stack, HIGH and CRITICAL
+together are 4886 findings over 1050 CVEs, of which four images are 93% - and
+4886 individually tracked alerts is not alerting. The per-image counts for both
+severities go in the run summary.
 """
 
 import json
@@ -83,16 +88,18 @@ def main():
             # from the first file because every file came from the same Trivy.
             driver = {key: value for key, value in tool_driver.items() if key != "rules"}
 
-        # index -> id for this file alone, so a result carrying an offset its own
-        # run never defined is caught rather than silently relabelled.
+        # index -> id and id -> rule for this file alone, so a result carrying an
+        # offset its own run never defined is caught rather than silently
+        # relabelled, and --keep-tag reads the grading of the image it came from.
         id_at = {}
+        own_rule = {}
         for position, rule in enumerate(tool_driver.get("rules") or []):
             rule_id = rule.get("id")
             if not rule_id:
                 problems.append(f"{path}: a rule at index {position} has no id")
                 continue
             id_at[position] = rule_id
-            rule_by_id.setdefault(rule_id, rule)
+            own_rule.setdefault(rule_id, rule)
 
         for result in run.get("results") or []:
             index = result.get("ruleIndex")
@@ -105,8 +112,12 @@ def main():
             if rule_id is None:
                 problems.append(f"{path}: a result names no rule at all")
                 continue
-            if not tagged(rule_by_id.get(rule_id) or {}):
+            if rule_id not in own_rule:
+                problems.append(f"{path}: a result names rule {rule_id}, which the file does not define")
                 continue
+            if not tagged(own_rule[rule_id]):
+                continue
+            rule_by_id.setdefault(rule_id, own_rule[rule_id])
             kept.append((rule_id, result))
 
     # Built from what survived, in first-seen order, so --keep-tag leaves behind
