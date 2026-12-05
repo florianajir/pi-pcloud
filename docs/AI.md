@@ -600,7 +600,11 @@ memory simply stays in the `openclaw_state` volume, which Backrest snapshots eit
 - **Upgrades** follow the image: the bootstrap reinstalls the plugins whenever the image's version
   changes, with the gateway stopped during the install, since two OpenClaw processes on one state
   database contend for its leases. A new image also changes the index scope, so the gateway is
-  restarted a second time for the rebuild.
+  restarted a second time for the rebuild. Both stops can come while the new image is still
+  migrating the state database. The gateway finishes the migration before it exits, so the
+  bootstrap waits up to 330 s, OpenClaw's own stop budget, instead of compose's 2 min. Another
+  container is then refused the state for 90 s, so the install and the rebuild retry for up to two
+  minutes.
 
 ## How Open WebUI is wired
 
