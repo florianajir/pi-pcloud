@@ -85,7 +85,7 @@ Defaults suit a `192.168.1.0/24` LAN. The installer auto-detects all of these ex
 
 `ALLOW_IP_RANGES` drives Traefik's `lan` middleware — see [Security](SECURITY.md#per-service-protection). In order: localhost, your home LAN (**adjust to your network**), the Tailscale allocation and the Docker internal networks, then localhost and the tailnet's IPv6 prefix (`fd7a:115c:a1e0::/48`); `HOST_LAN_SUBNET6` carries the IPv6 LAN. The Docker networks have no IPv6 entry on purpose: the only IPv6 source that could appear from inside is the bridge gateway, which is what `docker-proxy` substitutes when the IPv6 DNAT is missing — allowlisting it would turn that failure into an open door.
 
-qBittorrent's `WebUI\AuthSubnetWhitelist` takes the list only when its config file is created, so it ignores later edits — harmless, since qBittorrent is reached through Traefik.
+qBittorrent's `AuthSubnetWhitelist` (section `[WebUI]`) takes the list only when its config file is created, so it ignores later edits — harmless, since qBittorrent is reached through Traefik.
 
 ### S3 storage
 

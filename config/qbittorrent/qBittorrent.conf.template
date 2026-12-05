@@ -18,7 +18,9 @@ Session\TempPath=/downloads/incomplete/
 Accepted=true
 
 [Meta]
-MigrationVersion=8
+# The settings layout this file is written in: qBittorrent rewrites the keys of
+# any config below its MIGRATION_VERSION (src/app/upgrade.cpp) on first start.
+MigrationVersion=12
 
 [Network]
 Cookies=@Invalid()
@@ -28,15 +30,11 @@ Proxy\Profiles\BitTorrent=true
 Proxy\Profiles\Misc=true
 Proxy\Profiles\RSS=true
 
-[Preferences]
-Connection\PortRangeMin=6881
-Connection\UPnP=false
-Downloads\SavePath=/downloads/
-Downloads\TempPath=/downloads/incomplete/
-WebUI\Address=*
-WebUI\AuthSubnetWhitelist=__ALLOW_IP_RANGES__
-WebUI\AuthSubnetWhitelistEnabled=true
-WebUI\ReverseProxySupportEnabled=true
-WebUI\ServerDomains=*
-WebUI\TrustedReverseProxiesList=172.30.11.250/32
-WebUI\Username=__USER__
+[WebUI]
+Address=*
+AuthSubnetWhitelist=__ALLOW_IP_RANGES__
+AuthSubnetWhitelistEnabled=true
+ReverseProxySupportEnabled=true
+ServerDomains=*
+TrustedReverseProxiesList=172.30.11.250/32
+Username=__USER__
