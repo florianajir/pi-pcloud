@@ -24,7 +24,8 @@
 #   scripts/<svc>-*bootstrap.{sh,py}                after starting
 # Hooks are found by filename convention, never hardcoded, so future services
 # get theirs automatically. Post hooks tolerate failure, like the systemd
-# unit's `-` prefix does.
+# unit's `-` prefix does: the others still run, and the command then ends by
+# naming the failed ones, with a non-zero status.
 #
 # DRY_RUN=1 prints the docker/hook commands and the would-be .env line
 # instead of executing/writing anything. ENV_FILE=<path> (honored by lib.sh)
@@ -39,6 +40,8 @@ set -eu
 
 # shellcheck source=scripts/lib.sh disable=SC1091
 . "$(dirname "$0")/lib.sh"
+
+failed_hooks=""
 
 # --- Helpers ---
 
@@ -289,7 +292,21 @@ run_hook() {
         return 0
     fi
     log "Running hook $1..."
-    run_hook_script "$_hook" || log "warning: hook $1 failed (continuing)"
+    if ! run_hook_script "$_hook"; then
+        log "warning: hook $1 failed (continuing)"
+        failed_hooks="$failed_hooks $1"
+    fi
+}
+
+# A tolerated failure is one warning line among the hooks' own output, and a
+# closing "✅" would report a service whose bootstrap died half-way as enabled.
+# So the command ends on the failure, non-zero. What it changed stands: the
+# hooks are idempotent, so running it again finishes the job.
+report_failed_hooks() {
+    [ -n "$failed_hooks" ] || return 0
+    echo "⚠️  $1, but these hooks failed:$failed_hooks" >&2
+    echo "   Their output is above. Fix the cause, then run the same command again." >&2
+    exit 1
 }
 
 # Same, for the pre-start hooks: a failure there stops the start, exactly as it
@@ -967,9 +984,10 @@ cmd_enable() {
         run_post_start_hooks "$_svc" "$known"
     done
     run_shared_post_start_hooks "$newly_on"
-    echo "✅ $svc enabled"
+    [ -n "$failed_hooks" ] || echo "✅ $svc enabled"
     change_note "$newly_on" ""
     ram_note "$new_enabled"
+    report_failed_hooks "$svc enabled"
 }
 
 cmd_disable() {
@@ -1004,9 +1022,10 @@ cmd_disable() {
     # next `make update`. Nothing here was started, so no service name is
     # passed.
     run_shared_post_start_hooks ""
-    echo "✅ $svc disabled"
+    [ -n "$failed_hooks" ] || echo "✅ $svc disabled"
     change_note "" "$svc"
     ram_note "$new_enabled"
+    report_failed_hooks "$svc disabled"
 }
 
 # Print the COMPOSE_PROFILES value the user picks, and nothing else, so
@@ -1108,9 +1127,11 @@ cmd_config() {
     # something actually changed - the no-change case returned above.
     run_shared_post_start_hooks "$newly_on"
 
-    echo "✅ Applied${newly_on:+ · enabled:$newly_on}${newly_off:+ · disabled:$newly_off}"
+    applied="Applied${newly_on:+ · enabled:$newly_on}${newly_off:+ · disabled:$newly_off}"
+    [ -n "$failed_hooks" ] || echo "✅ $applied"
     change_note "$newly_on" "$newly_off"
     ram_note "$new_enabled"
+    report_failed_hooks "$applied"
 }
 
 # --- Main ---
