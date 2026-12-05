@@ -42,7 +42,7 @@ Revoke reusable keys if they leak — they allow registration with no interactiv
 ## What you get on the VPN
 
 - **Every service, by name, with valid TLS.** `https://nextcloud.<HOST_NAME>` works from a hotel Wi-Fi exactly as it does at home.
-- **Ad blocking everywhere.** All DNS goes to `100.64.0.1` — the Pi's tailnet IP — through the tunnel, so Pi-hole filters the device wherever it is. The client must accept DNS for this (`tailscale up --accept-dns=true`, or "Use Tailscale DNS" in the app — the default).
+- **Ad blocking everywhere.** All DNS but one name ([below](#remote-networks-numbered-like-yours)) goes to `100.64.0.1` — the Pi's tailnet IP — through the tunnel, so Pi-hole filters the device wherever it is. The client must accept DNS for this (`tailscale up --accept-dns=true`, or "Use Tailscale DNS" in the app — the default).
 - **MagicDNS names** under `tailnet.<HOST_NAME>`.
 - **The Pi as an exit node or LAN gateway.** It already advertises both and the policy approves them; per client:
 
@@ -55,14 +55,15 @@ Details of the DNS side: [Networking → DNS on the VPN](NETWORKING.md#dns-on-th
 
 ### Remote networks numbered like yours
 
-Many ISP routers number their LAN `192.168.1.0/24`, so a device often joins from a network that reuses `HOST_LAN_SUBNET`. Two settings keep it working there:
+Many ISP routers number their LAN `192.168.1.0/24`, so a device often joins from a network that reuses `HOST_LAN_SUBNET`. Two settings keep it working there, and the first matters to every remote device:
 
-- **`headscale.<HOST_NAME>` resolves to your public address, through Pi-hole too.** It names the control plane and the embedded DERP region, which clients dial outside the tunnel: answered with `HOST_LAN_IP`, such a client dials a host on its own LAN, shows online and stays unreachable. Pi-hole forwards that one name upstream (`server=/headscale.<HOST_NAME>/#`) and still answers every other `*.<HOST_NAME>` with `HOST_LAN_IP`.
+- **Tailnet devices resolve `headscale.<HOST_NAME>` through public resolvers.** It names the control plane and the embedded DERP region, which clients dial outside the tunnel, while the tailnet's resolver (`100.64.0.1`) answers only through the tunnel: a device that can reach the Pi only through that relay would wait on itself, show online and stay unreachable, and one on a network that reuses `HOST_LAN_SUBNET` would also be handed an address of its own LAN. Headscale pushes a split-DNS route sending that one name to `1.1.1.1` and `9.9.9.9`; every other `*.<HOST_NAME>` still goes to Pi-hole.
 - **The Pi advertises `HOST_LAN_IP/32` next to `HOST_LAN_SUBNET`.** The client's own `/24` route can win over the tailnet's; the `/32` is more specific, so traffic to the Pi takes the tunnel whatever the client's local routes. Headscale approves a route that falls inside an auto-approved prefix, so the policy needs no entry for it. A Linux client must accept routes (`tailscale set --accept-routes=true`); the other platforms do by default.
 
 What it costs:
 
-- **Headplane answers on the home LAN only.** From outside, `headscale.<HOST_NAME>` leads to the public address, where `lan@docker` refuses the request. At home the request hairpins through the router and passes on `WAN_HAIRPIN_IP` ([Networking](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)); home devices reach the control plane through that hairpin too.
+- **Through the tailnet, Headplane answers at home only.** A tailnet device resolves `headscale.<HOST_NAME>` to the public address, where `lan@docker` refuses a request from outside; at home the request hairpins through the router and passes on `WAN_HAIRPIN_IP` ([Networking](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)). LAN devices off the tailnet still get `HOST_LAN_IP` from Pi-hole.
+- **Cloudflare and Quad9 see each tailnet device look that name up**, from the device's own address.
 - **At home, a device that accepts routes reaches `HOST_LAN_IP` through the tunnel too**, over a direct path on the LAN.
 - **Only the Pi's own address is disambiguated.** For the rest of `HOST_LAN_SUBNET`, the client's OS decides between its own LAN and yours.
 

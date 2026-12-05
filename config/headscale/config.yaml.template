@@ -72,6 +72,12 @@ dns:
     split:
       __HOST_NAME__:
         - 100.64.0.1
+      # Clients dial this name outside the tunnel (control plane, embedded
+      # DERP), and 100.64.0.1 answers only through it: a client that can reach
+      # the Pi only through that relay would wait on itself. docs/TAILSCALE.md.
+      headscale.__HOST_NAME__:
+        - 1.1.1.1
+        - 9.9.9.9
 
 
 oidc:

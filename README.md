@@ -84,6 +84,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | DNS records for your domain, and the certificate challenge | Cloudflare (DNS only, never proxied) and Let's Encrypt | Always |
 | A request every five minutes, to learn the public address the DNS records must carry | ipify, icanhazip, ident.me, nnev.de, wtfismyip and SeeIP over HTTPS, and Cloudflare and OpenDNS resolvers, rotated by ddns-updater | Always |
 | A share of DNS queries | Cloudflare and Quad9, as Pi-hole's fallback upstreams — remove them in `PIHOLE_DNS_UPSTREAMS` ([why](docs/NETWORKING.md#the-dns-pipeline)) | By default |
+| `headscale.<HOST_NAME>` lookups from tailnet devices | Cloudflare and Quad9, straight from the device ([why](docs/TAILSCALE.md#remote-networks-numbered-like-yours)) | Always |
 | VPN traffic between two devices that cannot connect directly | Tailscale's public DERP relays, end-to-end encrypted | When a direct link fails |
 | Backups | Your S3 bucket, encrypted by restic before upload | If configured |
 | Messages, photos and documents sent to `@assistant` | Google Gemini, then OpenRouter once the free quota is spent ([details](docs/AI.md#the-family-assistant-openclaw)) | If `openclaw` runs |
