@@ -28,6 +28,3 @@ administrator reviews before it reaches what every assistant reads:
    merged.
 3. To revise an open proposal, edit the same files. Once the pull request is
    merged or closed, the folder is emptied for you.
-
-Never put a password, a code, a card number or anything else secret in the
-knowledge base or in a proposal: everyone's assistant reads it.
