@@ -156,7 +156,7 @@ The group decides the check interval, the retry budget and the ntfy priority:
 | **External Chain** | route checks, TLS certificate | 120 s | 4 (high) | each monitor |
 | **Personal Data** | immich, immich-ml, nextcloud, vaultwarden, kavita, audiobookshelf, freshrss, trilium, forgejo, tuwunel, element, changedetection, backrest, backup freshness | 120 s | 3 | each monitor |
 | **Media & Downloads** | qbittorrent, stremio, stremio-lan, aiostreams, aiometadata, stremthru, prowlarr, kapowarr, flaresolverr, shelfmark, route qbittorrent | 300 s | 2 (low) | the group only |
-| **Tools & Observability** | homepage, beszel, beszel-agent, dockhand, prometheus, grafana | 300 s | 2 (low) | the group only |
+| **Tools & Observability** | homepage, beszel, beszel-agent, dockhand, prometheus, grafana, maigret | 300 s | 2 (low) | the group only |
 | **Automation & AI** | n8n, n8n-runners, open-webui, llama-cpp, piper, searxng, agentgateway, openclaw | 300 s | 2 (low) | the group only |
 
 `ntfy` sits in **Core** because it delivers every other alert. A container in `compose/*.yaml` but in no group above is monitored under **Tools & Observability**.

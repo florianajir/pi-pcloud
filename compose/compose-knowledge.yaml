@@ -355,3 +355,62 @@ services:
     # The headroom is for one page's lxml tree.
     mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize
+
+  maigret:
+    <<: *service-defaults
+    # Upstream builds one image per commit and none per release, and Dependabot
+    # cannot order commit tags: bump by hand to the newest web-<sha>.
+    image: soxoj/maigret:web-60f4cb2@sha256:27b3dec37627bd6137d4af5a906a501c7b3e60d4df5c73fc7bf459ae3d826404
+    container_name: pi-maigret
+    profiles: ["maigret", "all"]
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Its only writable path: reports, the settings saved from the page and the
+    # site database refreshed at start. In memory, so no search outlives a
+    # restart.
+    tmpfs:
+      - /tmp
+    working_dir: /tmp
+    networks:
+      # Traefik, and the checks themselves: outbound HTTP to thousands of sites.
+      - frontend
+    expose:
+      - 5000
+    environment:
+      - TZ=${TIMEZONE:-Europe/Paris}
+      # The database cache goes to ~/.maigret, and uid 1000 has no home in the
+      # image.
+      - HOME=/tmp
+    healthcheck:
+      <<: *healthcheck-relaxed
+      # python3 is the only HTTP client in the image.
+      test: ["CMD", "python3", "-c", "import urllib.request as r; r.urlopen('http://localhost:5000/', timeout=5)"]
+      # The site database is downloaded before the web server starts.
+      start_period: 30s
+    labels:
+      - "homepage.group=Security"
+      - "homepage.name=Maigret"
+      - "homepage.icon=mdi-account-search"
+      - "homepage.href=https://maigret.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Accounts a username holds across thousands of sites"
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # SAMEORIGIN, not frame-deny: the results page shows its graph in an
+      # iframe.
+      - "traefik.http.middlewares.maigret-frame.headers.customresponseheaders.X-Frame-Options=SAMEORIGIN"
+      - "traefik.http.routers.maigret.rule=Host(`maigret.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.maigret.entrypoints=websecure"
+      # No accounts of its own: forward-auth is the gate, admin-only in the
+      # Authelia template - docs/SECURITY.md#per-service-protection.
+      - "traefik.http.routers.maigret.middlewares=maigret-frame@docker,lan@docker,authelia@docker"
+      - "traefik.http.routers.maigret.tls=true"
+      - "traefik.http.services.maigret.loadbalancer.server.port=5000"
+    cpu_shares: *cpu-prio-batch
+    # The headroom is for a search of every site: its results stay in memory
+    # until a restart.
+    mem_limit: 1g
+    oom_score_adj: *oom-score-deprioritize

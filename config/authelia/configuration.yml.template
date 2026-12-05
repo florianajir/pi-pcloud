@@ -101,6 +101,8 @@ access_control:
         - 'traefik.__HOST_NAME__'
         - 'lldap.__HOST_NAME__'
         - 'grafana.__HOST_NAME__'
+        # It searches anyone's username, from the Pi's address.
+        - 'maigret.__HOST_NAME__'
       subject:
         - 'group:admin'
       policy: two_factor
