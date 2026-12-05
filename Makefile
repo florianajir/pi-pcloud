@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -142,6 +142,9 @@ smoke: ## Probe the running stack through Traefik: every router loaded, LAN admi
 # Not part of `test`: it pulls the OpenClaw image. CI runs it on every pull
 # request that touches the image or what renders the config. image= checks a
 # candidate before the bump is committed.
+maigret-check: ## [image=<ref>] | Check the private scan API the assistant's maigret plugin drives, against the pinned image: session, CSRF token, scan, event stream
+	@MAIGRET_CONTRACT_IMAGE="$(image)" python3 tests/maigret-api-contract.py
+
 openclaw-check: ## [image=<ref>] | Check OpenClaw's rendered config against its pinned image: valid, nothing its doctor would migrate, tool loops intact, every module its plugins import present
 	@OPENCLAW_CONTRACT_IMAGE="$(image)" python3 tests/openclaw-config-contract.py
 

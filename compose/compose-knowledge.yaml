@@ -359,7 +359,8 @@ services:
   maigret:
     <<: *service-defaults
     # Upstream builds one image per commit and none per release, and Dependabot
-    # cannot order commit tags: bump by hand to the newest web-<sha>.
+    # cannot order commit tags: bump by hand to the newest web-<sha>, and run
+    # `make maigret-check image=<ref>` first.
     image: soxoj/maigret:web-60f4cb2@sha256:27b3dec37627bd6137d4af5a906a501c7b3e60d4df5c73fc7bf459ae3d826404
     container_name: pi-maigret
     profiles: ["maigret", "all"]
