@@ -148,7 +148,7 @@ jobs:
           set -euo pipefail
           if ! git diff --quiet "${BASE_SHA}...HEAD" -- \
               compose/compose-ai.yaml config/openclaw/ scripts/openclaw-pre-start.py \
-              scripts/pilib.py tests/openclaw-config-contract.py; then
+              scripts/pilib.py tests/openclaw-config-contract.py tests/openclaw-fake-upstream.mjs; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
@@ -165,6 +165,40 @@ jobs:
       - name: Check the rendered config against the pinned image
         if: steps.scope.outputs.changed == 'true'
         run: python3 tests/openclaw-config-contract.py
+
+  # config/openclaw/plugins/maigret drives maigret's private scan API, and
+  # upstream tags one image per commit with no release notes: a renamed event
+  # would leave maigret_search failing or finding nothing with every other
+  # check green.
+  maigret-api:
+    name: Maigret API Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Nothing to compare against on a push; skipped passes a required check.
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+
+      # The image is large, and the result moves only with the image line or
+      # what drives it.
+      - name: Check whether the image or the plugin changed
+        id: scope
+        run: |
+          set -euo pipefail
+          if [ -n "$(git diff --name-only -G 'soxoj/maigret' "${BASE_SHA}...HEAD" -- compose/)" ] \
+              || ! git diff --quiet "${BASE_SHA}...HEAD" -- \
+                config/openclaw/plugins/maigret/ tests/maigret-api-contract.py; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+      - name: Drive the scan API of the pinned image
+        if: steps.scope.outputs.changed == 'true'
+        run: python3 tests/maigret-api-contract.py
 
   smoke-test:
     name: Smoke Test Stack Startup

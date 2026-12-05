@@ -535,6 +535,10 @@ room's agent does not get it: everyone in the room reads its replies.
 - **By name, on `assistant`.** maigret joins that internal network, where the plugin drives its page
   as a browser would: a session, the search form, then the results. Anything else on `assistant` could
   start a search the same way.
+- **Tied to the image.** That page's endpoints and the events of its result stream are maigret's own,
+  undocumented, and upstream tags one image per commit with no release notes. `make maigret-check`,
+  which CI runs when the image or the plugin changes, drives them against the pinned image the way
+  the plugin does.
 
 ### The model behind `assistant`
 
