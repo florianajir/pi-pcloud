@@ -43,14 +43,26 @@ import time
 from urllib.parse import quote
 
 import pilib
-from pilib import CurlError, die, fix_ownership, get_env_value, log, resolve_data_location_path, safe_chmod
+from pilib import (
+    TUWUNEL,
+    CurlError,
+    die,
+    fix_ownership,
+    get_env_value,
+    log,
+    matrix_account_exists,
+    matrix_api,
+    matrix_login,
+    matrix_logout,
+    resolve_data_location_path,
+    safe_chmod,
+)
 
 CONTAINER = "pi-openclaw"
 STATE_DIR = "/home/node/.openclaw"
 MATRIX_PLUGIN = "@openclaw/matrix"
 SEARXNG_PLUGIN = "@openclaw/searxng-plugin"
 BOT_LOCALPART = "assistant"
-TUWUNEL = "http://tuwunel:8008"
 LLDAP = "http://lldap:17170"
 # LLDAP's own groups for bind and password-manager accounts: a service, not a
 # person, and nobody the assistant should answer.
@@ -224,61 +236,6 @@ def ensure_plugins():
 
 
 # --- 2. The bot's Matrix account ---
-
-
-def matrix_api(token, method, path, body=None):
-    """One client-server call as the bot, as (status, parsed body). curl takes
-    its options as a config on stdin, so the access token is in no argv on the
-    host's process table."""
-
-    def quoted(value):
-        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-    config = [
-        f"url = {quoted(TUWUNEL + path)}",
-        f"request = {quoted(method)}",
-        f"header = {quoted('Authorization: Bearer ' + token)}",
-        'header = "Content-Type: application/json"',
-    ]
-    if body is not None:
-        config.append(f"data-binary = {quoted(json.dumps(body))}")
-    try:
-        proc = docker(
-            "run", "--rm", "-i", "--network", pilib.DOCKER_CURL_NETWORK, pilib.CURL_IMAGE,
-            "-sS", *pilib.CURL_TIMEOUTS, "-w", "\\n%{http_code}", "--config", "-",
-            input_text="\n".join(config) + "\n", timeout=60,
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        return 0, {}
-    payload, _, status = proc.stdout.rpartition("\n")
-    try:
-        parsed = json.loads(payload) if payload.strip() else {}
-    except json.JSONDecodeError:
-        parsed = {}
-    status = status.strip()
-    return (int(status) if status.isdigit() else 0), parsed
-
-
-def matrix_login(user_id, password, device_name):
-    body = {
-        "type": "m.login.password",
-        "identifier": {"type": "m.id.user", "user": user_id},
-        "password": password,
-        "initial_device_display_name": device_name,
-    }
-    try:
-        login = pilib.docker_curl_json(
-            "-H", "Content-Type: application/json", f"{TUWUNEL}/_matrix/client/v3/login", body=json.dumps(body)
-        )
-    except CurlError:
-        return ""
-    return login.get("access_token", "")
-
-
-def matrix_logout(token):
-    """Every login here creates a device; leave none behind."""
-    if matrix_api(token, "POST", "/_matrix/client/v3/logout", {})[0] != 200:
-        log("WARNING: could not log a bootstrap session out; a stale device is left on the bot")
 
 
 def matrix_login_works(user_id, password):
@@ -466,16 +423,6 @@ def save_family_room_state(state):
     path = data_dir() / FAMILY_ROOM_FILE
     pilib.write_file_atomic(path, json.dumps(state, indent=2) + "\n")
     fix_ownership(path)
-
-
-def matrix_account_exists(user_id):
-    """A Matrix account is created at its owner's first SSO sign-in, so an
-    LLDAP account may have none yet - and an invite to it would fail."""
-    try:
-        pilib.docker_curl_json(f"{TUWUNEL}/_matrix/client/v3/profile/{quote(user_id, safe='')}")
-    except CurlError:
-        return False
-    return True
 
 
 def create_family_room(token, invitees):

@@ -34,11 +34,9 @@ generates the key this hands over. Idempotent.
 import json
 import os
 import secrets
-import subprocess
 
 from pilib import (
     PROJECT_DIR,
-    SCRIPT_DIR,
     die,
     fix_ownership,
     get_env_value,
@@ -46,6 +44,7 @@ from pilib import (
     read_env_value_from_file,
     resolve_data_location_path,
     safe_chmod,
+    service_enabled,
     write_file_atomic,
 )
 
@@ -465,13 +464,6 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
         },
     }
 
-
-def service_enabled(service):
-    """Whether COMPOSE_PROFILES selects the service. Asks run-if-enabled.sh, as
-    lib.sh's service_enabled does, so the rule for a missing, empty or listed
-    value lives in one script."""
-    proc = subprocess.run(["/bin/sh", str(SCRIPT_DIR / "run-if-enabled.sh"), service], capture_output=True, check=False)
-    return proc.returncode == 0
 
 
 def main():

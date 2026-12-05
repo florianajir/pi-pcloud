@@ -1,0 +1,13 @@
+[Unit]
+Description=Check each household member's email address every week
+
+[Timer]
+# Late on a Sunday morning, so the message is read the day it arrives.
+OnCalendar=Sun *-*-* 10:00:00
+RandomizedDelaySec=1h
+# A week missed while the Pi was off is caught up at boot; the service is
+# ordered after pi-pcloud.service, so it waits for the stack.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check each household member's email address for breaches and accounts, and tell them what is new
+After=docker.service pi-pcloud.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Skipped, not failed, when the maigret profile is off (see nextcloud-cron.service).
+ExecCondition=/bin/sh __PROJECT_PATH__/scripts/run-if-enabled.sh maigret
+ExecStart=/usr/bin/python3 __PROJECT_PATH__/scripts/maigret-watch.py
