@@ -36,6 +36,8 @@ sequenceDiagram
 
 Pi-hole answers `<HOST_NAME>` and every `*.<HOST_NAME>` subdomain with the Pi's LAN IP (`FTLCONF_misc_dnsmasq_lines: address=/${HOST_NAME}/${HOST_LAN_IP}`). Traefik then routes by `Host` header. So on the LAN and on the VPN, `nextcloud.<HOST_NAME>` resolves to the Pi itself — never to a container IP, and always with a valid certificate.
 
+The one exception is `headscale.<HOST_NAME>`, which Pi-hole forwards upstream (`server=/headscale.${HOST_NAME}/#`) and so answers with the public address: tailnet clients dial it outside the tunnel, where `HOST_LAN_IP` can belong to their own LAN — see [Tailscale → Remote networks numbered like yours](TAILSCALE.md#remote-networks-numbered-like-yours). On the LAN, that name hairpins through the router like any public one.
+
 `make install` also writes a `headscale.<HOST_NAME> → ${HOST_LAN_IP}` record into the Pi's own `/etc/hosts`, so the local `tailscale` container reaches its control plane without hairpinning through the WAN.
 
 ## Pi-hole on the physical LAN
@@ -149,7 +151,7 @@ ${HOST_LAN_IP}  immich.<HOST_NAME>
 `hosts` has no wildcard, so this is one line per gated hostname, to revisit whenever a service is
 added. Two things make it work better than it looks: the Let's Encrypt certificate is a wildcard
 for `*.<HOST_NAME>`, so aiming a name at the LAN address still presents a valid certificate; and
-because the Pi advertises `HOST_LAN_SUBNET` as a tailnet route, `${HOST_LAN_IP}` stays reachable
+because the Pi advertises `HOST_LAN_SUBNET` and `${HOST_LAN_IP}/32` as tailnet routes, `${HOST_LAN_IP}` stays reachable
 from outside as well, so one static entry serves both on and off the LAN.
 
 **Leave `headscale.<HOST_NAME>` out of it**, for the reason given above: pin it to a private
@@ -312,7 +314,7 @@ Headscale pushes DNS to every client (`config/headscale/config.yaml.template`):
 - **Global nameserver `100.64.0.1`** — the Pi's own tailnet IP, so every query from a VPN client travels the WireGuard tunnel to Pi-hole. Ad blocking follows the device everywhere.
 - **Split DNS** for `<HOST_NAME>` pointing at the same address, plus **MagicDNS** under `tailnet.<HOST_NAME>`.
 
-Since Pi-hole resolves `*.<HOST_NAME>` to the Pi, every service works from the VPN with valid TLS. See [Tailscale](TAILSCALE.md).
+Since Pi-hole resolves `*.<HOST_NAME>` to the Pi, every service works from the VPN with valid TLS. The Pi advertises `HOST_LAN_IP/32` next to `HOST_LAN_SUBNET`, so that address goes through the tunnel even from a network that reuses the same subnet; `headscale.<HOST_NAME>` resolves to the public address instead ([Local names](#local-names)). See [Tailscale](TAILSCALE.md).
 
 ## Network isolation
 

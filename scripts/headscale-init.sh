@@ -153,14 +153,11 @@ connect_tailscale_if_needed() {
     fi
 
     log "Bootstrapping Tailscale with one-time auth key..."
-    docker exec pi-tailscale tailscale up \
-        --login-server="https://headscale.${HOST_NAME}" \
-        --auth-key="$key" \
-        --accept-dns=true \
-        --advertise-exit-node \
-        --advertise-routes="${HOST_LAN_SUBNET}" \
-        --accept-routes \
-        --hostname="tailscale"
+    # containerboot has already applied the service's TS_EXTRA_ARGS, and
+    # `tailscale up` refuses to log in if any of those flags is left out.
+    docker exec pi-tailscale sh -c \
+        'tailscale up $TS_EXTRA_ARGS --hostname="$TS_HOSTNAME" --auth-key="$1"' \
+        sh "$key"
 
     if docker exec pi-tailscale tailscale status --peers=false >/dev/null 2>&1; then
         log "Tailscale bootstrap successful"
@@ -176,9 +173,7 @@ main() {
 
     HOST_NAME="$(get_env_value HOST_NAME)"
     EMAIL="$(get_env_value EMAIL)"
-    HOST_LAN_SUBNET="$(get_env_value HOST_LAN_SUBNET)"
     HOST_NAME="${HOST_NAME:-pi.lan}"
-    HOST_LAN_SUBNET="${HOST_LAN_SUBNET:-192.168.1.0/24}"
     HEADSCALE_USER="${EMAIL}"
     if [ -z "$HEADSCALE_USER" ]; then
         die "HEADSCALE_USER (EMAIL) is not set."
