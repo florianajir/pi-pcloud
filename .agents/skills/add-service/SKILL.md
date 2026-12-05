@@ -232,6 +232,12 @@ the script. Same for the config tree — call it `config/<service>/`. A file
 matching neither is answered with "recreate everything", a full-stack down/up on
 every update that touches it, and `tests/compose-invariants.py` fails the build
 rather than let that ship.
+If what a hook writes depends on whether another optional service runs (OpenClaw
+renders maigret's tool only while maigret does), label the service
+`pi-pcloud.reconfigure-on=<other>`: `make enable` and `make disable` on the
+other one then re-run this one's hooks, instead of leaving them stale until the
+next start.
+
 No extra container just to run a script, and no new `.env` key unless the
 operator must supply the value — reuse `ADMIN_USER` / `PASSWORD` and the
 per-service config files.

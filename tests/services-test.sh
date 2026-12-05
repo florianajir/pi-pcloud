@@ -231,6 +231,36 @@ ok "  takes the memory back before Forgejo stops" \
 run_rc forgejo,openclaw,kavita disable kavita
 lacks    "another service's change leaves the memory alone" "$out" "openclaw-sync.py"
 
+# The assistant's tools follow maigret through openclaw's pi-pcloud.reconfigure-on
+# label: its config is re-rendered, and its bootstrap restarts the gateway onto
+# it, the moment maigret starts or stops.
+# On the way in once maigret runs; on the way out before it stops, so the tool
+# is gone before the service it calls.
+run_rc openclaw enable maigret
+ok       "enable maigret with the assistant on succeeds"  "$rc" 0
+contains "  re-renders the assistant's config"            "$out" "openclaw-pre-start.py"
+ok "  once maigret runs" \
+    "$(printf '%s\n' "$out" \
+        | grep -nE 'docker compose up -d|openclaw-pre-start\.py' \
+        | head -n1 | grep -c 'docker compose up')" 1
+ok "  then restarts the gateway onto it" \
+    "$(printf '%s\n' "$out" \
+        | grep -nE 'openclaw-pre-start\.py|openclaw-bootstrap\.py' \
+        | head -n1 | grep -c 'openclaw-pre-start')" 1
+
+run_rc beszel enable maigret
+lacks    "enable maigret without the assistant renders nothing" "$out" "openclaw-"
+
+run_rc maigret,openclaw disable maigret
+ok       "disable maigret with the assistant on succeeds" "$rc" 0
+ok "  drops the tool before maigret stops" \
+    "$(printf '%s\n' "$out" \
+        | grep -nE 'openclaw-bootstrap\.py|docker compose stop' \
+        | head -n1 | grep -c 'openclaw-bootstrap')" 1
+
+run_rc maigret,openclaw,kavita disable kavita
+lacks    "another service's change leaves the tools alone" "$out" "openclaw-bootstrap.py"
+
 # --- the two networking modes stay exclusive ---------------------------------
 
 # "all" already runs stremio, so this must not silently start a second server

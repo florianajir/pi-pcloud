@@ -28,8 +28,8 @@ Its Forgejo side is scripts/openclaw-sync.py's, which runs whenever Forgejo
 starts or stops rather than when this does.
 
 Restarts the gateway once if the account, the people, the family room or the
-memory indexes' scope changed. Idempotent: the next start redoes nothing that
-is already in place.
+memory indexes' scope changed, or if the config it runs is not the one last
+rendered. Idempotent: the next start redoes nothing that is already in place.
 """
 
 import hashlib
@@ -422,6 +422,18 @@ def read_people():
         return []
 
 
+def runs_stale_config():
+    """Whether the gateway runs an older openclaw.json than the one rendered.
+    compose mounts that file on its own, and write_file_atomic replaces it with
+    a new inode, which a single-file bind mount never follows: the gateway keeps
+    reading what it started with, and its config hot reload never sees the new
+    render. Enabling or disabling maigret re-renders it without any restart."""
+    proc = docker("exec", CONTAINER, "sha256sum", f"{STATE_DIR}/openclaw.json")
+    running = proc.stdout.split()[0] if proc.returncode == 0 and proc.stdout else ""
+    rendered = hashlib.sha256((data_dir() / "openclaw.json").read_bytes()).hexdigest()
+    return running != rendered
+
+
 def render_config():
     proc = subprocess.run(
         [sys.executable, str(pilib.SCRIPT_DIR / "openclaw-pre-start.py")], capture_output=True, text=True, check=False
@@ -764,6 +776,7 @@ def main():
     restart = ensure_bot_account(server_name, password)
     restart = sync_people() or restart
     restart = ensure_family_room(server_name, password, read_people()) or restart
+    restart = runs_stale_config() or restart
     # After the steps above, which re-render the config it is read from.
     scope = memory_scope()
     reindex = memory_scope_changed(scope)

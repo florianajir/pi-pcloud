@@ -511,6 +511,7 @@ services:
       - "homepage.icon=mdi-robot-outline"
       - "homepage.href=https://chat.${HOST_NAME:-pi.lan}"
       - "homepage.description=Family assistant, @assistant in the chat"
+      - "pi-pcloud.reconfigure-on=maigret"
     cpu_shares: *cpu-prio-normal
     # ~1.6 GiB peak in a turn, and every `openclaw` CLI call is a second Node
     # process in this cgroup: 2g left a turn plus a CLI call short of an OOM.

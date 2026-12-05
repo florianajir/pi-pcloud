@@ -300,6 +300,10 @@ the heartbeat among them, and memory consolidation — are all switched **off**.
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 | The maigret search | `config/openclaw/plugins/maigret/` |
 
+The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
+a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
+sees it. The bootstrap restarts the gateway whenever the config it runs is not the one last rendered.
+
 A conversation is one session that goes on until its person starts a new one — there is no
 automatic reset, and OpenClaw summarises older turns (compaction) as it nears the context window.
 `/new` starts over, and the `session-memory` hook first saves the last exchanges to a dated note in
@@ -512,9 +516,9 @@ of this stack's own (`config/openclaw/plugins/nextcloud`) with four tools:
 
 When the `maigret` service runs, every person's agent gets `maigret_search` from another plugin of
 this stack's own (`config/openclaw/plugins/maigret`): the accounts held under one username on the 500
-most visited sites. The plugin is loaded only while that service runs, so enabling or disabling
-maigret takes effect at OpenClaw's next start. The family room's agent does not get it: everyone in the room reads its
-replies.
+most visited sites. The plugin is loaded only while that service runs: `make enable` and
+`make disable` on maigret re-render OpenClaw's config and restart the gateway onto it. The family
+room's agent does not get it: everyone in the room reads its replies.
 
 - **On request, with the username the person types.** The tool's description tells the model to
   search only when asked, to ask for the username rather than derive it from the person's name or chat
