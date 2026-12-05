@@ -335,6 +335,9 @@ services:
       # built-in proxy and usenet engine. If Authelia is down, set this to true
       # and `up -d`: disabling OIDC does not bring local login back.
       - AIOSTREAMS_OIDC_ALLOW_LOCAL_LOGIN=false
+      # The login page would hold only the SSO button. For the recovery above,
+      # open /login?local=1, which skips the redirect.
+      - AIOSTREAMS_OIDC_AUTO_REDIRECT=true
       # Without it anyone reaching /stremio/configure can create a
       # configuration.
       - AIOSTREAMS_AUTH_REQUIRED=true
