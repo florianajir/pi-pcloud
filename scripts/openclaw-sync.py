@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
-"""The assistant's two Forgejo repositories, kept in step with its volume.
+"""The assistant's Forgejo side: its account and two repositories there, kept
+in step with its volume.
 
-Run by openclaw-sync.timer, never by the agent: the agent has no git, no
-shell and no network, and the Forgejo token is mounted into nothing but the
-throwaway container this starts. Three passes:
+The memory itself always lives in OpenClaw's volume, the only place the agents
+read it from; Forgejo holds a copy that follows it while Forgejo runs. Run by
+openclaw-sync.timer every quarter hour, and by scripts/services.sh the moment
+Forgejo is enabled or disabled - right after it starts, right before it stops -
+so neither way waits for the next quarter hour. Never by the agent: the agent
+has no git, no shell and no network, and the Forgejo token is mounted into
+nothing but the throwaway container this starts.
+
+First, whatever Forgejo still lacks: a local, restricted bot user, the two
+repositories it pushes to and their branch protection, and the token it pushes
+with. Then three passes:
 
 - Memory: each person's workspace, and the family room agent's, is committed
   and pushed to its own branch of assistant-memory, directly - edits the owner
@@ -20,17 +29,20 @@ more than a week ago, Forgejo or not.
 
 The git directories live outside the workspaces, so nothing an agent writes -
 a hook, a config, a filter - is ever executed by this script's git, which also
-runs with hooks disabled. Idempotent; a pass with nothing new pushes nothing.
+runs with hooks disabled. Idempotent; a pass with nothing new pushes nothing,
+and once the account and repositories exist it asks Forgejo nothing about them.
 """
 
+import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
 from datetime import UTC, datetime
 
 import pilib
-from pilib import log, resolve_data_location_path
+from pilib import die, fix_ownership, get_env_value, log, resolve_data_location_path, safe_chmod
 
 CONTAINER = "pi-openclaw"
 FORGEJO = "pi-forgejo"
@@ -38,6 +50,9 @@ HELPER = "pi-openclaw-sync"
 BOT = "assistant"
 MEMORY_REPO = "assistant-memory"
 KNOWLEDGE_REPO = "knowledge"
+PROVISIONING_TOKEN = "assistant-provisioning"
+# The image's `node` user, which the helper runs as and the token is handed to.
+CONTAINER_UID = 1000
 STATE = "/state"
 GIT_DIRS = f"{STATE}/sync"
 KNOWLEDGE_CLONE = f"{GIT_DIRS}/knowledge"
@@ -58,8 +73,210 @@ STAGED_MEDIA_DAYS = 7
 PROPOSAL_EXCLUDES = (".git", ".forgejo", ".gitea", ".github")
 
 
-def docker(*args, input_text=None, check=False):
-    return subprocess.run(["docker", *args], input=input_text, capture_output=True, text=True, check=check)
+def docker(*args, input_text=None, env=None, check=False):
+    return subprocess.run(["docker", *args], input=input_text, capture_output=True, text=True, env=env, check=check)
+
+
+def wait_for_other_passes(data_dir):
+    """One pass at a time, held until this process exits. services.sh starts
+    one whenever Forgejo is enabled or disabled, which can land on the timer's,
+    and each pass starts its helper by removing any container of that name: a
+    second pass would kill the first's mid-commit and leave an index.lock that
+    stops that person's sync until someone deletes it."""
+    fcntl.flock(os.open(data_dir, os.O_RDONLY), fcntl.LOCK_EX)
+
+
+# --- Forgejo's side ---
+
+
+def forgejo_is_healthy():
+    # Starting - at boot, or restarted by its own OIDC bootstrap - it fails
+    # every fetch and push, a warning each; the next pass finds it ready.
+    return docker("inspect", "--format", "{{.State.Health.Status}}", FORGEJO).stdout.strip() == "healthy"
+
+
+def forgejo_admin(*args):
+    # As `git`: as root the CLI writes files under /data the server cannot read.
+    return docker("exec", "-u", "git", FORGEJO, "forgejo", "admin", *args)
+
+
+def forgejo_usernames(*flags):
+    proc = forgejo_admin("user", "list", *flags)
+    if proc.returncode != 0:
+        die(f"forgejo admin user list failed: {proc.stderr.strip()}")
+    # Space-padded columns here (`auth list` pads with tabs instead); a
+    # username has no whitespace, so the second field is the username.
+    return {line.split()[1].lower() for line in proc.stdout.splitlines()[1:] if len(line.split()) > 1}
+
+
+def forgejo_owner(users):
+    """Who owns the two repositories. ADMIN_USER is LLDAP's directory admin,
+    which is not necessarily anyone's day-to-day account, so failing that the
+    one Forgejo administrator - accounts come from LLDAP through SSO, and the
+    LLDAP `admin` group is what makes one. Ambiguous with several: say so."""
+    admin_user = (get_env_value("ADMIN_USER") or "").lower()
+    if admin_user in users:
+        return admin_user
+    admins = forgejo_usernames("--admin") - {BOT}
+    if len(admins) == 1:
+        return admins.pop()
+    if not admins:
+        log("Forgejo has no administrator yet; sign in to it once, and the next pass provisions the repositories")
+    else:
+        log(f"Forgejo has {len(admins)} administrators and none is {admin_user}; not guessing who owns the repos")
+    return ""
+
+
+def forgejo_api(token, method, path, body=None):
+    """One call from inside Forgejo, as (status, parsed body). The token reaches
+    the shell by variable name (`docker exec -e NAME`) and curl through a
+    here-document on fd 3 - in curl's own argv it would be on the host's
+    process table too - and the status rides on the last line of the output."""
+    script = (
+        'curl -sS -w "\\n%{http_code}" -H @/dev/fd/3 '
+        '-H "Content-Type: application/json" -X "$1" "http://localhost:3000/api/v1$2"'
+        + (" --data @-" if body is not None else "")
+        + " 3<<EOF\nAuthorization: token $FJ_TOKEN\nEOF\n"
+    )
+    proc = docker(
+        "exec", "-i", "-e", "FJ_TOKEN", FORGEJO, "sh", "-c", script, "sh", method, path,
+        input_text=json.dumps(body) if body is not None else "",
+        env={**os.environ, "FJ_TOKEN": token},
+    )  # fmt: skip
+    payload, _, status = proc.stdout.rpartition("\n")
+    try:
+        parsed = json.loads(payload) if payload.strip() else None
+    except json.JSONDecodeError:
+        parsed = None
+    return int(status.strip() or 0), parsed
+
+
+def drop_provisioning_token(owner):
+    """Forgejo has no CLI to delete a token and its API only deletes one under
+    basic auth, which an SSO account does not have - so the row goes the way
+    AGENTS.md allows when there is no API: through the database."""
+    sql = (
+        "DELETE FROM access_token WHERE name = :'token_name' "
+        'AND uid = (SELECT id FROM "user" WHERE lower_name = lower(:\'owner\'));\n'
+    )
+    proc = subprocess.run(
+        ["docker", "compose", "exec", "-T", "postgres", "psql", "-q", "-v", "ON_ERROR_STOP=1",
+         "-v", f"owner={owner}", "-v", f"token_name={PROVISIONING_TOKEN}", "-U", "postgres", "-d", "forgejo"],
+        input=sql, cwd=str(pilib.PROJECT_DIR), capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    if proc.returncode != 0:
+        log(f"WARNING: could not delete {owner}'s {PROVISIONING_TOKEN} token; revoke it in Forgejo's settings")
+
+
+def provision_repositories(owner, bot):
+    drop_provisioning_token(owner)
+    proc = forgejo_admin(
+        "user", "generate-access-token", "--username", owner, "--token-name", PROVISIONING_TOKEN,
+        "--scopes", "write:repository,write:user", "--raw",
+    )  # fmt: skip
+    token = proc.stdout.strip()
+    if proc.returncode != 0 or not token:
+        die(f"could not mint a provisioning token for {owner}: {proc.stderr.strip()}")
+    try:
+        descriptions = {
+            MEMORY_REPO: "The family assistant's memory: one branch per person, pushed by openclaw-sync",
+            KNOWLEDGE_REPO: "The family's curated knowledge base: changes arrive as pull requests",
+        }
+        for repo, description in descriptions.items():
+            if forgejo_api(token, "GET", f"/repos/{owner}/{repo}")[0] == 404:
+                repository = {"name": repo, "private": True, "auto_init": True, "default_branch": "main"}
+                status, _ = forgejo_api(token, "POST", "/user/repos", {**repository, "description": description})
+                if status != 201:
+                    die(f"creating {owner}/{repo} answered {status}")
+                log(f"Created {owner}/{repo}")
+            collaborator = f"/repos/{owner}/{repo}/collaborators/{bot}"
+            if forgejo_api(token, "PUT", collaborator, {"permission": "write"})[0] != 204:
+                die(f"adding {bot} to {owner}/{repo} failed")
+
+        # The memory: every branch, pushed by the bot and the owner only, and
+        # never rewritten - a force-push is how an agent's history would vanish.
+        # The knowledge base: main takes the owner's pushes and reviewed pull
+        # requests, which is all the bot can open (an AGit push to refs/for/main).
+        protections = {
+            MEMORY_REPO: {"rule_name": "*", "enable_push": True, "enable_push_whitelist": True,
+                          "push_whitelist_usernames": [owner, bot], "enable_force_push": False},
+            KNOWLEDGE_REPO: {"rule_name": "main", "enable_push": True, "enable_push_whitelist": True,
+                             "push_whitelist_usernames": [owner], "enable_force_push": False,
+                             "required_approvals": 1, "block_on_rejected_reviews": True},
+        }  # fmt: skip
+        for repo, rule in protections.items():
+            status, existing = forgejo_api(token, "GET", f"/repos/{owner}/{repo}/branch_protections")
+            if status != 200:
+                die(f"reading {owner}/{repo}'s branch protection answered {status}")
+            if any(item.get("rule_name") == rule["rule_name"] for item in existing or []):
+                continue
+            status, _ = forgejo_api(token, "POST", f"/repos/{owner}/{repo}/branch_protections", rule)
+            if status != 201:
+                die(f"protecting {owner}/{repo} answered {status}")
+            log(f"Protected {owner}/{repo} ({rule['rule_name']})")
+    finally:
+        drop_provisioning_token(owner)
+
+
+def read_stripped(path):
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def ensure_forgejo(data_dir, token_file, host_name):
+    """The repositories' owner once Forgejo has everything the passes need, or
+    "" while it cannot have it yet. The owner recorded beside a token means it
+    was all done, so a steady pass costs Forgejo nothing."""
+    marker = data_dir / "forgejo-provisioned"
+    recorded = read_stripped(marker)
+    if recorded and read_stripped(token_file):
+        return recorded
+
+    users = forgejo_usernames()
+    owner = forgejo_owner(users)
+    if not owner:
+        return ""
+
+    if BOT not in users:
+        proc = forgejo_admin(
+            "user", "create", "--username", BOT, "--email", f"{BOT}@{host_name}",
+            "--random-password", "--must-change-password=false", "--restricted",
+        )  # fmt: skip
+        # stdout carries the generated password, which nothing needs: the bot
+        # only ever authenticates with the token below.
+        if proc.returncode != 0:
+            die(f"could not create the Forgejo user {BOT}: {proc.stderr.strip()}")
+        log(f"Created the restricted Forgejo user {BOT}")
+
+    if recorded != owner:
+        provision_repositories(owner, BOT)
+        pilib.write_file_atomic(marker, owner + "\n")
+        fix_ownership(marker)
+
+    if not read_stripped(token_file):
+        # A fresh name each time: a lost file leaves its token behind, and the
+        # CLI refuses a name that is already taken.
+        name = f"openclaw-sync-{datetime.now(UTC):%Y%m%d%H%M%S}"
+        proc = forgejo_admin(
+            "user", "generate-access-token", "--username", BOT, "--token-name", name,
+            "--scopes", "write:repository", "--raw",
+        )  # fmt: skip
+        token = proc.stdout.strip()
+        if proc.returncode != 0 or not token:
+            die(f"could not mint the sync token: {proc.stderr.strip()}")
+        token_file.parent.mkdir(parents=True, exist_ok=True)
+        safe_chmod(0o700, token_file.parent)
+        pilib.write_file_atomic(token_file, token)
+        safe_chmod(0o600, token_file)
+        fix_ownership(token_file.parent)
+        try:
+            os.chown(token_file, CONTAINER_UID, CONTAINER_UID)
+        except OSError:
+            log(f"WARNING: could not chown {token_file} to {CONTAINER_UID}; the sync container cannot read it")
+        log("Minted the Forgejo token the sync pushes with")
+    return owner
+
+
+# --- The passes ---
 
 
 class Git:
@@ -100,7 +317,7 @@ def gateway_image_and_volume():
         '{{range .Mounts}}{{if eq .Destination "/home/node/.openclaw"}}{{.Name}}{{end}}{{end}}', CONTAINER,
     ).stdout.strip()  # fmt: skip
     if not image or not volume:
-        pilib.die(f"cannot read the image or the state volume of {CONTAINER}")
+        die(f"cannot read the image or the state volume of {CONTAINER}")
     return image, volume
 
 
@@ -108,14 +325,14 @@ def start_helper(image, volume, token_file):
     docker("rm", "-f", HELPER)
     proc = docker(
         "run", "-d", "--rm", "--name", HELPER, "--network", "assistant",
-        "--user", "1000:1000", "--read-only", "--tmpfs", "/tmp:mode=1777",
+        "--user", f"{CONTAINER_UID}:{CONTAINER_UID}", "--read-only", "--tmpfs", "/tmp:mode=1777",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
         "-e", "HOME=/tmp",
         "-v", f"{volume}:{STATE}", "-v", f"{token_file}:/run/forgejo_token:ro",
         "--entrypoint", "sleep", image, "900",
     )  # fmt: skip
     if proc.returncode != 0:
-        pilib.die(f"could not start the sync container: {proc.stderr.strip()}")
+        die(f"could not start the sync container: {proc.stderr.strip()}")
 
 
 def sync_memory(git, remote, person):
@@ -277,7 +494,7 @@ def prune_staged_media(image, volume):
     prunes only its own copy outside the workspaces; the nextcloud plugin puts
     what it fetches in media/nextcloud/. A week, like that setting."""
     proc = docker(
-        "run", "--rm", "--network", "none", "--user", "1000:1000", "-v", f"{volume}:{STATE}",
+        "run", "--rm", "--network", "none", "--user", f"{CONTAINER_UID}:{CONTAINER_UID}", "-v", f"{volume}:{STATE}",
         "--entrypoint", "sh", image, "-c",
         f'find {STATE}/workspaces/*/media/inbound {STATE}/workspaces/*/media/nextcloud -mindepth 1 -maxdepth 1 '
         f'-type d -mtime +{STAGED_MEDIA_DAYS} -exec rm -rf {{}} + 2>/dev/null; true',
@@ -289,19 +506,22 @@ def prune_staged_media(image, volume):
 def main():
     data_dir = resolve_data_location_path() / "openclaw"
     token_file = data_dir / "secrets" / "forgejo_token"
-    owner_file = data_dir / "forgejo-provisioned"
     if not pilib.container_is_running(CONTAINER):
         log("OpenClaw is not running; nothing to sync")
         return
+    wait_for_other_passes(data_dir)
     image, volume = gateway_image_and_volume()
     prune_staged_media(image, volume)
     if not pilib.container_is_running(FORGEJO):
         log("Forgejo is not running; nothing to sync")
         return
-    if not (token_file.is_file() and owner_file.is_file()):
-        log("Forgejo is not provisioned for the assistant yet (scripts/openclaw-bootstrap.py)")
+    if not forgejo_is_healthy():
+        log("Forgejo is not healthy yet; nothing to sync")
         return
-    owner = owner_file.read_text(encoding="utf-8").strip()
+    host_name = get_env_value("HOST_NAME") or "pi.lan"
+    owner = ensure_forgejo(data_dir, token_file, host_name)
+    if not owner:
+        return
     try:
         people = json.loads((data_dir / "people.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -309,7 +529,6 @@ def main():
     if (data_dir / FAMILY_ROOM_FILE).is_file():
         people.append(FAMILY)
 
-    host_name = pilib.get_env_value("HOST_NAME") or "pi.lan"
     git = Git(host_name)
     start_helper(image, volume, token_file)
     try:

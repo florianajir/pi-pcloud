@@ -399,6 +399,23 @@ run_shared_post_start_hooks() {
     fi
 }
 
+# The assistant's memory lives in OpenClaw's volume, and Forgejo holds a copy
+# that scripts/openclaw-sync.py keeps in step every quarter hour while Forgejo
+# runs. A change to Forgejo runs that pass at once instead: right after Forgejo
+# starts, which provisions the assistant there if it never was and pushes what
+# was written meanwhile, and right before it stops, so what was edited there
+# since the last pass is in the volume when it goes.
+#
+# $1 is the services being started or stopped.
+sync_assistant_memory() {
+    case " $1 " in
+        *" forgejo "*) ;;
+        *) return 0 ;;
+    esac
+    service_enabled openclaw >/dev/null 2>&1 || return 0
+    run_hook openclaw-sync.py
+}
+
 # Every scripts/<svc>-*bootstrap.{sh,py}, matching run-hooks.sh's
 # POST_START_HOOKS. Two exact names used to be hardcoded here, which missed the
 # -settings- and -library- ones and left those services half-configured.
@@ -983,6 +1000,7 @@ cmd_enable() {
     for _svc in $newly_on; do
         run_post_start_hooks "$_svc" "$known"
     done
+    sync_assistant_memory "$newly_on"
     run_shared_post_start_hooks "$newly_on"
     [ -n "$failed_hooks" ] || echo "✅ $svc enabled"
     change_note "$newly_on" ""
@@ -1013,6 +1031,7 @@ cmd_disable() {
     if in_lines "$new_enabled" "$svc"; then
         echo "⚠️  $svc is still auto-enabled by another enabled service's profile — it will come back on the next stack restart"
     fi
+    sync_assistant_memory "$svc"
     echo "🛑 Stopping and removing $svc..."
     run_compose_quiet stop "$svc"
     run_compose_quiet rm -f "$svc"
@@ -1112,6 +1131,7 @@ cmd_config() {
     disarm_profiles_rollback
 
     if [ -n "$newly_off" ]; then
+        sync_assistant_memory "$newly_off"
         echo "🛑 Stopping and removing$newly_off..."
         # shellcheck disable=SC2086 # service names, split on purpose
         run_compose_quiet stop $newly_off
@@ -1122,6 +1142,7 @@ cmd_config() {
     for svc in $newly_on; do
         run_post_start_hooks "$svc" "$known"
     done
+    sync_assistant_memory "$newly_on"
     # Not gated on $newly_on: a pure disable is exactly when Uptime Kuma is
     # left polling a container that no longer exists. Only reached when
     # something actually changed - the no-change case returned above.

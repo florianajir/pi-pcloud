@@ -206,6 +206,31 @@ ok "  before the container is created" \
         | grep -nE 'postgres-bootstrap\.sh|docker compose up -d' \
         | head -n1 | grep -c 'postgres-bootstrap')" 1
 
+# The assistant's memory follows Forgejo: openclaw-sync.py runs the moment
+# Forgejo starts or stops, not at the next quarter hour. On the way in, only
+# once Forgejo's own bootstrap has it answering; on the way out, while it still
+# runs, so what was edited there reaches the volume before it goes.
+run_rc openclaw enable forgejo
+ok       "enable forgejo with the assistant on succeeds"  "$rc" 0
+contains "  hands the memory over to it"                  "$out" "openclaw-sync.py"
+ok "  after Forgejo's own bootstrap" \
+    "$(printf '%s\n' "$out" \
+        | grep -nE 'forgejo-oidc-bootstrap\.sh|openclaw-sync\.py' \
+        | head -n1 | grep -c 'forgejo-oidc-bootstrap')" 1
+
+run_rc beszel enable forgejo
+lacks    "enable forgejo without the assistant syncs nothing" "$out" "openclaw-sync.py"
+
+run_rc forgejo,openclaw disable forgejo
+ok       "disable forgejo with the assistant on succeeds" "$rc" 0
+ok "  takes the memory back before Forgejo stops" \
+    "$(printf '%s\n' "$out" \
+        | grep -nE 'openclaw-sync\.py|docker compose stop' \
+        | head -n1 | grep -c 'openclaw-sync')" 1
+
+run_rc forgejo,openclaw,kavita disable kavita
+lacks    "another service's change leaves the memory alone" "$out" "openclaw-sync.py"
+
 # --- the two networking modes stay exclusive ---------------------------------
 
 # "all" already runs stremio, so this must not silently start a second server
