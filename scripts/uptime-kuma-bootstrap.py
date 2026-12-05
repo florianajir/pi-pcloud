@@ -185,6 +185,7 @@ GROUPS = [
             "pi-dockhand",
             "pi-prometheus",
             "pi-grafana",
+            "pi-maigret",
         ],
         # Any container found in compose/*.yaml but absent from every list above
         # lands here, so a newly added service is still monitored (quietly).
