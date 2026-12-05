@@ -94,12 +94,7 @@ services:
       # would leave a DNSSEC-bogus domain with no answer at all.
       # docs/NETWORKING.md.
       FTLCONF_dns_upstreams: ${PIHOLE_DNS_UPSTREAMS:-172.30.53.53#5335;1.1.1.1;9.9.9.9}
-      # headscale.<HOST_NAME> is left to the public record: clients dial it
-      # outside the tunnel (control plane, embedded DERP), where HOST_LAN_IP can
-      # be a host on their own LAN. docs/TAILSCALE.md#remote-networks-numbered-like-yours.
-      FTLCONF_misc_dnsmasq_lines: |-
-        address=/${HOST_NAME:-pi.lan}/${HOST_LAN_IP:-192.168.1.30}
-        server=/headscale.${HOST_NAME:-pi.lan}/#
+      FTLCONF_misc_dnsmasq_lines: "address=/${HOST_NAME:-pi.lan}/${HOST_LAN_IP:-192.168.1.30}"
       # Never 0.0.0.0: on the `lan` macvlan a wildcard bind serves the admin UI
       # at PIHOLE_IP, past lan@docker and Authelia. Loopback is for
       # pihole-bootstrap.sh; the frontend address is what Traefik dials
