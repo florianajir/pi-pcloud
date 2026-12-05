@@ -335,9 +335,16 @@ services:
       # built-in proxy and usenet engine. If Authelia is down, set this to true
       # and `up -d`: disabling OIDC does not bring local login back.
       - AIOSTREAMS_OIDC_ALLOW_LOCAL_LOGIN=false
+      # The login page would hold only the SSO button. For the recovery above,
+      # open /login?local=1, which skips the redirect.
+      - AIOSTREAMS_OIDC_AUTO_REDIRECT=true
       # Without it anyone reaching /stremio/configure can create a
       # configuration.
       - AIOSTREAMS_AUTH_REQUIRED=true
+      # The app's sign-in sits outside SSO: this lets household users sign in
+      # with their own PIN instead of the configuration password. /jellyfin/
+      # is LAN and tailnet only; docs/SECURITY.md#per-service-protection.
+      - JELLYFIN_PIN_SIGN_IN=true
       # The stremio-addons.net badge, only emitted once the signature from the
       # second env file below is set too.
       - STREMIO_ADDONS_CONFIG_ISSUER=https://stremio-addons.net
