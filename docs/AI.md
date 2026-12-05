@@ -291,8 +291,8 @@ the heartbeat among them, and memory consolidation — are all switched **off**.
 | Piece | Where |
 |-------|-------|
 | The gateway and its agents | `openclaw` in `compose/compose-ai.yaml`, config rendered by `scripts/openclaw-pre-start.py` |
-| Plugins, bot account, people, family room, household rules, Forgejo side | `scripts/openclaw-bootstrap.py` (post-start) |
-| Memory and knowledge base in Forgejo | `scripts/openclaw-sync.py`, every quarter hour by `openclaw-sync.timer` |
+| Plugins, bot account, people, family room, household rules | `scripts/openclaw-bootstrap.py` (post-start) |
+| Forgejo side: the bot's account, its repositories, memory and knowledge base | `scripts/openclaw-sync.py`, every quarter hour by `openclaw-sync.timer`, and at once when Forgejo is enabled or disabled |
 | The model | agentgateway's `/assistant/v1` route |
 | Rules every agent gets in its prompt | `config/openclaw/household/AGENTS.md` |
 | Skills: the knowledge base, web search | `config/openclaw/skills/` |
@@ -556,7 +556,7 @@ applies.
 
 ### Memory and knowledge in Forgejo
 
-When Forgejo runs, the bootstrap creates a local, *restricted* user `assistant` and two private
+When Forgejo runs, the sync creates a local, *restricted* user `assistant` and two private
 repositories owned by the stack owner — `ADMIN_USER` if that account exists in Forgejo, otherwise the
 one Forgejo administrator — with the bot as a write collaborator on both and on nothing else:
 
@@ -572,9 +572,17 @@ one Forgejo administrator — with the bot as a write collaborator on both and o
   updated in place while it is open), and empties the folder once the pull request is merged or closed.
 
 All of that is `scripts/openclaw-sync.py`, never the agent: the Forgejo token is mounted into nothing
-but the throwaway container the timer starts, its git directories live outside the workspaces, and its
-git runs with hooks disabled, so nothing an agent writes is ever executed. Until Forgejo runs, the
-memory simply stays in the `openclaw_state` volume, which Backrest snapshots either way.
+but the throwaway container the sync starts, its git directories live outside the workspaces, and its
+git runs with hooks disabled, so nothing an agent writes is ever executed.
+
+**The memory follows Forgejo.** It always lives in the `openclaw_state` volume, the only place the
+agents read it from, which Backrest snapshots either way; Forgejo holds a copy while it runs.
+`make enable forgejo` runs a sync as soon as Forgejo answers: it provisions the bot and its
+repositories if they are missing, and pushes everything written while Forgejo was off.
+`make disable forgejo` runs one before stopping Forgejo, so what the owner edited there since the
+last sync is already in the volume when it goes; `make config` does both. Forgejo's own
+data is kept while it is disabled, so re-enabling it picks up the same repositories. Started any
+other way, it gets the same at the next quarter hour.
 
 ### Operating it
 

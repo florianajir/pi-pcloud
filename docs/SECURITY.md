@@ -328,9 +328,9 @@ The assistant keeps its own in `config/openclaw/openclaw.env` (mode `600`, gitig
 token, the bot's Matrix password and a copy of `openclaw_llm_key`, written by
 `scripts/openclaw-pre-start.py` — an `env_file` because OpenClaw's file provider refuses a file another
 uid owns. `${DATA_LOCATION}/openclaw/secrets/forgejo_token` is the bot's `write:repository` token for
-its two repositories, minted by `scripts/openclaw-bootstrap.py` and mounted into nothing but the
-throwaway container `openclaw-sync.timer` starts: the agent never holds a Forgejo credential. Creating
-the repositories needs the owner's rights once, through a short-lived owner token the bootstrap mints
+its two repositories, minted by `scripts/openclaw-sync.py` and mounted into nothing but the
+throwaway container that script starts: the agent never holds a Forgejo credential. Creating
+the repositories needs the owner's rights once, through a short-lived owner token the sync mints
 with the Forgejo CLI and deletes afterwards.
 
 The two Stremio addons keep their own, in `config/aiostreams/aiostreams.env` and
