@@ -162,7 +162,7 @@ function searchTool({ config }) {
         throw new Error("Give one username: letters, digits, dots, dashes and underscores, at most 64 characters.");
       }
       const control = `zq${randomBytes(6).toString("hex")}`;
-      const found = await scan(config.maigretUrl.replace(/\/+$/, ""), [username, control]);
+      const found = await scan(config.maigretUrl.replace(/\/$/, ""), [username, control]);
       const liars = new Set(found[control].map((account) => account.site));
       const accounts = found[username]
         .filter((account) => !liars.has(account.site) && /^https?:\/\//.test(account.url))
