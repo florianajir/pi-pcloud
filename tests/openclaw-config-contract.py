@@ -23,6 +23,11 @@ and only config/openclaw/plugins/agentgateway keeps OpenClaw from rewriting
 that id; a release that stops honouring the plugin fails here rather than in
 every conversation.
 
+The stack's own plugins (config/openclaw/plugins) also import modules from the
+image by absolute path. A release that moves or renames one breaks that tool at
+its first call while the gateway starts as before, so none of the checks above
+sees it: each one is imported from the image too.
+
 Touches nothing of the running stack: throwaway containers with no network and
 no volumes. A candidate image can be checked before the bump is committed:
   make openclaw-check image=ghcr.io/openclaw/openclaw:<tag>
@@ -33,6 +38,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -48,11 +54,12 @@ _spec.loader.exec_module(pre_start)
 
 CONFIG_PATH = f"{pre_start.STATE_DIR}/openclaw.json"
 SECRET_ENV = [pre_start.GATEWAY_TOKEN, pre_start.MATRIX_PASSWORD, pre_start.LLM_KEY]
+PLUGINS_DIR = ROOT / "config" / "openclaw" / "plugins"
 # The mounts compose gives the gateway, without which the Nextcloud plugin's
 # load path is reported missing.
 MOUNTS = [
     (ROOT / "config" / "openclaw" / "skills", "/opt/household-skills"),
-    (ROOT / "config" / "openclaw" / "plugins", pre_start.HOUSEHOLD_PLUGINS),
+    (PLUGINS_DIR, pre_start.HOUSEHOLD_PLUGINS),
 ]
 # Doctor tries to install the npm plugins the bootstrap provides; offline, npm
 # fails at once instead of retrying DNS for minutes.
@@ -64,6 +71,23 @@ TOOL_LOOP_DONE = "TOOL-LOOP-OK"
 TOOL_LOOP_TIMEOUT = 300
 # Stamped on every write, so they would show in every diff.
 NOISE_PREFIXES = ("meta.lastTouchedVersion", "wizard.")
+# Each module the plugins import from the image, and the export they call.
+IMAGE_EXPORTS = {
+    "/app/node_modules/linkedom/esm/index.js": "DOMParser",
+    "/app/dist/run-external-content.runtime.js": "buildSafeExternalPrompt",
+    "/app/dist/extensions/document-extract/document-extractor.runtime.js": "extractPdfContent",
+}
+IMPORT_PROBE = """
+const failures = [];
+for (const [path, name] of Object.entries(JSON.parse(process.env.IMAGE_EXPORTS))) {
+  try {
+    if (typeof (await import(path))[name] !== "function") failures.push(`${path}: no function ${name}`);
+  } catch (error) {
+    failures.push(`${path}: ${error.code ?? error.message}`);
+  }
+}
+console.log(JSON.stringify(failures));
+"""
 
 PEOPLE = [
     {"id": "alice", "agent": "alice", "name": "Alice", "email": "alice@example.com"},
@@ -244,6 +268,38 @@ def check(name, image, config):
     return passed
 
 
+def image_paths_in_plugins():
+    found = set()
+    for source in sorted(PLUGINS_DIR.rglob("*.js")):
+        found.update(re.findall(r"""["'](/app/[^"']+)["']""", source.read_text(encoding="utf-8")))
+    return found
+
+
+def check_image_imports(image):
+    """True when the image still provides what the plugins import from it."""
+    named, listed = image_paths_in_plugins(), IMAGE_EXPORTS.keys()
+    problems = [f"{path}: imported by a plugin, missing from IMAGE_EXPORTS" for path in sorted(named - listed)]
+    problems += [f"{path}: in IMAGE_EXPORTS, imported by no plugin" for path in sorted(listed - named)]
+    probe = ["--network", "none", "--entrypoint", "node", "-e", f"IMAGE_EXPORTS={json.dumps(IMAGE_EXPORTS)}"]
+    result = subprocess.run(
+        ["docker", "run", "--rm", *probe, image, "--input-type=module", "-e", IMPORT_PROBE],
+        capture_output=True,
+        text=True,
+    )
+    try:
+        problems += json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        stderr = result.stderr.strip()[-500:]
+        problems.append(f"the import probe printed no report (exit {result.returncode}): {stderr}")
+    passed = not problems
+    lines = [f"{'PASS' if passed else 'FAIL'} what the stack's plugins import from the image"]
+    lines += [f"    {problem}" for problem in problems]
+    print("\n".join(lines), flush=True)
+    if not passed:
+        write_summary(image, lines)
+    return passed
+
+
 def write_summary(image, lines):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -338,6 +394,7 @@ def main():
     image = pinned_image()
     ensure_image(image)
     print(f"checking against {image}; doctor takes about a minute per config", flush=True)
+    imports_ok = check_image_imports(image)
     failed = [
         name
         for name, (people, family_room) in FIXTURES.items()
@@ -348,6 +405,8 @@ def main():
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
         sys.exit("openclaw-config-contract: tool loops would fail on their second request")
+    if not imports_ok:
+        sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 
 
 if __name__ == "__main__":

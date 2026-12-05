@@ -142,7 +142,7 @@ smoke: ## Probe the running stack through Traefik: every router loaded, LAN admi
 # Not part of `test`: it pulls the OpenClaw image. CI runs it on every pull
 # request that touches the image or what renders the config. image= checks a
 # candidate before the bump is committed.
-openclaw-check: ## [image=<ref>] | Check OpenClaw's rendered config against its pinned image: valid, nothing its doctor would migrate, tool loops intact
+openclaw-check: ## [image=<ref>] | Check OpenClaw's rendered config against its pinned image: valid, nothing its doctor would migrate, tool loops intact, every module its plugins import present
 	@OPENCLAW_CONTRACT_IMAGE="$(image)" python3 tests/openclaw-config-contract.py
 
 # The same script CI runs, so a green local run means a green CI run. Gates

@@ -308,12 +308,17 @@ def render_config(people, host_name, timezone, family_room):
             }
         },
         "skills": {
-            # Only config/openclaw/skills: the bundled ones mostly drive tools
-            # this agent does not have, and each one listed costs prompt tokens.
-            # Not [], which OpenClaw reads as no allowlist at all - every
-            # bundled skill loaded (measured: 13 of them). A name no skill has
-            # is how to allow none.
+            # No bundled skill: they mostly drive tools this agent does not
+            # have, and each one listed costs prompt tokens. Not [], which
+            # OpenClaw reads as no allowlist at all - every bundled skill
+            # loaded (measured: 13 of them). A name no skill has is how to
+            # allow none.
             "allowBundled": ["none"],
+            # config/openclaw/skills, as compose mounts it. A skill of the same
+            # name that an agent writes into its workspace or saves with
+            # skill_workshop takes precedence over these, so they teach
+            # procedures and hold no rule: rules go in
+            # config/openclaw/household/AGENTS.md.
             "load": {"extraDirs": ["/opt/household-skills"]},
         },
         # Inbound photos and documents are pruned after a week, so the family's
