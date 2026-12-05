@@ -304,9 +304,10 @@ blind() {
     _path="$2"   # where the one pin lands, relative to the repository root
     _drop="$3"
     _expect="$4"
+    _image="${5:-foo:1}"
     _t="$(mktemp -d)"
     dependabot_tree "$_t"
-    printf 'services:\n  x:\n    image: foo:1\n' > "$_t/$_path"
+    printf 'services:\n  x:\n    image: %s\n' "$_image" > "$_t/$_path"
     if [ -n "$_drop" ]; then
         grep -vF -e "$_drop" "$REPO_DIR/.github/dependabot.yml" > "$_t/.github/dependabot.yml"
     else
@@ -362,6 +363,17 @@ blind "a /compose that no docker-compose update names" compose/compose-core.yaml
     "images are pinned under /compose but no docker-compose update names"
 blind "a root compose file that starts pinning an image" compose.test.yaml '' \
     "images are pinned under / but no docker-compose update names"
+
+# The update job runs behind a proxy that refuses every host off its allowlist
+# unless dependabot.yml declares the registry and the update lists it; the job
+# logs a 403 and the pin is never bumped. Both halves are needed.
+blind "an image from a registry no registries: entry declares" compose/compose-core.yaml '' \
+    "compose/compose-core.yaml pins registry.example.org/thing:1.0 from registry.example.org" \
+    registry.example.org/thing:1.0
+blind "a declared registry the docker-compose update does not list" compose/compose-core.yaml \
+    '      - forgejo' \
+    "compose/compose-core.yaml pins data.forgejo.org/forgejo/forgejo:1.0 from data.forgejo.org" \
+    data.forgejo.org/forgejo/forgejo:1.0
 
 # --- and it must never echo a value it was handed ---------------------------
 #

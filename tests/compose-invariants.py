@@ -86,6 +86,11 @@ COMPOSE_DIRS = ("", "compose")
 # matched against the basename, so Dockerfile.dev and my.containerfile count.
 DEPENDABOT_DOCKERFILE_NAME = re.compile(r"dockerfile|containerfile", re.I)
 
+# The registries this stack pulls from that a Dependabot update job reaches with
+# no `registries:` entry, as its job log shows. Its proxy answers any other host
+# with a 403 ("egress not allowlisted"), and the image is never bumped.
+DEPENDABOT_DEFAULT_REGISTRIES = {"docker.io", "ghcr.io", "lscr.io"}
+
 # Pruned when walking for Dockerfiles: .git is enormous and `data` is the
 # gitignored DATA_LOCATION default, neither of which can hold a build context.
 SKIP_DIRS = {".git", "data", "node_modules", "__pycache__"}
@@ -308,10 +313,12 @@ def dependabot_blind_spots(repo_dir):
     descending, and does not follow compose `include:`. So a domain file called
     core.yaml is invisible to it, and so is a compose/ that no `directories:`
     entry names - either way the daily image-bump PRs simply stop arriving, with
-    nothing anywhere reporting that they have.
+    nothing anywhere reporting that they have. The same silence follows an image
+    whose registry the update job is not allowed to reach.
     """
     messages = []
     needed = set()
+    pins = []
     for directory in COMPOSE_DIRS:
         for path in yaml_files(Path(repo_dir, directory)):
             text = path.read_text()
@@ -330,11 +337,22 @@ def dependabot_blind_spots(repo_dir):
                 )
                 continue
             needed.add("/" + directory)
+            pins += [(where, image) for image in re.findall(r'^\s+image:\s*"?([^"\s#]+)', text, re.M)]
 
     config_path = Path(repo_dir, ".github/dependabot.yml")
     if not config_path.exists():
         return messages
     config = config_path.read_text()
+
+    reachable = DEPENDABOT_DEFAULT_REGISTRIES | dependabot_registry_hosts(config, "docker-compose")
+    for where, image in pins:
+        host = registry_of(image)
+        if host not in reachable:
+            messages.append(
+                f"{where} pins {image} from {host}, which the docker-compose update job cannot "
+                f"reach: declare it under registries: in .github/dependabot.yml and list it on "
+                f"that update, or nothing ever bumps the image"
+            )
 
     compose_named = dependabot_directories(config, "docker-compose")
     for directory in sorted(d for d in needed if not covers(compose_named, d)):
@@ -433,45 +451,83 @@ def dockerfile_dirs(repo_dir):
     return found
 
 
-def dependabot_directories(config, ecosystem):
-    """The directories one `package-ecosystem` update covers.
+def update_blocks(config, ecosystem):
+    """The text of each `updates:` entry for one `package-ecosystem`.
 
     Read loosely on purpose: indentation, key order and flow-vs-block style are
     all free in YAML, and a reformat that Dependabot reads identically must not
-    come back as "no update names that directory". An entry is split on
-    `- <key>:` because that is the one shape a nested sequence item here does
-    not take - `directories:` and `labels:` hold bare scalars.
+    come back as a finding. An entry is split on `- <key>:` because that is the
+    one shape a nested sequence item here does not take - `directories:`,
+    `registries:` and `labels:` hold bare scalars.
     """
-    covered = set()
     name = re.escape(ecosystem)
-    for block in re.split(r"^[ \t]*-[ \t]+(?=[A-Za-z_-]+:)", config, flags=re.M)[1:]:
-        # Anchored at both ends: unanchored, "docker" also matches the
-        # "docker-compose" entry and each would inherit the other's directories.
-        # The trailing `(\s+#.*)?` matters in a file where every other line is
-        # annotated: without it `package-ecosystem: "docker"  # base images`
-        # stops matching and every Dockerfile reads as uncovered.
-        if not re.search(rf'^\s*package-ecosystem:\s*"?{name}"?\s*(#.*)?$', block, re.M):
+    blocks = re.split(r"^[ \t]*-[ \t]+(?=[A-Za-z_-]+:)", config, flags=re.M)[1:]
+    # Anchored at both ends: unanchored, "docker" also matches the
+    # "docker-compose" entry and each would inherit the other's directories.
+    # The trailing `(\s+#.*)?` matters in a file where every other line is
+    # annotated: without it `package-ecosystem: "docker"  # base images`
+    # stops matching and every Dockerfile reads as uncovered.
+    return [
+        block for block in blocks
+        if re.search(rf'^\s*package-ecosystem:\s*"?{name}"?\s*(#.*)?$', block, re.M)
+    ]
+
+
+def listed(block, key):
+    """The scalars of one sequence key in an update entry, flow or block style."""
+    items = []
+    for inline in re.findall(rf"^\s*{key}:\s*\[([^\]]*)\]\s*$", block, re.M):
+        items += [item.strip().strip("\"'") for item in inline.split(",") if item.strip()]
+    listing = False
+    for line in block.split("\n"):
+        if re.match(rf"^\s*{key}:\s*$", line):
+            listing = True
             continue
+        if not listing:
+            continue
+        item = re.match(r'^\s*-\s*"?([^"\s]+)"?\s*$', line)
+        if item:
+            items.append(item.group(1))
+        elif line.strip() and not line.lstrip().startswith("#"):
+            listing = False
+    return items
+
+
+def dependabot_directories(config, ecosystem):
+    """The directories one `package-ecosystem` update covers."""
+    covered = set()
+    for block in update_blocks(config, ecosystem):
         covered.update(
             as_directory(d) for d in re.findall(r'^\s*directory:\s*"?([^"\s]+)"?\s*$', block, re.M)
         )
-        for inline in re.findall(r"^\s*directories:\s*\[([^\]]*)\]\s*$", block, re.M):
-            covered.update(
-                as_directory(item.strip().strip("\"'")) for item in inline.split(",") if item.strip()
-            )
-        listing = False
-        for line in block.split("\n"):
-            if re.match(r"^\s*directories:\s*$", line):
-                listing = True
-                continue
-            if not listing:
-                continue
-            item = re.match(r'^\s*-\s*"?([^"\s]+)"?\s*$', line)
-            if item:
-                covered.add(as_directory(item.group(1)))
-            elif line.strip() and not line.lstrip().startswith("#"):
-                listing = False
+        covered.update(as_directory(d) for d in listed(block, "directories"))
     return covered
+
+
+def dependabot_registry_hosts(config, ecosystem):
+    """The hosts of the top-level `registries:` one ecosystem's update lists."""
+    host_of = {}
+    top = re.search(r"^registries:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", config, re.M)
+    name = None
+    for line in (top.group(1) if top else "").split("\n"):
+        entry = re.match(r"^[ \t]+([A-Za-z0-9_-]+):[ \t]*$", line)
+        url = re.match(r'^[ \t]+url:[ \t]*"?([^"\s]+?)"?[ \t]*$', line)
+        if entry:
+            name = entry.group(1)
+        elif url and name:
+            host_of[name] = re.sub(r"^[a-z]+://", "", url.group(1)).split("/", 1)[0]
+    names = {n for block in update_blocks(config, ecosystem) for n in listed(block, "registries")}
+    if "*" in names:
+        names = set(host_of)
+    return {host_of[n] for n in names if n in host_of}
+
+
+def registry_of(image):
+    """The registry host an image reference pulls from: Docker Hub when it names none."""
+    first, _, rest = image.partition("/")
+    if rest and ("." in first or ":" in first or first == "localhost"):
+        return first
+    return "docker.io"
 
 
 def postgres_roles(repo_dir):
