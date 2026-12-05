@@ -341,6 +341,10 @@ services:
       # Without it anyone reaching /stremio/configure can create a
       # configuration.
       - AIOSTREAMS_AUTH_REQUIRED=true
+      # The app's sign-in sits outside SSO: this lets household users sign in
+      # with their own PIN instead of the configuration password. /jellyfin/
+      # is LAN and tailnet only; docs/SECURITY.md#per-service-protection.
+      - JELLYFIN_PIN_SIGN_IN=true
       # The stremio-addons.net badge, only emitted once the signature from the
       # second env file below is set too.
       - STREMIO_ADDONS_CONFIG_ISSUER=https://stremio-addons.net
