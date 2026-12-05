@@ -181,9 +181,7 @@ Both go through the VPN: Shelfmark sends its metadata lookups, its bypasser and 
 direct downloads through gluetun's HTTP proxy. Only the OIDC login and the Docker
 services it calls stay direct
 ([Architecture → Shelfmark](ARCHITECTURE.md#shelfmark)). Check gluetun first
-(`docker compose ps gluetun`). FlareSolverr is not in this path: it belongs to Prowlarr
-and cannot solve the DDoS-Guard challenge the direct-download mirror puts up, which is
-why Shelfmark carries its own browser.
+(`docker compose ps gluetun`).
 
 To take Shelfmark off the tunnel and accept that its traffic leaves on the residential IP
 (torrents are unaffected — they go through qBittorrent, which is inside gluetun):

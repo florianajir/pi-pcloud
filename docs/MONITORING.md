@@ -93,8 +93,7 @@ prints the result under its own heading:
 ```
 🧠 Memory ceilings
   8.5G held now, 22.6G had every peak landed together, 34.1G declared (46 containers)
-  ⚠ 8 services are pressing against their ceiling, reclaiming to stay under it:
-      flaresolverr              4300x in 4d  ·   382M held of 768M,    47M swapped
+  ⚠ 7 services are pressing against their ceiling, reclaiming to stay under it:
       qbittorrent               1129x in 4d  ·   505M held of 512M,    17M swapped
       grafana                    619x in 3d  ·   304M held of 512M,    14M swapped
       open-webui                 334x in 4d  ·   295M held of 1.0G,   511M swapped
@@ -115,11 +114,11 @@ container-to-service mapping, then files under `/sys/fs/cgroup`:
 | `memory.events` `max` | how many times it reached its ceiling and had to reclaim — the ceiling is binding, or it is decoration |
 | `memory.swap.current` | what that reclaim cost, for the part that came out of anonymous memory instead of cache |
 
-**A hit count is not an alarm.** flaresolverr above is Chromium's page cache
-pressing on its ceiling: the kernel drops some, Chromium reads it back, nothing
-waits. Read the swap column beside it for the cost — 511M under open-webui is
-real, 47M under flaresolverr is not — and the OOM kills, which are listed
-separately and are always a fault.
+**A hit count is not an alarm.** A hit is often page cache pressing on the
+ceiling: the kernel drops some, the process reads it back, nothing waits. Read
+the swap column beside it for the cost — 511M under open-webui is real, 14M
+under grafana is not — and the OOM kills, which are listed separately and are
+always a fault.
 
 A peak is printed with the container's uptime, taken from the cgroup scope
 directory's mtime, because `docker restart` resets the peak without changing
@@ -155,7 +154,7 @@ The group decides the check interval, the retry budget and the ntfy priority:
 | **Internet** | internet, ddns-updater, gluetun, DNS resolution, VPN public IP | 60 s | 4 (high) | the group only |
 | **External Chain** | route checks, TLS certificate | 120 s | 4 (high) | each monitor |
 | **Personal Data** | immich, immich-ml, nextcloud, vaultwarden, kavita, audiobookshelf, freshrss, trilium, forgejo, tuwunel, element, changedetection, backrest, backup freshness | 120 s | 3 | each monitor |
-| **Media & Downloads** | qbittorrent, stremio, stremio-lan, aiostreams, aiometadata, stremthru, prowlarr, kapowarr, flaresolverr, shelfmark, route qbittorrent | 300 s | 2 (low) | the group only |
+| **Media & Downloads** | qbittorrent, stremio, stremio-lan, aiostreams, aiometadata, stremthru, prowlarr, kapowarr, shelfmark, route qbittorrent | 300 s | 2 (low) | the group only |
 | **Tools & Observability** | homepage, beszel, beszel-agent, dockhand, prometheus, grafana, maigret | 300 s | 2 (low) | the group only |
 | **Automation & AI** | n8n, n8n-runners, open-webui, llama-cpp, piper, searxng, agentgateway, openclaw | 300 s | 2 (low) | the group only |
 

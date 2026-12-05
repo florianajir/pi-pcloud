@@ -166,7 +166,6 @@ GROUPS = [
             "pi-stremthru",
             "pi-prowlarr",
             "pi-kapowarr",
-            "pi-flaresolverr",
             "pi-shelfmark",
         ],
     },

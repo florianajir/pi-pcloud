@@ -84,8 +84,6 @@ services:
         # validation rejects a dotless host and then fails to start the browser.
         aliases:
           - gluetun.docker
-      # Kapowarr's route to FlareSolverr.
-      flaresolverr: {}
     expose:
       - 8080
       - 11470
@@ -643,7 +641,6 @@ services:
     profiles: ["prowlarr", "all"]
     networks:
       - frontend
-      - flaresolverr
     dns:
       - 1.1.1.1
       - 1.0.0.1
@@ -678,36 +675,6 @@ services:
       start_period: 45s
     cpu_shares: *cpu-prio-batch
     mem_limit: 512m
-    oom_score_adj: *oom-score-deprioritize
-
-  flaresolverr:
-    <<: *service-defaults
-    image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
-    container_name: pi-flaresolverr
-    profiles: ["flaresolverr", "prowlarr", "all"]
-    labels:
-      - "pi-pcloud.description=Cloudflare challenge solver for Prowlarr"
-      - "pi-pcloud.companion-of=prowlarr"
-    # Off frontend: its Chromium is unsandboxed and often behind on fixes.
-    networks:
-      - flaresolverr
-      - egress_flaresolverr
-    dns:
-      - 1.1.1.1
-      - 1.0.0.1
-    expose:
-      - 8191
-    environment:
-      - LOG_LEVEL=info
-      - TZ=${TIMEZONE:-Europe/Paris}
-    # Chrome crashes with the default 64 MB /dev/shm.
-    shm_size: "256m"
-    healthcheck:
-      <<: *healthcheck-default
-      test: ["CMD", "curl", "-fsS", "http://localhost:8191/health"]
-      start_period: 45s
-    cpu_shares: *cpu-prio-batch
-    mem_limit: 768m
     oom_score_adj: *oom-score-deprioritize
 
   kapowarr:
@@ -822,9 +789,9 @@ services:
 
   shelfmark:
     <<: *service-defaults
-    # The full image, for its bundled bypasser: the -lite one's FlareSolverr
-    # reports the direct-download mirror's DDoS-Guard as solved while returning the
-    # interstitial. Hence a second Chromium, with its mem_limit and shm_size.
+    # The full image, for its bundled bypasser: the -lite one relies on an external
+    # FlareSolverr, which reports the direct-download mirror's DDoS-Guard as solved
+    # while returning the interstitial. Hence Chromium's mem_limit and shm_size.
     image: ghcr.io/calibrain/shelfmark:v1.8.0@sha256:651adb415c529b5e0764522a28fcae0f1a4f41c1ae3ef7df1052a97b9762a733
     container_name: pi-shelfmark
     profiles: ["shelfmark", "all"]
@@ -915,7 +882,7 @@ services:
       test: ["CMD", "curl", "-fsS", "http://localhost:8084/api/health"]
       start_period: 90s
     cpu_shares: *cpu-prio-normal
-    # Chromium needs more than the default 64 MB /dev/shm, as in flaresolverr.
+    # Chromium needs more than the default 64 MB /dev/shm.
     shm_size: "256m"
     mem_limit: 2g
     memswap_limit: 2560m
