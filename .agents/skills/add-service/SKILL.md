@@ -1,6 +1,6 @@
 ---
 name: add-service
-description: Vet a candidate upstream project (still maintained, arm64, resource footprint, open-source alternatives) and add it to the pi-pcloud docker compose stack, wiring the standard integrations (Traefik, Authelia OIDC, Postgres, Redis, ntfy, Uptime Kuma, Backrest, Homepage, systemd bootstrap). Use whenever a new container is added to compose/, or when auditing an existing service for missing integrations.
+description: Vet a candidate upstream project (still maintained, arm64, resource footprint, open-source alternatives) and add it to the pi-pcloud docker compose stack, wiring the standard integrations (Traefik, Authelia OIDC, Postgres, Redis, ntfy, Uptime Kuma, Backrest, Homepage, systemd bootstrap). Use whenever a new container is added to compose/, when wiring one of these integrations (Authelia OIDC, for instance) into an existing service, or when auditing an existing service for missing integrations.
 ---
 
 # Adding a service to the stack
@@ -12,7 +12,7 @@ skipped and why.
 
 ## 0. Vet the candidate first
 
-Before writing a line of compose, answer these four, with evidence, in your
+Before writing a line of compose, answer these five, with evidence, in your
 response. A "no" is a reason to stop and come back to the user, not something to
 work around quietly.
 
@@ -48,6 +48,15 @@ Redis, and whether it duplicates something the stack already runs. Favour a
 project the stack already depends on over a new one. If the alternative wins,
 propose it instead of implementing this one.
 
+**What will it cost to integrate and keep upgraded?** Read its configuration
+reference, not its feature list. A service configured through environment
+variables or a config file, with native OIDC and a documented API for whatever a
+bootstrap must set, costs little beyond its compose entry. One whose settings
+live only in its web UI or its database needs a bootstrap on private endpoints
+and a contract test, re-checked on every bump (AGENTS.md, "Depend only on what
+upstream supports"). Count that against it, as well as a release history that
+changes configuration without a changelog entry.
+
 Put the verdict in the PR body. It is what gets re-read the day the service is
 replaced, and it is the only place these trade-offs are recorded.
 
@@ -74,14 +83,16 @@ replaced, and it is the only place these trade-offs are recorded.
   say so if you do. Add a digest for anything security-sensitive.
 - `container_name: pi-<service>`
 - anything the service reads from the host goes in `config/<service>/`, and any
-  script of its own is `scripts/<service>-*.sh` — that naming is what tells
+  script of its own is `scripts/<service>-*.sh` or `.py` — that naming is what tells
   `make update` to recreate this container alone instead of the whole stack
   (step 10)
 - `expose`, not `ports` — everything reaches the LAN through Traefik
 - healthcheck built on an `x-healthcheck-*` anchor; check which tools the image
   actually ships first (curl/wget/bash/nc/python3 vary widely, and `CMD-SHELL`
   runs `/bin/sh`, so `/dev/tcp` needs `["CMD", "bash", "-c", ...]`)
-- `deploy: *cpu-request-*`, `mem_limit`, `oom_score_adj` — the Pi has limited RAM
+- `mem_limit` from the step 0 measurement, `cpu_shares: *cpu-prio-<tier>` and
+  `oom_score_adj: *oom-score-<tier>`; never a `deploy:` block, which compose
+  ignores outside swarm
 - state under `${DATA_LOCATION:-./data}/<service>`
 - `depends_on` with `condition: service_healthy` only against services that
   really do declare a healthcheck
@@ -118,9 +129,29 @@ own domain instead of being served from the stack's wildcard.
 
 ## 3. OIDC (Authelia)
 
-If the service speaks OIDC/OAuth, wire it: see the "Adding OIDC (Authelia SSO) to a
-service" section in `AGENTS.md`. If it does not, keep `authelia@docker` forward-auth
-as the access control.
+If the service speaks OIDC, wire it; if it does not, `authelia@docker` forward-auth
+(step 2) is its access control. Authelia's `data/authelia-config/configuration.yml`
+is rendered from `config/authelia/configuration.yml.template` by
+`scripts/authelia-pre-start.sh` on every start: edit the template, never the
+render, and never build a custom image for it.
+
+1. Declare the client in the template by copying an existing stanza: `__HOST_NAME__`,
+   `{{ secret "/config/secrets/oidc_<id>_secret_hash" }}` and the service's real
+   redirect URI.
+2. Add the client id to the `for client in` loop of `scripts/authelia-pre-start.sh`,
+   which mints the plaintext secret and its PBKDF2 hash on a fresh install.
+3. Mount `${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_<id>_secret.txt`
+   read-only at `/run/secrets/oidc_<id>_secret` and hand it over in the first way
+   the service supports:
+   - a setting that reads a file (`*_FILE`, `*_PATH`, Grafana's `$__file{}`);
+   - an environment variable, exported from that file by a one-line `entrypoint:`
+     that `exec`s the image's own start command;
+   - its API, then its config file (`docker exec` + `jq`), its database last, from
+     `scripts/<service>-oidc-bootstrap.sh` (or `.py`) built on lib.sh
+     `ensure_authelia_oidc_materials`, `get_oidc_secret`, `wait_for_container` and
+     `wait_for_http_endpoint`, and wired as in step 10.
+4. If the service must reach Authelia's discovery endpoint from inside Docker, add
+   `extra_hosts: ["auth.${HOST_NAME:-pi.lan}:172.30.11.250"]`.
 
 ## 4. Postgres
 
@@ -185,11 +216,15 @@ group, and `tests/compose-test.sh` fails on one.
 
 ## 10. First-run setup
 
-Do it in `scripts/<service>-bootstrap.sh` (or `-pre-start.sh`), sourcing
-`scripts/lib.sh`, idempotent and safe on a fresh install, wired into the
-`PRE_START_HOOKS` / `POST_START_HOOKS` list of `scripts/run-hooks.sh` as
-`<service>:<script>.sh` (the prefix gates it on `COMPOSE_PROFILES`). That one
-list is what both the systemd unit and `make update` run.
+First make sure environment variables or a config file cannot do it. What remains
+goes in `scripts/<service>-pre-start.sh` (files and secrets the container needs
+before it starts) or `scripts/<service>-bootstrap.sh` (API calls once it is
+healthy), `.py` instead under AGENTS.md's language rule, and follows AGENTS.md's
+hook rules: idempotent, compared by meaning, non-zero only when an instance the
+stack owns could not be configured. Wire it into `PRE_START_HOOKS` /
+`POST_START_HOOKS` in `scripts/run-hooks.sh` as `<service>:<script>` (the prefix
+gates it on `COMPOSE_PROFILES`; drop it for a core service). That one list is
+what the systemd unit, `make update` and CI run.
 
 The `<service>-` prefix is not cosmetic: `scripts/changed-services.sh` reads it
 to decide which containers `make update` has to recreate when a pull rewrites
@@ -197,8 +232,9 @@ the script. Same for the config tree — call it `config/<service>/`. A file
 matching neither is answered with "recreate everything", a full-stack down/up on
 every update that touches it, and `tests/compose-invariants.py` fails the build
 rather than let that ship.
-No extra container just to run a script, and no new `.env` keys — reuse
-`ADMIN_USER` / `PASSWORD` and the per-service config files.
+No extra container just to run a script, and no new `.env` key unless the
+operator must supply the value — reuse `ADMIN_USER` / `PASSWORD` and the
+per-service config files.
 
 If all the hook does is put one or more generated secrets in an env file, do not
 write it — call lib.sh `ensure_env_secrets <file> <KEY>...`. It keeps values that
