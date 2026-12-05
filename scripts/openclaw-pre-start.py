@@ -5,9 +5,11 @@ OpenClaw reads one JSON config, mounted read-only (OPENCLAW_CONFIG_READONLY in
 compose), so everything the gateway does is decided here and nothing a model
 says can change it. The policy below is the security boundary of this service:
 OpenClaw's sandbox needs a container-engine socket or an SSH target, so instead
-the agent is given no tool that executes, browses or fetches, and the container
-no route out (compose.yaml, the `assistant` network). Its one window on the web
-is web_search through the stack's SearXNG, which returns snippets, not pages.
+the agent is given no tool that executes, browses or fetches a URL, and the
+container no route out (compose.yaml, the `assistant` network). Its windows on
+the web are web_search through the stack's SearXNG, which returns snippets, not
+pages, and maigret_search, which sends a username to maigret's fixed list of
+sites and returns site names and links.
 
 One agent per person. The upstream trust model treats everyone allowed to DM a
 gateway as able to steer it, and a shared agent injects the same MEMORY.md into
@@ -32,9 +34,11 @@ generates the key this hands over. Idempotent.
 import json
 import os
 import secrets
+import subprocess
 
 from pilib import (
     PROJECT_DIR,
+    SCRIPT_DIR,
     die,
     fix_ownership,
     get_env_value,
@@ -204,8 +208,22 @@ def rooms_for(people, server_name, family_room):
     }
 
 
-def render_config(people, host_name, timezone, family_room):
+def maigret_plugin(people):
+    """maigret_search for every person's agent, not the family room's, whose
+    replies the whole room reads."""
+    return {
+        "enabled": True,
+        "config": {
+            # By container name, on the internal `assistant` network.
+            "maigretUrl": "http://maigret:5000",
+            "agents": [person["agent"] for person in people],
+        },
+    }
+
+
+def render_config(people, host_name, timezone, family_room, maigret=False):
     server_name = f"chat.{host_name}"
+    household_plugins = ["nextcloud", "agentgateway", *(["maigret"] if maigret else [])]
     entries, bindings = agents_for(people, server_name, family_room)
     agents = {
         "defaults": {
@@ -395,18 +413,12 @@ def render_config(people, host_name, timezone, family_room):
             # agentgateway is this stack's own too
             # (config/openclaw/plugins/agentgateway): without it OpenClaw cuts
             # the Gemini thought signature out of every tool-call id, and every
-            # tool loop fails on its second request.
-            "allow": [
-                "matrix",
-                "memory-core",
-                "searxng",
-                "document-extract",
-                "nextcloud",
-                "skill-workshop",
-                "agentgateway",
-            ],
-            "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/nextcloud", f"{HOUSEHOLD_PLUGINS}/agentgateway"]},
+            # tool loop fails on its second request. maigret, this stack's own
+            # as well, only while the maigret service runs.
+            "allow": ["matrix", "memory-core", "searxng", "document-extract", "skill-workshop", *household_plugins],
+            "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
+                **({"maigret": maigret_plugin(people)} if maigret else {}),
                 # By container name, on the internal `assistant` network.
                 "nextcloud": {
                     "enabled": True,
@@ -454,6 +466,14 @@ def render_config(people, host_name, timezone, family_room):
     }
 
 
+def service_enabled(service):
+    """Whether COMPOSE_PROFILES selects the service. Asks run-if-enabled.sh, as
+    lib.sh's service_enabled does, so the rule for a missing, empty or listed
+    value lives in one script."""
+    proc = subprocess.run(["/bin/sh", str(SCRIPT_DIR / "run-if-enabled.sh"), service], capture_output=True, check=False)
+    return proc.returncode == 0
+
+
 def main():
     host_name = get_env_value("HOST_NAME") or "pi.lan"
     timezone = get_env_value("TIMEZONE") or "Europe/Paris"
@@ -470,7 +490,8 @@ def main():
         except OSError:
             die(f"{config_file} is a non-empty directory; remove it by hand")
     family_room = read_family_room(data_dir)
-    rendered = json.dumps(render_config(people, host_name, timezone, family_room), indent=2) + "\n"
+    config = render_config(people, host_name, timezone, family_room, maigret=service_enabled("maigret"))
+    rendered = json.dumps(config, indent=2) + "\n"
     try:
         unchanged = config_file.read_text(encoding="utf-8") == rendered
     except OSError:

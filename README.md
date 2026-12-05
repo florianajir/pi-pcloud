@@ -89,7 +89,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | Messages, photos and documents sent to `@assistant` | Google Gemini, then OpenRouter once the free quota is spent ([details](docs/AI.md#the-family-assistant-openclaw)) | If `openclaw` runs |
 | Requests your own clients send to the gateway's `/groq/v1` and `/openrouter/v1` routes | Groq, OpenRouter | If you use them |
 | Web searches from the chat or the dashboard | The public engines SearXNG queries, from the Pi's address; Wikipedia, Wikidata and OpenStreetMap also receive this project's repository URL in the User-Agent | If `searxng` runs |
-| Usernames searched in Maigret | Every site it checks — the 500 most visited by default, its whole list in full mode — from the Pi's address. Its site list is refreshed from GitHub at each start, and its pages load their scripts, styles and images from public CDNs in your browser | If `maigret` runs |
+| Usernames searched in Maigret | Every site it checks — the 500 most visited by default, its whole list in full mode — from the Pi's address. Its site list is refreshed from GitHub at each start, and its pages load their scripts, styles and images from public CDNs in your browser. What the assistant's maigret search returns — sites and profile links — goes to its model | If `maigret` runs |
 | Torrent and indexer traffic | Your VPN provider, through Gluetun | If a download service runs |
 | Stream lookups from Stremio | Your debrid service and the add-ons AIOStreams queries | If `aiostreams` runs |
 | Book titles and authors you search in Shelfmark | Open Library, plus Google Books and Hardcover when their keys are set, through your VPN provider when Gluetun runs | If `shelfmark` runs |

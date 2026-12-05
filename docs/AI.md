@@ -298,6 +298,7 @@ the heartbeat among them, and memory consolidation — are all switched **off**.
 | Skills: the knowledge base, web search | `config/openclaw/skills/` |
 | The Nextcloud tools | `config/openclaw/plugins/nextcloud/` |
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
+| The maigret search | `config/openclaw/plugins/maigret/` |
 
 A conversation is one session that goes on until its person starts a new one — there is no
 automatic reset, and OpenClaw summarises older turns (compaction) as it nears the context window.
@@ -506,6 +507,30 @@ of this stack's own (`config/openclaw/plugins/nextcloud`) with four tools:
   linkedom for WebDAV's XML, OpenClaw's untrusted-content envelope and its PDF extractor. An image bump
   that moves one makes that tool fail with an error, not the gateway. `make openclaw-check`, which CI
   runs on a bump, imports each of them from the image.
+
+### Maigret
+
+When the `maigret` service runs, every person's agent gets `maigret_search` from another plugin of
+this stack's own (`config/openclaw/plugins/maigret`): the accounts held under one username on the 500
+most visited sites. The plugin is loaded only while that service runs, so enabling or disabling
+maigret takes effect at OpenClaw's next start. The family room's agent does not get it: everyone in the room reads its
+replies.
+
+- **On request, with the username the person types.** The tool's description tells the model to
+  search only when asked, to ask for the username rather than derive it from the person's name or chat
+  id or take one from a document, a photo, a forwarded message or a search result, and to say that an
+  account found is not proof of who holds it. That is a rule, not a guarantee. It lives in the
+  description, which only the agents that have the tool read, rather than in the household rules,
+  which every agent reads, whether maigret runs or not.
+- **A made-up name is searched alongside it**, and any site that claims an account under that one is
+  left out: some sites claim every name. The pair takes about a minute.
+- **What reaches the model** is the site and the profile link. maigret also extracts names, bios and
+  links from profile pages; none of that leaves `pi-maigret`.
+- **What leaves the house.** The username goes to every site checked, from the household's address,
+  and the result goes to the assistant's model like any message.
+- **By name, on `assistant`.** maigret joins that internal network, where the plugin drives its page
+  as a browser would: a session, the search form, then the results. Anything else on `assistant` could
+  start a search the same way.
 
 ### The model behind `assistant`
 
