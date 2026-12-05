@@ -504,7 +504,8 @@ of this stack's own (`config/openclaw/plugins/nextcloud`) with four tools:
   `media/`, and pruned after a week by `openclaw-sync.py`.
 - **Tied to the image.** The plugin imports three modules by absolute path from the OpenClaw image —
   linkedom for WebDAV's XML, OpenClaw's untrusted-content envelope and its PDF extractor. An image bump
-  that moves one makes that tool fail with an error, not the gateway; check the plugin after a bump.
+  that moves one makes that tool fail with an error, not the gateway. `make openclaw-check`, which CI
+  runs on a bump, imports each of them from the image.
 
 ### The model behind `assistant`
 
