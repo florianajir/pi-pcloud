@@ -48,7 +48,8 @@ services:
   # and per-request runners. docs/AI.md#the-model.
   llama-cpp:
     <<: *service-defaults
-    image: ghcr.io/ggml-org/llama.cpp:server-b10481
+    # Bumped by hand: Dependabot reads no version from a server-bNNNNN tag.
+    image: ghcr.io/ggml-org/llama.cpp:server-b13004
     container_name: pi-llama-cpp
     profiles: ["llama-cpp", "all"]
     networks:
@@ -79,7 +80,7 @@ services:
       # Thinking off: at this speed it is a minute of empty window before an
       # answer. --reasoning-budget 0 is NOT equivalent: the model then reasons
       # in the visible answer.
-      - 'LLAMA_ARG_CHAT_TEMPLATE_KWARGS={"enable_thinking":false}'
+      - LLAMA_ARG_REASONING=off
       # Requests queue rather than split the three threads: two parallel slots
       # each ran at half speed.
       - LLAMA_ARG_N_PARALLEL=1
