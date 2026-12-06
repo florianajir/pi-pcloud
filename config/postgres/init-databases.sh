@@ -63,4 +63,12 @@ CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;
 \connect postgres
 EOF
 
+# No password for the superuser: every service and backrest holds PASSWORD on a
+# network this cluster listens on, and with one any of them could log in as
+# postgres. scram-sha-256 refuses a role without a password over TCP, while the
+# local socket still trusts `docker exec ... psql -U postgres`.
+cat >> "$TEMP_SQL" << 'EOF'
+ALTER ROLE postgres WITH PASSWORD NULL;
+EOF
+
 psql -v ON_ERROR_STOP=1 --username postgres --dbname postgres < "$TEMP_SQL"

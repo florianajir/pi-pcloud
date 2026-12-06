@@ -88,7 +88,7 @@ confirm() {
         echo "   .env is NOT touched and no Postgres role or other service is rotated."
     else
         echo "⚠️  This will rotate PASSWORD everywhere it's persisted:"
-        echo "   Postgres roles (postgres, immich, nextcloud, authelia, lldap, open-webui,"
+        echo "   Postgres roles (immich, nextcloud, authelia, lldap, open-webui,"
         echo "   vaultwarden, freshrss, forgejo), the LLDAP admin account (LDAP password-modify, not env),"
         echo "   Authelia's ldap_password + db_password secrets, Nextcloud (DB + admin"
         echo "   login), Pi-hole, Beszel, ntfy, qBittorrent, Prowlarr, Kapowarr, Trilium,"
@@ -178,8 +178,8 @@ rotate_postgres_role() {
 }
 
 # The per-role *_ROLE_OK flags let main() gate each dependent step on whether THAT
-# role rotated, not on whether the batch as a whole ran. `postgres` gets no flag:
-# nothing else authenticates as it, so there is nothing to gate.
+# role rotated, not on whether the batch as a whole ran. The postgres superuser is
+# not rotated: it has no password at all (scripts/postgres-bootstrap.sh).
 rotate_postgres_roles() {
     if ! container_is_running "pi-postgres"; then
         note "✘ SKIPPED all postgres roles (pi-postgres not running)"
@@ -187,7 +187,6 @@ rotate_postgres_roles() {
         VAULTWARDEN_ROLE_OK=0; FRESHRSS_ROLE_OK=0; FORGEJO_ROLE_OK=0
         return 0
     fi
-    rotate_postgres_role postgres postgres
     rotate_postgres_role immich immich          && IMMICH_ROLE_OK=1     || IMMICH_ROLE_OK=0
     rotate_postgres_role authelia authelia      && AUTHELIA_ROLE_OK=1   || AUTHELIA_ROLE_OK=0
     rotate_postgres_role lldap lldap            && LLDAP_ROLE_OK=1      || LLDAP_ROLE_OK=0

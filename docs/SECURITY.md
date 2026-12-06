@@ -431,6 +431,20 @@ OIDC client secret is read by a root process and stays `0600`.
 printing `NOAUTH Authentication required`, so the probe reads the password from the mounted file and
 greps for `PONG`; `make check-secrets` proves the same thing from outside.
 
+## The shared PostgreSQL
+
+One cluster serves every Postgres-backed service, each with a role and database of its own
+(`config/postgres/init-databases.sh`), and it sits on each one's internal segment: `immich`,
+`nextcloud`, `auth`, `ai`, `vault`, `rss` and `forge`, where Backrest reaches it too.
+
+**The superuser has no password.** `PASSWORD` is in the environment of most of those services and of
+Backrest, so a superuser that accepted it would make any of them the owner of every database.
+Without one, `scram-sha-256` refuses `postgres` over TCP, while `docker exec pi-postgres psql -U
+postgres` still gets in through the local socket's `trust` — all that the bootstrap, the major
+upgrade, `rotate-password.sh` and a [dump restore](BACKUP.md#postgresql-dumps) need.
+`init-databases.sh` drops it when the cluster is created, and `postgres-bootstrap.sh` on every boot
+as well, because the target cluster of a [major upgrade](POSTGRES-UPGRADE.md) starts with one.
+
 ## Network segmentation
 
 Every service that needs nothing but an ingress route gets a two-member segment with Traefik rather

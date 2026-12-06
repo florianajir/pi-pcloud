@@ -38,7 +38,7 @@ IMAGE_HEALTHCHECK = {
 INTERNAL_ENTRYPOINTS = {"traefik"}
 
 # Talks to postgres without owning a role: backrest is the backup client, it
-# reads every database through the superuser.
+# reads each database through that service's own role.
 NO_PG_ROLE = {"backrest"}
 
 # Services allowed to run with swap disabled, i.e. memswap_limit equal to

@@ -367,6 +367,22 @@ jobs:
             exit 1
           fi
 
+      # Before the bootstraps, so this judges init-databases.sh and not the
+      # hook that repairs it. lldap is the control: the same TCP path, with a
+      # role that must still get in, so a refusal for any other reason fails.
+      - name: Check the database superuser is refused over TCP
+        run: |
+          set -euo pipefail
+          login() {
+            PGPASSWORD="${PASSWORD}" docker compose exec -T -e PGPASSWORD postgres \
+              psql -h postgres -U "$1" -d "$1" -Atc 'SELECT 1'
+          }
+          login lldap >/dev/null
+          if login postgres >/dev/null 2>&1; then
+            echo "::error::the postgres superuser accepts PASSWORD over TCP"
+            exit 1
+          fi
+
       # The one thing `up --wait` cannot see: every healthcheck it ran talked to
       # a container on its own port, and none of them went through Traefik.
       - name: Probe the reverse proxy

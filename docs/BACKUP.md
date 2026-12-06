@@ -60,9 +60,9 @@ snapshot, so a lost root disk does not take them.
 Restore a dump **as the `postgres` superuser**: `config/postgres/init-databases.sh`
 grants each schema's default privileges as `postgres`, so a service role replaying its
 own dump is refused on the `ALTER DEFAULT PRIVILEGES` lines. Use the `psql` inside the
-postgres container (or the Backrest one, which `config/backrest/Dockerfile` pins to the
-server major): the dumps open with a `\restrict` line that only `psql` 17.6 and newer
-understands.
+postgres container, through `docker exec`: the superuser has no password, so only the
+container's local socket lets it in ([why](SECURITY.md#the-shared-postgresql)). That `psql`
+also reads the `\restrict` line the dumps open with, which needs 17.6 or newer.
 
 ### Consistent copies of the live SQLite databases
 
