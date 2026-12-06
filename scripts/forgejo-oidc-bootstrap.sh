@@ -88,17 +88,17 @@ forgejo_can_reach() {
 
 # Usage: wait_for_forgejo_discovery <url>
 wait_for_forgejo_discovery() {
-    log "Waiting for Authelia's discovery document, as Forgejo resolves it..."
+    log_debug "Waiting for Authelia's discovery document, as Forgejo resolves it..."
     _try=0
     while [ "$_try" -lt "$MAX_RETRIES" ]; do
         if forgejo_can_reach "$1"; then
-            log "Authelia OIDC discovery is reachable from $FORGEJO_CONTAINER"
+            log_debug "Authelia OIDC discovery is reachable from $FORGEJO_CONTAINER"
             return 0
         fi
         _try=$((_try + 1))
         sleep "$RETRY_INTERVAL"
     done
-    log "ERROR: Authelia OIDC discovery is not reachable from $FORGEJO_CONTAINER"
+    log_error "Authelia OIDC discovery is not reachable from $FORGEJO_CONTAINER"
     return 1
 }
 
@@ -109,13 +109,13 @@ main() {
     fi
 
     ensure_authelia_oidc_materials "forgejo" "Forgejo" "$MAX_RETRIES" "$RETRY_INTERVAL" || {
-        log "WARNING: Authelia OIDC materials for Forgejo are not ready; skipping"
+        log_warn "Authelia OIDC materials for Forgejo are not ready; skipping"
         return 0
     }
 
     CLIENT_SECRET="$(get_oidc_secret forgejo)" || CLIENT_SECRET=""
     if [ -z "$CLIENT_SECRET" ]; then
-        log "WARNING: could not read the Forgejo OIDC client secret; skipping"
+        log_warn "could not read the Forgejo OIDC client secret; skipping"
         return 0
     fi
 
@@ -128,11 +128,11 @@ main() {
     # a nicety: on a cold boot Traefik and Authelia are still coming up, and the
     # hook would otherwise fail on the first start of every fresh install.
     wait_for_health "$FORGEJO_CONTAINER" "$MAX_RETRIES" "$RETRY_INTERVAL" || {
-        log "WARNING: Forgejo did not become healthy; skipping OIDC bootstrap"
+        log_warn "Forgejo did not become healthy; skipping OIDC bootstrap"
         return 0
     }
     wait_for_forgejo_discovery "$discovery_url" || {
-        log "WARNING: Authelia discovery document is not reachable; skipping OIDC bootstrap"
+        log_warn "Authelia discovery document is not reachable; skipping OIDC bootstrap"
         return 0
     }
 
@@ -149,7 +149,7 @@ main() {
 
     if [ -n "$existing_id" ] && [ -r "$fingerprint_file" ] &&
         [ "$(cat "$fingerprint_file")" = "$fingerprint" ]; then
-        log "Forgejo OIDC source '$SOURCE_NAME' is already up to date"
+        log_debug "Forgejo OIDC source '$SOURCE_NAME' is already up to date"
         return 0
     fi
 
@@ -164,13 +164,13 @@ main() {
     if [ -n "$existing_id" ]; then
         log "Updating Forgejo OIDC source '$SOURCE_NAME' (id $existing_id)"
         forgejo_admin_with_secret auth update-oauth --id "$existing_id" "$@" || {
-            log "WARNING: failed to update the Forgejo OIDC source"
+            log_warn "failed to update the Forgejo OIDC source"
             return 1
         }
     else
         log "Creating Forgejo OIDC source '$SOURCE_NAME'"
         forgejo_admin_with_secret auth add-oauth "$@" || {
-            log "WARNING: failed to create the Forgejo OIDC source"
+            log_warn "failed to create the Forgejo OIDC source"
             return 1
         }
     fi
@@ -182,7 +182,7 @@ main() {
         # every later run short-circuit on "already up to date" and never retry
         # the restart. Left unwritten, the next pass repeats the (idempotent)
         # update and the restart with it.
-        log "WARNING: failed to restart Forgejo; the OIDC source is written but not loaded"
+        log_warn "failed to restart Forgejo; the OIDC source is written but not loaded"
         return 1
     fi
     wait_for_health "$FORGEJO_CONTAINER" "$MAX_RETRIES" "$RETRY_INTERVAL" || true

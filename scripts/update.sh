@@ -36,10 +36,11 @@ refresh_images() {
 # Through systemd when the unit is inactive, so the stack never runs behind an
 # `inactive` unit; directly otherwise, since `start` on an already-active
 # oneshot is a no-op. Root either way: the hooks write root-owned config, and
-# headscale's leaves orphan API keys when run as a user.
+# headscale's leaves orphan API keys when run as a user. sudo resets the
+# environment, so the log settings are handed over explicitly.
 apply_stack() {
     if $SUDO systemctl is-active --quiet "$UNIT"; then
-        $SUDO sh "$SCRIPT_DIR/stack-up.sh"
+        $SUDO env LOG_LEVEL="${LOG_LEVEL:-info}" NO_COLOR="${NO_COLOR:-}" sh "$SCRIPT_DIR/stack-up.sh"
     else
         $SUDO systemctl start "$UNIT"
     fi

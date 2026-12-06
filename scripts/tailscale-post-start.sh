@@ -92,7 +92,7 @@ main() {
     # tailscale0 exists before the node registers, but carries no address until
     # it has. Nothing re-runs a post-start hook before the next boot, so wait.
     if ! wait_for_cmd 15 2 has_tailnet_addr6; then
-        log "$TS_IF has no global IPv6 address; skipping (a later run picks it up)"
+        log_debug "$TS_IF has no global IPv6 address; skipping (a later run picks it up)"
         return 0
     fi
 
@@ -144,7 +144,7 @@ EOF
     if [ "$CHANGED" = 1 ]; then
         log "Mirrored Tailscale's exit-node rules into $IP6T (tailnet $TS_ULA6)"
     else
-        log "IPv6 exit-node rules already in step with the v4 ones"
+        log_debug "IPv6 exit-node rules already in step with the v4 ones"
     fi
 }
 

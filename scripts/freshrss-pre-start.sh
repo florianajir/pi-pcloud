@@ -61,7 +61,7 @@ main() {
     # opinion about who owns it.
     fix_ownership "$crypto_key"
 
-    log "Ensured FreshRSS directories and OIDC crypto passphrase"
+    log_debug "Ensured FreshRSS directories and OIDC crypto passphrase"
 }
 
 main "$@"

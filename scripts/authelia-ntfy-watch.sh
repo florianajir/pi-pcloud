@@ -47,7 +47,7 @@ publish() {
     [ -n "$_topic" ] || _topic="security"
 
     if [ -z "$_password" ]; then
-        log "WARNING: NTFY_AUTHELIA_PASSWORD missing from $NTFY_ENV_FILE; skipping notification"
+        log_warn "NTFY_AUTHELIA_PASSWORD missing from $NTFY_ENV_FILE; skipping notification"
         return 1
     fi
 

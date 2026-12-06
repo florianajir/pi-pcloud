@@ -187,7 +187,7 @@ main() {
     trap - EXIT INT TERM
 
     if [ -f "$CONFIG_FILE" ] && [ "$RENDERED" = "$(cat "$CONFIG_FILE")" ]; then
-        log "configuration.yml already up to date"
+        log_debug "configuration.yml already up to date"
     else
         # Atomic, so a half-written config can never be what Authelia parses on
         # the start that follows. Swapping the inode under the single-file bind
@@ -203,7 +203,7 @@ main() {
         # someone restarts Authelia by hand.
         if container_is_running "pi-authelia"; then
             log "Restarting Authelia to load the new configuration"
-            compose restart authelia >/dev/null || log "WARNING: could not restart Authelia"
+            compose restart authelia >/dev/null || log_warn "could not restart Authelia"
         fi
     fi
 
@@ -230,7 +230,7 @@ main() {
     )
 
     if [ -f "$IMMICH_OAUTH_CONFIG_FILE" ] && [ "$IMMICH_OAUTH_RENDERED" = "$(cat "$IMMICH_OAUTH_CONFIG_FILE")" ]; then
-        log "immich-oauth-config.yaml already up to date"
+        log_debug "immich-oauth-config.yaml already up to date"
     else
         write_file_atomic "$IMMICH_OAUTH_CONFIG_FILE" \
             printf '%s\n' "$IMMICH_OAUTH_RENDERED" \
@@ -246,7 +246,7 @@ main() {
         if container_is_running "${IMMICH_CONTAINER:-pi-immich}"; then
             log "Restarting Immich so it re-reads the rendered OAuth config"
             docker restart "${IMMICH_CONTAINER:-pi-immich}" >/dev/null 2>&1 \
-                || log "WARNING: could not restart Immich; it keeps the previously loaded OAuth config"
+                || log_warn "could not restart Immich; it keeps the previously loaded OAuth config"
         fi
     fi
 
@@ -254,7 +254,7 @@ main() {
     fix_ownership "$AUTHELIA_DATA_DIR"
     fix_ownership "$LLDAP_DATA_DIR"
 
-    log "Authelia pre-start complete"
+    log_debug "Authelia pre-start complete"
 }
 
 main "$@"

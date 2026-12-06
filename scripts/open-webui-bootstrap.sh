@@ -308,7 +308,7 @@ ensure_connection() {
             if add_connection "$url" "$key" "$prefix"; then
                 return 0
             fi
-            log "WARNING: failed to register $url"
+            log_warn "failed to register $url"
             return 1
             ;;
         stale)
@@ -316,11 +316,11 @@ ensure_connection() {
             if update_connection_key "$url" "$key"; then
                 return 0
             fi
-            log "WARNING: failed to correct the key for $url"
+            log_warn "failed to correct the key for $url"
             return 1
             ;;
         *)
-            log "WARNING: could not read Open WebUI config table; skipping"
+            log_warn "could not read Open WebUI config table; skipping"
             return 2
             ;;
     esac
@@ -698,7 +698,7 @@ main() {
 
     _key="$(read_api_key "$GATEWAY_KEY_FILE")" || _key=""
     if [ -z "$_key" ]; then
-        log "WARNING: no readable agentgateway LLM API key; leaving the connections alone"
+        log_warn "no readable agentgateway LLM API key; leaving the connections alone"
     else
         ensure_connection "$GATEWAY_URL" "$_key" "" || _rc=$?
         _rc="${_rc:-0}"
@@ -734,7 +734,7 @@ main() {
         if apply_task_defaults; then
             changed=1
         else
-            log "WARNING: failed to seed Open WebUI defaults"
+            log_warn "failed to seed Open WebUI defaults"
         fi
     fi
 
@@ -743,7 +743,7 @@ main() {
         if apply_locale_default; then
             changed=1
         else
-            log "WARNING: failed to seed the Open WebUI default language"
+            log_warn "failed to seed the Open WebUI default language"
         fi
     fi
 
@@ -752,7 +752,7 @@ main() {
         if drop_stale_ollama_model && mark_seeded "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION"; then
             changed=1
         else
-            log "WARNING: failed to remove the stale $STALE_MODEL_ID model row"
+            log_warn "failed to remove the stale $STALE_MODEL_ID model row"
         fi
     fi
 
@@ -761,7 +761,7 @@ main() {
         if apply_tts_defaults; then
             changed=1
         else
-            log "WARNING: failed to seed Open WebUI text-to-speech settings"
+            log_warn "failed to seed Open WebUI text-to-speech settings"
         fi
     fi
 
@@ -770,7 +770,7 @@ main() {
         if apply_stt_defaults; then
             changed=1
         else
-            log "WARNING: failed to seed Open WebUI speech-to-text settings"
+            log_warn "failed to seed Open WebUI speech-to-text settings"
         fi
     fi
 
@@ -779,7 +779,7 @@ main() {
         if apply_web_search_defaults; then
             changed=1
         else
-            log "WARNING: failed to seed Open WebUI web search settings"
+            log_warn "failed to seed Open WebUI web search settings"
         fi
     fi
 
@@ -788,7 +788,7 @@ main() {
         if apply_global_model_metadata && mark_seeded "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION"; then
             changed=1
         else
-            log "WARNING: failed to seed the global model metadata"
+            log_warn "failed to seed the global model metadata"
         fi
     fi
 
@@ -800,7 +800,7 @@ main() {
         log "no Open WebUI account yet; leaving the rest to the next run"
         [ "$changed" = "1" ] || return 0
         log "Restarting open-webui to pick up the new configuration"
-        compose restart open-webui >/dev/null 2>&1 || log "WARNING: could not restart open-webui"
+        compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
         wait_for_health_warning "pi-open-webui" 90 2 || true
         return 0
     fi
@@ -810,7 +810,7 @@ main() {
         if register_tool_server && attach_tool_server && mark_seeded "$TOOLS_MARKER" "$TOOLS_VERSION"; then
             changed=1
         else
-            log "WARNING: failed to register the system-status tool server"
+            log_warn "failed to register the system-status tool server"
         fi
     fi
 
@@ -819,7 +819,7 @@ main() {
         if apply_open_access; then
             changed=1
         else
-            log "WARNING: failed to open Open WebUI access to every SSO user"
+            log_warn "failed to open Open WebUI access to every SSO user"
         fi
     fi
 
@@ -828,14 +828,14 @@ main() {
         if apply_prompt_suggestions && mark_seeded "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
             changed=1
         else
-            log "WARNING: failed to seed the Open WebUI prompt suggestions"
+            log_warn "failed to seed the Open WebUI prompt suggestions"
         fi
     fi
 
     [ "$changed" = "1" ] || return 0
 
     log "Restarting open-webui to pick up the new configuration"
-    compose restart open-webui >/dev/null 2>&1 || log "WARNING: could not restart open-webui"
+    compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
     wait_for_health_warning "pi-open-webui" 90 2 || true
 }
 

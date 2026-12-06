@@ -54,7 +54,7 @@ repair_handoff_ownership() {
     if chown "${WRITER_UID}:${WRITER_GID}" "$dir" 2>/dev/null; then
         log "Handed $dir to ${WRITER_UID}:${WRITER_GID} (it was root-owned, so Shelfmark could not write into it)"
     else
-        log "WARNING: $dir is root-owned and could not be chowned (needs root); Shelfmark cannot file audiobooks there"
+        log_warn "$dir is root-owned and could not be chowned (needs root); Shelfmark cannot file audiobooks there"
     fi
 }
 
@@ -71,7 +71,7 @@ main() {
     ensure_dir "$data_location/download/audiobooks"
     repair_handoff_ownership "$data_location/download/audiobooks"
 
-    log "Ensured Audiobookshelf directories"
+    log_debug "Ensured Audiobookshelf directories"
 }
 
 main "$@"

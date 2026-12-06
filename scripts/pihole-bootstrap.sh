@@ -104,7 +104,7 @@ add_list() {
 
     case "$http_code" in
         2*) log "Added: $url"; return 0 ;;
-        *)  log "Already present or error (HTTP $http_code): $url"; return 1 ;;
+        *)  log_debug "Already present or error (HTTP $http_code): $url"; return 1 ;;
     esac
 }
 
@@ -147,11 +147,11 @@ update_gravity() {
         log "Lists reloaded via CLI"
         return 0
     fi
-    log "WARNING: gravity update failed — run manually: docker exec $PIHOLE_CONTAINER pihole reloadlists"
+    log_warn "gravity update failed — run manually: docker exec $PIHOLE_CONTAINER pihole reloadlists"
 }
 
 main() {
-    log "=== Pi-hole Bootstrap ==="
+    log_debug "=== Pi-hole Bootstrap ==="
 
     wait_for_container "$PIHOLE_CONTAINER" "$MAX_RETRIES" "$RETRY_INTERVAL"
     wait_for_health "$PIHOLE_CONTAINER" "$MAX_RETRIES" "$RETRY_INTERVAL"
@@ -165,7 +165,7 @@ main() {
     if [ -z "$sid" ]; then
         die "Could not authenticate with Pi-hole API (check PASSWORD in .env)"
     fi
-    log "Authenticated with Pi-hole API"
+    log_debug "Authenticated with Pi-hole API"
 
     local newly_added=0
     for url in $BLOCK_LISTS; do
@@ -186,10 +186,10 @@ main() {
         log "$newly_added new list(s) added"
         update_gravity "$sid"
     else
-        log "All block lists already present, skipping gravity update"
+        log_debug "All block lists already present, skipping gravity update"
     fi
 
-    log "Pi-hole block lists configured"
+    log_debug "Pi-hole block lists configured"
 }
 
 main "$@"

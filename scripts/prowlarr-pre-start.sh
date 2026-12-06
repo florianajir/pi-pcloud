@@ -33,6 +33,7 @@ install_custom_definitions() {
     for definition in "$PROWLARR_DEFINITIONS_DIR"/*.yml; do
         # An unmatched glob stays literal under `set -u`; -f filters it out.
         [ -f "$definition" ] || continue
+        cmp -s "$definition" "$custom_dir/$(basename "$definition")" && continue
         cp "$definition" "$custom_dir/" || die "Failed to install $definition into $custom_dir"
         installed=$((installed + 1))
     done
@@ -58,7 +59,7 @@ main() {
     # (no AuthenticationMethod=External) and the two scripts that scrape the
     # API key out of this file would come up empty.
     if [ -s "$config_file" ]; then
-        log "Config already exists at $config_file, skipping"
+        log_debug "Config already exists at $config_file, skipping"
         return 0
     fi
 

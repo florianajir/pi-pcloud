@@ -34,7 +34,7 @@ main() {
         fix_ownership "$dir"
     done
 
-    log "Ensured Kavita download library directories"
+    log_debug "Ensured Kavita download library directories"
 }
 
 main "$@"

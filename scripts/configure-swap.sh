@@ -129,7 +129,7 @@ restart_is_safe() {
         return 0
     fi
 
-    log "WARNING: not restarting dphys-swapfile now - ${used}MB is swapped out"
+    log_warn "not restarting dphys-swapfile now - ${used}MB is swapped out"
     log "         and only ${avail}MB RAM is available (need ~${needed}MB to"
     log "         page it back in). The new size applies on the next reboot."
     return 1
@@ -157,7 +157,7 @@ main() {
     esac
 
     if [ ! -f "$DPHYS_CONF" ]; then
-        log "No $DPHYS_CONF (dphys-swapfile not installed); skipping swap sizing"
+        log_debug "No $DPHYS_CONF (dphys-swapfile not installed); skipping swap sizing"
         return 0
     fi
 
@@ -171,13 +171,13 @@ main() {
     # less than the file size because of swap header pages.
     if [ "$current_size" = "$desired" ] && [ "$current_max" = "$desired" ] &&
         [ "$active" -ge $(( desired - 16 )) ]; then
-        log "Swap already ${active}MB with CONF_SWAPSIZE/CONF_MAXSWAP=$desired; nothing to do"
+        log_debug "Swap already ${active}MB with CONF_SWAPSIZE/CONF_MAXSWAP=$desired; nothing to do"
         return 0
     fi
 
     local ceiling=""
     if ceiling="$(swapfile_ceiling_mb "$(swapfile_path)")" && [ "$desired" -gt "$ceiling" ]; then
-        log "WARNING: SWAP_SIZE_MB=$desired is more than dphys-swapfile will allow here."
+        log_warn "SWAP_SIZE_MB=$desired is more than dphys-swapfile will allow here."
         log "         CONF_MAXDISK_PCT=50 caps it at ${ceiling}MB (half of the free space"
         log "         plus the current swap file). Leaving the swap file at ${active}MB:"
         log "         lower SWAP_SIZE_MB or free disk space, or every run would rebuild"
@@ -195,7 +195,7 @@ main() {
     log "Set CONF_SWAPSIZE=$desired and CONF_MAXSWAP=$desired in $DPHYS_CONF"
 
     if [ "$active" -ge $(( desired - 16 )) ]; then
-        log "Live swap is already ${active}MB; no restart needed"
+        log_debug "Live swap is already ${active}MB; no restart needed"
         return 0
     fi
 
@@ -205,7 +205,7 @@ main() {
 
     log "Resizing swap ${active}MB -> ${desired}MB (swapoff/swapon)..."
     if ! $SUDO systemctl restart dphys-swapfile; then
-        log "WARNING: dphys-swapfile restart failed; new size applies on reboot"
+        log_warn "dphys-swapfile restart failed; new size applies on reboot"
         return 0
     fi
 
@@ -213,7 +213,7 @@ main() {
     if [ "$active" -ge $(( desired - 16 )) ]; then
         log "Swap is now ${active}MB"
     else
-        log "WARNING: swap is ${active}MB, expected ~${desired}MB - check"
+        log_warn "swap is ${active}MB, expected ~${desired}MB - check"
         log "         'systemctl status dphys-swapfile' and free space on /var"
     fi
 }

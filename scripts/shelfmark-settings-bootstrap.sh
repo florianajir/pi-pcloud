@@ -60,13 +60,13 @@ read_json() {
         return 0
     fi
     raw="$(docker exec "$SHELFMARK_CONTAINER" cat "$1")" || {
-        log "ERROR: could not read $1 from $SHELFMARK_CONTAINER"
+        log_error "could not read $1 from $SHELFMARK_CONTAINER"
         return 1
     }
     # `type == "object"` rather than `.`: it also rejects a file holding a bare
     # array or scalar, which the merges below would fail on.
     printf '%s' "$raw" | jq -e 'type == "object"' >/dev/null 2>&1 || {
-        log "ERROR: $1 in $SHELFMARK_CONTAINER is not a JSON object"
+        log_error "$1 in $SHELFMARK_CONTAINER is not a JSON object"
         return 1
     }
     printf '%s' "$raw"
@@ -89,7 +89,7 @@ write_json() {
         || return 1
     docker exec "$SHELFMARK_CONTAINER" sh -c \
         "chown ${PUID}:${PGID} '$path' && chmod 600 '$path'" \
-        || log "WARNING: could not fix ownership of $path"
+        || log_warn "could not fix ownership of $path"
 }
 
 # tab_path <tab> ; the file that actually backs a settings tab.
@@ -116,7 +116,7 @@ apply() {
     desired="$(printf '%s' "$current" | jq "$@")" || die "Failed to build $tab.json"
 
     if [ "$(printf '%s' "$current" | jq -S .)" = "$(printf '%s' "$desired" | jq -S .)" ]; then
-        log "$tab settings already current"
+        log_debug "$tab settings already current"
         return 0
     fi
 
@@ -319,7 +319,7 @@ seed_mirrors() {
 }
 
 main() {
-    log "=== Shelfmark Settings Bootstrap ==="
+    log_debug "=== Shelfmark Settings Bootstrap ==="
 
     [ -f "$ENV_FILE" ] || die ".env missing at $ENV_FILE"
 
@@ -334,14 +334,14 @@ main() {
     seed_mirrors
 
     if [ "$CHANGED" = "0" ]; then
-        log "Shelfmark settings already configured; nothing to do"
+        log_debug "Shelfmark settings already configured; nothing to do"
         exit 0
     fi
 
     log "Restarting Shelfmark to apply"
     compose restart shelfmark >/dev/null || die "Failed to restart Shelfmark"
     wait_for_http_endpoint "$SHELFMARK_URL_DOCKER/api/health" "Shelfmark HTTP API" "$MAX_RETRIES" "$RETRY_INTERVAL" || true
-    log "Shelfmark settings bootstrap complete"
+    log_debug "Shelfmark settings bootstrap complete"
 }
 
 main "$@"

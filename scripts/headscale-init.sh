@@ -16,12 +16,12 @@ check_headscale_ready() {
 }
 
 wait_for_headscale() {
-    log "Waiting for Headscale to be ready..."
+    log_debug "Waiting for Headscale to be ready..."
     if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" check_headscale_ready; then
-        log "Headscale is ready"
+        log_debug "Headscale is ready"
         return 0
     fi
-    log "ERROR: Headscale did not become ready in time"
+    log_error "Headscale did not become ready in time"
     return 1
 }
 
@@ -37,7 +37,7 @@ get_user_id() {
 
 create_user() {
     if user_exists; then
-        log "User '${HEADSCALE_USER}' already exists"
+        log_debug "User '${HEADSCALE_USER}' already exists"
     else
         log "Creating user '${HEADSCALE_USER}'..."
         docker exec pi-headscale "$HEADSCALE_BIN" users create "$HEADSCALE_USER"
@@ -63,14 +63,14 @@ ensure_headplane_oidc_api_key() {
         # An unreadable file (root-owned 600, non-root run) is not a missing
         # key: minting a replacement would orphan it in headscale's key list.
         if [ ! -r "$key_file" ]; then
-            log "ERROR: Cannot read $key_file (not running as root?)"
+            log_error "Cannot read $key_file (not running as root?)"
             return 1
         fi
         current_key=$(tr -d '\r\n' < "$key_file")
     fi
 
     if [ -n "$current_key" ] && [ "$current_key" != "pending-headscale-api-key" ]; then
-        log "Headplane OIDC Headscale API key already exists"
+        log_debug "Headplane OIDC Headscale API key already exists"
         return 0
     fi
 
@@ -78,14 +78,14 @@ ensure_headplane_oidc_api_key() {
     new_key=$(create_headscale_api_key)
 
     if [ -z "$new_key" ]; then
-        log "ERROR: Failed to create Headscale API key for Headplane OIDC"
+        log_error "Failed to create Headscale API key for Headplane OIDC"
         return 1
     fi
 
     # The caller wraps this function in `if !`, which disables set -e: a failed
     # write must not fall through to the success log.
     if ! printf '%s\n' "$new_key" > "$key_file"; then
-        log "ERROR: Failed to write $key_file; expire the unsaved key with 'headscale apikeys expire'"
+        log_error "Failed to write $key_file; expire the unsaved key with 'headscale apikeys expire'"
         return 1
     fi
     chmod 600 "$key_file" 2>/dev/null || true
@@ -100,7 +100,7 @@ init_headplane_config() {
     local config="$config_dir/config.yaml"
 
     if [ -f "$config" ] && [ -s "$config" ]; then
-        log "Headplane config already exists, skipping"
+        log_debug "Headplane config already exists, skipping"
         return 0
     fi
 
@@ -117,7 +117,7 @@ init_headplane_config() {
         grep -o '"key": *"[^"]*"' | sed 's/"key": *"\([^"]*\)"/\1/')
 
     if [ -z "$HEADPLANE_AUTHKEY" ]; then
-        log "ERROR: Failed to create Headplane agent preauthkey"
+        log_error "Failed to create Headplane agent preauthkey"
         return 1
     fi
 
@@ -126,7 +126,7 @@ init_headplane_config() {
         -e "s|__HEADSCALE_URL__|$(sed_escape "${HEADSCALE_URL}")|g" \
         -e "s|__HEADPLANE_AGENT__PRE_AUTHKEY__|$(sed_escape "${HEADPLANE_AUTHKEY}")|g" \
         "$template" | write_secret_file "$config" || {
-        log "ERROR: could not write $config"
+        log_error "could not write $config"
         return 1
     }
     fix_ownership "$config"
@@ -142,13 +142,13 @@ connect_tailscale_if_needed() {
     local key=""
 
     if docker exec pi-tailscale tailscale status --peers=false >/dev/null 2>&1; then
-        log "Tailscale already connected"
+        log_debug "Tailscale already connected"
         return 0
     fi
 
     key=$(create_preauthkey "$user_id")
     if [ -z "$key" ]; then
-        log "ERROR: Failed to create one-time preauthkey"
+        log_error "Failed to create one-time preauthkey"
         return 1
     fi
 
@@ -164,12 +164,12 @@ connect_tailscale_if_needed() {
         return 0
     fi
 
-    log "ERROR: Tailscale bootstrap failed"
+    log_error "Tailscale bootstrap failed"
     return 1
 }
 
 main() {
-    log "=== Headscale Auto-Init ==="
+    log_debug "=== Headscale Auto-Init ==="
 
     HOST_NAME="$(get_env_value HOST_NAME)"
     EMAIL="$(get_env_value EMAIL)"
@@ -193,17 +193,17 @@ main() {
     if [ -z "$USER_ID" ]; then
         die "Failed to get user ID"
     fi
-    log "Using user ID: $USER_ID"
+    log_debug "Using user ID: $USER_ID"
 
     if ! ensure_headplane_oidc_api_key; then
-        log "WARNING: Headplane OIDC key initialization failed; API-token login may still be required"
+        log_warn "Headplane OIDC key initialization failed; API-token login may still be required"
     fi
 
     # Wrapped like ensure_headplane_oidc_api_key above: Headplane's config is
     # not a prerequisite for the tailnet, and a bare call under set -eu would
     # exit here on a preauthkey failure, before connect_tailscale_if_needed.
     if ! init_headplane_config "$USER_ID"; then
-        log "WARNING: Headplane config initialization failed; the Headplane UI may need manual setup"
+        log_warn "Headplane config initialization failed; the Headplane UI may need manual setup"
     fi
 
     if [ "$HEADPLANE_OIDC_KEY_UPDATED" -eq 1 ]; then

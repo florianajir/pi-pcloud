@@ -97,12 +97,12 @@ get_api_key() {
 }
 
 wait_for_prowlarr() {
-    log "Waiting for Prowlarr API..."
+    log_debug "Waiting for Prowlarr API..."
     if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" px_curl -f -H "X-Api-Key: $KEY" "$API/system/status"; then
-        log "Prowlarr API is ready"
+        log_debug "Prowlarr API is ready"
         return 0
     fi
-    log "WARNING: Prowlarr API did not become ready in time"
+    log_warn "Prowlarr API did not become ready in time"
     return 1
 }
 
@@ -124,13 +124,13 @@ ensure_download_client() {
     # exactly as it is, because disabling the profile is not a request to
     # unconfigure Prowlarr.
     if ! qbittorrent_selected; then
-        log "qbittorrent is not enabled; leaving Prowlarr's download client alone"
+        log_debug "qbittorrent is not enabled; leaving Prowlarr's download client alone"
         return 0
     fi
 
     user="$(get_env_value ADMIN_USER)"
     password="$(get_env_value PASSWORD)"
-    [ -n "$user" ] && [ -n "$password" ] || { log "WARNING: ADMIN_USER/PASSWORD not set; skipping download client"; return 0; }
+    [ -n "$user" ] && [ -n "$password" ] || { log_warn "ADMIN_USER/PASSWORD not set; skipping download client"; return 0; }
 
     existing="$(px_curl -H "X-Api-Key: $KEY" "$API/downloadclient" 2>/dev/null)"
     current="$(printf '%s' "$existing" | jq -c --arg n "$QB_CLIENT_NAME" '.[]? | select(.name==$n)' 2>/dev/null)"
@@ -146,13 +146,13 @@ ensure_download_client() {
             '.fields = ([.fields[] | if .name=="host" then .value=$h else . end])
              | .categories = $cats')"
         if [ "$updated" = "$current" ]; then
-            log "qBittorrent download client already present, skipping"
+            log_debug "qBittorrent download client already present, skipping"
             return 0
         fi
         code="$(printf '%s' "$updated" | px_put "downloadclient/$id")"
         case "$code" in
             20*) log "Updated qBittorrent download client (host $QB_HOST, library category map)" ;;
-            *)   log "WARNING: qBittorrent downloadclient PUT returned HTTP $code" ;;
+            *)   log_warn "qBittorrent downloadclient PUT returned HTTP $code" ;;
         esac
         return 0
     fi
@@ -174,23 +174,23 @@ ensure_download_client() {
               elif .name == "useSsl"   then .value = false
               else . end])
     ' 2>/dev/null)"
-    [ -n "$payload" ] && [ "$payload" != "null" ] || { log "WARNING: could not build qBittorrent payload from schema"; return 0; }
+    [ -n "$payload" ] && [ "$payload" != "null" ] || { log_warn "could not build qBittorrent payload from schema"; return 0; }
 
     code="$(printf '%s' "$payload" | px_post "downloadclient")"
     case "$code" in
         20*) log "Added qBittorrent download client to Prowlarr (host: $QB_HOST)" ;;
-        *)   log "WARNING: Prowlarr downloadclient POST returned HTTP $code" ;;
+        *)   log_warn "Prowlarr downloadclient POST returned HTTP $code" ;;
     esac
 }
 
 ensure_ntfy_notification() {
     local pw existing schema payload code
     pw="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_PASSWORD)"
-    [ -n "$pw" ] || { log "WARNING: NTFY_PROWLARR_PASSWORD not found in $NTFY_ENV_FILE; skipping ntfy notification"; return 0; }
+    [ -n "$pw" ] || { log_warn "NTFY_PROWLARR_PASSWORD not found in $NTFY_ENV_FILE; skipping ntfy notification"; return 0; }
 
     existing="$(px_curl -H "X-Api-Key: $KEY" "$API/notification" 2>/dev/null)"
     if printf '%s' "$existing" | jq -e --arg n "$NTFY_NOTIFICATION_NAME" '.[]? | select(.name==$n)' >/dev/null 2>&1; then
-        log "ntfy notification already present, skipping"
+        log_debug "ntfy notification already present, skipping"
         return 0
     fi
 
@@ -222,12 +222,12 @@ ensure_ntfy_notification() {
               elif .name == "topics"    then .value = [$topic]
               else . end])
     ' 2>/dev/null)"
-    [ -n "$payload" ] && [ "$payload" != "null" ] || { log "WARNING: could not build ntfy payload from schema"; return 0; }
+    [ -n "$payload" ] && [ "$payload" != "null" ] || { log_warn "could not build ntfy payload from schema"; return 0; }
 
     code="$(printf '%s' "$payload" | px_post "notification")"
     case "$code" in
         20*) log "Added ntfy notification to Prowlarr (topic: $NTFY_TOPIC)" ;;
-        *)   log "WARNING: Prowlarr notification POST returned HTTP $code" ;;
+        *)   log_warn "Prowlarr notification POST returned HTTP $code" ;;
     esac
 }
 
@@ -285,10 +285,10 @@ PATCH
     else
         status=$?
         if [ "$status" -eq 9 ]; then
-            log "Patched tr4ker definition already current, skipping"
+            log_debug "Patched tr4ker definition already current, skipping"
         else
             docker exec "$PROWLARR_CONTAINER" rm -f "$TR4KER_PATCHED.building" 2>/dev/null || true
-            log "WARNING: could not build the patched tr4ker definition"
+            log_warn "could not build the patched tr4ker definition"
         fi
     fi
 }
@@ -297,7 +297,7 @@ main() {
     container_is_running "$PROWLARR_CONTAINER" || { log "Prowlarr not running, skipping"; return 0; }
 
     KEY="$(get_api_key)"
-    [ -n "$KEY" ] || { log "WARNING: could not read Prowlarr API key from config.xml"; return 0; }
+    [ -n "$KEY" ] || { log_warn "could not read Prowlarr API key from config.xml"; return 0; }
 
     wait_for_prowlarr || return 0
 

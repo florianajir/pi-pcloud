@@ -18,7 +18,7 @@ main() {
     HOMEPAGE_API_KEY_FILE="$PROJECT_DIR/config/homepage/secrets/headscale_api_key"
     mkdir -p "$(dirname "$HEADPLANE_CONFIG")"
     if [ -d "$HEADPLANE_CONFIG" ]; then
-        log "WARNING: headplane config.yaml is a directory (Docker bind-mount artifact). Removing..."
+        log_warn "headplane config.yaml is a directory (Docker bind-mount artifact). Removing..."
         rm -rf "$HEADPLANE_CONFIG"
     fi
     if [ ! -e "$HEADPLANE_CONFIG" ]; then
@@ -28,7 +28,7 @@ main() {
 
     # Ensure the Headscale API key file bind-mounted by Headplane is a file.
     if [ -d "$HEADPLANE_API_KEY_FILE" ]; then
-        log "WARNING: headplane headscale_api_key is a directory (Docker bind-mount artifact). Removing..."
+        log_warn "headplane headscale_api_key is a directory (Docker bind-mount artifact). Removing..."
         rm -rf "$HEADPLANE_API_KEY_FILE"
     fi
     if [ ! -e "$HEADPLANE_API_KEY_FILE" ]; then
@@ -46,7 +46,7 @@ main() {
     # file has no content in it.
     mkdir -p "$(dirname "$HOMEPAGE_API_KEY_FILE")"
     if [ -d "$HOMEPAGE_API_KEY_FILE" ]; then
-        log "WARNING: homepage headscale_api_key is a directory (Docker bind-mount artifact). Removing..."
+        log_warn "homepage headscale_api_key is a directory (Docker bind-mount artifact). Removing..."
         rm -rf "$HOMEPAGE_API_KEY_FILE"
     fi
     if [ ! -e "$HOMEPAGE_API_KEY_FILE" ]; then
@@ -96,7 +96,7 @@ main() {
         "$POLICY_TEMPLATE_FILE")
 
     if [ -f "$POLICY_FILE" ] && [ "$UPDATED_POLICY" = "$(cat "$POLICY_FILE")" ]; then
-        log "Policy already up to date"
+        log_debug "Policy already up to date"
     else
         printf '%s\n' "$UPDATED_POLICY" > "$POLICY_FILE"
         log "Rendered policy to $POLICY_FILE"
@@ -114,9 +114,9 @@ main() {
         # even stat the file: absent and forbidden look identical from here
         # unless the directory itself is tested for searchability.
         if [ -e "$OIDC_SECRET_FILE" ] || [ ! -x "$(dirname "$OIDC_SECRET_FILE")" ]; then
-            log "ERROR: cannot read $OIDC_SECRET_FILE - run this as root, the way the systemd unit does"
+            log_error "cannot read $OIDC_SECRET_FILE - run this as root, the way the systemd unit does"
         else
-            log "ERROR: OIDC secret missing at $OIDC_SECRET_FILE - run authelia-pre-start.sh first"
+            log_error "OIDC secret missing at $OIDC_SECRET_FILE - run authelia-pre-start.sh first"
         fi
         if [ -f "$CONFIG_FILE" ]; then
             # Whatever is already there at least kept working until now.
@@ -132,7 +132,7 @@ main() {
         "$CONFIG_TEMPLATE_FILE")
 
     if [ -f "$CONFIG_FILE" ] && [ "$UPDATED_CONFIG" = "$(cat "$CONFIG_FILE")" ]; then
-        log "Config already up to date"
+        log_debug "Config already up to date"
         exit 0
     fi
 

@@ -34,7 +34,7 @@ main() {
     # its auth stack. write_file_atomic refuses a directory, but never gets
     # called. Same removal headscale-pre-start.sh does for its own mounts.
     if [ -d "$auth_secret" ]; then
-        log "WARNING: $auth_secret is a directory (Docker bind-mount artifact). Removing..."
+        log_warn "$auth_secret is a directory (Docker bind-mount artifact). Removing..."
         rm -rf "$auth_secret"
     fi
 
@@ -54,7 +54,7 @@ main() {
     # enforces this).
     fix_ownership "$auth_secret"
 
-    log "Ensured the Homepage auth secret"
+    log_debug "Ensured the Homepage auth secret"
 }
 
 main "$@"

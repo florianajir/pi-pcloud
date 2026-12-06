@@ -25,7 +25,7 @@ main() {
     fix_ownership "$data_location/manga"
     fix_ownership "$data_location/kapowarr"
 
-    log "Ensured Kapowarr data directories"
+    log_debug "Ensured Kapowarr data directories"
 }
 
 main "$@"

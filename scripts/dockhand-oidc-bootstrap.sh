@@ -87,7 +87,7 @@ authenticate_dockhand() {
 
     password="$(get_env_value PASSWORD)"
     if [ -z "$password" ]; then
-        log "ERROR: Missing Dockhand local password. Set PASSWORD in .env"
+        log_error "Missing Dockhand local password. Set PASSWORD in .env"
         return 1
     fi
 
@@ -110,7 +110,7 @@ authenticate_dockhand() {
         attempted="${attempted:+$attempted, }$candidate"
     done
 
-    log "WARNING: Dockhand local API login is unavailable (attempted users: $attempted)"
+    log_warn "Dockhand local API login is unavailable (attempted users: $attempted)"
     return 1
 }
 
@@ -119,7 +119,7 @@ ensure_dockhand_local_admin_user() {
     local users_json admin_username admin_email admin_password existing_count payload
 
     users_json="$(dockhand_api_get "/api/users" "$cookie")" || {
-        log "ERROR: Failed to fetch Dockhand users"
+        log_error "Failed to fetch Dockhand users"
         return 1
     }
 
@@ -129,13 +129,13 @@ ensure_dockhand_local_admin_user() {
 
     existing_count="$(printf '%s' "$users_json" | jq -r --arg u "$admin_username" '[.[] | select(.username == $u)] | length')"
     if [ "$existing_count" -gt 0 ] 2>/dev/null; then
-        log "Dockhand local user '$admin_username' already exists"
+        log_debug "Dockhand local user '$admin_username' already exists"
         return 0
     fi
 
     admin_password="$(get_env_value PASSWORD)"
     if [ -z "$admin_password" ]; then
-        log "ERROR: Missing Dockhand local password. Set PASSWORD in .env"
+        log_error "Missing Dockhand local password. Set PASSWORD in .env"
         return 1
     fi
 
@@ -152,11 +152,11 @@ ensure_dockhand_local_admin_user() {
         users_json="$(dockhand_api_get "/api/users" "$cookie" || true)"
         existing_count="$(printf '%s' "$users_json" | jq -r --arg u "$admin_username" '[.[] | select(.username == $u)] | length' 2>/dev/null || printf '0')"
         if [ "$existing_count" -gt 0 ] 2>/dev/null; then
-            log "Dockhand local user '$admin_username' already exists"
+            log_debug "Dockhand local user '$admin_username' already exists"
             return 0
         fi
 
-        log "ERROR: Failed to create Dockhand local user '$admin_username'"
+        log_error "Failed to create Dockhand local user '$admin_username'"
         return 1
     fi
 
@@ -275,7 +275,7 @@ upsert_dockhand_oidc_provider() {
     local configs_json oidc_id
 
     configs_json="$(dockhand_api_get "/api/auth/oidc" "$cookie")" || {
-        log "ERROR: Failed to fetch Dockhand OIDC providers"
+        log_error "Failed to fetch Dockhand OIDC providers"
         return 1
     }
 
@@ -283,13 +283,13 @@ upsert_dockhand_oidc_provider() {
 
     if [ -n "$oidc_id" ]; then
         dockhand_api_put_json "/api/auth/oidc/$oidc_id" "$payload" "$cookie" >/dev/null || {
-            log "ERROR: Failed to update Dockhand OIDC provider (id=$oidc_id)"
+            log_error "Failed to update Dockhand OIDC provider (id=$oidc_id)"
             return 1
         }
-        log "Updated Dockhand OIDC provider '$OIDC_PROVIDER_NAME'"
+        log_debug "Updated Dockhand OIDC provider '$OIDC_PROVIDER_NAME'"
     else
         dockhand_api_post_json "/api/auth/oidc" "$payload" "$cookie" >/dev/null || {
-            log "ERROR: Failed to create Dockhand OIDC provider '$OIDC_PROVIDER_NAME'"
+            log_error "Failed to create Dockhand OIDC provider '$OIDC_PROVIDER_NAME'"
             return 1
         }
         log "Created Dockhand OIDC provider '$OIDC_PROVIDER_NAME'"
@@ -333,7 +333,7 @@ upsert_dockhand_oidc_provider_db() {
                    updated_at=CURRENT_TIMESTAMP
              WHERE id=${oidc_id};
         "
-        log "Updated Dockhand OIDC provider '$OIDC_PROVIDER_NAME' via database fallback"
+        log_debug "Updated Dockhand OIDC provider '$OIDC_PROVIDER_NAME' via database fallback"
     else
         dockhand_db_exec "
             INSERT INTO oidc_config (
@@ -377,14 +377,14 @@ enable_dockhand_auth_with_oidc_default() {
     local settings_json payload
 
     settings_json="$(dockhand_api_get "/api/auth/settings" "$cookie")" || {
-        log "ERROR: Failed to fetch Dockhand auth settings"
+        log_error "Failed to fetch Dockhand auth settings"
         return 1
     }
 
     payload="$(printf '%s' "$settings_json" | jq -c --arg default_provider "$DOCKHAND_DEFAULT_PROVIDER" '{authEnabled: true, defaultProvider: $default_provider, sessionTimeout: (.sessionTimeout // 86400)}')"
 
     dockhand_api_put_json "/api/auth/settings" "$payload" "$cookie" >/dev/null || {
-        log "ERROR: Failed to update Dockhand auth settings"
+        log_error "Failed to update Dockhand auth settings"
         return 1
     }
 }
@@ -455,19 +455,19 @@ configure_dockhand_timezone_api() {
 
     payload="$(jq -nc --arg timezone "$DOCKHAND_TIMEZONE" '{defaultTimezone:$timezone}')"
     dockhand_api_post_json "/api/settings/general" "$payload" "$cookie" >/dev/null || {
-        log "ERROR: Failed to update Dockhand general timezone"
+        log_error "Failed to update Dockhand general timezone"
         return 1
     }
 
     env_payload="$(jq -nc --arg timezone "$DOCKHAND_TIMEZONE" '{timezone:$timezone}')"
     for env_id in $(dockhand_environment_ids); do
         dockhand_api_post_json "/api/environments/$env_id/timezone" "$env_payload" "$cookie" >/dev/null || {
-            log "ERROR: Failed to update Dockhand environment timezone for environment $env_id"
+            log_error "Failed to update Dockhand environment timezone for environment $env_id"
             return 1
         }
     done
 
-    log "Configured Dockhand timezone to '$DOCKHAND_TIMEZONE'"
+    log_debug "Configured Dockhand timezone to '$DOCKHAND_TIMEZONE'"
 }
 
 configure_dockhand_timezone_db() {
@@ -480,7 +480,7 @@ configure_dockhand_timezone_db() {
         upsert_dockhand_setting_json_string_db "env_${env_id}_timezone" "$DOCKHAND_TIMEZONE"
     done
 
-    log "Configured Dockhand timezone to '$DOCKHAND_TIMEZONE' via database fallback"
+    log_debug "Configured Dockhand timezone to '$DOCKHAND_TIMEZONE' via database fallback"
 }
 
 dockhand_notification_defaults() {
@@ -572,12 +572,12 @@ upsert_dockhand_notifications_api() {
 
     dockhand_notification_defaults
     if [ ! -f "$NTFY_ENV_FILE" ]; then
-        log "WARNING: $NTFY_ENV_FILE not found; skipping Dockhand ntfy notification bootstrap"
+        log_warn "$NTFY_ENV_FILE not found; skipping Dockhand ntfy notification bootstrap"
         return 0
     fi
 
     if [ -z "$DOCKHAND_NTFY_PASSWORD" ] || [ -z "$DOCKHAND_NTFY_URL" ]; then
-        log "WARNING: NTFY_DOCKHAND_PASSWORD missing; skipping Dockhand ntfy notification bootstrap"
+        log_warn "NTFY_DOCKHAND_PASSWORD missing; skipping Dockhand ntfy notification bootstrap"
         return 0
     fi
 
@@ -586,13 +586,13 @@ upsert_dockhand_notifications_api() {
 
     if [ -n "$notification_id" ]; then
         dockhand_api_put_json "/api/notifications/$notification_id" "$payload" "$cookie" >/dev/null || {
-            log "ERROR: Failed to update Dockhand ntfy notification channel"
+            log_error "Failed to update Dockhand ntfy notification channel"
             return 1
         }
     else
         notification_id="$(dockhand_api_post_json "/api/notifications" "$payload" "$cookie" | jq -r '.id // empty')"
         if [ -z "$notification_id" ]; then
-            log "ERROR: Failed to create Dockhand ntfy notification channel"
+            log_error "Failed to create Dockhand ntfy notification channel"
             return 1
         fi
     fi
@@ -601,19 +601,19 @@ upsert_dockhand_notifications_api() {
         if environment_notification_exists_db "$env_id" "$notification_id"; then
             env_payload="$(build_dockhand_environment_notification_update_payload)"
             dockhand_api_put_json "/api/environments/$env_id/notifications/$notification_id" "$env_payload" "$cookie" >/dev/null || {
-                log "ERROR: Failed to update Dockhand notification binding for environment $env_id"
+                log_error "Failed to update Dockhand notification binding for environment $env_id"
                 return 1
             }
         else
             env_payload="$(build_dockhand_environment_notification_create_payload "$notification_id")"
             dockhand_api_post_json "/api/environments/$env_id/notifications" "$env_payload" "$cookie" >/dev/null || {
-                log "ERROR: Failed to create Dockhand notification binding for environment $env_id"
+                log_error "Failed to create Dockhand notification binding for environment $env_id"
                 return 1
             }
         fi
     done
 
-    log "Configured Dockhand ntfy notifications"
+    log_debug "Configured Dockhand ntfy notifications"
 }
 
 upsert_dockhand_notifications_db() {
@@ -621,12 +621,12 @@ upsert_dockhand_notifications_db() {
 
     dockhand_notification_defaults
     if [ ! -f "$NTFY_ENV_FILE" ]; then
-        log "WARNING: $NTFY_ENV_FILE not found; skipping Dockhand ntfy notification bootstrap"
+        log_warn "$NTFY_ENV_FILE not found; skipping Dockhand ntfy notification bootstrap"
         return 0
     fi
 
     if [ -z "$DOCKHAND_NTFY_PASSWORD" ] || [ -z "$DOCKHAND_NTFY_URL" ]; then
-        log "WARNING: NTFY_DOCKHAND_PASSWORD missing; skipping Dockhand ntfy notification bootstrap"
+        log_warn "NTFY_DOCKHAND_PASSWORD missing; skipping Dockhand ntfy notification bootstrap"
         return 0
     fi
 
@@ -672,7 +672,7 @@ upsert_dockhand_notifications_db() {
     fi
 
     if [ -z "$notification_id" ]; then
-        log "ERROR: Failed to upsert Dockhand ntfy notification channel via database fallback"
+        log_error "Failed to upsert Dockhand ntfy notification channel via database fallback"
         return 1
     fi
 
@@ -700,7 +700,7 @@ upsert_dockhand_notifications_db() {
         "
     done
 
-    log "Configured Dockhand ntfy notifications via database fallback"
+    log_debug "Configured Dockhand ntfy notifications via database fallback"
 }
 
 verify_dockhand_oidc_db() {
@@ -850,7 +850,7 @@ main() {
     local enabled session_json auth_enabled dockhand_cookie oidc_client_secret oidc_payload
     local used_db_fallback="false"
 
-    log "=== Dockhand Bootstrap ==="
+    log_debug "=== Dockhand Bootstrap ==="
 
     if [ ! -f "$ENV_FILE" ]; then
         die ".env missing at $ENV_FILE"
@@ -859,7 +859,7 @@ main() {
     enabled="$(get_env_value DOCKHAND_OIDC_ENABLED)"
     [ -n "$enabled" ] || enabled="true"
     if ! is_truthy "$enabled"; then
-        log "DOCKHAND_OIDC_ENABLED is disabled, skipping bootstrap"
+        log_debug "DOCKHAND_OIDC_ENABLED is disabled, skipping bootstrap"
         exit 0
     fi
 
@@ -894,7 +894,7 @@ main() {
         # one request and turns an alarm back into a fact.
         if verify_dockhand_provider_visibility; then
             used_db_fallback="true"
-            log "Local Dockhand login is closed, which is how this script leaves it; reconciling through the database"
+            log_debug "Local Dockhand login is closed, which is how this script leaves it; reconciling through the database"
         else
             dockhand_cookie="$(authenticate_dockhand || true)"
             if [ -z "$dockhand_cookie" ]; then
@@ -926,7 +926,7 @@ main() {
         }
     else
         configure_dockhand_via_api "$dockhand_cookie" "$oidc_payload" || {
-            log "WARNING: API-based Dockhand bootstrap failed; retrying via database fallback"
+            log_warn "API-based Dockhand bootstrap failed; retrying via database fallback"
             used_db_fallback="true"
             configure_dockhand_via_db "$oidc_client_secret" || {
                 die "Failed to configure Dockhand via database fallback"
@@ -960,7 +960,7 @@ main() {
         die "Dockhand auth provider verification failed (expected OIDC-only login)"
     fi
 
-    log "Dockhand bootstrap configured successfully"
+    log_debug "Dockhand bootstrap configured successfully"
 }
 
 main "$@"

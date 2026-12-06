@@ -42,7 +42,7 @@ main() {
 
     ensure_volume
 
-    log "Checking Gemma 4 weights in $VOLUME_NAME"
+    log_debug "Checking Gemma 4 weights in $VOLUME_NAME"
     if docker run --rm \
         -v "$VOLUME_NAME:/models" \
         -v "$FETCH_SCRIPT:/fetch-models.sh:ro" \

@@ -49,7 +49,7 @@ main() {
     [ -n "$rendered" ] || die "Rendering $TEMPLATE produced nothing"
 
     if [ -f "$config_file" ] && [ "$(cat "$config_file")" = "$rendered" ]; then
-        log "Element Web config already up to date"
+        log_debug "Element Web config already up to date"
     else
         write_file_atomic "$config_file" printf '%s\n' "$rendered" \
             || die "Failed to write $config_file"

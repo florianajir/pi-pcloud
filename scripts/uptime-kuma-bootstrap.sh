@@ -31,7 +31,7 @@ enabled_services_csv() {
 }
 
 main() {
-    log "=== Uptime Kuma Bootstrap ==="
+    log_debug "=== Uptime Kuma Bootstrap ==="
 
     if [ ! -f "$ENV_FILE" ]; then
         die ".env missing at $ENV_FILE"
@@ -49,7 +49,7 @@ main() {
     # cannot work inside this container (no docker CLI, no socket mounted), so
     # without this the TLS certificate monitor is silently skipped.
     HOST_NAME="${HOST_NAME:-$(get_env_value HOST_NAME)}"
-    [ -n "$HOST_NAME" ] || log "WARNING: HOST_NAME not resolved; TLS certificate monitor will be skipped"
+    [ -n "$HOST_NAME" ] || log_warn "HOST_NAME not resolved; TLS certificate monitor will be skipped"
 
     # The bootstrap container used to get the whole .env bind-mounted for this
     # one value, putting every secret in the stack inside a container that
@@ -62,9 +62,9 @@ main() {
     # of profile-disabled services get paused (not deleted) by the python side.
     ENABLED_SERVICES="$(enabled_services_csv)"
     if [ -n "$ENABLED_SERVICES" ]; then
-        log "Enabled services: $ENABLED_SERVICES"
+        log_debug "Enabled services: $ENABLED_SERVICES"
     else
-        log "WARNING: could not determine enabled services; no monitors will be paused or resumed"
+        log_warn "could not determine enabled services; no monitors will be paused or resumed"
     fi
 
     # Run bootstrap Python script inside a temporary container on the frontend
@@ -73,6 +73,7 @@ main() {
         --name pi-uptime-kuma-bootstrap \
         --network frontend \
         -v "$PYTHON_SCRIPT:/bootstrap.py:ro" \
+        -v /etc/localtime:/etc/localtime:ro \
         -v "$PROJECT_DIR/compose:/project/compose:ro" \
         -v "$PROJECT_DIR/config/ntfy/ntfy.env:/project/config/ntfy/ntfy.env:ro" \
         -e PROJECT_DIR=/project \
@@ -80,8 +81,10 @@ main() {
         -e HOST_NAME="$HOST_NAME" \
         -e ADMIN_USER \
         -e ENABLED_SERVICES="$ENABLED_SERVICES" \
+        -e LOG_LEVEL="${LOG_LEVEL:-info}" \
+        -e LOG_STYLE="$LOG_STYLE" \
         "$PYTHON_IMAGE" \
-        sh -c "pip install --quiet --disable-pip-version-check $PIP_PACKAGES && python /bootstrap.py"
+        sh -c "pip install --quiet --disable-pip-version-check --root-user-action=ignore $PIP_PACKAGES && python /bootstrap.py"
 }
 
 main "$@"

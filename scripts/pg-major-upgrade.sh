@@ -278,7 +278,7 @@ docker exec pg-upgrade-target psql -U postgres -q \
 for db in $DATABASES; do
     log "analyzing $db"
     docker exec pg-upgrade-target psql -U postgres -d "$db" -q -c 'ANALYZE;' \
-        >/dev/null 2>&1 || log "warning: ANALYZE of $db failed (planner stats only, data is fine)"
+        >/dev/null 2>&1 || log_warn "ANALYZE of $db failed (planner stats only, data is fine)"
 done
 
 # --- Verify --------------------------------------------------------------

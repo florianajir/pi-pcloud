@@ -90,7 +90,7 @@ safe_chmod 700 "$AUTH_CONF_DIR"
 if [ "$CHANGED" -eq 1 ] && container_is_running "pi-redis"; then
     log "Applying the new Redis password before the consumers are restarted"
     compose up -d --force-recreate --no-deps redis >/dev/null 2>&1 \
-        || log "WARNING: could not recreate redis"
+        || log_warn "could not recreate redis"
 fi
 
 # Both, or a root-run start leaves a directory the project owner cannot traverse

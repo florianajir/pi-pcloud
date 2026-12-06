@@ -55,7 +55,7 @@ write_secret() {
 # --- Prowlarr: read the API key already generated in its config.xml ---
 sync_prowlarr_key() {
     if ! container_is_running "pi-prowlarr"; then
-        log "WARNING: pi-prowlarr not running; skipping Prowlarr widget key"
+        log_warn "pi-prowlarr not running; skipping Prowlarr widget key"
         return 0
     fi
 
@@ -63,12 +63,12 @@ sync_prowlarr_key() {
         | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n')
 
     if [ -z "$key" ]; then
-        log "WARNING: Could not read Prowlarr API key from config.xml"
+        log_warn "Could not read Prowlarr API key from config.xml"
         return 1
     fi
 
     write_secret "$SECRETS_DIR/prowlarr_api_key" "$key"
-    log "Prowlarr API key ready for Homepage widget"
+    log_debug "Prowlarr API key ready for Homepage widget"
 }
 
 # --- Headscale: dedicated API key (can't be re-read once created, so only
@@ -76,7 +76,7 @@ sync_prowlarr_key() {
 # the node re-registers, so refresh it every run). ---
 sync_headscale() {
     if ! container_is_running "pi-headscale"; then
-        log "WARNING: pi-headscale not running; skipping Headscale widget key"
+        log_warn "pi-headscale not running; skipping Headscale widget key"
         return 0
     fi
 
@@ -88,10 +88,10 @@ sync_headscale() {
         log "Creating dedicated Headscale API key for the Homepage widget (expires in 1 year)..."
         key="$(create_headscale_api_key)"
         if [ -z "$key" ]; then
-            log "WARNING: Failed to create Headscale API key for Homepage widget"
+            log_warn "Failed to create Headscale API key for Homepage widget"
         else
             write_secret "$key_file" "$key"
-            log "Headscale API key ready for Homepage widget"
+            log_debug "Headscale API key ready for Homepage widget"
         fi
     fi
 
@@ -99,9 +99,9 @@ sync_headscale() {
         | jq -r '.[] | select(.name=="tailscale") | .id' | head -1)
     if [ -n "$node_id" ]; then
         write_secret "$SECRETS_DIR/headscale_node_id" "$node_id"
-        log "Headscale node ID ($node_id) ready for Homepage widget"
+        log_debug "Headscale node ID ($node_id) ready for Homepage widget"
     else
-        log "WARNING: Could not find Headscale node 'tailscale' to read its node ID"
+        log_warn "Could not find Headscale node 'tailscale' to read its node ID"
     fi
 }
 
@@ -111,7 +111,7 @@ sync_headscale() {
 # as apiKey when no username/password is configured.
 sync_kavita_key() {
     if ! container_is_running "pi-kavita"; then
-        log "WARNING: pi-kavita not running; skipping Kavita widget key"
+        log_warn "pi-kavita not running; skipping Kavita widget key"
         return 0
     fi
 
@@ -119,12 +119,12 @@ sync_kavita_key() {
 
     if [ -z "$key" ]; then
         # Expected before anyone has registered the first Kavita admin.
-        log "WARNING: no Kavita admin API key found yet; skipping Kavita widget key"
+        log_warn "no Kavita admin API key found yet; skipping Kavita widget key"
         return 0
     fi
 
     write_secret "$SECRETS_DIR/kavita_api_key" "$key"
-    log "Kavita API key ready for Homepage widget"
+    log_debug "Kavita API key ready for Homepage widget"
 }
 
 # --- Audiobookshelf: mint a dedicated API key ---
@@ -139,7 +139,7 @@ sync_audiobookshelf_key() {
     file="$SECRETS_DIR/audiobookshelf_api_key"
 
     if ! container_is_running "pi-audiobookshelf"; then
-        log "WARNING: pi-audiobookshelf not running; skipping Audiobookshelf widget key"
+        log_warn "pi-audiobookshelf not running; skipping Audiobookshelf widget key"
         return 0
     fi
 
@@ -149,19 +149,19 @@ sync_audiobookshelf_key() {
     token="$(audiobookshelf_token "$abs_url" || true)"
     if [ -z "$token" ]; then
         # Expected until scripts/audiobookshelf-bootstrap.sh has created the root account.
-        log "WARNING: could not authenticate to Audiobookshelf; skipping its widget key"
+        log_warn "could not authenticate to Audiobookshelf; skipping its widget key"
         return 0
     fi
 
     keys="$(docker_curl -H "Authorization: Bearer $token" "$abs_url/api/api-keys" 2>/dev/null)" || {
-        log "WARNING: could not list Audiobookshelf API keys; skipping"
+        log_warn "could not list Audiobookshelf API keys; skipping"
         return 0
     }
     existing_id="$(printf '%s' "$keys" | jq -r --arg n "$ABS_KEY_NAME" \
         'first(.apiKeys[]? | select(.name == $n) | .id) // empty')"
 
     if [ -n "$existing_id" ] && [ -s "$file" ]; then
-        log "Audiobookshelf API key already present for the Homepage widget"
+        log_debug "Audiobookshelf API key already present for the Homepage widget"
         return 0
     fi
 
@@ -171,12 +171,12 @@ sync_audiobookshelf_key() {
     if [ -n "$existing_id" ]; then
         docker_curl -X DELETE -H "Authorization: Bearer $token" \
             "$abs_url/api/api-keys/$existing_id" >/dev/null 2>&1 \
-            || log "WARNING: could not remove the stale Audiobookshelf API key"
+            || log_warn "could not remove the stale Audiobookshelf API key"
     fi
 
     user_id="$(docker_curl -H "Authorization: Bearer $token" "$abs_url/api/me" 2>/dev/null \
         | jq -r '.id // empty')"
-    [ -n "$user_id" ] || { log "WARNING: could not read the Audiobookshelf user id; skipping"; return 0; }
+    [ -n "$user_id" ] || { log_warn "could not read the Audiobookshelf user id; skipping"; return 0; }
 
     # isActive must be sent explicitly: the API stores !!req.body.isActive, so an
     # omitted field creates a key that authenticates nothing.
@@ -187,12 +187,12 @@ sync_audiobookshelf_key() {
         | jq -r '.apiKey.apiKey // empty')"
 
     if [ -z "$key" ]; then
-        log "WARNING: could not create an Audiobookshelf API key"
+        log_warn "could not create an Audiobookshelf API key"
         return 0
     fi
 
     write_secret "$file" "$key"
-    log "Audiobookshelf API key ready for Homepage widget"
+    log_debug "Audiobookshelf API key ready for Homepage widget"
 }
 
 # --- changedetection.io: copy out the token its datastore generated ---
@@ -204,14 +204,14 @@ sync_changedetection_key() {
     # Only once the container is up, so a disabled changedetection costs
     # nothing: the wait is for its first start committing the datastore.
     if ! wait_for_cmd 15 2 changedetection_has_api_key; then
-        log "WARNING: no changedetection.io API token yet; skipping its widget key"
+        log_warn "no changedetection.io API token yet; skipping its widget key"
         return 0
     fi
 
     key="$(changedetection_api_key)"
 
     write_secret "$SECRETS_DIR/changedetection_api_key" "$key"
-    log "changedetection.io API key ready for Homepage widget"
+    log_debug "changedetection.io API key ready for Homepage widget"
 }
 
 # --- Backrest: mirror the API password generated by backrest-pre-start.sh ---
@@ -222,19 +222,19 @@ sync_backrest_password() {
     src="$PROJECT_DIR/config/backrest/backrest.env"
 
     if [ ! -f "$src" ]; then
-        log "WARNING: $src not found; skipping Backrest widget password"
+        log_warn "$src not found; skipping Backrest widget password"
         return 0
     fi
 
     password="$(read_env_value_from_file "$src" BACKREST_AUTH_PASSWORD)"
 
     if [ -z "$password" ]; then
-        log "WARNING: BACKREST_AUTH_PASSWORD is empty in $src"
+        log_warn "BACKREST_AUTH_PASSWORD is empty in $src"
         return 1
     fi
 
     write_secret "$SECRETS_DIR/backrest_password" "$password"
-    log "Backrest API password ready for Homepage widget"
+    log_debug "Backrest API password ready for Homepage widget"
 }
 
 # --- Every referenced file exists before anything is synced ---
@@ -256,14 +256,14 @@ ensure_secret_placeholders() {
 }
 
 main() {
-    log "=== Homepage Widgets Bootstrap ==="
+    log_debug "=== Homepage Widgets Bootstrap ==="
     mkdir -p "$SECRETS_DIR"
 
     # Before the syncs, not after: the renders happening while they run are the
     # ones a missing file would throw on.
     ensure_secret_placeholders
 
-    wait_for_container "pi-homepage" 60 2 || log "WARNING: pi-homepage did not appear in time"
+    wait_for_container "pi-homepage" 60 2 || log_warn "pi-homepage did not appear in time"
 
     sync_prowlarr_key || true
     sync_headscale || true
@@ -276,10 +276,10 @@ main() {
 
     if [ "$CHANGED" -eq 1 ] && container_is_running "pi-homepage"; then
         log "Secret(s) changed; restarting Homepage to pick them up..."
-        docker restart pi-homepage >/dev/null 2>&1 || log "WARNING: Failed to restart Homepage"
+        docker restart pi-homepage >/dev/null 2>&1 || log_warn "Failed to restart Homepage"
     fi
 
-    log "Homepage widgets bootstrap completed"
+    log_debug "Homepage widgets bootstrap completed"
 }
 
 main "$@"

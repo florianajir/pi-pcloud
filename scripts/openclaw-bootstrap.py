@@ -50,6 +50,8 @@ from pilib import (
     fix_ownership,
     get_env_value,
     log,
+    log_debug,
+    log_warn,
     matrix_account_exists,
     matrix_api,
     matrix_login,
@@ -289,7 +291,7 @@ def ensure_bot_account(server_name, password):
 
     pilib.write_file_atomic(marker, user_id + "\n")
     fix_ownership(marker)
-    log(f"{'Created' if created else 'Found'} the Matrix account {user_id}")
+    (log if created else log_debug)(f"{'Created' if created else 'Found'} the Matrix account {user_id}")
     return created
 
 
@@ -304,7 +306,7 @@ def ensure_room_key_backup():
     if "Backup: missing" not in status:
         return
     if docker(*openclaw, "bootstrap", timeout=300).returncode != 0:
-        log("WARNING: could not create the bot's room-key backup; run `openclaw matrix verify bootstrap` by hand")
+        log_warn("could not create the bot's room-key backup; run `openclaw matrix verify bootstrap` by hand")
         return
     log("Created the bot's server-side room-key backup")
 
@@ -343,7 +345,7 @@ def lldap_people():
         # share a workspace and its MEMORY.md: the leak per-person agents close.
         # The family room's agent holds one id of its own.
         if agent in agents:
-            log(f"WARNING: {uid} reduces to the agent id {agent}, already taken; the assistant will not answer it")
+            log_warn(f"{uid} reduces to the agent id {agent}, already taken; the assistant will not answer it")
             continue
         agents.add(agent)
         # The email is the Nextcloud account id: user_oidc maps uid to email.
@@ -356,7 +358,7 @@ def sync_people():
     try:
         people = lldap_people()
     except CurlError as exc:
-        log(f"WARNING: LLDAP did not answer ({exc}); keeping the cached people list")
+        log_warn(f"LLDAP did not answer ({exc}); keeping the cached people list")
         return False
     try:
         cached = json.loads(people_file.read_text(encoding="utf-8"))
@@ -441,7 +443,7 @@ def create_family_room(token, invitees):
         "invite": invitees,
     })  # fmt: skip
     if status != 200 or not created.get("room_id"):
-        log(f"WARNING: creating the family room answered {status} {created.get('errcode', '')}")
+        log_warn(f"creating the family room answered {status} {created.get('errcode', '')}")
         return ""
     return created["room_id"]
 
@@ -487,7 +489,7 @@ def ensure_family_room(server_name, password, people):
     bot_id = f"@{BOT_LOCALPART}:{server_name}"
     token = matrix_login(bot_id, password, "openclaw-bootstrap")
     if not token:
-        log("WARNING: the bot could not sign in to set up the family room; the next start retries")
+        log_warn("the bot could not sign in to set up the family room; the next start retries")
         return False
     created = False
     try:
@@ -504,13 +506,13 @@ def ensure_family_room(server_name, password, people):
         if not state.get("bot_demoted"):
             state["bot_demoted"] = demote_bot(token, state["room_id"], bot_id)
             if not state["bot_demoted"]:
-                log("WARNING: could not lower the bot's rank in the family room; the next start retries")
+                log_warn("could not lower the bot's rank in the family room; the next start retries")
         for user_id in pending:
             if invite(token, state["room_id"], user_id):
                 invited.add(user_id)
                 log(f"Invited {user_id} to the family room")
             else:
-                log(f"WARNING: could not invite {user_id} to the family room; the next start retries")
+                log_warn(f"could not invite {user_id} to the family room; the next start retries")
         state["invited"] = sorted(invited | set(state.get("invited", [])))
         save_family_room_state(state)
     finally:
@@ -621,10 +623,10 @@ def rebuild_memory_indexes(scope):
         proc = retry_while_state_locked(run_reindex)
     except subprocess.TimeoutExpired:
         docker("rm", "-f", REINDEX_CONTAINER)
-        log("WARNING: the memory index rebuild timed out; the next start retries")
+        log_warn("the memory index rebuild timed out; the next start retries")
         return
     if proc.returncode != 0:
-        log(f"WARNING: could not rebuild the memory indexes; the next start retries: {proc.stderr.strip()[-400:]}")
+        log_warn(f"could not rebuild the memory indexes; the next start retries: {proc.stderr.strip()[-400:]}")
         return
     scope_file = data_dir() / MEMORY_SCOPE_FILE
     pilib.write_file_atomic(scope_file, scope + "\n")
@@ -691,14 +693,14 @@ def ensure_nextcloud_app_passwords(people):
             continue
         secret = mint_app_password(account)
         if not secret:
-            log(f"WARNING: could not mint {person['agent']}'s Nextcloud app password")
+            log_warn(f"could not mint {person['agent']}'s Nextcloud app password")
             continue
         pilib.write_file_atomic(token_file, secret)
         safe_chmod(0o600, token_file)
         try:
             os.chown(token_file, CONTAINER_UID, CONTAINER_UID)
         except OSError:
-            log(f"WARNING: could not chown {token_file} to {CONTAINER_UID}; the gateway cannot read it")
+            log_warn(f"could not chown {token_file} to {CONTAINER_UID}; the gateway cannot read it")
         log(f"Minted {person['agent']}'s Nextcloud app password")
 
 

@@ -185,6 +185,7 @@ GROUPS = [
             "pi-prometheus",
             "pi-grafana",
             "pi-maigret",
+            "pi-system-tools",
         ],
         # Any container found in compose/*.yaml but absent from every list above
         # lands here, so a newly added service is still monitored (quietly).
@@ -204,6 +205,7 @@ GROUPS = [
             "pi-open-webui",
             "pi-llama-cpp",
             "pi-piper",
+            "pi-parakeet",
             # Here rather than with FreshRSS in Personal Data: it stores nothing,
             # and what actually breaks when it is down is the chat's web search.
             "pi-searxng",
@@ -278,9 +280,39 @@ SPECIAL_MONITOR_SERVICES = {
 }
 
 
+# lib.sh's log levels, inlined because this runs where pilib is not. The
+# launcher passes LOG_STYLE, since this container's stderr is only a pipe.
+LOG_THRESHOLD = {"error": 3, "warn": 4, "warning": 4, "debug": 7}.get(os.environ.get("LOG_LEVEL", ""), 6)
+LOG_MARKERS = {3: "ERROR: ", 4: "WARNING: "}
+LOG_COLORS = {3: "\033[1;31m", 4: "\033[33m", 7: "\033[2m"}
+
+
+def log_at(priority, msg):
+    if priority > LOG_THRESHOLD:
+        return
+    line = f"{LOG_PREFIX} {time.strftime('%H:%M:%S')} {LOG_MARKERS.get(priority, '')}{msg}"
+    style = os.environ.get("LOG_STYLE", "plain")
+    if style == "journal":
+        line = f"<{priority}>{line}"
+    elif style == "color" and priority in LOG_COLORS:
+        line = f"{LOG_COLORS[priority]}{line}\033[0m"
+    print(line, file=sys.stderr, flush=True)
+
+
+def log_debug(msg):
+    log_at(7, msg)
+
+
 def log(msg):
-    ts = time.strftime("%H:%M:%S")
-    print(f"{LOG_PREFIX} {ts} {msg}", file=sys.stderr, flush=True)
+    log_at(6, msg)
+
+
+def log_warn(msg):
+    log_at(4, msg)
+
+
+def log_error(msg):
+    log_at(3, msg)
 
 
 def env(key, default=""):
@@ -323,7 +355,7 @@ def get_container_names_from_compose(project_dir):
     """Extract container names from compose/*.yaml."""
     paths = compose_service_files(project_dir)
     if not paths:
-        log(f"ERROR: no compose/*.yaml under {project_dir}")
+        log_error(f"no compose/*.yaml under {project_dir}")
         return []
     containers = []
     for compose_path in paths:
@@ -347,7 +379,7 @@ def get_service_containers_from_compose(project_dir):
     """
     paths = compose_service_files(project_dir)
     if not paths:
-        log(f"ERROR: no compose/*.yaml under {project_dir}")
+        log_error(f"no compose/*.yaml under {project_dir}")
         return {}
     services = {}
     for compose_path in paths:
@@ -458,12 +490,12 @@ class UptimeKumaBootstrap:
     def _on_docker_host_list(self, data):
         if isinstance(data, list):
             self.docker_hosts = data
-        log(f"Received {len(self.docker_hosts)} docker host(s)")
+        log_debug(f"Received {len(self.docker_hosts)} docker host(s)")
 
     def _on_notification_list(self, data):
         if isinstance(data, list):
             self.notifications = data
-        log(f"Received {len(self.notifications)} notification(s)")
+        log_debug(f"Received {len(self.notifications)} notification(s)")
 
     def _on_monitor_list(self, data):
         if isinstance(data, dict):
@@ -472,11 +504,11 @@ class UptimeKumaBootstrap:
                 if isinstance(m, dict) and "name" in m
             }
         self._ready.set()
-        log(f"Received {len(self.monitors)} monitor(s)")
+        log_debug(f"Received {len(self.monitors)} monitor(s)")
 
     def connect(self):
         """Connect to Uptime Kuma Socket.IO server."""
-        log(f"Connecting to {self.url}")
+        log_debug(f"Connecting to {self.url}")
         deadline = time.time() + 180
         last_err = None
         while time.time() < deadline:
@@ -488,7 +520,7 @@ class UptimeKumaBootstrap:
             except Exception as e:
                 last_err = e
                 time.sleep(2)
-        log(f"ERROR: Could not connect: {last_err}")
+        log_error(f"Could not connect: {last_err}")
         sys.exit(1)
 
     def _wait_for_login_mode(self):
@@ -521,7 +553,7 @@ class UptimeKumaBootstrap:
         runs again on the next start, so exiting here costs one reconcile.
         """
         if not self._ready.wait(timeout=self.timeout):
-            log(f"ERROR: no monitorList within {self.timeout}s - refusing to "
+            log_error(f"no monitorList within {self.timeout}s - refusing to "
                 "reconcile against an empty monitor list (it would duplicate "
                 "every monitor). Retry on the next start.")
             sys.exit(1)
@@ -563,13 +595,13 @@ class UptimeKumaBootstrap:
         r = self._call("login", {"username": username, "password": password})
         if not r.get("ok"):
             raise Exception(r.get("msg", "Login failed"))
-        log(f"Logged in as {username}")
+        log_debug(f"Logged in as {username}")
         return r
 
     def setup_or_login(self, username, password):
         """Setup initial account or login with existing credentials."""
         if self._auto_logged_in.is_set():
-            log("Auto-logged in (auth disabled)")
+            log_debug("Auto-logged in (auth disabled)")
             self.wait_ready()
             return
 
@@ -608,7 +640,7 @@ class UptimeKumaBootstrap:
         r = self._call("getSettings")
         if isinstance(r, dict) and r.get("ok"):
             return r.get("data", {}) or {}
-        log(f"WARNING: getSettings failed: {r}")
+        log_warn(f"getSettings failed: {r}")
         return {}
 
     def apply_settings(self, patch, password):
@@ -631,7 +663,7 @@ class UptimeKumaBootstrap:
         if isinstance(r, dict) and r.get("ok"):
             log(f"Settings updated: {', '.join(f'{k}={v}' for k, v in drift.items())}")
             return True
-        log(f"WARNING: setSettings failed: {r}")
+        log_warn(f"setSettings failed: {r}")
         return False
 
     def auth_already_disabled(self):
@@ -646,7 +678,7 @@ class UptimeKumaBootstrap:
     def disable_auth(self, password):
         """Disable built-in auth (Authelia handles authentication)."""
         if self.auth_already_disabled():
-            log("Built-in auth already disabled")
+            log_debug("Built-in auth already disabled")
             return
         self.apply_settings({"disableAuth": True}, password)
 
@@ -673,7 +705,7 @@ class UptimeKumaBootstrap:
         for host in self.docker_hosts:
             dtype = host.get("dockerType", host.get("_dockerType", ""))
             if dtype in (1, "socket"):  # SOCKET
-                log(f"Docker host exists (id={host['id']}, name={host['name']})")
+                log_debug(f"Docker host exists (id={host['id']}, name={host['name']})")
                 return host["id"]
 
         return self.add_docker_host("Local Docker")
@@ -808,7 +840,7 @@ class UptimeKumaBootstrap:
                 log(f"Paused monitor '{name}' (service disabled via COMPOSE_PROFILES)")
         except Exception as e:
             action = "resume" if should_be_active else "pause"
-            log(f"WARNING: Failed to {action} monitor '{name}': {e}")
+            log_warn(f"Failed to {action} monitor '{name}': {e}")
 
     @staticmethod
     def _comparable(value):
@@ -1106,7 +1138,7 @@ class UptimeKumaBootstrap:
                 raise Exception(r.get("msg", "Failed to add status page"))
             log(f"Created status page '{slug}'")
         else:
-            log(f"Status page '{slug}' already exists")
+            log_debug(f"Status page '{slug}' already exists")
 
         config = {
             "slug": slug,
@@ -1135,7 +1167,7 @@ class UptimeKumaBootstrap:
         ])
         if not r.get("ok"):
             raise Exception(r.get("msg", "Failed to save status page"))
-        log(f"Status page '{slug}' updated with {len(monitor_ids)} monitor(s)")
+        log_debug(f"Status page '{slug}' updated with {len(monitor_ids)} monitor(s)")
 
 
 def build_container_map():
@@ -1160,7 +1192,7 @@ def main():
     ntfy_env_file = os.path.join(project_dir, "config", "ntfy", "ntfy.env")
     existing_only = env("UPTIME_KUMA_EXISTING_ONLY").lower() in ("1", "true", "yes", "on")
 
-    log("=== Uptime Kuma Bootstrap ===")
+    log_debug("=== Uptime Kuma Bootstrap ===")
 
     if existing_only:
         # The running stack has built-in Kuma auth disabled. This mode is used to
@@ -1181,10 +1213,10 @@ def main():
             username = read_env_file(env_file).get("ADMIN_USER", "")
         password = ntfy_env.get("UPTIME_KUMA_ADMIN_PASSWORD", "")
         if not username:
-            log("ERROR: ADMIN_USER must be set (environment or .env)")
+            log_error("ADMIN_USER must be set (environment or .env)")
             sys.exit(1)
         if not password:
-            log("ERROR: UPTIME_KUMA_ADMIN_PASSWORD not found in ntfy.env; run ntfy-pre-start.sh first")
+            log_error("UPTIME_KUMA_ADMIN_PASSWORD not found in ntfy.env; run ntfy-pre-start.sh first")
             sys.exit(1)
         ntfy_password = ntfy_env.get("NTFY_UPTIME_KUMA_PASSWORD", "")
 
@@ -1219,7 +1251,7 @@ def main():
                     tier, ntfy_url, ntfy_topic, ntfy_username, ntfy_password,
                 )
             except Exception as e:
-                log(f"WARNING: Failed to ensure notification '{tier['name']}': {e}")
+                log_warn(f"Failed to ensure notification '{tier['name']}': {e}")
                 existing = api.find_notification(tier["name"], ntfy_url)
                 tier_ids[key] = existing["id"] if existing else None
 
@@ -1239,19 +1271,19 @@ def main():
         default_group = fallback_group()
         container_names = get_container_names_from_compose(project_dir)
         if not container_names:
-            log("WARNING: No container names found in compose/*.yaml")
+            log_warn("No container names found in compose/*.yaml")
         else:
-            log(f"Found {len(container_names)} containers to monitor")
+            log_debug(f"Found {len(container_names)} containers to monitor")
 
         # Profile-disabled services keep their monitors, paused. The enabled
         # list is computed by the host-side wrapper (docker compose is the
         # authority on COMPOSE_PROFILES) and handed over via ENABLED_SERVICES.
         enabled_services = parse_enabled_services(env("ENABLED_SERVICES"))
         if enabled_services is None:
-            log("WARNING: ENABLED_SERVICES is empty or unset; treating every "
+            log_warn("ENABLED_SERVICES is empty or unset; treating every "
                 "service as enabled - no monitor will be paused or resumed")
         else:
-            log(f"Enabled services ({len(enabled_services)}): "
+            log_debug(f"Enabled services ({len(enabled_services)}): "
                 + ", ".join(sorted(enabled_services)))
         container_services = {
             container: service
@@ -1265,7 +1297,7 @@ def main():
             group = container_map.get(container_name)
             if group is None:
                 group = default_group
-                log(f"NOTE: {container_name} is not mapped to a group, "
+                log_warn(f"{container_name} is not mapped to a group, "
                     f"falling back to '{group['name']}'")
             notification_id = tier_ids.get(group["tier"]) if group["notify"] == "children" else None
             try:
@@ -1279,7 +1311,7 @@ def main():
                     ),
                 )
             except Exception as e:
-                log(f"WARNING: Failed to ensure monitor for {container_name}: {e}")
+                log_warn(f"Failed to ensure monitor for {container_name}: {e}")
 
         groups_by_name = {group["name"]: group for group in GROUPS}
 
@@ -1303,7 +1335,7 @@ def main():
                         monitor_should_be_active(route_service(subdomain), enabled_services),
                     )
                 except Exception as e:
-                    log(f"WARNING: Failed to ensure route monitor for {subdomain}: {e}")
+                    log_warn(f"Failed to ensure route monitor for {subdomain}: {e}")
 
             group = groups_by_name["External Chain"]
             try:
@@ -1317,15 +1349,15 @@ def main():
                     ),
                 )
             except Exception as e:
-                log(f"WARNING: Failed to ensure TLS certificate monitor: {e}")
+                log_warn(f"Failed to ensure TLS certificate monitor: {e}")
         else:
-            log("WARNING: HOST_NAME is not set; skipping route and TLS certificate monitors")
+            log_warn("HOST_NAME is not set; skipping route and TLS certificate monitors")
 
         group = groups_by_name["Internet"]
         try:
             api.ensure_internet_monitor(group_ids["Internet"], group, tier_for(group))
         except Exception as e:
-            log(f"WARNING: Failed to ensure internet monitor: {e}")
+            log_warn(f"Failed to ensure internet monitor: {e}")
 
         # In Internet, not Core: past Pi-hole's one-hour stale-serving window
         # (dns.cache.optimizer) a WAN cut fails this check too, while Pi-hole
@@ -1342,9 +1374,9 @@ def main():
                     ),
                 )
             except Exception as e:
-                log(f"WARNING: Failed to ensure DNS monitor: {e}")
+                log_warn(f"Failed to ensure DNS monitor: {e}")
         else:
-            log("WARNING: pi-pihole did not resolve; skipping the DNS resolution monitor")
+            log_warn("pi-pihole did not resolve; skipping the DNS resolution monitor")
 
         try:
             monitor_id = api.ensure_vpn_monitor(group_ids["Internet"], group, tier_for(group))
@@ -1355,7 +1387,7 @@ def main():
                 ),
             )
         except Exception as e:
-            log(f"WARNING: Failed to ensure VPN monitor: {e}")
+            log_warn(f"Failed to ensure VPN monitor: {e}")
 
         # Personal Data, where pi-backrest already sits, and it alerts per child:
         # a missed backup is worth its own message rather than a group aggregate.
@@ -1371,7 +1403,7 @@ def main():
                 ),
             )
         except Exception as e:
-            log(f"WARNING: Failed to ensure backup freshness monitor: {e}")
+            log_warn(f"Failed to ensure backup freshness monitor: {e}")
 
         # Public status page consumed by the Homepage 'uptimekuma' widget
         try:
@@ -1380,9 +1412,9 @@ def main():
                 [group_ids[group["name"]] for group in GROUPS],
             )
         except Exception as e:
-            log(f"WARNING: Failed to ensure Homepage status page: {e}")
+            log_warn(f"Failed to ensure Homepage status page: {e}")
 
-        log("Bootstrap completed successfully")
+        log_debug("Bootstrap completed successfully")
 
     finally:
         api.disconnect()

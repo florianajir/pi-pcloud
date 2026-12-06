@@ -47,7 +47,7 @@ main() {
         || die "Could not prepare Tuwunel's OIDC client secret"
     ensure_registration_shared_secret
 
-    log "Ensured Tuwunel OIDC materials and registration shared secret"
+    log_debug "Ensured Tuwunel OIDC materials and registration shared secret"
 }
 
 main "$@"

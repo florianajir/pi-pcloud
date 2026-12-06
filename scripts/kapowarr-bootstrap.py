@@ -37,6 +37,13 @@ def log(msg):
     print(f"[kapowarr-bootstrap] {msg}", flush=True)
 
 
+# lib.sh's LOG_LEVEL, as far as this script needs it: it runs inside Kapowarr,
+# where lib.sh's helpers are not.
+def log_debug(msg):
+    if os.environ.get("LOG_LEVEL") == "debug":
+        log(msg)
+
+
 def wait_for_api_key():
     """Wait for the API and obtain the api_key. Fresh installs have no auth
     password, so /auth returns the key regardless of the credentials we send."""
@@ -92,7 +99,7 @@ def configure_root_folders(key):
             call("POST", "/rootfolder", params={"api_key": key}, body={"folder": folder})
             log(f"Added root folder {folder}")
         else:
-            log(f"Root folder {folder} already present")
+            log_debug(f"Root folder {folder} already present")
 
 
 def settings_match(current, desired):
@@ -110,7 +117,7 @@ def configure_settings(key):
         call("PUT", "/settings", params={"api_key": key}, body=changed)
         log("Updated settings: " + ", ".join(sorted(changed)))
     else:
-        log("Settings already correct (" + ", ".join(sorted(DESIRED_SETTINGS)) + ")")
+        log_debug("Settings already correct (" + ", ".join(sorted(DESIRED_SETTINGS)) + ")")
 
 
 def configure_qbittorrent(key):
@@ -132,7 +139,7 @@ def configure_qbittorrent(key):
         call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
         log(f"Updated qBittorrent external client base_url to {QB_BASE_URL}")
     else:
-        log("qBittorrent external client already present")
+        log_debug("qBittorrent external client already present")
 
 
 def main():

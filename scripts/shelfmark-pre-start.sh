@@ -47,11 +47,11 @@ ntfy_route_json() {
 
 write_prowlarr() {
     local key=""
-    service_enabled prowlarr || { log "Prowlarr is not enabled; leaving its release source off"; return 0; }
+    service_enabled prowlarr || { log_debug "Prowlarr is not enabled; leaving its release source off"; return 0; }
 
     key="$(prowlarr_api_key)"
     if [ -z "$key" ]; then
-        log "WARNING: could not read the Prowlarr API key; leaving its release source off (retried next start)"
+        log_warn "could not read the Prowlarr API key; leaving its release source off (retried next start)"
         return 0
     fi
 
@@ -62,17 +62,17 @@ write_prowlarr() {
 
 write_qbittorrent() {
     local user="" password=""
-    service_enabled qbittorrent || { log "qBittorrent is not enabled; leaving the torrent client unset"; return 0; }
+    service_enabled qbittorrent || { log_debug "qBittorrent is not enabled; leaving the torrent client unset"; return 0; }
 
     user="$(get_env_value ADMIN_USER)"
     password="$(get_env_value PASSWORD)"
-    [ -n "$user" ] && [ -n "$password" ] || { log "WARNING: ADMIN_USER/PASSWORD not set; leaving the torrent client unset"; return 0; }
+    [ -n "$user" ] && [ -n "$password" ] || { log_warn "ADMIN_USER/PASSWORD not set; leaving the torrent client unset"; return 0; }
 
     # qBittorrent 5.x rejects usernames under 3 characters, so qbittorrent-bootstrap.sh
     # leaves the WebUI on its generated default login in that case. Writing these
     # credentials anyway would point Shelfmark at an account that does not exist.
     if [ "${#user}" -lt 3 ]; then
-        log "WARNING: ADMIN_USER is under qBittorrent's 3-char minimum, so its WebUI kept its default login; leaving the torrent client unset"
+        log_warn "ADMIN_USER is under qBittorrent's 3-char minimum, so its WebUI kept its default login; leaving the torrent client unset"
         return 0
     fi
 
@@ -85,7 +85,7 @@ write_qbittorrent() {
 write_notifications() {
     local route=""
     route="$(ntfy_route_json)" || {
-        log "WARNING: NTFY_SHELFMARK_TOKEN not found in $NTFY_ENV_FILE; leaving notifications unset"
+        log_warn "NTFY_SHELFMARK_TOKEN not found in $NTFY_ENV_FILE; leaving notifications unset"
         return 0
     }
     printf 'ADMIN_NOTIFICATION_ROUTES=%s\n' "$(escape_compose_env_value "$route")"
@@ -153,6 +153,8 @@ main() {
     ensure_directories
 
     mkdir -p "$(dirname "$OUTPUT_FILE")"
+    local before=""
+    before="$(file_digest "$OUTPUT_FILE")"
     write_file_atomic "$OUTPUT_FILE" render || die "Failed to render $OUTPUT_FILE"
     safe_chmod 600 "$OUTPUT_FILE"
     # write_file_atomic renames a fresh mktemp into place, so the file takes the
@@ -161,7 +163,7 @@ main() {
     # `docker compose config` (so `make test` and every invariant behind it)
     # fails with "permission denied" until someone chowns it by hand.
     fix_ownership "$OUTPUT_FILE"
-    log "Rendered Shelfmark env to $OUTPUT_FILE"
+    [ "$(file_digest "$OUTPUT_FILE")" = "$before" ] || log "Rendered Shelfmark env to $OUTPUT_FILE"
 }
 
 main "$@"

@@ -10,12 +10,59 @@ SCRIPT_NAME="${SCRIPT_NAME:-$(basename "$0" .sh)}"
 
 # --- Logging ---
 
-log() {
-    echo "[$SCRIPT_NAME] $(date '+%H:%M:%S') $*" >&2
+# LOG_LEVEL is error, warn, info (the default) or debug. A hook logs at info what
+# it changed and at debug what it found already in place, so a start with
+# nothing to do prints its phases, its warnings and nothing else.
+#
+# Warnings and errors carry their level in the text for logs read as plain
+# text, in colour on a terminal (unless NO_COLOR is set), and as a syslog
+# prefix when stderr is the journal, so `journalctl -p warning` filters them.
+# Mirrored by pilib.py.
+case "${LOG_LEVEL:-info}" in
+    error) LOG_THRESHOLD=3 ;;
+    warn | warning) LOG_THRESHOLD=4 ;;
+    debug) LOG_THRESHOLD=7 ;;
+    *) LOG_THRESHOLD=6 ;;
+esac
+
+# systemd sets JOURNAL_STREAM to the device and inode of the journal stream it
+# connected, and a child inherits the variable even once stderr points elsewhere.
+LOG_STYLE=plain
+if [ -n "${JOURNAL_STREAM:-}" ] &&
+    [ "$(stat -L -c '%d:%i' "/proc/$$/fd/2" 2>/dev/null)" = "$JOURNAL_STREAM" ]; then
+    LOG_STYLE=journal
+elif [ -t 2 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+    LOG_STYLE=color
+fi
+
+# Usage: log_at <syslog priority> <message...>
+log_at() {
+    local _priority="$1" _marker="" _color=""
+    shift
+    [ "$_priority" -le "$LOG_THRESHOLD" ] || return 0
+    case "$_priority" in
+        3) _marker="ERROR: " _color='\033[1;31m' ;;
+        4) _marker="WARNING: " _color='\033[33m' ;;
+        7) _color='\033[2m' ;;
+    esac
+    {
+        case "$LOG_STYLE" in
+            journal) printf '<%s>' "$_priority" ;;
+            color) printf '%b' "$_color" ;;
+        esac
+        printf '[%s] %s %s%s' "$SCRIPT_NAME" "$(date '+%H:%M:%S')" "$_marker" "$*"
+        [ "$LOG_STYLE" != color ] || [ -z "$_color" ] || printf '\033[0m'
+        printf '\n'
+    } >&2
 }
 
+log_debug() { log_at 7 "$@"; }
+log() { log_at 6 "$@"; }
+log_warn() { log_at 4 "$@"; }
+log_error() { log_at 3 "$@"; }
+
 die() {
-    log "ERROR: $*"
+    log_error "$@"
     exit 1
 }
 
@@ -175,7 +222,7 @@ safe_chmod() {
     local mode="$1"
     local path="$2"
     if ! chmod "$mode" "$path" 2>/dev/null; then
-        log "WARNING: could not chmod $mode $path (insufficient permissions?)"
+        log_warn "could not chmod $mode $path (insufficient permissions?)"
     fi
 }
 
@@ -187,6 +234,12 @@ fix_ownership() {
     if [ -n "$_owner" ] && [ "$_owner" != "0:0" ]; then
         chown -R "$_owner" "$1" 2>/dev/null || true
     fi
+}
+
+# A file's content hash, empty when it is missing. A hook that rewrites a file on
+# every start compares it before and after, and reports only a real change.
+file_digest() {
+    sha256sum "$1" 2>/dev/null | cut -d' ' -f1
 }
 
 # --- Secret generation ---
@@ -206,7 +259,7 @@ write_file_atomic() {
     # would succeed while the caller believes it wrote a file (the same trap
     # ensure_config_target_is_file exists for). Refuse it explicitly.
     if [ -d "$dest" ]; then
-        log "ERROR: $dest is a directory (created by a bind mount?) - refusing to write a file there"
+        log_error "$dest is a directory (created by a bind mount?) - refusing to write a file there"
         return 1
     fi
     tmp="$(mktemp "${dest}.XXXXXX")" || return 1
@@ -231,7 +284,7 @@ ensure_config_target_is_file() {
 
     if [ -z "$(ls -A "$target" 2>/dev/null)" ]; then
         rmdir "$target" || {
-            log "ERROR: could not remove the empty directory at $target"
+            log_error "could not remove the empty directory at $target"
             return 1
         }
         log "Removed empty directory at $target to restore file path"
@@ -240,7 +293,7 @@ ensure_config_target_is_file() {
 
     backup_dir="${target}.dir.bak.$(date +%Y%m%d-%H%M%S)"
     mv "$target" "$backup_dir" || {
-        log "ERROR: could not move the directory at $target aside"
+        log_error "could not move the directory at $target aside"
         return 1
     }
     log "Moved directory $target to $backup_dir to restore file path"
@@ -254,7 +307,7 @@ write_secret_file() {
     local dest="$1"
     local tmp=""
     if [ -d "$dest" ]; then
-        log "ERROR: $dest is a directory (created by a bind mount?) - refusing to write a file there"
+        log_error "$dest is a directory (created by a bind mount?) - refusing to write a file there"
         return 1
     fi
     tmp="$(mktemp "${dest}.XXXXXX")" || return 1
@@ -269,7 +322,7 @@ generate_secret() {
     if command -v openssl >/dev/null 2>&1; then
         openssl rand -hex 32
     else
-        log "WARNING: openssl not found; falling back to /dev/urandom"
+        log_warn "openssl not found; falling back to /dev/urandom"
         head -c 32 /dev/urandom | od -A n -t x1 | tr -d ' \n'
     fi
 }
@@ -309,7 +362,7 @@ ensure_env_secrets() {
 
     shift
     [ "$#" -gt 0 ] || {
-        log "ERROR: ensure_env_secrets needs at least one key name"
+        log_error "ensure_env_secrets needs at least one key name"
         return 1
     }
 
@@ -326,7 +379,7 @@ ensure_env_secrets() {
     # hook leaves behind when fix_ownership had nothing to hand back to (a
     # root-owned PROJECT_DIR), so refuse instead of rotating blind.
     if [ -e "$_file" ] && [ ! -r "$_file" ]; then
-        log "ERROR: $_file exists but is not readable - refusing to overwrite it with new secrets"
+        log_error "$_file exists but is not readable - refusing to overwrite it with new secrets"
         return 1
     fi
 
@@ -335,7 +388,7 @@ ensure_env_secrets() {
         if [ -z "$_value" ]; then
             _value="$(generate_secret)" || return 1
             [ -n "$_value" ] || {
-                log "ERROR: could not generate a value for $_key"
+                log_error "could not generate a value for $_key"
                 return 1
             }
             _generated="$_generated $_key"
@@ -363,7 +416,7 @@ ensure_env_secrets() {
             cp -p "$_file" "$_aside" || return 1
             safe_chmod 600 "$_aside"
             fix_ownership "$_aside"
-            log "WARNING:${_unclaimed} in $_file is claimed by no caller; kept a copy at $_aside"
+            log_warn "${_unclaimed} in $_file is claimed by no caller; kept a copy at $_aside"
         fi
     fi
 
@@ -372,7 +425,7 @@ ensure_env_secrets() {
     # %s for the body, so a value holding a % is not read as a format.
     printf '# Managed by scripts/%s - do not edit, values here are generated\n%s' \
         "$(basename "$0")" "$_body" | write_secret_file "$_file" || {
-        log "ERROR: could not write $_file"
+        log_error "could not write $_file"
         return 1
     }
     safe_chmod 600 "$_file"
@@ -491,15 +544,15 @@ wait_for_container() {
     local max_retries="${2:-120}"
     local interval="${3:-2}"
 
-    log "Waiting for $name container to appear..."
+    log_debug "Waiting for $name container to appear..."
     for i in $(seq 1 "$max_retries"); do
         if docker ps --format '{{.Names}}' | grep -q "^${name}$"; then
-            log "$name container is running"
+            log_debug "$name container is running"
             return 0
         fi
         sleep "$interval"
     done
-    log "ERROR: $name container did not start in time"
+    log_error "$name container did not start in time"
     return 1
 }
 
@@ -510,16 +563,16 @@ wait_for_health() {
     local interval="${3:-2}"
     local status
 
-    log "Waiting for $name health status..."
+    log_debug "Waiting for $name health status..."
     for i in $(seq 1 "$max_retries"); do
         status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || true)
         if [ "$status" = "healthy" ]; then
-            log "$name container is healthy"
+            log_debug "$name container is healthy"
             return 0
         fi
         sleep "$interval"
     done
-    log "ERROR: $name container did not become healthy in time"
+    log_error "$name container did not become healthy in time"
     return 1
 }
 
@@ -713,13 +766,13 @@ wait_for_health_warning() {
     for i in $(seq 1 "$max_retries"); do
         status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || true)
         if [ "$status" = "healthy" ]; then
-            log "$name container is healthy"
+            log_debug "$name container is healthy"
             return 0
         fi
         sleep "$interval"
     done
 
-    log "WARNING: Timed out waiting for $name health"
+    log_warn "Timed out waiting for $name health"
     return 1
 }
 
@@ -742,7 +795,7 @@ ensure_authelia_oidc_materials() {
     local data_root config_file secret_file pre_start_script
 
     [ -n "$client_id" ] || {
-        log "ERROR: Missing client_id for ensure_authelia_oidc_materials"
+        log_error "Missing client_id for ensure_authelia_oidc_materials"
         return 1
     }
 
@@ -771,12 +824,12 @@ ensure_authelia_oidc_materials() {
     log "Detected missing ${display_name} OIDC materials in Authelia config data"
 
     if [ ! -f "$pre_start_script" ]; then
-        log "WARNING: Missing $pre_start_script; cannot auto-heal Authelia OIDC materials"
+        log_warn "Missing $pre_start_script; cannot auto-heal Authelia OIDC materials"
         return 1
     fi
 
     if ! sh "$pre_start_script"; then
-        log "WARNING: authelia-pre-start.sh failed while preparing ${display_name} OIDC materials"
+        log_warn "authelia-pre-start.sh failed while preparing ${display_name} OIDC materials"
         return 1
     fi
 
@@ -785,7 +838,7 @@ ensure_authelia_oidc_materials() {
         if compose restart authelia >/dev/null; then
             wait_for_health_warning "pi-authelia" "$max_retries" "$interval" || true
         else
-            log "WARNING: Failed to restart Authelia automatically"
+            log_warn "Failed to restart Authelia automatically"
         fi
     fi
 
@@ -793,7 +846,7 @@ ensure_authelia_oidc_materials() {
         if authelia_container_has_oidc_materials "$client_id"; then
             return 0
         fi
-        log "WARNING: ${display_name} OIDC materials are still missing after regeneration attempt"
+        log_warn "${display_name} OIDC materials are still missing after regeneration attempt"
         return 1
     fi
 
@@ -1047,7 +1100,7 @@ ntfy_publish() {
     else
         address="$(resolve_ntfy_address)"
         if [ -z "$address" ]; then
-            log "WARNING: could not resolve ${NTFY_CONTAINER:-pi-ntfy} address; skipping notification"
+            log_warn "could not resolve ${NTFY_CONTAINER:-pi-ntfy} address; skipping notification"
             return 1
         fi
         base_url="http://$address"
@@ -1063,7 +1116,7 @@ ntfy_publish() {
         return 0
     fi
 
-    log "WARNING: failed to publish notification to ntfy topic '$topic'"
+    log_warn "failed to publish notification to ntfy topic '$topic'"
     return 1
 }
 
@@ -1076,17 +1129,17 @@ wait_for_http_endpoint() {
 
     [ -n "$name" ] || name="$url"
 
-    log "Waiting for $name..."
+    log_debug "Waiting for $name..."
     # shellcheck disable=SC2034 # a countdown, the body does not need the index
     for i in $(seq 1 "$max_retries"); do
         if docker_curl "$url" >/dev/null 2>&1; then
-            log "$name is reachable"
+            log_debug "$name is reachable"
             return 0
         fi
         sleep "$interval"
     done
 
-    log "ERROR: $name did not become reachable"
+    log_error "$name did not become reachable"
     return 1
 }
 

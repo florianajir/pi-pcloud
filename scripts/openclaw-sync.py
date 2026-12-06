@@ -42,7 +42,7 @@ import sys
 from datetime import UTC, datetime
 
 import pilib
-from pilib import die, fix_ownership, get_env_value, log, resolve_data_location_path, safe_chmod
+from pilib import die, fix_ownership, get_env_value, log, log_warn, resolve_data_location_path, safe_chmod
 
 CONTAINER = "pi-openclaw"
 FORGEJO = "pi-forgejo"
@@ -165,7 +165,7 @@ def drop_provisioning_token(owner):
         input=sql, cwd=str(pilib.PROJECT_DIR), capture_output=True, text=True, check=False,
     )  # fmt: skip
     if proc.returncode != 0:
-        log(f"WARNING: could not delete {owner}'s {PROVISIONING_TOKEN} token; revoke it in Forgejo's settings")
+        log_warn(f"could not delete {owner}'s {PROVISIONING_TOKEN} token; revoke it in Forgejo's settings")
 
 
 def provision_repositories(owner, bot):
@@ -271,7 +271,7 @@ def ensure_forgejo(data_dir, token_file, host_name):
         try:
             os.chown(token_file, CONTAINER_UID, CONTAINER_UID)
         except OSError:
-            log(f"WARNING: could not chown {token_file} to {CONTAINER_UID}; the sync container cannot read it")
+            log_warn(f"could not chown {token_file} to {CONTAINER_UID}; the sync container cannot read it")
         log("Minted the Forgejo token the sync pushes with")
     return owner
 
@@ -343,11 +343,11 @@ def sync_memory(git, remote, person):
     if shell('[ -d "$1" ]', env["GIT_DIR"]).returncode != 0:
         shell('mkdir -p "$(dirname "$1")"', env["GIT_DIR"])
         if not git.ok("init", "-q", "-b", agent, env=env):
-            log(f"WARNING: could not initialise the memory repository of {agent}")
+            log_warn(f"could not initialise the memory repository of {agent}")
             return
     exclude = shell('mkdir -p "$1/info" && printf "%s" "$2" > "$1/info/exclude"', env["GIT_DIR"], MEMORY_EXCLUDES)
     if exclude.returncode != 0:
-        log(f"WARNING: could not write the excludes of {agent}'s memory repository; nothing was committed")
+        log_warn(f"could not write the excludes of {agent}'s memory repository; nothing was committed")
         return
     git.run("add", "-A", env=env)
     if not git.ok("diff", "--cached", "--quiet", env=env):
@@ -366,13 +366,13 @@ def sync_memory(git, remote, person):
             "merge", "-q", "--no-edit", "--allow-unrelated-histories", "-X", "theirs", f"origin/{agent}", env=env
         ):
             git.run("merge", "--abort", env=env)
-            log(f"WARNING: {agent}'s memory and its Forgejo branch conflict; resolve it there, nothing was pushed")
+            log_warn(f"{agent}'s memory and its Forgejo branch conflict; resolve it there, nothing was pushed")
             return
     if not git.ok("rev-parse", "-q", "--verify", "HEAD", env=env):
         return
     push = git.run("push", "-q", remote, f"HEAD:refs/heads/{agent}", env=env)
     if push.returncode != 0:
-        log(f"WARNING: pushing {agent}'s memory failed: {push.stderr.strip()[-300:]}")
+        log_warn(f"pushing {agent}'s memory failed: {push.stderr.strip()[-300:]}")
 
 
 def sync_knowledge(git, remote):
@@ -380,10 +380,10 @@ def sync_knowledge(git, remote):
         shell('mkdir -p "$1"', GIT_DIRS)
         clone = git.run("clone", "-q", remote, KNOWLEDGE_CLONE)
         if clone.returncode != 0:
-            log(f"WARNING: cloning the knowledge base failed: {clone.stderr.strip()[-300:]}")
+            log_warn(f"cloning the knowledge base failed: {clone.stderr.strip()[-300:]}")
             return False
     if not git.ok("-C", KNOWLEDGE_CLONE, "fetch", "-q", "--prune", "origin"):
-        log("WARNING: fetching the knowledge base failed")
+        log_warn("fetching the knowledge base failed")
         return False
 
     # A fresh export, swapped in whole, so the agents never index a half
@@ -404,7 +404,7 @@ def sync_knowledge(git, remote):
         """
         proc = shell(script, KNOWLEDGE_CLONE, KNOWLEDGE_VIEW, head)
         if proc.returncode != 0:
-            log(f"WARNING: exporting the knowledge base failed: {proc.stderr.strip()[-300:]}")
+            log_warn(f"exporting the knowledge base failed: {proc.stderr.strip()[-300:]}")
         else:
             log(f"The agents now read knowledge base {head[:10]}")
     return True
@@ -478,7 +478,7 @@ def propose(git, owner, person):
         "-o", "force-push=true",
     )  # fmt: skip
     if push.returncode != 0:
-        log(f"WARNING: opening {agent}'s proposal failed: {push.stderr.strip()[-300:]}")
+        log_warn(f"opening {agent}'s proposal failed: {push.stderr.strip()[-300:]}")
     else:
         shell('printf "%s\\n" "$2" > "$1"', tree_marker, tree)
         match = re.search(rf"/{KNOWLEDGE_REPO}/pulls/(\d+)", push.stderr)
@@ -500,7 +500,7 @@ def prune_staged_media(image, volume):
         f'-type d -mtime +{STAGED_MEDIA_DAYS} -exec rm -rf {{}} + 2>/dev/null; true',
     )  # fmt: skip
     if proc.returncode != 0:
-        log(f"WARNING: could not prune old attachments from the workspaces: {proc.stderr.strip()[-300:]}")
+        log_warn(f"could not prune old attachments from the workspaces: {proc.stderr.strip()[-300:]}")
 
 
 def main():

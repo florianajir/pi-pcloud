@@ -151,12 +151,12 @@ desired_hairpin_ip() {
     )" || wan_ip=""
 
     if [ -z "$wan_ip" ]; then
-        log "WARNING: tailscale netcheck returned no public IPv4, leaving WAN_HAIRPIN_IP as it is"
+        log_warn "tailscale netcheck returned no public IPv4, leaving WAN_HAIRPIN_IP as it is"
         return 1
     fi
 
     if ! is_globally_routable "$wan_ip"; then
-        log "WARNING: $wan_ip is CGNAT or private, not a source worth allowlisting - leaving WAN_HAIRPIN_IP as it is"
+        log_warn "$wan_ip is CGNAT or private, not a source worth allowlisting - leaving WAN_HAIRPIN_IP as it is"
         return 1
     fi
 
@@ -183,7 +183,7 @@ lan_prefixes6() {
     parent="${parent:-eth0}"
 
     if ! routes="$(ip -6 route show dev "$parent" 2>/dev/null)"; then
-        log "WARNING: could not read IPv6 routes on $parent, leaving HOST_LAN_SUBNET6 as it is"
+        log_warn "could not read IPv6 routes on $parent, leaving HOST_LAN_SUBNET6 as it is"
         return 1
     fi
 
@@ -198,7 +198,7 @@ lan_prefixes6() {
     # NetworkManager restart - and clearing on that recreates Traefik twice and
     # 403s every LAN IPv6 client in between. An address outlives those.
     if [ -z "$out" ] && ip -6 addr show dev "$parent" scope global 2>/dev/null | grep -q inet6; then
-        log "WARNING: $parent has a global IPv6 address but no on-link prefix route, leaving HOST_LAN_SUBNET6 as it is"
+        log_warn "$parent has a global IPv6 address but no on-link prefix route, leaving HOST_LAN_SUBNET6 as it is"
         return 1
     fi
 

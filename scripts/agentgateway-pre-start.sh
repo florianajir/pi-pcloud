@@ -124,7 +124,7 @@ main() {
 
     client_secret="$(get_oidc_secret agentgateway)" || client_secret=""
     if [ -z "$client_secret" ]; then
-        log "WARNING: no Authelia OIDC secret for agentgateway yet; it will not start until there is one"
+        log_warn "no Authelia OIDC secret for agentgateway yet; it will not start until there is one"
         return 0
     fi
 
@@ -144,10 +144,10 @@ main() {
     # owns and a secret this script wrote 0600.
     if [ "$(stat -c '%u:%g' "$data_dir" 2>/dev/null || echo unknown)" != "${WRITER_UID}:${WRITER_GID}" ]; then
         chown "${WRITER_UID}:${WRITER_GID}" "$data_dir" 2>/dev/null \
-            || log "WARNING: could not chown $data_dir to ${WRITER_UID}:${WRITER_GID}; agentgateway cannot write its database"
+            || log_warn "could not chown $data_dir to ${WRITER_UID}:${WRITER_GID}; agentgateway cannot write its database"
     fi
 
-    log "Ensured agentgateway secrets and data directory"
+    log_debug "Ensured agentgateway secrets and data directory"
 }
 
 main "$@"

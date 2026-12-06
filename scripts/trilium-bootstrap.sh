@@ -40,7 +40,7 @@ claim_instance() {
     local status="" password=""
 
     status="$(setup_status)" || {
-        log "WARNING: Trilium did not answer /api/setup/status; skipping"
+        log_warn "Trilium did not answer /api/setup/status; skipping"
         return 1
     }
 
@@ -58,14 +58,14 @@ claim_instance() {
         log "Creating Trilium's initial document (without the demo notes)"
         printf '{}' \
             | api_send_json_stdin POST "$TRILIUM_URL" "/api/setup/new-document?skipDemoDb=true" >/dev/null 2>&1 || {
-            log "WARNING: Trilium refused to create the initial document"
+            log_warn "Trilium refused to create the initial document"
             return 1
         }
     fi
 
     password="$(get_env_value PASSWORD)"
     [ -n "$password" ] || {
-        log "WARNING: PASSWORD is empty; cannot claim Trilium"
+        log_warn "PASSWORD is empty; cannot claim Trilium"
         return 1
     }
 
@@ -142,7 +142,7 @@ apply_options() {
     current="$(api_get_with_cookie "$TRILIUM_URL" "/api/options" "$cookies" 2>/dev/null)" || current='{}'
     if printf '%s' "$current" | jq -e --argjson d "$desired" \
         'to_entries | map(select(.key as $k | $d | has($k))) | from_entries == $d' >/dev/null 2>&1; then
-        log "Trilium AI and MCP options already match"
+        log_debug "Trilium AI and MCP options already match"
         return 0
     fi
 
@@ -151,7 +151,7 @@ apply_options() {
         -H "x-csrf-token: $csrf_token" \
         -H 'Content-Type: application/json' \
         "$TRILIUM_URL/api/options" >/dev/null 2>&1 \
-        || { log "WARNING: Trilium refused the options update"; return 1; }
+        || { log_warn "Trilium refused the options update"; return 1; }
 
     # Says what was written, not what the function is for: the AI half is
     # skipped whenever agentgateway is absent or silent, and a fixed message
@@ -212,13 +212,13 @@ refresh_agentgateway() {
     container_is_running "pi-agentgateway" || return 0
 
     run_script agentgateway-pre-start.sh >/dev/null 2>&1 \
-        || { log "WARNING: could not re-render agentgateway's environment"; return 0; }
+        || { log_warn "could not re-render agentgateway's environment"; return 0; }
     # up -d, not restart: env_file values are frozen at container creation.
     # --no-deps, as every other targeted recreate here: without it compose also
     # evaluates authelia, traefik and llama-cpp and blocks this post-start hook
     # on their healthchecks.
     compose up -d --no-deps agentgateway >/dev/null 2>&1 \
-        || log "WARNING: could not recreate agentgateway with the new token"
+        || log_warn "could not recreate agentgateway with the new token"
 }
 
 main() {
@@ -245,14 +245,14 @@ main() {
             # csrf_cookie already carries the session id, so it replaces it
             apply_options "$csrf_cookie" "$csrf_token" || failed=1
         else
-            log "WARNING: could not obtain a CSRF token from Trilium"
+            log_warn "could not obtain a CSRF token from Trilium"
             failed=1
         fi
     else
         # Normal once SSO is enrolled: nothing is broken, there is simply no way
         # in from a script any more. See docs/AI.md.
-        log "No password session (SSO enrolled, or an owner password this stack did not set)"
-        log "  Leaving Trilium's AI and MCP options alone; set them in Options -> AI."
+        log_debug "No password session (SSO enrolled, or an owner password this stack did not set)"
+        log_debug "  Leaving Trilium's AI and MCP options alone; set them in Options -> AI."
     fi
 
     # Not `mint && refresh || case`: that also runs the handler when *refresh*
@@ -271,7 +271,7 @@ main() {
     # that is a red boot. An instance we do not own must stay 0 - otherwise
     # every later `make update` fails on a working setup.
     if [ "$failed" -eq 1 ]; then
-        log "ERROR: Trilium is owned by this stack but could not be configured;"
+        log_error "Trilium is owned by this stack but could not be configured;"
         log "  run tests/trilium-api-contract.sh - the API this hook drives may have moved."
         return 1
     fi

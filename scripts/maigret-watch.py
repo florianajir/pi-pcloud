@@ -52,6 +52,7 @@ from pilib import (
     fix_ownership,
     get_env_value,
     log,
+    log_warn,
     matrix_account_exists,
     matrix_api,
     matrix_login,
@@ -333,7 +334,7 @@ def room_for(token: str, rooms: dict, uid: str, user_id: str) -> str:
         "invite": [user_id],
     })  # fmt: skip
     if status != 200 or not created.get("room_id"):
-        log(f"WARNING: creating {uid}'s weekly check conversation answered {status} {created.get('errcode', '')}")
+        log_warn(f"creating {uid}'s weekly check conversation answered {status} {created.get('errcode', '')}")
         return ""
     rooms[uid] = {**(rooms.get(uid) or {}), "room_id": created["room_id"]}
     return created["room_id"]
@@ -371,7 +372,7 @@ def check_person(person: Person, previous: dict, false_sites: set[str], now: str
     found_breaches = breaches_of(person.email)
     time.sleep(XON_SPACING_S)
     if found_breaches is None:
-        log(f"WARNING: XposedOrNot did not answer for {person.uid}; their breaches stay as they were")
+        log_warn(f"XposedOrNot did not answer for {person.uid}; their breaches stay as they were")
         record["breaches"] = previous.get("breaches") or {}
     else:
         record["breaches"] = merge_breaches(previous.get("breaches") or {}, found_breaches, now)
@@ -379,7 +380,7 @@ def check_person(person: Person, previous: dict, false_sites: set[str], now: str
         log(f"{person.uid}'s address has no part before the @ that maigret can search; only breaches are checked")
     found_accounts = scan(person.username, person.agent) if person.username else {}
     if found_accounts is None:
-        log(f"WARNING: maigret could not search {person.uid}'s username; their accounts stay as they were")
+        log_warn(f"maigret could not search {person.uid}'s username; their accounts stay as they were")
         record["accounts"] = previous.get("accounts") or {}
     else:
         record["accounts"] = merge_accounts(previous.get("accounts") or {}, found_accounts, person.username,
@@ -450,7 +451,7 @@ def run(dry_run: bool) -> None:
                 matrix_logout(token)
             write_json(watch_dir / ROOMS, rooms)
         else:
-            log("WARNING: the assistant's Matrix account could not sign in; the news waits for the next run")
+            log_warn("the assistant's Matrix account could not sign in; the news waits for the next run")
     fix_ownership(watch_dir.parent)
     log(f"Checked {len(checked)} people; {len(false_sites)} sites claim any name; told {told} of {len(posts)}")
 

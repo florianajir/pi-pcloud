@@ -120,7 +120,7 @@ ensure_service_roles() {
     # An empty parse is a renamed variable, not a cluster with no services, and
     # would silently turn this whole pass into a no-op.
     if [ -z "$services" ]; then
-        log "WARNING: no SERVICES list in config/postgres/init-databases.sh; skipping role check"
+        log_warn "no SERVICES list in config/postgres/init-databases.sh; skipping role check"
         return 0
     fi
 
@@ -129,7 +129,7 @@ ensure_service_roles() {
     # an interrupted first run that left one without the other is repaired too.
     existing="$(psql_postgres -c \
         "SELECT rolname FROM pg_roles INTERSECT SELECT datname FROM pg_database;")" \
-        || { log "WARNING: could not list the roles in this cluster"; return 0; }
+        || { log_warn "could not list the roles in this cluster"; return 0; }
 
     missing=""
     for service in $services; do
@@ -137,7 +137,7 @@ ensure_service_roles() {
         # Being [a-z0-9-] only, it is also a literal grep pattern.
         case "$service" in
             *[!a-z0-9-]*)
-                log "WARNING: ignoring unexpected service name '$service' in the SERVICES list"
+                log_warn "ignoring unexpected service name '$service' in the SERVICES list"
                 continue
                 ;;
         esac
@@ -148,14 +148,14 @@ ensure_service_roles() {
 
     password="$(get_env_value PASSWORD)"
     if [ -z "$password" ]; then
-        log "WARNING: PASSWORD is empty, cannot create the missing role(s):$missing"
+        log_warn "PASSWORD is empty, cannot create the missing role(s):$missing"
         return 0
     fi
     password_sql="$(sql_escape "$password")"
 
     for service in $missing; do
         if ! create_role_and_database "$service" "$password_sql" >/dev/null; then
-            log "WARNING: could not create the $service role and database"
+            log_warn "could not create the $service role and database"
             continue
         fi
         log "$service: created the missing role/database (it joined this cluster after it was initialised)"
@@ -164,7 +164,7 @@ ensure_service_roles() {
         # extensions as postgres. Without them immich-server's first migration
         # fails on "permission denied to create extension".
         if [ "$service" = immich ] && ! create_immich_extensions >/dev/null; then
-            log "WARNING: could not create the immich extensions (vchord, earthdistance)"
+            log_warn "could not create the immich extensions (vchord, earthdistance)"
         fi
     done
 }
@@ -174,7 +174,7 @@ ensure_service_roles() {
 ensure_immich_not_superuser() {
     is_super="$(psql_postgres -c \
         "SELECT rolsuper FROM pg_roles WHERE rolname = 'immich';")" \
-        || { log "WARNING: could not read the immich role's attributes"; return 0; }
+        || { log_warn "could not read the immich role's attributes"; return 0; }
 
     case "$is_super" in
         f)  : ;;
@@ -182,11 +182,11 @@ ensure_immich_not_superuser() {
             if psql_postgres -c 'ALTER ROLE immich WITH NOSUPERUSER;' >/dev/null; then
                 log "revoked SUPERUSER from the immich role (restored or pre-migration cluster)"
             else
-                log "WARNING: could not revoke SUPERUSER from the immich role"
+                log_warn "could not revoke SUPERUSER from the immich role"
             fi
             ;;
         '') log "no immich role in this cluster, nothing to assert" ;;
-        *)  log "WARNING: unexpected rolsuper value '$is_super' for the immich role" ;;
+        *)  log_warn "unexpected rolsuper value '$is_super' for the immich role" ;;
     esac
 }
 
@@ -220,15 +220,15 @@ update_immich_extensions() {
     # entirely the wrong place for why the extension update was skipped.
     has_db="$(psql_postgres -c \
         "SELECT 1 FROM pg_database WHERE datname = 'immich';")" \
-        || { log "WARNING: could not list the databases in this cluster"; return 0; }
+        || { log_warn "could not list the databases in this cluster"; return 0; }
 
     if [ "$has_db" != "1" ]; then
-        log "no immich database in this cluster, skipping extension updates"
+        log_debug "no immich database in this cluster, skipping extension updates"
         return 0
     fi
 
     remaining="$(outdated_count)" \
-        || { log "WARNING: could not read the immich extension versions"; return 0; }
+        || { log_warn "could not read the immich extension versions"; return 0; }
 
     pass=0
     while [ "$remaining" != "0" ] && [ "$pass" -lt "$MAX_PASSES" ]; do
@@ -237,7 +237,7 @@ update_immich_extensions() {
 
         previous="$remaining"
         remaining="$(outdated_count)" \
-            || { log "WARNING: could not re-read the immich extension versions"; return 0; }
+            || { log_warn "could not re-read the immich extension versions"; return 0; }
 
         # A pass that changed nothing will not change anything next time either.
         [ "$remaining" != "$previous" ] || break
@@ -245,12 +245,12 @@ update_immich_extensions() {
 
     if [ "$remaining" = "0" ]; then
         if [ "$pass" -eq 0 ]; then
-            log "immich extensions are current"
+            log_debug "immich extensions are current"
         else
             log "immich extensions updated in $pass pass(es)"
         fi
     else
-        log "WARNING: $remaining immich extension(s) still outdated after $pass pass(es); see the psql errors above"
+        log_warn "$remaining immich extension(s) still outdated after $pass pass(es); see the psql errors above"
     fi
 }
 

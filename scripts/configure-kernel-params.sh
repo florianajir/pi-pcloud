@@ -140,7 +140,7 @@ drop_own_params() {
 main() {
     local cmdline=""
     if ! cmdline="$(find_cmdline)"; then
-        log "No cmdline.txt under /boot (not a Raspberry Pi boot layout); skipping kernel parameters"
+        log_debug "No cmdline.txt under /boot (not a Raspberry Pi boot layout); skipping kernel parameters"
         return 0
     fi
 
@@ -170,7 +170,7 @@ main() {
         done
 
         if [ -z "$pending" ]; then
-            log "Kernel parameters already set:$(printf ' %s' $KERNEL_PARAMS)"
+            log_debug "Kernel parameters already set:$(printf ' %s' $KERNEL_PARAMS)"
             return 0
         fi
     fi
