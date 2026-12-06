@@ -70,9 +70,10 @@ psql_immich() {
 # existing install started a container that could only crash-loop.
 #
 # CREATE, never ALTER: the password of an existing role belongs to
-# scripts/rotate-password.sh, and re-asserting PASSWORD here would undo a
-# rotation on the next boot. A new role gets PASSWORD because that is what the
-# service is handed in its environment - the same value both sides read.
+# scripts/rotate-password.sh, or to `rotate-secret.sh postgres-roles` for a role
+# with one of its own, and re-asserting it here would undo a rotation on the
+# next boot. A new role gets what its service is handed - PASSWORD, or the file
+# postgres-pre-start.sh wrote for it - so both sides read the same value.
 
 # The one list, read from the script that owns it rather than restated here.
 postgres_backed_services() {
@@ -148,15 +149,19 @@ ensure_service_roles() {
 
     [ -n "$missing" ] || return 0
 
-    password="$(get_env_value PASSWORD)"
-    if [ -z "$password" ]; then
-        log_warn "PASSWORD is empty, cannot create the missing role(s):$missing"
-        return 0
-    fi
-    password_sql="$(sql_escape "$password")"
-
+    own_roles=" $(postgres_own_password_roles) "
     for service in $missing; do
-        if ! create_role_and_database "$service" "$password_sql" >/dev/null; then
+        # Never PASSWORD for a role that keeps its own: a file this run cannot
+        # read (a non-root `make enable`) must not quietly become the shared one.
+        case "$own_roles" in
+            *" $service "*) password="$(cat "$(postgres_role_password_dir)/$service" 2>/dev/null || true)" ;;
+            *) password="$(get_env_value PASSWORD)" ;;
+        esac
+        if [ -z "$password" ]; then
+            log_warn "no password to create the $service role with; it stays missing"
+            continue
+        fi
+        if ! create_role_and_database "$service" "$(sql_escape "$password")" >/dev/null; then
             log_warn "could not create the $service role and database"
             continue
         fi

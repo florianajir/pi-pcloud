@@ -305,6 +305,8 @@ jobs:
           test ! -d ./config/headplane/config.yaml
           test -f /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_admin_token_hash
           test ! -d /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_admin_token_hash
+          test -f /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_database_url
+          test ! -d /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_database_url
           test -f ./config/headscale/config.yaml
           test -f ./config/headscale/policy.hujson
 
@@ -368,20 +370,24 @@ jobs:
           fi
 
       # Before the bootstraps, so this judges init-databases.sh and not the
-      # hook that repairs it. lldap is the control: the same TCP path, with a
-      # role that must still get in, so a refusal for any other reason fails.
-      - name: Check the database superuser is refused over TCP
+      # hook that repairs it. Each refusal has a control on the same TCP path -
+      # lldap with PASSWORD, vaultwarden with its own file - so a refusal for
+      # any other reason fails too.
+      - name: Check who PASSWORD logs in as
         run: |
           set -euo pipefail
           login() {
-            PGPASSWORD="${PASSWORD}" docker compose exec -T -e PGPASSWORD postgres \
+            PGPASSWORD="$2" docker compose exec -T -e PGPASSWORD postgres \
               psql -h postgres -U "$1" -d "$1" -Atc 'SELECT 1'
           }
-          login lldap >/dev/null
-          if login postgres >/dev/null 2>&1; then
-            echo "::error::the postgres superuser accepts PASSWORD over TCP"
-            exit 1
-          fi
+          login lldap "${PASSWORD}" >/dev/null
+          login vaultwarden "$(cat /tmp/pi-pcloud-ci-data/authelia-config/secrets/postgres/vaultwarden)" >/dev/null
+          for role in postgres vaultwarden; do
+            if login "$role" "${PASSWORD}" >/dev/null 2>&1; then
+              echo "::error::the $role role accepts PASSWORD over TCP"
+              exit 1
+            fi
+          done
 
       # The one thing `up --wait` cannot see: every healthcheck it ran talked to
       # a container on its own port, and none of them went through Traefik.

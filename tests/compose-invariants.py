@@ -542,10 +542,11 @@ def registry_of(image):
     return "docker.io"
 
 
-def postgres_roles(repo_dir):
-    """The one list that creates a role and a database per service."""
+def postgres_roles(repo_dir, variable="SERVICES"):
+    """A list from init-databases.sh: every role by default, or the ones that
+    keep a password of their own (OWN_PASSWORD_SERVICES)."""
     source = Path(repo_dir, "config/postgres/init-databases.sh").read_text()
-    match = re.search(r'^SERVICES="([^"]+)"', source, re.M)
+    match = re.search(rf'^{variable}="([^"]*)"', source, re.M)
     if not match:
         return None
     return set(match.group(1).split())
@@ -967,6 +968,13 @@ def main():
         expected = {PG_ROLE_ALIAS.get(name, name) for name in backed}
         for role in sorted(roles - expected):
             report("POSTGRES", f"init-databases.sh creates role {role}, which no service depends on postgres for")
+        # A typo here would leave a role on PASSWORD while its service reads a
+        # file that init-databases.sh never used.
+        own = postgres_roles(repo_dir, "OWN_PASSWORD_SERVICES")
+        if own is None:
+            report("POSTGRES", 'could not read OWN_PASSWORD_SERVICES="..." from config/postgres/init-databases.sh')
+        for role in sorted((own or set()) - roles):
+            report("POSTGRES", f"OWN_PASSWORD_SERVICES names {role}, which SERVICES does not create")
 
     for name, service in sorted(services.items()):
         keys = set(service["homepage_label_keys"])

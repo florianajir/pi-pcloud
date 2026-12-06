@@ -2,8 +2,9 @@
 set -eu
 
 # Runs once from docker-entrypoint-initdb.d, on a fresh PGDATA: one role plus
-# one database per Postgres-backed service, all sharing $POSTGRES_PASSWORD.
-# Rotating that password afterwards is scripts/rotate-password.sh's job.
+# one database per Postgres-backed service, sharing $POSTGRES_PASSWORD except
+# where a role keeps its own (OWN_PASSWORD_SERVICES below). Rotating the shared
+# one afterwards is scripts/rotate-password.sh's job.
 
 TEMP_SQL=$(mktemp)
 trap 'rm -f "$TEMP_SQL"' EXIT
@@ -16,12 +17,35 @@ sql_escape() {
     printf '%s' "$1" | sed "s/'/''/g"
 }
 
-PASSWORD_SQL=$(sql_escape "$POSTGRES_PASSWORD")
-
 # Role name and database name are identical for every service.
 SERVICES="immich nextcloud authelia lldap open-webui vaultwarden freshrss forgejo"
 
+# These roles keep a generated password of their own, so a container holding
+# PASSWORD cannot log in as them. scripts/postgres-pre-start.sh writes one file
+# per role into the directory compose mounts here, before this script can run;
+# `make rotate-secret TARGET=postgres-roles` rotates them, and rotate-password.sh
+# must leave them out. On a cluster that already exists, a role added here
+# takes that rotation once.
+OWN_PASSWORD_SERVICES="vaultwarden"
+OWN_PASSWORD_DIR=/run/secrets/postgres
+
+role_password() {
+    case " $OWN_PASSWORD_SERVICES " in
+        *" $1 "*)
+            if [ ! -s "$OWN_PASSWORD_DIR/$1" ]; then
+                echo "no password file for the $1 role in $OWN_PASSWORD_DIR" >&2
+                return 1
+            fi
+            cat "$OWN_PASSWORD_DIR/$1"
+            ;;
+        *) printf '%s' "$POSTGRES_PASSWORD" ;;
+    esac
+}
+
 for service in $SERVICES; do
+    # Two assignments: a failure inside a nested substitution would not stop set -e.
+    password=$(role_password "$service")
+    PASSWORD_SQL=$(sql_escape "$password")
     cat >> "$TEMP_SQL" << EOF
 -- $service
 DO \$\$

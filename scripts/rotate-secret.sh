@@ -28,6 +28,7 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 
 BACKREST_CONTAINER="pi-backrest"
+POSTGRES_CONTAINER="pi-postgres"
 REDIS_CONTAINER="pi-redis"
 BACKREST_CONFIG="${PROJECT_DIR}/config/backrest/config.json"
 HOMEPAGE_BACKREST_SECRET="${PROJECT_DIR}/config/homepage/secrets/backrest_password"
@@ -62,6 +63,8 @@ Targets:
   ntfy            every ntfy password and token  -> ntfy.env and every publisher
   redis-auth      the shared Redis password      -> the secrets dir, valkey's included
                                                     conf, authelia + immich + nextcloud
+  postgres-roles  Postgres roles with a password -> the secrets dir, each role and
+                  of their own (vaultwarden)        the service named after it
 
 Options:
   --check   report drift between a secret and its consumers; change nothing
@@ -72,7 +75,7 @@ EOF
 
 case "$TARGET" in
     "") usage; exit 1 ;;
-    --list) printf '%s\n' backrest-auth restic-s3 restic-usb s3-keys beszel-token n8n-runner vaultwarden ntfy redis-auth; exit 0 ;;
+    --list) printf '%s\n' backrest-auth restic-s3 restic-usb s3-keys beszel-token n8n-runner vaultwarden ntfy redis-auth postgres-roles; exit 0 ;;
 esac
 
 # --- Rollback bookkeeping -----------------------------------------------------
@@ -501,6 +504,7 @@ do_check() {
         vaultwarden)   check_secret_file "$(resolve_data_location_path)/authelia-config/secrets/vaultwarden_admin_token" "the Vaultwarden admin token" ;;
         redis-auth)    check_redis_auth ;;
         ntfy)          check_generated_env_file "${PROJECT_DIR}/config/ntfy/ntfy.env" NTFY_AUTH_USERS "ntfy.env" pi-ntfy ;;
+        postgres-roles) check_postgres_roles ;;
         *) die "unknown target '$TARGET' (see --list)" ;;
     esac
 }
@@ -516,6 +520,7 @@ do_rotate() {
         vaultwarden)   rotate_vaultwarden ;;
         ntfy)          rotate_ntfy ;;
         redis-auth)    rotate_redis_auth ;;
+        postgres-roles) rotate_postgres_roles ;;
         *) die "unknown target '$TARGET' (see --list)" ;;
     esac
 }
@@ -591,6 +596,82 @@ rotate_vaultwarden() {
     run_script vaultwarden-pre-start.sh >/dev/null || fail "vaultwarden-pre-start.sh failed"
     [ -s "$_dir/vaultwarden_admin_token" ] || fail "the token was not regenerated"
     recreate_enabled vaultwarden || fail "could not recreate vaultwarden"
+}
+
+# Over the container's own service name: pg_hba trusts localhost without a
+# password, so a login there would accept any value. PGPASSWORD by name, never
+# in argv.
+postgres_role_accepts() {
+    PGPASSWORD="$(cat "$2")" docker exec -e PGPASSWORD "$POSTGRES_CONTAINER" \
+        psql -h postgres -U "$1" -d "$1" -Atqc 'SELECT 1' >/dev/null 2>&1
+}
+
+# Presence is not the question: the role has to accept the file's password, or
+# its service and backrest fail at their next connection.
+check_postgres_roles() {
+    _dir="$(postgres_role_password_dir)"
+    _drift=0
+    _unknown=0
+    for _role in $(postgres_own_password_roles); do
+        _rc=0
+        check_secret_file "$_dir/$_role" "the $_role role's Postgres password" || _rc=$?
+        case "$_rc" in
+            0) ;;
+            2) _unknown=1; continue ;;
+            *) _drift=1; continue ;;
+        esac
+        if ! container_is_running "$POSTGRES_CONTAINER"; then
+            log "UNKNOWN: $POSTGRES_CONTAINER is not running"
+            _unknown=1
+        elif postgres_role_accepts "$_role" "$_dir/$_role"; then
+            log "OK: the $_role role accepts the password in the secrets directory"
+        else
+            log "DRIFT: the $_role role rejects the password in the secrets directory"
+            _drift=1
+        fi
+    done
+    [ "$_drift" -eq 0 ] || return 1
+    [ "$_unknown" -eq 0 ] || return 2
+}
+
+# Each role's consumer is the service named after it, which renders its own copy
+# in its pre-start hook (vaultwarden's database URL). Backrest reads the file at
+# every dump, so it needs no recreate.
+rotate_postgres_roles() {
+    [ "$(id -u)" -eq 0 ] ||
+        die "the Authelia secrets directory is root:root 0700 - re-run with sudo"
+    container_is_running "$POSTGRES_CONTAINER" ||
+        die "$POSTGRES_CONTAINER is not running, so no role can take a new password"
+    _dir="$(postgres_role_password_dir)"
+    _roles="$(postgres_own_password_roles)"
+    [ -n "$_roles" ] || { log "no Postgres role keeps a password of its own"; return 0; }
+
+    for _role in $_roles; do
+        backup_path "$_dir/$_role"
+        rm -f "$_dir/$_role"
+    done
+    run_script postgres-pre-start.sh >/dev/null || fail "postgres-pre-start.sh failed"
+
+    for _role in $_roles; do
+        [ -s "$_dir/$_role" ] || fail "the $_role role's password was not regenerated"
+        # The statement on stdin: argv is world-readable in the host's process table.
+        printf "ALTER ROLE \"%s\" WITH PASSWORD '%s';\n" "$_role" "$(sql_escape "$(cat "$_dir/$_role")")" |
+            docker exec -i "$POSTGRES_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q >/dev/null ||
+            fail "could not give the $_role role its new password"
+        # The role now refuses the old password: putting the old file back would
+        # break what a rollback is meant to repair.
+        ROLLBACK_ENABLED=0
+    done
+
+    for _role in $_roles; do
+        [ -f "$SCRIPT_DIR/${_role}-pre-start.sh" ] || continue
+        enabled_services | grep -qx "$_role" || continue
+        run_script "${_role}-pre-start.sh" >/dev/null || fail "${_role}-pre-start.sh failed"
+    done
+    # --force: the files changed, the service definitions did not.
+    # shellcheck disable=SC2086  # deliberate word splitting into a service list
+    recreate_enabled --force $_roles || fail "could not recreate:$_roles"
+    check_postgres_roles || fail "a role does not accept the password in its file"
 }
 
 rotate_beszel_token() {

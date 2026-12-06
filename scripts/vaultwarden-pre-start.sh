@@ -66,3 +66,21 @@ fi
 # could only read it with sudo in between.
 fix_ownership "$TOKEN_FILE"
 fix_ownership "$HASH_FILE"
+
+# The connection string, from the role password scripts/postgres-pre-start.sh
+# writes: Vaultwarden takes a database URL, never a separate password, and reads
+# it through DATABASE_URL_FILE. The password is hex, so it needs no escaping.
+# Rendered whenever it differs, so a rotated password reaches it.
+ROLE_PASSWORD_FILE="$(postgres_role_password_dir)/vaultwarden"
+URL_FILE="$SECRETS_DIR/vaultwarden_database_url"
+
+[ -s "$ROLE_PASSWORD_FILE" ] ||
+    die "no Postgres password for the vaultwarden role in $ROLE_PASSWORD_FILE (postgres-pre-start.sh writes it)"
+_url="postgresql://vaultwarden:$(cat "$ROLE_PASSWORD_FILE")@postgres/vaultwarden"
+if [ "$(cat "$URL_FILE" 2>/dev/null || true)" != "$_url" ]; then
+    printf '%s\n' "$_url" | write_secret_file "$URL_FILE" ||
+        die "could not write $URL_FILE"
+    safe_chmod 600 "$URL_FILE"
+    log "Rendered the Vaultwarden database URL"
+fi
+fix_ownership "$URL_FILE"

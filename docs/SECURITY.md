@@ -254,7 +254,7 @@ Users enrol at the Authelia portal under **Security**, with **TOTP** (any authen
 
 ## Vaultwarden
 
-Served at `https://vault.<HOST_NAME>`. Its data lives in the shared PostgreSQL instance (database and role `vaultwarden`, created by `config/postgres/init-databases.sh`), so it is dumped by `scripts/db-backup.sh vaultwarden` from a Backrest snapshot hook like every other database here. Only attachments, sends and the RSA signing key stay on disk, in `${DATA_LOCATION}/vaultwarden`. It reaches PostgreSQL over its own internal `vault` network, which deliberately does not include LLDAP.
+Served at `https://vault.<HOST_NAME>`. Its data lives in the shared PostgreSQL instance (database and role `vaultwarden`, created by `config/postgres/init-databases.sh` with a password of its own rather than `PASSWORD` — see [The shared PostgreSQL](#the-shared-postgresql)), so it is dumped by `scripts/db-backup.sh vaultwarden` from a Backrest snapshot hook like every other database here. Only attachments, sends and the RSA signing key stay on disk, in `${DATA_LOCATION}/vaultwarden`. It reaches PostgreSQL over its own internal `vault` network, which deliberately does not include LLDAP.
 
 **Accounts.** `SIGNUPS_ALLOWED` is `false`: the router sits behind the LAN allowlist only, so open registration would let anyone on the LAN or the tailnet create a vault. `INVITATIONS_ALLOWED` stays `true`, and `ADMIN_TOKEN` is set, so `/admin` is where you invite people. Read the token with:
 
@@ -289,12 +289,14 @@ Generated on first start, mode `600`, under `${DATA_LOCATION}/authelia-config/se
 | `storage_encryption_key` | Database credential encryption |
 | `oidc_hmac_secret` | OIDC token HMAC |
 | `oidc_private_key.pem` | RSA key for JWT RS256 |
-| `oidc_<client>_secret.txt` + `_hash` | Per-client shared secrets — plaintext mounted into the client, PBKDF2 hash for Authelia. One pair per client in the table above. Grafana's plaintext is the one `0644` exception — see [below](#the-shared-redis-is-authenticated) |
+| `oidc_<client>_secret.txt` + `_hash` | Per-client shared secrets — plaintext mounted into the client, PBKDF2 hash for Authelia. One pair per client in the table above. Grafana's plaintext is `0644`, like the `postgres/` files — see [below](#the-shared-redis-is-authenticated) |
 | `db_password` | Authelia's Postgres password |
 | `ldap_password` | LLDAP bind password |
 | `redis_password` | The shared Redis password — see [below](#the-shared-redis-is-authenticated). Written by `scripts/redis-pre-start.sh` |
 | `vaultwarden_admin_token` | Vaultwarden `/admin` token, plaintext — the one you type. Written by `scripts/vaultwarden-pre-start.sh`, never mounted into any container |
 | `vaultwarden_admin_token_hash` | Argon2id digest of the above, the only form Vaultwarden receives |
+| `vaultwarden_database_url` | Vaultwarden's connection string, carrying its role's own Postgres password. Written by `scripts/vaultwarden-pre-start.sh` |
+| `postgres/<role>` | The password of each Postgres role that does not share `PASSWORD` — see [below](#the-shared-postgresql). `0644` in a `0755` directory, because the postgres init script reads them as uid 999. Written by `scripts/postgres-pre-start.sh` |
 | `freshrss_oidc_crypto_key` | `OIDCCryptoPassphrase` for FreshRSS's `mod_auth_openidc`, which encrypts that module's session cookie and cache. Independent of `PASSWORD`; regenerating it only signs everyone out. Written by `scripts/freshrss-pre-start.sh` |
 | `homepage_auth_secret` | `HOMEPAGE_AUTH_SECRET` — the key NextAuth signs and encrypts Homepage's session cookie with. Independent of `PASSWORD`; regenerating it only signs everyone out. Written by `scripts/homepage-pre-start.sh` |
 
@@ -444,6 +446,15 @@ postgres` still gets in through the local socket's `trust` — all that the boot
 upgrade, `rotate-password.sh` and a [dump restore](BACKUP.md#postgresql-dumps) need.
 `init-databases.sh` drops it when the cluster is created, and `postgres-bootstrap.sh` on every boot
 as well, because the target cluster of a [major upgrade](POSTGRES-UPGRADE.md) starts with one.
+
+**The vault's role has a password of its own.** The service roles share `PASSWORD`, except those
+`OWN_PASSWORD_SERVICES` lists in `init-databases.sh`: `vaultwarden`, so that no other container
+can open the vault's database. `scripts/postgres-pre-start.sh` generates each such password into
+`${DATA_LOCATION}/authelia-config/secrets/postgres/` before the cluster starts, so the role is
+created with it; Vaultwarden reads it inside the URL `vaultwarden-pre-start.sh` renders, and
+Backrest through `VAULTWARDEN_DB_PASSWORD_FILE`. `rotate-password.sh` leaves those roles alone:
+`make rotate-secret TARGET=postgres-roles` rotates them, and moves a newly listed role onto its own
+password on a cluster that already exists.
 
 ## Network segmentation
 

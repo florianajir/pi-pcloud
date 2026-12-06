@@ -546,7 +546,8 @@ services:
       - IMMICH_SQL_BACKUP_KEEP=7
       - VAULTWARDEN_DB_NAME=vaultwarden
       - VAULTWARDEN_DB_USER=vaultwarden
-      - VAULTWARDEN_DB_PASSWORD=${PASSWORD}
+      # The role's own password, from scripts/postgres-pre-start.sh.
+      - VAULTWARDEN_DB_PASSWORD_FILE=/userdata/authelia-config/secrets/postgres/vaultwarden
       - VAULTWARDEN_SQL_BACKUP_DIR=/userdata/vaultwarden/backups
       - VAULTWARDEN_SQL_BACKUP_KEEP=7
       - FRESHRSS_DB_NAME=freshrss

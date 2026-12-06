@@ -165,6 +165,13 @@ service on the old password: add it to `rotate_postgres_roles()` in
 container restart and the Backrest dump credentials on that flag. Step 8's dump hook
 needs the same `<SERVICE>_DB_*` and `_SQL_BACKUP_DIR` variables on `backrest`.
 
+A database no other container should be able to open (Vaultwarden's) takes a
+password of its own instead: list the role in `OWN_PASSWORD_SERVICES` as well, hand
+the service its file from `postgres_role_password_dir` (a `*_FILE` variable, or a URL
+its pre-start hook renders), give `backrest` `<SERVICE>_DB_PASSWORD_FILE`, and keep
+the role out of `rotate-password.sh`: `make rotate-secret TARGET=postgres-roles`
+rotates it.
+
 ## 5. Redis
 
 Reuse the shared `redis` (valkey) for cache/sessions instead of a new container.
