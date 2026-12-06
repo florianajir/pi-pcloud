@@ -33,7 +33,7 @@ On a Raspberry Pi 5 (16 GB, 3 threads pinned to cores 1–3): **~10 tok/s genera
 
 Latency comes from prompt size, not the model. Three defaults exist purely because ~40 tok/s of prompt processing punishes anything verbose:
 
-- **Thinking is off** (`LLAMA_ARG_CHAT_TEMPLATE_KWARGS`). Gemma 4 otherwise spends ~500 tokens reasoning before the first visible word — over a minute of empty chat window for "how are you".
+- **Thinking is off** (`LLAMA_ARG_REASONING`). Gemma 4 otherwise spends ~500 tokens reasoning before the first visible word — over a minute of empty chat window for "how are you".
 - **One server slot** (`LLAMA_ARG_N_PARALLEL=1`). llama-server defaults to several and runs them concurrently, so two requests each generate at ~5 tok/s instead of one at ~10. Queueing is faster than sharing three threads.
 - **Open WebUI's built-in tools are off for every model, bar web search**, along with title, tag, follow-up and search-query generation. The built-in tools (time, memory, chats, notes, knowledge, channels) inject ~5000 tokens of schemas into every message — roughly three minutes of prompt processing before the model starts. Web search is the exception because the composer's toggle does nothing without it — see [Web search](#web-search-searxng) — and its two schemas are injected only while that toggle is on. The other four are invisible extra LLM calls per message.
 
@@ -46,7 +46,7 @@ All `environment:` entries on the `llama-cpp` service:
 | Variable | Default here | Notes |
 |----------|--------------|-------|
 | `LLAMA_ARG_CTX_SIZE` | `16384` | Context window. The model supports 128k; RAM and prompt-processing time do not. |
-| `LLAMA_ARG_CHAT_TEMPLATE_KWARGS` | `{"enable_thinking":false}` | Thinking off. Drop the line to restore it — `--reasoning-budget 0` is *not* equivalent: it closes the channel without telling the model, which then reasons in the visible answer. |
+| `LLAMA_ARG_REASONING` | `off` | Thinking off. Set it to `on` to restore it — `--reasoning-budget 0` is *not* equivalent: it closes the channel without telling the model, which then reasons in the visible answer. |
 | `LLAMA_ARG_N_PARALLEL` | `1` | One server slot; concurrent requests queue instead of splitting the three threads. |
 | `LLAMA_ARG_THREADS` | `3` | Matched to `cpuset: "1-3"`, leaving core 0 for Traefik and DNS. Generation is memory-bandwidth bound, so a fourth thread is no faster. |
 | `LLAMA_ARG_SPEC_TYPE` | `draft-mtp` | Speculative decoding via Gemma 4's multi-token-prediction head; roughly doubles generation speed. Remove it and `LLAMA_ARG_SPEC_DRAFT_MODEL` to disable. |
