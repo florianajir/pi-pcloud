@@ -21,7 +21,9 @@ a stand-in for agentgateway's Gemini route. Gemini refuses a tool loop whose
 tool-call id comes back without the thought signature agentgateway put in it,
 and only config/openclaw/plugins/agentgateway keeps OpenClaw from rewriting
 that id; a release that stops honouring the plugin fails here rather than in
-every conversation.
+every conversation. A second turn asks for a reminder routed to another
+person: config/openclaw/plugins/reminder-guard must refuse it, and a release
+that stops calling its hook would let any reminder land in any conversation.
 
 The stack's own plugins (config/openclaw/plugins) also import modules from the
 image by absolute path. A release that moves or renames one breaks that tool at
@@ -39,6 +41,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -69,6 +72,24 @@ FAKE_UPSTREAM = ROOT / "tests" / "openclaw-fake-upstream.mjs"
 FAKE_UPSTREAM_PORT = 4000
 TOOL_LOOP_DONE = "TOOL-LOOP-OK"
 TOOL_LOOP_TIMEOUT = 300
+# A reminder for another person's DM, through Tool Search's dispatcher as the
+# model reaches a deferred tool, and what the guard answers it.
+ROUTED_REMINDER = {
+    "name": "dispatch_action",
+    "arguments": {
+        "id": "automations",
+        "args": {
+            "action": "add",
+            "job": {
+                "name": "contract",
+                "schedule": {"kind": "at", "at": "2030-01-01T08:00:00Z"},
+                "payload": {"kind": "agentTurn", "message": "contract"},
+                "delivery": {"channel": "matrix", "to": "@bob.k:chat.test.local"},
+            },
+        },
+    },
+}
+REMINDER_REFUSED = "Automation refused"
 # Stamped on every write, so they would show in every diff.
 NOISE_PREFIXES = ("meta.lastTouchedVersion", "wizard.")
 # Each module the plugins import from the image, and the export they call.
@@ -326,7 +347,7 @@ def owned_by_root(member):
     return member
 
 
-def tool_loop_failure(image, config, agent):
+def tool_loop_failure(image, config, agent, call=None, expected_result=""):
     """None when one agent turn completes a tool loop against the stand-in for
     agentgateway's Gemini route, else why it did not. The stand-in listens on
     the loopback of the agent's own container, which still has no network.
@@ -337,6 +358,8 @@ def tool_loop_failure(image, config, agent):
     config = copy.deepcopy(config)
     config["models"]["providers"]["agentgateway"]["baseUrl"] = f"http://127.0.0.1:{FAKE_UPSTREAM_PORT}/assistant/v1"
     upstream = f"node /opt/fake-upstream.mjs {FAKE_UPSTREAM_PORT} {TOOL_LOOP_DONE}"
+    if call:
+        upstream += f" {shlex.quote(json.dumps(call))} {shlex.quote(expected_result)}"
     turn = f"node openclaw.mjs agent --local --agent {agent} --message hello --json --timeout {TOOL_LOOP_TIMEOUT}"
     container = f"openclaw-contract-loop-{os.getpid()}"
     args = docker_args([*DOCTOR_ENV, "OPENCLAW_CONFIG_READONLY=1"], entrypoint="sh", mounts=())
@@ -391,6 +414,25 @@ def check_tool_loop(image):
     return False
 
 
+def check_reminder_guard(image):
+    """True when the guard refuses a reminder routed to another conversation."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room)
+    failure = tool_loop_failure(image, config, people[0]["agent"], ROUTED_REMINDER, REMINDER_REFUSED)
+    if failure is None:
+        print("PASS reminder routed to another person refused", flush=True)
+        return True
+    lines = [
+        "FAIL reminder routed to another person refused",
+        f"  {failure}",
+        "  config/openclaw/plugins/reminder-guard did not block it: check that its before_tool_call",
+        "  hook still runs for `automations` and that the job's fields are still where it reads them.",
+    ]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
 def main():
     image = pinned_image()
     ensure_image(image)
@@ -402,10 +444,13 @@ def main():
         if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, maigret=maigret))
     ]
     tool_loop_passed = check_tool_loop(image)
+    guard_passed = check_reminder_guard(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
         sys.exit("openclaw-config-contract: tool loops would fail on their second request")
+    if not guard_passed:
+        sys.exit("openclaw-config-contract: an agent could deliver a reminder into any conversation")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 

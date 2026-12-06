@@ -285,8 +285,9 @@ discover them.
 `@assistant:chat.<HOST_NAME>` is a bot account on the stack's Matrix server. Anyone in LLDAP can
 open a direct chat with it from Element Web or Element X, and mention it in the family room the
 bootstrap creates; encrypted rooms work, because the bot runs end-to-end encryption itself. Behind it
-is [OpenClaw](https://github.com/openclaw/openclaw). Its background features — scheduled automations,
-the heartbeat among them, and memory consolidation — are all switched **off**.
+is [OpenClaw](https://github.com/openclaw/openclaw). It sets the reminders people ask it for; its other
+background features — the heartbeat, automation triggers and memory consolidation — are switched
+**off**.
 
 | Piece | Where |
 |-------|-------|
@@ -299,6 +300,7 @@ the heartbeat among them, and memory consolidation — are all switched **off**.
 | The Nextcloud tools | `config/openclaw/plugins/nextcloud/` |
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 | The maigret search | `config/openclaw/plugins/maigret/` |
+| What keeps reminders in their conversation | `config/openclaw/plugins/reminder-guard/` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -393,8 +395,8 @@ memory, separate from every person's. Members can rename the room; the bootstrap
 OpenClaw's own sandbox runs tools in sibling containers through a container-engine socket (Docker,
 Podman), or on a separate host over SSH. Neither belongs here, so the boundary is drawn the other way:
 
-- **No tool that executes, browses or fetches.** `tools.deny` removes the runtime, browser,
-  automation and node groups, and `web_fetch` and `x_search`; `exec` is `deny`; the file tools are
+- **No tool that executes, browses or fetches.** `tools.deny` removes the runtime, browser and node
+  groups, the automation group's `gateway`, `plugins` and `openclaw`, and `web_fetch` and `x_search`; `exec` is `deny`; the file tools are
   confined to the agent's own workspace. What is left is reading and writing its notes, memory
   search, `web_search`, reading its own past sessions, and the reply; photos and PDFs it is sent
   arrive with the message.
@@ -433,6 +435,33 @@ copy, offline: whatever doctor would drop or change is printed, path by path, to
 `scripts/openclaw-pre-start.py`. It then runs one agent turn through a tool loop against
 `tests/openclaw-fake-upstream.mjs`, which stands in for [the Gemini route](#the-model-behind-assistant)
 and refuses a tool-call id that comes back without its signature, as Gemini does.
+
+### Reminders
+
+"Remind me tomorrow at 8 to call the plumber" in a DM, or "remind everyone on Saturday at 10" in the
+family room, becomes an OpenClaw automation job (`cron.enabled`), whose result comes back into the
+conversation that asked for it. Each time a job fires is one model turn, on the same quota as a
+message.
+
+- **Into its own conversation, and nowhere else.** A job may name its own destination — another
+  room, another person's DM, a webhook — and its delivery does not go through
+  `tools.message.crossContext`, which is what keeps the message tool in its conversation. Our plugin
+  `config/openclaw/plugins/reminder-guard` refuses any job that names a route, or that would run as
+  another agent or in another session, so OpenClaw falls back to the conversation that created it.
+  It checks the job's fields against an allowlist, so a release that adds a new way to route a job is
+  refused until reviewed. `make openclaw-check` asks for a reminder addressed to another person and
+  fails unless the guard refuses it.
+- **At most hourly.** A recurring job fires at most once an hour — an interval of an hour or more, or
+  a cron expression with one fixed minute — and nothing re-arms itself (`pacing`, `next_check`): a
+  job planted by a search result cannot drain the free tier's daily requests.
+- **No triggers.** `cron.triggers.enabled: false` turns off script payloads, condition triggers,
+  log streams and event sources, and the guard admits only agent-turn and system-event payloads, so
+  no job runs a command. The heartbeat is an automation job only an interactive setup creates, which
+  never runs here.
+- **Time.** A time without an offset is UTC; a cron expression without a time zone uses the
+  container's `TZ`, which compose sets from `TIMEZONE`, and so does `agents.defaults.userTimezone`.
+- **Seeing them.** `docker exec pi-openclaw node openclaw.mjs automations list` lists every job with
+  the delivery route it resolves to; a person asks the assistant for theirs, and to cancel one.
 
 ### Web search, and prompt injection
 
