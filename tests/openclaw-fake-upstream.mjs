@@ -4,10 +4,15 @@
 // whose tool call lost the signature is refused the way Gemini refuses it.
 // Run next to the agent by openclaw-config-contract.py, on the loopback of a
 // container with no network.
+//
+// Given a tool call (JSON {name, arguments}) and a text, it makes that call
+// instead, and answers the follow-up only if the tool's result holds the text.
 import { createServer } from "node:http";
 
 const PORT = Number(process.argv[2]);
 const DONE = process.argv[3];
+const CALL = process.argv[4] ? JSON.parse(process.argv[4]) : null;
+const EXPECTED_RESULT = process.argv[5] ?? "";
 const SIGNED_ID = "call_contract__thought__Cv8BAb4+9vcontract/test+signature==";
 
 function completion(stream, message, finishReason) {
@@ -54,15 +59,21 @@ function handle(body, res) {
   const lastUser = messages.findLastIndex((m) => m.role === "user");
   const turn = messages.slice(lastUser + 1);
   if (!turn.some((m) => m.role === "tool")) {
-    const name = toolCallableWithoutArguments(body.tools);
+    const name = CALL?.name ?? toolCallableWithoutArguments(body.tools);
     if (!name) return refuse(res, "no tool callable without arguments was offered");
-    const call = { id: SIGNED_ID, type: "function", function: { name, arguments: "{}" } };
+    const args = CALL ? JSON.stringify(CALL.arguments) : "{}";
+    const call = { id: SIGNED_ID, type: "function", function: { name, arguments: args } };
     const { type, body: out } = completion(body.stream, { tool_calls: [call] }, "tool_calls");
     return reply(res, 200, type, out);
   }
   const ids = turn.flatMap((m) => (m.role === "assistant" ? (m.tool_calls ?? []).map((c) => c.id ?? "") : []));
   if (!ids.includes(SIGNED_ID)) {
     return refuse(res, `the tool-call id came back as ${ids.map((id) => `${id.length} characters`).join(", ")}`);
+  }
+  const results = turn.filter((m) => m.role === "tool").map((m) => JSON.stringify(m.content));
+  if (!results.some((result) => result.includes(EXPECTED_RESULT))) {
+    const message = `the tool result lacked "${EXPECTED_RESULT}": ${results.join(" ").slice(0, 300)}`;
+    return reply(res, 400, "application/json", JSON.stringify({ error: { message, type: "invalid_request_error" } }));
   }
   const { type, body: out } = completion(body.stream, { content: DONE }, "stop");
   return reply(res, 200, type, out);

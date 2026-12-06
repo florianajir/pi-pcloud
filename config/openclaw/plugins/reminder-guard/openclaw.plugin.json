@@ -1,0 +1,15 @@
+{
+  "id": "reminder-guard",
+  "name": "reminder-guard",
+  "description": "Keeps reminders in the conversation that asked for them, at most hourly.",
+  "categories": ["tools"],
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

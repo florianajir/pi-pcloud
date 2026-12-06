@@ -222,7 +222,7 @@ def maigret_plugin(people):
 
 def render_config(people, host_name, timezone, family_room, maigret=False):
     server_name = f"chat.{host_name}"
-    household_plugins = ["nextcloud", "agentgateway", *(["maigret"] if maigret else [])]
+    household_plugins = ["nextcloud", "agentgateway", "reminder-guard", *(["maigret"] if maigret else [])]
     entries, bindings = agents_for(people, server_name, family_room)
     agents = {
         "defaults": {
@@ -340,24 +340,31 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
         # snapshot of it. This covers OpenClaw's own copy only; the one it puts
         # in the agent's workspace is pruned by scripts/openclaw-sync.py.
         "attachments": {"ttlHours": 168},
-        # No background work: no scheduled automation runs, and no dreaming
-        # consolidation (plugins). The heartbeat is one of those automations,
-        # provisioned only by an interactive setup, which never runs here; the
-        # gateway refuses to start on an `agents.defaults.heartbeat` key.
-        "cron": {"enabled": False},
+        # Reminders a person asks for, and no other background work: no
+        # dreaming (plugins), no heartbeat - an automation job only an
+        # interactive setup provisions, which never runs here - and no
+        # triggers, which run scripts, watch streams and admit events.
+        # config/openclaw/plugins/reminder-guard keeps each job in the
+        # conversation that created it.
+        "cron": {"enabled": True, "triggers": {"enabled": False}},
         "browser": {"enabled": False},
         "tools": {
-            # The groups that execute, browse, fetch, schedule or reconfigure.
-            # What is left is the workspace files, memory, web_search and the
-            # reply itself. Not group:web whole: web_fetch reads any URL - a
-            # page of untrusted text, and a request that can carry private data
-            # out in its query string - where web_search returns titles and
-            # snippets from SearXNG, wrapped as untrusted by OpenClaw's core.
+            # The groups that execute, browse or fetch, and the tools that
+            # reconfigure. What is left is the workspace files, memory,
+            # web_search, reminders and the reply itself. Not group:web whole:
+            # web_fetch reads any URL - a page of untrusted text, and a request
+            # that can carry private data out in its query string - where
+            # web_search returns titles and snippets from SearXNG, wrapped as
+            # untrusted by OpenClaw's core.
             "deny": [
                 "group:runtime",
                 "group:ui",
-                "group:automation",
                 "group:nodes",
+                # group:automation but `automations`, the reminders: a group
+                # deny would win over any allow.
+                "gateway",
+                "plugins",
+                "openclaw",
                 "web_fetch",
                 "x_search",
                 "sessions_spawn",
@@ -414,8 +421,9 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
             # agentgateway is this stack's own too
             # (config/openclaw/plugins/agentgateway): without it OpenClaw cuts
             # the Gemini thought signature out of every tool-call id, and every
-            # tool loop fails on its second request. maigret, this stack's own
-            # as well, only while the maigret service runs.
+            # tool loop fails on its second request. reminder-guard, ours as
+            # well, keeps every reminder in its conversation. maigret, this
+            # stack's own too, only while the maigret service runs.
             "allow": ["matrix", "memory-core", "searxng", "document-extract", "skill-workshop", *household_plugins],
             "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
@@ -430,6 +438,7 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
                     },
                 },
                 "agentgateway": {"enabled": True},
+                "reminder-guard": {"enabled": True},
                 "matrix": {"enabled": True},
                 "memory-core": {"config": {"dreaming": {"enabled": False}}},
                 # Skills are saved when asked, never by a background review of
