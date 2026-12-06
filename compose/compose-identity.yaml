@@ -59,7 +59,8 @@ services:
       - LLDAP_LDAP_USER_EMAIL=${EMAIL}
       - LLDAP_LDAP_USER_PASS=${PASSWORD}
       - LLDAP_HTTP_URL=https://lldap.${HOST_NAME:-pi.lan}
-      - LLDAP_DATABASE_URL=postgres://lldap:${PASSWORD}@postgres/lldap
+      # Its role's own password, rendered by scripts/lldap-pre-start.sh.
+      - LLDAP_DATABASE_URL_FILE=/run/secrets/database_url
       - LLDAP_VERBOSE=false
       - LLDAP_SMTP_OPTIONS__ENABLE_PASSWORD_RESET=true
       - LLDAP_SMTP_OPTIONS__SERVER=${SMTP_HOST:-localhost}
@@ -73,6 +74,7 @@ services:
         required: false
     volumes:
       - ${DATA_LOCATION:-./data}/lldap:/data
+      - ${DATA_LOCATION:-./data}/lldap-secrets/database_url:/run/secrets/database_url:ro
     depends_on:
       postgres:
         condition: service_healthy

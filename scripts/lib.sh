@@ -228,6 +228,27 @@ postgres_role_password_dir() {
     printf '%s/postgres-secrets/roles' "$(resolve_data_location_path)"
 }
 
+# For a service that takes a connection string rather than a password: renders
+# one with its role's own password into FILE, inside a 0700 directory only that
+# service mounts. The password is hex, so it needs no escaping.
+# Usage: render_postgres_url <scheme> <role> <file> <mode>
+render_postgres_url() {
+    local scheme="$1" role="$2" file="$3" mode="$4"
+    local password_file="" url=""
+    password_file="$(postgres_role_password_dir)/$role"
+    [ -s "$password_file" ] ||
+        die "no Postgres password for the $role role in $password_file (postgres-pre-start.sh writes it)"
+    mkdir -p "$(dirname "$file")"
+    safe_chmod 700 "$(dirname "$file")"
+    url="$scheme://$role:$(cat "$password_file")@postgres/$role"
+    if [ "$(cat "$file" 2>/dev/null || true)" != "$url" ]; then
+        printf '%s' "$url" | write_secret_file "$file" || die "could not write $file"
+        log "Rendered the $role database URL"
+    fi
+    safe_chmod "$mode" "$file"
+    fix_ownership "$(dirname "$file")"
+}
+
 # --- Permissions ---
 
 safe_chmod() {

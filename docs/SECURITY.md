@@ -445,16 +445,17 @@ upgrade, `rotate-password.sh` and a [dump restore](BACKUP.md#postgresql-dumps) n
 `init-databases.sh` drops it when the cluster is created, and `postgres-bootstrap.sh` on every boot
 as well, because the target cluster of a [major upgrade](POSTGRES-UPGRADE.md) starts with one.
 
-**The vault's and the portal's roles have a password of their own.** The service roles share
-`PASSWORD`, except those `OWN_PASSWORD_SERVICES` lists in `init-databases.sh`: `vaultwarden` and
-`authelia`, so that only their own service and Backrest, among the containers without the Docker
-socket, can open those databases — the vault, and the portal's TOTP and WebAuthn secrets.
+**The vault's, the portal's and the directory's roles have a password of their own.** The service
+roles share `PASSWORD`, except those `OWN_PASSWORD_SERVICES` lists in `init-databases.sh`:
+`vaultwarden`, `authelia` and `lldap`, so that only their own service and Backrest, among the
+containers without the Docker socket, can open those databases — the vault, the portal's TOTP and
+WebAuthn secrets, and the directory's users, groups and password hashes.
 `scripts/postgres-pre-start.sh` generates each such password into
 `${DATA_LOCATION}/postgres-secrets/roles/` before the cluster starts, so the role is
 created with it: `0644` files in a `0755` directory that postgres mounts, because its init script
 reads them as uid 999, inside a `0700` one. Each service gets its own file and no other: Authelia
-has `roles/authelia` mounted alone, and Vaultwarden reads its password inside the URL
-`vaultwarden-pre-start.sh` renders into `${DATA_LOCATION}/vaultwarden-secrets/`. Backrest mounts
+has `roles/authelia` mounted alone, and Vaultwarden and LLDAP read theirs inside a URL their
+pre-start hook renders into `${DATA_LOCATION}/<service>-secrets/`. Backrest mounts
 the directory and reads each through `<SERVICE>_DB_PASSWORD_FILE`. None sits under
 `authelia-config/`: Authelia mounts it and shares the `auth` network with the cluster.
 `rotate-password.sh` leaves those roles alone:

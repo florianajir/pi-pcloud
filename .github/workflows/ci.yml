@@ -311,6 +311,8 @@ jobs:
           test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
           test -f /tmp/pi-pcloud-ci-data/postgres-secrets/roles/authelia
           test ! -d /tmp/pi-pcloud-ci-data/postgres-secrets/roles/authelia
+          test -f /tmp/pi-pcloud-ci-data/lldap-secrets/database_url
+          test ! -d /tmp/pi-pcloud-ci-data/lldap-secrets/database_url
           test -f ./config/headscale/config.yaml
           test -f ./config/headscale/policy.hujson
 
