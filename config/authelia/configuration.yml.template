@@ -88,6 +88,15 @@ access_control:
         - 'group:admin'
       policy: two_factor
 
+    # Only the vaultwarden-admin router sends anything here: the clients reach
+    # every other path through OIDC, and cannot pass the portal.
+    - domain: 'vault.__HOST_NAME__'
+      resources:
+        - '^/admin([/?].*)?$'
+      subject:
+        - 'group:admin'
+      policy: two_factor
+
     # Nothing follows this rule for these domains, and nothing should: rules are
     # first-match, and a `subject` the user does not satisfy is not a match - so a
     # bare `two_factor` rule for `lldap.__HOST_NAME__` sitting below this one (which

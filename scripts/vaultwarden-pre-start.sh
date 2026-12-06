@@ -9,10 +9,10 @@ set -eu
 # neither tool that can produce one takes the secret on stdin: `vaultwarden hash`
 # reads from /dev/tty, and Authelia's CLI requires --password on argv.
 #
-# The token is deliberately NOT derived from PASSWORD. /admin sits behind the LAN
-# allowlist with no Authelia forward-auth in front of it, so reusing the SSO
-# password would turn a PASSWORD leak into an admin-panel compromise. Like the
-# OIDC client secrets and the ntfy passwords, rotate-password.sh leaves it alone.
+# The token is deliberately NOT derived from PASSWORD. The forward-auth in front
+# of /admin checks the SSO password, so a token equal to it would leave the
+# second factor as the only other key to the panel. Like the OIDC client
+# secrets and the ntfy passwords, rotate-password.sh leaves it alone.
 
 . "$(dirname "$0")/lib.sh"
 
