@@ -12,15 +12,18 @@ OUTPUT_DIR="$(dirname "$OUTPUT_FILE")"
 # bumps and a whole extra image pulled on every fresh host.
 #
 # Piped straight into jq: the render inlines the contents of every env_file, so
-# only the image name is ever read out of it. Lazy on purpose - the expansion
-# below runs this only when NTFY_IMAGE is not already set.
-resolve_ntfy_image() {
-    compose config --format json 2>/dev/null | jq -r '.services.ntfy.image // empty'
+# only the image name is ever read out of it. Resolved on first use: a start
+# whose hashes all verify and whose tokens all exist never needs the image.
+ntfy_image() {
+    [ -n "${NTFY_IMAGE:-}" ] ||
+        NTFY_IMAGE="$(compose config --format json 2>/dev/null | jq -r '.services.ntfy.image // empty')"
+    [ -n "$NTFY_IMAGE" ] || die "could not read ntfy's image out of the compose files"
+    printf '%s' "$NTFY_IMAGE"
 }
-NTFY_IMAGE="${NTFY_IMAGE:-$(resolve_ntfy_image)}"
-[ -n "$NTFY_IMAGE" ] || die "could not read ntfy's image out of the compose files"
 # Built by compose from config/backrest/Dockerfile, which installs apache2-utils.
 BCRYPT_IMAGE="${BCRYPT_IMAGE:-pi-backrest:local}"
+# The users ntfy authenticates by password hash; ADMIN is .env's ADMIN_USER.
+HASHED_USERS="ADMIN BACKREST BESZEL DOCKHAND UPTIME_KUMA PROWLARR QBITTORRENT AUTHELIA SHELFMARK CHANGEDETECTION"
 # One topic per reading mode, so each can be muted, scheduled or given its own
 # do-not-disturb rule on the phone independently. Publishers only ever get
 # access to the topic they belong to (see AUTH_ACCESS_VALUE below).
@@ -38,7 +41,7 @@ NTFY_WATCHES_TOPIC="watches"
 hash_password() {
     _password="$1"
     printf '%s\n%s\n' "$_password" "$_password" | \
-    docker run -i --rm --entrypoint sh "$NTFY_IMAGE" -lc 'ntfy user hash'
+    docker run -i --rm --entrypoint sh "$(ntfy_image)" -lc 'ntfy user hash'
 }
 
 generate_password() {
@@ -51,7 +54,7 @@ generate_password() {
 }
 
 generate_token() {
-    docker run --rm --entrypoint sh "$NTFY_IMAGE" -c 'ntfy token generate'
+    docker run --rm --entrypoint sh "$(ntfy_image)" -c 'ntfy token generate'
 }
 
 # escape_compose_env_value is lib.sh's; this is its inverse, needed only here
@@ -65,25 +68,50 @@ unescape_compose_env_value() {
 # stored hash while it still verifies. htpasswd is the only bcrypt verifier this
 # stack has (config/backrest/auth-entrypoint.sh uses it too); if the image is
 # missing, verification fails and we re-hash, as before.
-bcrypt_matches() {
-    _stored="$1"
-    _plain="$2"
-    [ -n "$_stored" ] || return 1
-    case "$_stored" in '$2'*) ;; *) return 1 ;; esac
-    printf '%s\n' "$_plain" | docker run -i --rm --entrypoint sh "$BCRYPT_IMAGE" -c '
-        IFS= read -r plain
-        printf "u:%s\n" "$1" > /tmp/verify
-        htpasswd -vb /tmp/verify u "$plain" >/dev/null 2>&1
-    ' _ "$_stored" >/dev/null 2>&1
+#
+# One container checks every user, since each `docker run` costs ~4 s on a Pi.
+# Stored hash and plaintext alternate on stdin (neither can hold a newline), and
+# a `y` or `n` per user comes back in the same order.
+verify_stored_hashes() {
+    local _user="" _stored=""
+    for _user in $HASHED_USERS; do
+        eval "_stored=\$STORED_${_user}_HASH"
+        case "$_stored" in '$2'*) ;; *) _stored='!' ;; esac
+        printf '%s\n%s\n' "$_stored" "$(plain_password "$_user")"
+    done | docker run -i --rm --entrypoint sh "$BCRYPT_IMAGE" -c '
+        while IFS= read -r stored && IFS= read -r plain; do
+            printf "u:%s\n" "$stored" > /tmp/verify
+            if printf "%s\n" "$plain" | htpasswd -vi /tmp/verify u >/dev/null 2>&1; then
+                echo y
+            else
+                echo n
+            fi
+        done
+    ' 2>/dev/null
 }
 
-# hash_password_cached <stored_hash> <plaintext>
-hash_password_cached() {
-    if bcrypt_matches "$1" "$2"; then
-        printf '%s' "$1"
-        return 0
-    fi
-    hash_password "$2"
+plain_password() {
+    case "$1" in
+        ADMIN) printf '%s' "$PASSWORD_VALUE" ;;
+        *) eval "printf '%s' \"\$NTFY_${1}_PASSWORD_VALUE\"" ;;
+    esac
+}
+
+# Sets <USER>_HASH for each of HASHED_USERS: the stored hash where it verified, a
+# fresh one otherwise.
+resolve_hashes() {
+    local _user="" _verdicts=""
+    _verdicts="$(verify_stored_hashes)" || _verdicts=""
+    # shellcheck disable=SC2086 # one y/n word per user, split on purpose
+    set -- $_verdicts
+    for _user in $HASHED_USERS; do
+        if [ "${1:-n}" = y ]; then
+            eval "${_user}_HASH=\$STORED_${_user}_HASH"
+        else
+            eval "${_user}_HASH=\$(hash_password \"\$(plain_password $_user)\")"
+        fi
+        [ "$#" -eq 0 ] || shift
+    done
 }
 
 main() {
@@ -107,10 +135,9 @@ main() {
     NTFY_SHELFMARK_TOKEN_VALUE=""
     NTFY_CHANGEDETECTION_PASSWORD_VALUE=""
     NTFY_CHANGEDETECTION_TOKEN_VALUE=""
-    STORED_ADMIN_HASH=""; STORED_BACKREST_HASH=""; STORED_BESZEL_HASH=""
-    STORED_DOCKHAND_HASH=""; STORED_UPTIME_KUMA_HASH=""; STORED_PROWLARR_HASH=""
-    STORED_QBITTORRENT_HASH=""; STORED_AUTHELIA_HASH=""; STORED_SHELFMARK_HASH=""
-    STORED_CHANGEDETECTION_HASH=""
+    for _u in $HASHED_USERS; do
+        eval "STORED_${_u}_HASH=''"
+    done
 
     if [ -f "$OUTPUT_FILE" ]; then
         NTFY_BACKREST_PASSWORD_VALUE=$(read_env_value_from_file "$OUTPUT_FILE" NTFY_BACKREST_PASSWORD)
@@ -132,7 +159,7 @@ main() {
         NTFY_CHANGEDETECTION_PASSWORD_VALUE=$(read_env_value_from_file "$OUTPUT_FILE" NTFY_CHANGEDETECTION_PASSWORD)
         NTFY_CHANGEDETECTION_TOKEN_VALUE=$(read_env_value_from_file "$OUTPUT_FILE" NTFY_CHANGEDETECTION_TOKEN)
 
-        for _u in ADMIN BACKREST BESZEL DOCKHAND UPTIME_KUMA PROWLARR QBITTORRENT AUTHELIA SHELFMARK CHANGEDETECTION; do
+        for _u in $HASHED_USERS; do
             eval "STORED_${_u}_HASH=\"\$(unescape_compose_env_value \"\$(read_env_value_from_file \"\$OUTPUT_FILE\" NTFY_${_u}_HASH)\")\""
         done
     fi
@@ -222,20 +249,11 @@ main() {
     fi
 
     log "Resolving bcrypt hashes for ntfy predefined users"
-    USER_HASH="$(hash_password_cached "$STORED_ADMIN_HASH" "$PASSWORD_VALUE")"
-    BACKREST_HASH="$(hash_password_cached "$STORED_BACKREST_HASH" "$NTFY_BACKREST_PASSWORD_VALUE")"
-    BESZEL_HASH="$(hash_password_cached "$STORED_BESZEL_HASH" "$NTFY_BESZEL_PASSWORD_VALUE")"
-    DOCKHAND_HASH="$(hash_password_cached "$STORED_DOCKHAND_HASH" "$NTFY_DOCKHAND_PASSWORD_VALUE")"
-    UPTIME_KUMA_HASH="$(hash_password_cached "$STORED_UPTIME_KUMA_HASH" "$NTFY_UPTIME_KUMA_PASSWORD_VALUE")"
-    PROWLARR_HASH="$(hash_password_cached "$STORED_PROWLARR_HASH" "$NTFY_PROWLARR_PASSWORD_VALUE")"
-    QBITTORRENT_HASH="$(hash_password_cached "$STORED_QBITTORRENT_HASH" "$NTFY_QBITTORRENT_PASSWORD_VALUE")"
-    AUTHELIA_HASH="$(hash_password_cached "$STORED_AUTHELIA_HASH" "$NTFY_AUTHELIA_PASSWORD_VALUE")"
-    SHELFMARK_HASH="$(hash_password_cached "$STORED_SHELFMARK_HASH" "$NTFY_SHELFMARK_PASSWORD_VALUE")"
-    CHANGEDETECTION_HASH="$(hash_password_cached "$STORED_CHANGEDETECTION_HASH" "$NTFY_CHANGEDETECTION_PASSWORD_VALUE")"
+    resolve_hashes
 
     mkdir -p "$OUTPUT_DIR"
 
-    AUTH_USERS_VALUE="${USER_VALUE}:${USER_HASH}:admin,backrest:${BACKREST_HASH}:user,beszel:${BESZEL_HASH}:user,dockhand:${DOCKHAND_HASH}:user,uptime-kuma:${UPTIME_KUMA_HASH}:user,prowlarr:${PROWLARR_HASH}:user,qbittorrent:${QBITTORRENT_HASH}:user,authelia:${AUTHELIA_HASH}:user,shelfmark:${SHELFMARK_HASH}:user,changedetection:${CHANGEDETECTION_HASH}:user"
+    AUTH_USERS_VALUE="${USER_VALUE}:${ADMIN_HASH}:admin,backrest:${BACKREST_HASH}:user,beszel:${BESZEL_HASH}:user,dockhand:${DOCKHAND_HASH}:user,uptime-kuma:${UPTIME_KUMA_HASH}:user,prowlarr:${PROWLARR_HASH}:user,qbittorrent:${QBITTORRENT_HASH}:user,authelia:${AUTHELIA_HASH}:user,shelfmark:${SHELFMARK_HASH}:user,changedetection:${CHANGEDETECTION_HASH}:user"
     AUTH_ACCESS_VALUE="backrest:${NTFY_MONITORING_TOPIC}:rw,beszel:${NTFY_MONITORING_TOPIC}:rw,dockhand:${NTFY_MONITORING_TOPIC}:rw,uptime-kuma:${NTFY_MONITORING_TOPIC}:rw,prowlarr:${NTFY_DOWNLOADS_TOPIC}:rw,qbittorrent:${NTFY_DOWNLOADS_TOPIC}:rw,authelia:${NTFY_SECURITY_TOPIC}:rw,shelfmark:${NTFY_DOWNLOADS_TOPIC}:rw,changedetection:${NTFY_WATCHES_TOPIC}:rw"
     AUTH_TOKENS_VALUE="uptime-kuma:${NTFY_UPTIME_KUMA_TOKEN_VALUE}:Uptime Kuma notification token,qbittorrent:${NTFY_QBITTORRENT_TOKEN_VALUE}:qBittorrent download notifications,shelfmark:${NTFY_SHELFMARK_TOKEN_VALUE}:Shelfmark download notifications,changedetection:${NTFY_CHANGEDETECTION_TOKEN_VALUE}:changedetection.io page-change notifications"
 
@@ -264,7 +282,7 @@ main() {
         # Read by scripts/backrest-post-hook.sh inside the backrest container,
         # which loads this file through the service's env_file.
         printf 'BACKREST_NTFY_TOPIC=%s\n' "$(escape_compose_env_value "$NTFY_MONITORING_TOPIC")"
-        printf 'NTFY_ADMIN_HASH=%s\n' "$(escape_compose_env_value "$USER_HASH")"
+        printf 'NTFY_ADMIN_HASH=%s\n' "$(escape_compose_env_value "$ADMIN_HASH")"
         printf 'NTFY_BACKREST_HASH=%s\n' "$(escape_compose_env_value "$BACKREST_HASH")"
         printf 'NTFY_BESZEL_HASH=%s\n' "$(escape_compose_env_value "$BESZEL_HASH")"
         printf 'NTFY_DOCKHAND_HASH=%s\n' "$(escape_compose_env_value "$DOCKHAND_HASH")"

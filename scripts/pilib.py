@@ -26,7 +26,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 # --- Project paths (lib.sh's SCRIPT_DIR / PROJECT_DIR / ENV_FILE) ---
 
@@ -267,18 +267,15 @@ def compose(*args: str, check: bool = False) -> subprocess.CompletedProcess:
     )
 
 
-# --- HTTP through a throwaway curl container ---
+# --- HTTP to a compose service ---
 
-# Mirrors lib.sh's docker_curl. The host cannot resolve a compose service name,
-# and most services expose their port to the frontend network only, so a
-# host-side urllib call has nothing to connect to: the request has to originate
-# from a container on that network. This also means no service needs curl
-# installed to be driven.
+# Mirrors lib.sh's docker_curl: curl runs on the host, which Docker lets reach a
+# container's unpublished ports at its address on any bridge network (Engine 28
+# release notes); only the name needs resolving.
 #
 # The timeouts matter: hooks run under a Type=oneshot unit with no
 # TimeoutStartSec, so a service that accepts the connection and never answers
 # would hang the whole start sequence forever.
-CURL_IMAGE = os.environ.get("CURL_IMAGE") or "curlimages/curl:8.12.1"
 CURL_TIMEOUTS = ["--connect-timeout", "5", "--max-time", "30"]
 DOCKER_CURL_NETWORK = os.environ.get("DOCKER_CURL_NETWORK") or "frontend"
 
@@ -295,20 +292,63 @@ class CurlError(RuntimeError):
         super().__init__(f"curl exited {returncode}: {self.stderr or 'no error output'}")
 
 
+def docker_dns_address(name: str) -> str:
+    """The address Docker's DNS gives `name` on DOCKER_CURL_NETWORK, "" when no
+    running container answers to that name there. Mirrors lib.sh's."""
+    ids = _docker_stdout(["ps", "-q", "--filter", f"network={DOCKER_CURL_NETWORK}"]).split()
+    if not ids:
+        return ""
+    fmt = '{{with index .NetworkSettings.Networks "%s"}}{{.IPAddress}} {{join .DNSNames " "}}{{end}}'
+    # Not _docker_stdout: a container that stopped since `ps` fails the whole
+    # inspect, and the others' lines are still the answer.
+    try:
+        out = subprocess.run(
+            ["docker", "inspect", "--format", fmt % DOCKER_CURL_NETWORK, *ids],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        ).stdout
+    except OSError:
+        return ""
+    for line in out.splitlines():
+        address, *names = line.split() or [""]
+        if name in names:
+            return address
+    return ""
+
+
+def curl_resolve_flags(args) -> list[str]:
+    """A `--resolve` pin for each http(s) URL among curl's arguments, so the URL
+    and its Host header stay what the service expects. Mirrors lib.sh's
+    docker_curl_resolve, and fails like curl on an unknown host (exit 6)."""
+    flags = []
+    for arg in args:
+        if not arg.startswith(("http://", "https://")):
+            continue
+        url = urlsplit(arg)
+        host = url.hostname or ""
+        if host == "localhost" or not host.strip("0123456789."):
+            continue
+        address = docker_dns_address(host)
+        if not address:
+            raise CurlError([], 6, f"{host} has no address on the {DOCKER_CURL_NETWORK} network")
+        port = url.port or (443 if url.scheme == "https" else 80)
+        flags += ["--resolve", f"{host}:{port}:{address}"]
+    return flags
+
+
 def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str:
-    """One curl call from a container on DOCKER_CURL_NETWORK; returns stdout.
+    """One curl call to a service on DOCKER_CURL_NETWORK; returns stdout.
 
     A request body is passed on stdin (`--data @-`), never as `-d <payload>`:
-    `docker run` puts its whole argv in the host's process table, where any
-    local `ps` can read it for the length of the call. Every payload this stack
-    sends carries a credential somewhere (a password, an OIDC client secret, an
-    ntfy webhook URL with its password in the userinfo), so there is no variant
-    of this helper that takes a body on the command line.
+    argv is in the host's process table, where any local `ps` can read it for
+    the length of the call. Every payload this stack sends carries a credential
+    somewhere (a password, an OIDC client secret, an ntfy webhook URL with its
+    password in the userinfo), so there is no variant of this helper that takes
+    a body on the command line.
     """
-    cmd = ["docker", "run", "--rm"]
-    if body is not None:
-        cmd.append("-i")
-    cmd += ["--network", DOCKER_CURL_NETWORK, CURL_IMAGE, "-fsS", *CURL_TIMEOUTS]
+    cmd = ["curl", "-fsS", *CURL_TIMEOUTS, *curl_resolve_flags(args)]
     if body is not None:
         cmd += ["--data", "@-"]
     cmd += list(args)
@@ -323,7 +363,7 @@ def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise CurlError(cmd, -1, "docker run did not return") from exc
+        raise CurlError(cmd, -1, "curl did not return") from exc
     except OSError as exc:
         raise CurlError(cmd, -1, str(exc)) from exc
 
@@ -369,11 +409,11 @@ def matrix_api(token: str, method: str, path: str, body=None) -> tuple[int, dict
         config.append(f"data-binary = {quoted(json.dumps(body))}")
     try:
         proc = subprocess.run(
-            ["docker", "run", "--rm", "-i", "--network", DOCKER_CURL_NETWORK, CURL_IMAGE,
-             "-sS", *CURL_TIMEOUTS, "-w", "\\n%{http_code}", "--config", "-"],
+            ["curl", "-sS", *CURL_TIMEOUTS, *curl_resolve_flags([TUWUNEL]),
+             "-w", "\\n%{http_code}", "--config", "-"],
             input="\n".join(config) + "\n", capture_output=True, text=True, timeout=60, check=False,
         )  # fmt: skip
-    except subprocess.TimeoutExpired:
+    except (CurlError, subprocess.TimeoutExpired):
         return 0, {}
     payload, _, status = proc.stdout.rpartition("\n")
     try:

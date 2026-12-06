@@ -571,8 +571,7 @@ rotate_audiobookshelf() {
         # the new one lands in the host's process table.
         response="$(RP_OLD_PASSWORD="$OLD_PASSWORD" jq -nc --arg u "$ADMIN_USER" \
                 '{username:$u, password:$ENV.RP_OLD_PASSWORD}' \
-            | docker run --rm -i --network frontend "$CURL_IMAGE" $CURL_TIMEOUTS \
-                -sS -X POST -H 'Content-Type: application/json' --data @- \
+            | docker_curl_raw -sS -X POST -H 'Content-Type: application/json' --data @- \
                 "$url/login" 2>/dev/null || true)"
         token="$(printf '%s' "$response" | jq -r '.user.accessToken // empty')"
         user_id="$(printf '%s' "$response" | jq -r '.user.id // empty')"
@@ -583,8 +582,7 @@ rotate_audiobookshelf() {
     fi
 
     if RP_NEW_PASSWORD="$NEW_PASSWORD" jq -nc '{password:$ENV.RP_NEW_PASSWORD}' \
-        | docker run --rm -i --network frontend "$CURL_IMAGE" $CURL_TIMEOUTS \
-            -fsS -X PATCH -H "Authorization: Bearer $token" \
+        | docker_curl_raw -fsS -X PATCH -H "Authorization: Bearer $token" \
             -H 'Content-Type: application/json' --data @- \
             "$url/api/users/$user_id" >/dev/null 2>&1; then
         note "✔ Rotated Audiobookshelf root account password"
@@ -754,6 +752,7 @@ rotate_dockhand() {
     local url usernames candidate cookie users_json user_id response status
     # Dockhand sits alone with Traefik on `dockhand`. Scoped to this function:
     # every other target in this file is still on frontend.
+    # shellcheck disable=SC2034 # read by lib.sh's docker_curl_* helpers
     local DOCKER_CURL_NETWORK="dockhand"
 
     if ! container_is_running "pi-dockhand"; then
@@ -766,13 +765,11 @@ rotate_dockhand() {
     cookie=""
     for candidate in $usernames; do
         # Both hops keep the password out of a process table: the environment
-        # rather than jq's --arg, and stdin rather than `docker run ... -d`.
-        # -i so the container can read the body; -f is deliberately absent
-        # because a 401 here is an expected answer, not a failure.
+        # rather than jq's --arg, and stdin rather than `curl -d`. -f is
+        # deliberately absent because a 401 here is an expected answer.
         response="$(RP_OLD_PASSWORD="$OLD_PASSWORD" jq -nc --arg u "$candidate" \
                 '{username:$u,password:$ENV.RP_OLD_PASSWORD,provider:"local"}' \
-            | docker run --rm -i --network "$DOCKER_CURL_NETWORK" "$CURL_IMAGE" $CURL_TIMEOUTS \
-                -sS -i -X POST -H 'Content-Type: application/json' --data @- \
+            | docker_curl_raw -sS -i -X POST -H 'Content-Type: application/json' --data @- \
                 "$url/api/auth/login" 2>/dev/null || true)"
         status="$(printf '%s' "$response" | awk 'NR==1 {print $2}')"
         cookie="$(printf '%s' "$response" | awk 'tolower($0) ~ /^set-cookie:/ {sub(/^[^:]*:[[:space:]]*/, "", $0); split($0, a, ";"); print a[1]; exit}' | tr -d '\r\n')"
