@@ -25,7 +25,7 @@ main() {
     # -s, not -f: an empty file left by a failed render would be accepted forever,
     # and qBittorrent then boots with no AuthSubnetWhitelist and no username.
     if [ -s "$config_file" ]; then
-        log "Config already exists at $config_file, skipping"
+        log_debug "Config already exists at $config_file, skipping"
         return 0
     fi
 

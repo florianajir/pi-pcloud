@@ -22,7 +22,7 @@ import uuid
 from urllib.parse import quote, urlparse
 
 import pilib
-from pilib import CurlError, die, get_env_value, log
+from pilib import CurlError, die, get_env_value, log, log_debug, log_error, log_warn
 
 # --- Constants ---
 
@@ -182,7 +182,7 @@ def lookup_user_id_by_email(hub: Hub, email: str) -> str:
     try:
         records = hub.records("users", fields="id,email")
     except CurlError as exc:
-        log(f"WARNING: Could not look up users.id for {email}: {exc}")
+        log_warn(f"Could not look up users.id for {email}: {exc}")
         return ""
     for item in records:
         if (item.get("email") or "").strip().lower() == target:
@@ -218,7 +218,7 @@ def get_or_create_permanent_universal_token(hub: Hub, user_id: str) -> str:
 
     token = created.get("token") or ""
     if not token or not created.get("active"):
-        log("ERROR: Failed to create universal token")
+        log_error("Failed to create universal token")
         return ""
 
     if created.get("permanent"):
@@ -254,7 +254,7 @@ def has_active_system(hub: Hub) -> bool:
     try:
         return bool(hub.records("systems", perPage=1, filter="(status='up')"))
     except CurlError as exc:
-        log(f"WARNING: Could not check for an active system: {exc}")
+        log_warn(f"Could not check for an active system: {exc}")
         return False
 
 
@@ -301,14 +301,14 @@ def configure_oidc_provider(email: str, password: str) -> bool:
     PATCH."""
     token = login("_superusers", email, password)
     if not token:
-        log("WARNING: Could not authenticate as Beszel superuser; skipping OIDC bootstrap")
+        log_warn("Could not authenticate as Beszel superuser; skipping OIDC bootstrap")
         return False
     hub = Hub(token)
 
     host_name = get_env_value("HOST_NAME") or "pi.lan"
     client_secret = pilib.get_oidc_secret("beszel", "BESZEL_OIDC_CLIENT_SECRET")
     if not client_secret:
-        log("WARNING: Could not read Beszel OIDC client secret; skipping OIDC bootstrap")
+        log_warn("Could not read Beszel OIDC client secret; skipping OIDC bootstrap")
         return False
 
     hub.send("PATCH", "/api/collections/users", build_oidc_payload(host_name, client_secret))
@@ -318,10 +318,10 @@ def configure_oidc_provider(email: str, password: str) -> bool:
     except CurlError:
         auth_methods = {}
     if has_expected_oidc_provider(auth_methods):
-        log(f"Beszel OIDC provider is configured ({OIDC_PROVIDER_DISPLAY_NAME})")
+        log_debug(f"Beszel OIDC provider is configured ({OIDC_PROVIDER_DISPLAY_NAME})")
         return True
 
-    log("WARNING: OIDC bootstrap ran but verification did not detect the expected provider")
+    log_warn("OIDC bootstrap ran but verification did not detect the expected provider")
     return False
 
 
@@ -388,10 +388,10 @@ def build_s3_settings() -> dict:
 def configure_pocketbase_settings(email: str, password: str) -> None:
     token = login("_superusers", email, password)
     if not token:
-        log("WARNING: Could not authenticate as Beszel superuser; skipping PocketBase settings")
+        log_warn("Could not authenticate as Beszel superuser; skipping PocketBase settings")
         return
     Hub(token).send("PATCH", "/api/settings", build_pocketbase_settings_payload())
-    log("PocketBase settings reconciled from .env")
+    log_debug("PocketBase settings reconciled from .env")
 
 
 # --- System visibility ---
@@ -434,7 +434,7 @@ def sync_system_user_access(hub: Hub) -> None:
     updates = build_system_user_sync_updates(hub.records("systems"), all_user_ids)
 
     if not updates:
-        log("System access is already in sync")
+        log_debug("System access is already in sync")
         return
 
     log(f"Synchronizing users on active system records ({len(updates)} update(s))")
@@ -445,7 +445,7 @@ def sync_system_user_access(hub: Hub) -> None:
         try:
             hub.send("PATCH", f"/api/collections/systems/records/{system_id}", {"users": update["users"]})
         except CurlError as exc:
-            log(f"WARNING: Failed to sync users for system id={system_id}: {exc}")
+            log_warn(f"Failed to sync users for system id={system_id}: {exc}")
             continue
         log(f"Synchronized users for system id={system_id}")
 
@@ -508,33 +508,33 @@ def build_alert_payload(name: str, value, minutes, systems: list[dict], overwrit
 
 def configure_ntfy_webhook_and_alerts(hub: Hub) -> None:
     if not NTFY_ENV_FILE.exists():
-        log(f"WARNING: {NTFY_ENV_FILE} not found; skipping Beszel notifications bootstrap")
+        log_warn(f"{NTFY_ENV_FILE} not found; skipping Beszel notifications bootstrap")
         return
 
     ntfy_password = pilib.read_env_value_from_file(NTFY_ENV_FILE, "NTFY_BESZEL_PASSWORD")
     if not ntfy_password:
-        log("WARNING: NTFY_BESZEL_PASSWORD missing; skipping Beszel notifications bootstrap")
+        log_warn("NTFY_BESZEL_PASSWORD missing; skipping Beszel notifications bootstrap")
         return
     topic = pilib.read_env_value_from_file(NTFY_ENV_FILE, "NTFY_BESZEL_TOPIC") or DEFAULT_NTFY_TOPIC
 
     webhook_url = f"ntfy://beszel:{quote(ntfy_password, safe='')}@ntfy/{quote(topic, safe='')}?scheme={NTFY_SCHEME}"
 
-    log("Ensuring Beszel notification webhook is configured for all users")
+    log_debug("Ensuring Beszel notification webhook is configured for all users")
     patches = build_user_settings_patches(hub.records("user_settings"), webhook_url)
     if not patches:
-        log("WARNING: No user_settings records found; skipping notifications webhook bootstrap")
+        log_warn("No user_settings records found; skipping notifications webhook bootstrap")
     for record_id, patch in patches:
         try:
             hub.send("PATCH", f"/api/collections/user_settings/records/{record_id}", patch)
         except CurlError as exc:
-            log(f"WARNING: Failed to configure ntfy webhook for user_settings id={record_id}: {exc}")
+            log_warn(f"Failed to configure ntfy webhook for user_settings id={record_id}: {exc}")
             continue
-        log(f"Configured ntfy webhook for user_settings id={record_id}")
+        log_debug(f"Configured ntfy webhook for user_settings id={record_id}")
 
-    log("Ensuring default resource alerts are configured")
+    log_debug("Ensuring default resource alerts are configured")
     systems = hub.records("systems", fields="id")
     if not systems:
-        log("No systems found yet; skipping resource alert bootstrap")
+        log_debug("No systems found yet; skipping resource alert bootstrap")
         return
 
     # Off by default: the thresholds below are a floor, and a value edited in the
@@ -555,7 +555,7 @@ def configure_ntfy_webhook_and_alerts(hub: Hub) -> None:
         try:
             hub.send("POST", "/api/beszel/user-alerts", payload)
         except CurlError as exc:
-            log(f"WARNING: Failed to configure the {name} alert: {exc}")
+            log_warn(f"Failed to configure the {name} alert: {exc}")
 
 
 # --- Agent ---
@@ -566,18 +566,18 @@ def persist_agent_config(agent_env: AgentEnv, token: str, hub_key: str) -> bool:
         agent_env.set("TOKEN", token)
         log(f"Updated TOKEN in {agent_env.path}")
     else:
-        log(f"TOKEN already up to date in {agent_env.path}")
+        log_debug(f"TOKEN already up to date in {agent_env.path}")
 
     target_key = hub_key or resolve_key_from_env()
     if not target_key:
-        log("ERROR: KEY is required but no hub key (or override key) is available")
+        log_error("KEY is required but no hub key (or override key) is available")
         return False
 
     if agent_env.get("KEY") != target_key:
         agent_env.set("KEY", target_key)
         log(f"Updated KEY in {agent_env.path}")
     else:
-        log(f"KEY already up to date in {agent_env.path}")
+        log_debug(f"KEY already up to date in {agent_env.path}")
     return True
 
 
@@ -588,7 +588,7 @@ def restart_agent_if_needed(agent_env: AgentEnv) -> None:
     # branch that reloads a rotated TOKEN/KEY unreachable.
     running = pilib.container_is_running(AGENT_CONTAINER)
     if not agent_env.changed and running:
-        log("Agent config unchanged and beszel-agent already running, skipping restart")
+        log_debug("Agent config unchanged and beszel-agent already running, skipping restart")
         return
 
     log("Applying beszel-agent configuration...")
@@ -600,7 +600,7 @@ def restart_agent_if_needed(agent_env: AgentEnv) -> None:
 
     if pilib.compose(*args).returncode != 0:
         verb = "recreate" if running else "start"
-        log(f"WARNING: beszel-agent {verb} failed" + ("" if running else "; it will start via the main stack"))
+        log_warn(f"beszel-agent {verb} failed" + ("" if running else "; it will start via the main stack"))
         return
     log("beszel-agent recreated" if running else "beszel-agent is up")
 
@@ -625,11 +625,11 @@ def reconcile_hub(email: str, password: str, hub: Hub, tolerate_notifications: b
     try:
         configure_pocketbase_settings(email, password)
     except CurlError as exc:
-        log(f"WARNING: Could not reconcile PocketBase settings: {exc}")
+        log_warn(f"Could not reconcile PocketBase settings: {exc}")
     try:
         sync_system_user_access(hub)
     except CurlError as exc:
-        log(f"WARNING: Could not sync system access: {exc}")
+        log_warn(f"Could not sync system access: {exc}")
 
     if not tolerate_notifications:
         configure_ntfy_webhook_and_alerts(hub)
@@ -637,11 +637,11 @@ def reconcile_hub(email: str, password: str, hub: Hub, tolerate_notifications: b
     try:
         configure_ntfy_webhook_and_alerts(hub)
     except CurlError as exc:
-        log(f"WARNING: Could not configure notifications: {exc}")
+        log_warn(f"Could not configure notifications: {exc}")
 
 
 def main() -> int:
-    log("=== Beszel Agent Bootstrap ===")
+    log_debug("=== Beszel Agent Bootstrap ===")
 
     if not pilib.ENV_FILE.exists():
         die(f".env missing at {pilib.ENV_FILE}")
@@ -663,7 +663,7 @@ def main() -> int:
         if not configure_oidc_provider(email, password):
             log("Continuing without enforced OIDC bootstrap verification")
     except CurlError as exc:
-        log(f"WARNING: OIDC bootstrap failed: {exc}")
+        log_warn(f"OIDC bootstrap failed: {exc}")
 
     # compose/compose-monitoring.yaml sets DISABLE_PASSWORD_AUTH=true, so this is the normal path:
     # the `users` collection refuses auth-with-password and only _superusers
@@ -675,11 +675,11 @@ def main() -> int:
 
 
 def main_passwordless(agent_env: AgentEnv, email: str, password: str) -> int:
-    log("Detected DISABLE_PASSWORD_AUTH=true on Beszel; skipping password-based API bootstrap")
+    log_debug("Detected DISABLE_PASSWORD_AUTH=true on Beszel; skipping password-based API bootstrap")
 
     token = login("_superusers", email, password)
     if not token:
-        log("ERROR: Beszel password auth is disabled and superuser auth fallback failed")
+        log_error("Beszel password auth is disabled and superuser auth fallback failed")
         log("Set BESZEL_DISABLE_PASSWORD_AUTH=false temporarily, run bootstrap once, then re-enable OIDC-only mode.")
         return 1
     hub = Hub(token)
@@ -695,8 +695,8 @@ def main_passwordless(agent_env: AgentEnv, email: str, password: str) -> int:
     if agent_env.get("TOKEN") and agent_env.get("KEY"):
         reconcile_hub(email, password, hub, tolerate_notifications=True)
         restart_agent_if_needed(agent_env)
-        log(f"Using existing agent TOKEN/KEY from {agent_env.path}")
-        log("Bootstrap completed successfully")
+        log_debug(f"Using existing agent TOKEN/KEY from {agent_env.path}")
+        log_debug("Bootstrap completed successfully")
         return 0
 
     log("TOKEN/KEY are incomplete in passwordless mode; trying superuser fallback bootstrap")
@@ -739,7 +739,7 @@ def main_password_auth(agent_env: AgentEnv, email: str, password: str) -> int:
         return 1
     restart_agent_if_needed(agent_env)
     reconcile_hub(email, password, hub)
-    log("Bootstrap completed successfully")
+    log_debug("Bootstrap completed successfully")
     return 0
 
 
@@ -748,7 +748,7 @@ def keep_existing_token_if_active(hub: Hub, agent_env: AgentEnv, universal_token
     a new identity and registering a duplicate system."""
     existing = agent_env.get("TOKEN")
     if existing and existing != universal_token and has_active_system(hub):
-        log("Active system exists; keeping current agent token to prevent duplicate system registration")
+        log_debug("Active system exists; keeping current agent token to prevent duplicate system registration")
         return existing
     return universal_token
 

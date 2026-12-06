@@ -34,7 +34,7 @@ main() {
         || die "$SEARXNG_ENV_FILE is a directory and could not be restored to a file path"
 
     if [ -s "$SEARXNG_ENV_FILE" ]; then
-        log "SearXNG secret already present"
+        log_debug "SearXNG secret already present"
         # Unconditional, not only on the branch that writes: the unit runs this
         # as root, so a file generated on a boot where the project directory was
         # still root-owned stays root:root 0600 and a non-root `docker compose

@@ -86,7 +86,7 @@ fi
 # a healthy stack.
 start_containers() {
     if _out="$(compose up -d --remove-orphans 2>&1)"; then
-        printf '%s\n' "$_out"
+        print_compose_progress "$_out"
         return 0
     fi
     printf '%s\n' "$_out" >&2
@@ -99,6 +99,18 @@ start_containers() {
     log "A network or volume definition changed; that one needs the stack down"
     compose down --remove-orphans
     compose up -d --remove-orphans
+}
+
+# Compose names every container it leaves alone (Running, Waiting, Healthy): some
+# 70 lines on a start that changes nothing. Those are debug; what it creates,
+# recreates, starts or removes stays at info.
+print_compose_progress() {
+    if [ "$LOG_THRESHOLD" -ge 7 ]; then
+        printf '%s\n' "$1"
+        return 0
+    fi
+    printf '%s\n' "$1" |
+        grep -vE '^[[:space:]]*Container [^[:space:]]+[[:space:]]+(Running|Waiting|Healthy)[[:space:]]*$' || true
 }
 
 # `<service> <state>` for everything compose reports as other than
@@ -163,12 +175,13 @@ await_healthy() {
         _i=$((_i + 1))
     done
 
-    log "warning: still not healthy after $((_i * HEALTH_INTERVAL))s: $(printf '%s\n' "$_unready" | awk '{ print $1 }' | tr '\n' ' ')"
+    log_warn "still not healthy after $((_i * HEALTH_INTERVAL))s: $(printf '%s\n' "$_unready" | awk '{ print $1 }' | tr '\n' ' ')"
     return 1
 }
 
 # --- Run ---
 
+STARTED="$(date +%s)"
 log "Preparing configuration..."
 run_script run-hooks.sh pre-start
 
@@ -183,4 +196,4 @@ await_healthy || true
 log "Running bootstraps..."
 run_script run-hooks.sh post-start
 
-log "Stack is up"
+log "Stack is up ($(($(date +%s) - STARTED))s)"

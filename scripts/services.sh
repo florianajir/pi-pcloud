@@ -293,7 +293,7 @@ run_hook() {
     fi
     log "Running hook $1..."
     if ! run_hook_script "$_hook"; then
-        log "warning: hook $1 failed (continuing)"
+        log_warn "hook $1 failed (continuing)"
         failed_hooks="$failed_hooks $1"
     fi
 }

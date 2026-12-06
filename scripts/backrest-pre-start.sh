@@ -108,7 +108,7 @@ ensure_local_env_repo() {
   [ -f "${CONFIG_FILE}" ] || return 0
 
   if ! mkdir -p "${LOCAL_REPOS_DIR}" 2>/dev/null; then
-    log "WARNING: cannot create ${LOCAL_REPOS_DIR}; skipping the local .env repo"
+    log_warn "cannot create ${LOCAL_REPOS_DIR}; skipping the local .env repo"
     return 0
   fi
 
@@ -118,7 +118,7 @@ ensure_local_env_repo() {
   if [ -z "${LOCAL_REPO_PASSWORD}" ]; then
     if [ ! -s "${LOCAL_PW_FILE}" ]; then
       if ! (umask 077; write_file_atomic "${LOCAL_PW_FILE}" generate_secret); then
-        log "WARNING: could not generate ${LOCAL_PW_FILE}; skipping the local .env repo"
+        log_warn "could not generate ${LOCAL_PW_FILE}; skipping the local .env repo"
         return 0
       fi
       log "generated a repository password at ${LOCAL_PW_FILE}"
@@ -127,13 +127,13 @@ ensure_local_env_repo() {
   fi
 
   if [ -z "${LOCAL_REPO_PASSWORD}" ]; then
-    log "WARNING: local .env repo password is empty; skipping"
+    log_warn "local .env repo password is empty; skipping"
     return 0
   fi
 
   safe_chmod 600 "${LOCAL_PW_FILE}"
   write_file_atomic "${LOCAL_README}" write_local_restore_note \
-    || log "WARNING: could not write ${LOCAL_README}"
+    || log_warn "could not write ${LOCAL_README}"
   safe_chmod 600 "${LOCAL_README}"
   fix_ownership "${LOCAL_PW_FILE}"
   fix_ownership "${LOCAL_README}"
@@ -202,10 +202,10 @@ ensure_local_env_repo() {
       "${CONFIG_FILE}" > "${tmp_local}" && [ -s "${tmp_local}" ]; then
     mv "${tmp_local}" "${CONFIG_FILE}"
     safe_chmod 600 "${CONFIG_FILE}"
-    log "local .env repo '${LOCAL_REPO_ID}' and plan '${LOCAL_PLAN_ID}' present in ${CONFIG_FILE}"
+    log_debug "local .env repo '${LOCAL_REPO_ID}' and plan '${LOCAL_PLAN_ID}' present in ${CONFIG_FILE}"
   else
     rm -f "${tmp_local}"
-    log "WARNING: failed to patch the local .env repo into ${CONFIG_FILE}; leaving it unchanged"
+    log_warn "failed to patch the local .env repo into ${CONFIG_FILE}; leaving it unchanged"
   fi
 }
 
@@ -254,7 +254,7 @@ ensure_backrest_mount_dirs() {
       if mkdir -p "$dir" 2>/dev/null; then
         fix_ownership "$dir"
       else
-        log "WARNING: could not create $dir; Docker will create it as root:root"
+        log_warn "could not create $dir; Docker will create it as root:root"
       fi
     done
 }
@@ -279,7 +279,7 @@ fi
 if [ -f "${CONFIG_FILE}" ]; then
   if [ -s "${CONFIG_FILE}" ]; then
     if jq -e 'has("instance") and (.instance | type == "string") and (.instance | length > 0)' "${CONFIG_FILE}" >/dev/null 2>&1; then
-      log "config already exists at ${CONFIG_FILE}; skipping initialization"
+      log_debug "config already exists at ${CONFIG_FILE}; skipping initialization"
       ensure_local_env_repo
       fix_ownership "${CONFIG_DIR}"
       exit 0
@@ -312,7 +312,7 @@ S3_CONFIGURED=1
 if [ -z "${BACKREST_S3_URI}" ] || [ -z "${BACKREST_S3_REPO_PASSWORD}" ] || \
    [ -z "${S3_ACCESS_KEY_ID}" ] || [ -z "${S3_SECRET_ACCESS_KEY}" ]; then
   S3_CONFIGURED=0
-  log "WARNING: S3 credentials incomplete; leaving out the 's3' repo and the 's3-backup' plan"
+  log_warn "S3 credentials incomplete; leaving out the 's3' repo and the 's3-backup' plan"
   log "Set: BACKREST_S3_URI, BACKREST_S3_REPO_PASSWORD, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY"
   log "Until you do, NOTHING under /userdata is backed up and no database dump runs:"
   log "'s3-backup' is the only plan covering it, and the only caller of db-backup.sh and"

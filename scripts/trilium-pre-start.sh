@@ -34,7 +34,7 @@ main() {
     ensure_authelia_oidc_materials trilium "Trilium" \
         || die "Could not prepare Trilium's OIDC client secret"
 
-    log "Ensured Trilium data directory and OIDC materials"
+    log_debug "Ensured Trilium data directory and OIDC materials"
 }
 
 main "$@"

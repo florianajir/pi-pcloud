@@ -34,7 +34,7 @@ echo $conf->save() ? "disabled" : "failed";
 '\''')" || die "FreshRSS: could not read its system configuration"
 
 case "$result" in
-    unchanged) log "FreshRSS: WebSub already off" ;;
+    unchanged) log_debug "FreshRSS: WebSub already off" ;;
     disabled) log "FreshRSS: WebSub switched off" ;;
     *) die "FreshRSS: could not save config.php ($result)" ;;
 esac

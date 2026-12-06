@@ -42,15 +42,60 @@ SCRIPT_NAME = os.environ.get("SCRIPT_NAME") or Path(sys.argv[0]).stem
 
 # --- Logging ---
 
+# Mirrors lib.sh's log_at: LOG_LEVEL, the level marker, colour on a terminal and
+# a syslog prefix when stderr is the journal.
+LOG_THRESHOLD = {"error": 3, "warn": 4, "warning": 4, "debug": 7}.get(os.environ.get("LOG_LEVEL", ""), 6)
+LOG_MARKERS = {3: "ERROR: ", 4: "WARNING: "}
+LOG_COLORS = {3: "\033[1;31m", 4: "\033[33m", 7: "\033[2m"}
+
+
+def _log_style() -> str:
+    try:
+        stream = os.fstat(2)
+    except OSError:
+        return "plain"
+    if os.environ.get("JOURNAL_STREAM") == f"{stream.st_dev}:{stream.st_ino}":
+        return "journal"
+    if os.isatty(2) and not os.environ.get("NO_COLOR") and os.environ.get("TERM", "dumb") != "dumb":
+        return "color"
+    return "plain"
+
+
+LOG_STYLE = _log_style()
+
+
 # stderr, like lib.sh's log(): stdout is a hook's return channel (several shell
 # helpers are consumed as `value=$(helper)`), and a log line written there ends
 # up parsed as data by the caller.
+def log_at(priority: int, msg: str) -> None:
+    if priority > LOG_THRESHOLD:
+        return
+    line = f"[{SCRIPT_NAME}] {datetime.now():%H:%M:%S} {LOG_MARKERS.get(priority, '')}{msg}"
+    if LOG_STYLE == "journal":
+        line = f"<{priority}>{line}"
+    elif LOG_STYLE == "color" and priority in LOG_COLORS:
+        line = f"{LOG_COLORS[priority]}{line}\033[0m"
+    print(line, file=sys.stderr, flush=True)
+
+
+def log_debug(msg: str) -> None:
+    log_at(7, msg)
+
+
 def log(msg: str) -> None:
-    print(f"[{SCRIPT_NAME}] {datetime.now():%H:%M:%S} {msg}", file=sys.stderr, flush=True)
+    log_at(6, msg)
+
+
+def log_warn(msg: str) -> None:
+    log_at(4, msg)
+
+
+def log_error(msg: str) -> None:
+    log_at(3, msg)
 
 
 def die(msg: str) -> NoReturn:
-    log(f"ERROR: {msg}")
+    log_error(msg)
     raise SystemExit(1)
 
 
@@ -174,7 +219,7 @@ def safe_chmod(mode: int, path) -> None:
     try:
         os.chmod(path, mode)
     except OSError:
-        log(f"WARNING: could not chmod {mode:o} {path} (insufficient permissions?)")
+        log_warn(f"could not chmod {mode:o} {path} (insufficient permissions?)")
 
 
 def fix_ownership(path) -> None:
@@ -234,25 +279,25 @@ def container_env_value(container: str, key: str) -> str:
 
 
 def wait_for_container(name: str, max_retries: int = 120, interval: float = 2) -> bool:
-    log(f"Waiting for {name} container to appear...")
+    log_debug(f"Waiting for {name} container to appear...")
     for _ in range(max_retries):
         if container_is_running(name):
-            log(f"{name} container is running")
+            log_debug(f"{name} container is running")
             return True
         time.sleep(interval)
-    log(f"ERROR: {name} container did not start in time")
+    log_error(f"{name} container did not start in time")
     return False
 
 
 def wait_for_health(name: str, max_retries: int = 120, interval: float = 2) -> bool:
-    log(f"Waiting for {name} health status...")
+    log_debug(f"Waiting for {name} health status...")
     fmt = "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}"
     for _ in range(max_retries):
         if _docker_stdout(["inspect", "--format", fmt, name]).strip() == "healthy":
-            log(f"{name} container is healthy")
+            log_debug(f"{name} container is healthy")
             return True
         time.sleep(interval)
-    log(f"ERROR: {name} container did not become healthy in time")
+    log_error(f"{name} container did not become healthy in time")
     return False
 
 
@@ -444,7 +489,7 @@ def matrix_login(user_id: str, password: str, device_name: str) -> str:
 def matrix_logout(token: str) -> None:
     """Every login creates a device; leave none behind."""
     if matrix_api(token, "POST", "/_matrix/client/v3/logout", {})[0] != 200:
-        log("WARNING: could not log a Matrix session out; a stale device is left on the account")
+        log_warn("could not log a Matrix session out; a stale device is left on the account")
 
 
 def matrix_account_exists(user_id: str) -> bool:

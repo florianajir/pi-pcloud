@@ -74,13 +74,13 @@ sync_oidc_policy() {
 
     token="$(kavita_token "$KAVITA_CONTAINER" || true)"
     if [ -z "$token" ]; then
-        log "WARNING: no Kavita admin API key yet; leaving provisioning and role settings alone"
+        log_warn "no Kavita admin API key yet; leaving provisioning and role settings alone"
         return 0
     fi
 
     settings="$(kv_curl -H "Authorization: Bearer $token" "$API/Settings" 2>/dev/null)"
     printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1 || {
-        log "WARNING: could not read Kavita settings; skipping OIDC policy"
+        log_warn "could not read Kavita settings; skipping OIDC policy"
         return 0
     }
 
@@ -92,7 +92,7 @@ sync_oidc_policy() {
         '.oidcConfig += $p')"
 
     if [ "$(printf '%s' "$settings" | jq -S -c .)" = "$(printf '%s' "$desired" | jq -S -c .)" ]; then
-        log "Kavita OIDC provisioning and role settings already correct"
+        log_debug "Kavita OIDC provisioning and role settings already correct"
         return 0
     fi
 
@@ -102,7 +102,7 @@ sync_oidc_policy() {
         --data @- "$API/Settings")"
     case "$code" in
         20*) log "Applied Kavita OIDC policy (role sync off, no Admin in default roles)" ;;
-        *)   log "WARNING: updating Kavita settings returned HTTP $code" ;;
+        *)   log_warn "updating Kavita settings returned HTTP $code" ;;
     esac
 }
 
@@ -135,7 +135,7 @@ sync_appsettings() {
          })')"
 
     if [ "$(printf '%s' "$current" | jq -S .)" = "$(printf '%s' "$desired" | jq -S .)" ]; then
-        log "Kavita OIDC client already configured in $APPSETTINGS_PATH"
+        log_debug "Kavita OIDC client already configured in $APPSETTINGS_PATH"
         return 0
     fi
 
@@ -155,7 +155,7 @@ sync_appsettings() {
 main() {
     local enabled host_name authority secret
 
-    log "=== Kavita OIDC Bootstrap ==="
+    log_debug "=== Kavita OIDC Bootstrap ==="
 
     if [ ! -f "$ENV_FILE" ]; then
         die ".env missing at $ENV_FILE"
@@ -164,7 +164,7 @@ main() {
     enabled="$(get_env_value KAVITA_OIDC_ENABLED)"
     [ -n "$enabled" ] || enabled="true"
     if ! is_truthy "$enabled"; then
-        log "KAVITA_OIDC_ENABLED is disabled, skipping bootstrap"
+        log_debug "KAVITA_OIDC_ENABLED is disabled, skipping bootstrap"
         exit 0
     fi
 
@@ -189,7 +189,7 @@ main() {
     sync_appsettings "$authority" "$secret"
     sync_oidc_policy
 
-    log "Kavita OIDC bootstrap complete"
+    log_debug "Kavita OIDC bootstrap complete"
 }
 
 main "$@"

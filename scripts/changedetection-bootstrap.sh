@@ -38,7 +38,7 @@ seed_notification_url() {
     local key="" url="" existing=""
 
     url="$(ntfy_notification_url)" || {
-        log "WARNING: no changedetection ntfy token/topic in $NTFY_ENV_FILE; leaving notifications unset"
+        log_warn "no changedetection ntfy token/topic in $NTFY_ENV_FILE; leaving notifications unset"
         return 0
     }
 
@@ -47,18 +47,18 @@ seed_notification_url() {
     # answering. "Retrying next start" is no answer on `make enable`, where this
     # start is the only one there will be.
     if ! wait_for_cmd 15 2 changedetection_has_api_key; then
-        log "WARNING: could not read changedetection.io's API token; retrying next start"
+        log_warn "could not read changedetection.io's API token; retrying next start"
         return 0
     fi
     key="$(changedetection_api_key)"
 
     existing="$(docker_curl -H "x-api-key: $key" "$CHANGEDETECTION_URL/api/v1/notifications" 2>/dev/null)" || {
-        log "WARNING: changedetection.io did not answer /api/v1/notifications; retrying next start"
+        log_warn "changedetection.io did not answer /api/v1/notifications; retrying next start"
         return 0
     }
 
     if printf '%s' "$existing" | jq -e --arg u "$url" 'any(.notification_urls[]?; . == $u)' >/dev/null 2>&1; then
-        log "ntfy is already changedetection.io's default notification target"
+        log_debug "ntfy is already changedetection.io's default notification target"
         return 0
     fi
 
@@ -68,7 +68,7 @@ seed_notification_url() {
     jq -cn --arg u "$url" '{notification_urls: [$u]}' \
         | docker_curl_stdin -X POST -H "x-api-key: $key" -H 'Content-Type: application/json' \
             "$CHANGEDETECTION_URL/api/v1/notifications" >/dev/null 2>&1 || {
-        log "ERROR: /api/v1/notifications refused the ntfy notification URL"
+        log_error "/api/v1/notifications refused the ntfy notification URL"
         return 1
     }
 
@@ -76,22 +76,22 @@ seed_notification_url() {
 }
 
 main() {
-    log "=== changedetection.io Bootstrap ==="
+    log_debug "=== changedetection.io Bootstrap ==="
 
     wait_for_container "pi-changedetection" 60 2 || {
-        log "WARNING: pi-changedetection did not appear in time; skipping"
+        log_warn "pi-changedetection did not appear in time; skipping"
         return 0
     }
 
     # Flask answers well before the first healthcheck probe says so.
     wait_for_http_endpoint "$CHANGEDETECTION_URL/" "changedetection.io" 30 2 || {
-        log "WARNING: changedetection.io did not answer in time; retrying next start"
+        log_warn "changedetection.io did not answer in time; retrying next start"
         return 0
     }
 
     seed_notification_url
 
-    log "changedetection.io bootstrap completed"
+    log_debug "changedetection.io bootstrap completed"
 }
 
 main "$@"

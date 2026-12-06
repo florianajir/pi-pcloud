@@ -41,7 +41,7 @@ main() {
     local data_location="" dir="" applied=0
 
     if ! command -v setfacl >/dev/null 2>&1; then
-        log "WARNING: setfacl not found (install the 'acl' package); Nextcloud will be able to read the libraries but not reorganise them"
+        log_warn "setfacl not found (install the 'acl' package); Nextcloud will be able to read the libraries but not reorganise them"
         return 0
     fi
 
@@ -54,11 +54,11 @@ main() {
         else
             # Not fatal: a filesystem without ACL support, or a non-root run
             # over files this user does not own, leaves the tree readable.
-            log "WARNING: could not set ACLs on $data_location/$dir; Nextcloud will not be able to reorganise it"
+            log_warn "could not set ACLs on $data_location/$dir; Nextcloud will not be able to reorganise it"
         fi
     done
 
-    log "Granted uid $NEXTCLOUD_UID write access to $applied media director$([ "$applied" = "1" ] && echo y || echo ies) for Nextcloud"
+    log_debug "Granted uid $NEXTCLOUD_UID write access to $applied media director$([ "$applied" = "1" ] && echo y || echo ies) for Nextcloud"
 }
 
 main "$@"

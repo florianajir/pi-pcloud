@@ -81,6 +81,8 @@ These cases take the whole stack down:
 
 `make restart` forces a full restart at any time.
 
+**It prints what changed and what went wrong.** A hook logs at `info` what it wrote, created or restarted, and at `debug` what it found already in place, so a run with nothing to apply prints its phases, any warning, and nothing else. `make update LOG_LEVEL=debug` shows everything, including the hooks a profile leaves out, the containers compose left alone and how long each hook took; `LOG_LEVEL=warn` keeps only the problems. Warnings and errors are coloured on a terminal (`NO_COLOR=1` turns that off), and under systemd they carry their priority into the journal: `journalctl -u pi-pcloud -p warning` lists them alone.
+
 **It waits, and names what did not come up.** After the `up`, `stack-up.sh` polls `compose ps -a` until every container is running and healthy, or 300 s pass, then names the ones that are not; a container already `exited` is named straight away rather than waited for. It is a warning, never a failure: under systemd a failed `ExecStart` is followed by `ExecStop` — `docker compose down` — so one flaky service would take the whole stack down at boot.
 
 **Nothing here is atomic.** A failure after `git pull` leaves the checkout on the new commit, and — depending on how far it got — the images pulled and rebuilt and the host files applied. There is no rollback. The failure message says how far it got and offers two ways out:

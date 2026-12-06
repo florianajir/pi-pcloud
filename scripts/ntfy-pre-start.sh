@@ -248,10 +248,11 @@ main() {
         log "Generated NTFY_CHANGEDETECTION_TOKEN for changedetection ntfy user"
     fi
 
-    log "Resolving bcrypt hashes for ntfy predefined users"
+    log_debug "Resolving bcrypt hashes for ntfy predefined users"
     resolve_hashes
 
     mkdir -p "$OUTPUT_DIR"
+    BEFORE="$(file_digest "$OUTPUT_FILE")"
 
     AUTH_USERS_VALUE="${USER_VALUE}:${ADMIN_HASH}:admin,backrest:${BACKREST_HASH}:user,beszel:${BESZEL_HASH}:user,dockhand:${DOCKHAND_HASH}:user,uptime-kuma:${UPTIME_KUMA_HASH}:user,prowlarr:${PROWLARR_HASH}:user,qbittorrent:${QBITTORRENT_HASH}:user,authelia:${AUTHELIA_HASH}:user,shelfmark:${SHELFMARK_HASH}:user,changedetection:${CHANGEDETECTION_HASH}:user"
     AUTH_ACCESS_VALUE="backrest:${NTFY_MONITORING_TOPIC}:rw,beszel:${NTFY_MONITORING_TOPIC}:rw,dockhand:${NTFY_MONITORING_TOPIC}:rw,uptime-kuma:${NTFY_MONITORING_TOPIC}:rw,prowlarr:${NTFY_DOWNLOADS_TOPIC}:rw,qbittorrent:${NTFY_DOWNLOADS_TOPIC}:rw,authelia:${NTFY_SECURITY_TOPIC}:rw,shelfmark:${NTFY_DOWNLOADS_TOPIC}:rw,changedetection:${NTFY_WATCHES_TOPIC}:rw"
@@ -302,7 +303,7 @@ main() {
     # shelfmark token out of it).
     fix_ownership "$OUTPUT_FILE"
 
-    log "Rendered ntfy env to $OUTPUT_FILE"
+    [ "$(file_digest "$OUTPUT_FILE")" = "$BEFORE" ] || log "Rendered ntfy env to $OUTPUT_FILE"
 }
 
 main "$@"

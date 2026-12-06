@@ -14,18 +14,18 @@ OIDC_PROVIDER_ID="${OIDC_PROVIDER_ID:-authelia}"
 OIDC_CLIENT_ID="${OIDC_CLIENT_ID:-nextcloud}"
 
 wait_for_occ() {
-    log "Waiting for Nextcloud OCC to be ready..."
+    log_debug "Waiting for Nextcloud OCC to be ready..."
     if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" docker exec "$NEXTCLOUD_CONTAINER" php occ status; then
-        log "Nextcloud OCC is ready"
+        log_debug "Nextcloud OCC is ready"
         return 0
     fi
 
-    log "ERROR: Nextcloud OCC did not become ready in time"
+    log_error "Nextcloud OCC did not become ready in time"
     return 1
 }
 
 wait_for_nextcloud_upgrade() {
-    log "Waiting for Nextcloud upgrade to complete..."
+    log_debug "Waiting for Nextcloud upgrade to complete..."
     
     # A minute at most: this script is idempotent, so a slow upgrade is better
     # retried on the next start than waited out here.
@@ -37,7 +37,7 @@ wait_for_nextcloud_upgrade() {
         status_output="$(docker exec "$NEXTCLOUD_CONTAINER" php occ status 2>&1 || true)"
         
         if ! echo "$status_output" | grep -q "Nextcloud or one of the apps require upgrade"; then
-            log "Nextcloud upgrade is complete"
+            log_debug "Nextcloud upgrade is complete"
             return 0
         fi
         
@@ -45,8 +45,8 @@ wait_for_nextcloud_upgrade() {
         sleep "$upgrade_check_interval"
     done
 
-    log "WARNING: Nextcloud upgrade still in progress after $(($upgrade_wait_retries * $upgrade_check_interval)) seconds"
-    log "WARNING: OIDC bootstrap will skip for now and retry on next service start"
+    log_warn "Nextcloud upgrade still in progress after $(($upgrade_wait_retries * $upgrade_check_interval)) seconds"
+    log_warn "OIDC bootstrap will skip for now and retry on next service start"
     return 0
 }
 
@@ -58,7 +58,7 @@ ensure_user_oidc_app() {
     # distinguishes the two.
     if docker exec "$NEXTCLOUD_CONTAINER" php occ app:list --enabled --output=json 2>/dev/null \
         | jq -e '.enabled | has("user_oidc")' >/dev/null 2>&1; then
-        log "user_oidc app already enabled"
+        log_debug "user_oidc app already enabled"
         return 0
     fi
 
@@ -72,7 +72,7 @@ ensure_user_oidc_app() {
         return 0
     fi
 
-    log "ERROR: Unable to install or enable Nextcloud app 'user_oidc'"
+    log_error "Unable to install or enable Nextcloud app 'user_oidc'"
     return 1
 }
 
@@ -132,7 +132,7 @@ configure_provider() {
         --bearer-provisioning=0 \
         >/dev/null
 
-    log "OIDC provider '$OIDC_PROVIDER_ID' reasserted (the client secret cannot be read back to compare)"
+    log_debug "OIDC provider '$OIDC_PROVIDER_ID' reasserted (the client secret cannot be read back to compare)"
 }
 
 verify_provider() {
@@ -144,7 +144,7 @@ configure_oidc_only_login() {
         php occ --no-interaction config:app:set user_oidc allow_multiple_user_backends --type=string --value=0 \
         >/dev/null
 
-    log "Configured Nextcloud for OIDC-only login redirect"
+    log_debug "Configured Nextcloud for OIDC-only login redirect"
 }
 
 verify_oidc_only_login() {
@@ -155,7 +155,7 @@ verify_oidc_only_login() {
 }
 
 main() {
-    log "=== Nextcloud OIDC Bootstrap ==="
+    log_debug "=== Nextcloud OIDC Bootstrap ==="
 
     if [ ! -f "$ENV_FILE" ]; then
         die ".env missing at $ENV_FILE"
@@ -206,7 +206,7 @@ main() {
         die "OIDC-only login verification failed"
     fi
 
-    log "Nextcloud OIDC configured successfully"
+    log_debug "Nextcloud OIDC configured successfully"
 }
 
 main "$@"

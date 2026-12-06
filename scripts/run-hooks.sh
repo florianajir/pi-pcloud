@@ -121,7 +121,7 @@ homepage-widgets-bootstrap.sh
 # now carried by which phase a hook is in and what the caller asked for.
 hook_problem() {
     [ "$mode" = tolerant ] || die "$1"
-    log "warning: $1 (continuing)"
+    log_warn "$1 (continuing)"
 }
 
 hook_skipped() {
@@ -157,7 +157,7 @@ for entry in $list; do
     # Gate before the script is looked at: the unit's `run-if-enabled.sh <svc>
     # <cmd>` returned 0 for a disabled service without ever reaching it.
     if [ -n "$service" ] && ! service_enabled "$service"; then
-        log "$script skipped ($service disabled)"
+        log_debug "$script skipped ($service disabled)"
         continue
     fi
 
@@ -166,5 +166,7 @@ for entry in $list; do
         continue
     fi
 
+    started="$(date +%s)"
     run_script "$script" || hook_problem "$script failed"
+    log_debug "$script took $(($(date +%s) - started))s"
 done

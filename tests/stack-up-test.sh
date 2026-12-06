@@ -437,6 +437,15 @@ ok       "and fatal when the caller asks for blocking" "$rc" 1
 contains "and named"                                   "$out" "pihole-bootstrap.sh failed"
 printf '#!/bin/sh\necho "HOOK pihole-bootstrap.sh"\n' >"$WORK/scripts/pihole-bootstrap.sh"
 
+# A start with nothing to report prints nothing per hook: the hooks a profile
+# leaves out and the time each one took are debug, and LOG_LEVEL brings them back.
+run_hooks qbittorrent pre-start
+lacks    "a disabled hook's skip is debug"       "$out" "kavita-pre-start.sh skipped"
+lacks    "and so is a hook's duration"           "$out" "qbittorrent-pre-start.sh took"
+LOG_LEVEL=debug run_hooks qbittorrent pre-start
+contains "LOG_LEVEL=debug shows the skip"        "$out" "kavita-pre-start.sh skipped (kavita disabled)"
+contains "  and the duration"                    "$out" "qbittorrent-pre-start.sh took"
+
 # --- the roles a later enable needs are read from one list -------------------
 #
 # postgres-bootstrap.sh creates the role and database of a service that joined
@@ -453,5 +462,17 @@ ok "the hook reads the services init-databases.sh declares" \
     "$(sed -n 's/^SERVICES="\([^"]*\)".*/\1/p' "$REPO_DIR/config/postgres/init-databases.sh")"
 ok "  and that list is not empty" \
     "$([ -n "$services_from_hook" ] && echo yes || echo no)" yes
+
+# --- a log level is a function, not a word in the message --------------------
+#
+# `log "WARNING: ..."` logs at info: LOG_LEVEL=warn hides it, it is not coloured,
+# and the journal records it as info. Only the scripts that run where neither
+# lib.sh nor pilib.py exists (inside a container) keep markers of their own.
+spelled="$(grep -lE '(^|[^_a-z.])log ["'"'"'](WARNING|ERROR):|[^_a-z.]log\(f?["'"'"'](WARNING|ERROR):' \
+    "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/*.py |
+    while read -r file; do
+        if grep -qE 'lib\.sh"|pilib' "$file"; then basename "$file"; fi
+    done)" || true
+ok "no script spells its log level in the message" "$spelled" ""
 
 finish

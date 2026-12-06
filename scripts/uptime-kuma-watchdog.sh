@@ -36,7 +36,7 @@ notify() {
     password="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_UPTIME_KUMA_PASSWORD)"
     topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_MONITORING_TOPIC)"
     if [ -z "$password" ]; then
-        log "WARNING: NTFY_UPTIME_KUMA_PASSWORD missing from $NTFY_ENV_FILE; skipping notification"
+        log_warn "NTFY_UPTIME_KUMA_PASSWORD missing from $NTFY_ENV_FILE; skipping notification"
         return 1
     fi
     ntfy_publish uptime-kuma "$password" "${topic:-monitoring}" "$1" "$2" "$3" "$4"

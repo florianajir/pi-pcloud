@@ -62,12 +62,12 @@ qb_curl() {
 }
 
 wait_for_qbittorrent() {
-    log "Waiting for qBittorrent WebUI to be ready..."
+    log_debug "Waiting for qBittorrent WebUI to be ready..."
     if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" qb_curl -f "$QB_API/app/webapiVersion"; then
-        log "qBittorrent WebUI is ready"
+        log_debug "qBittorrent WebUI is ready"
         return 0
     fi
-    log "ERROR: qBittorrent WebUI did not become ready in time"
+    log_error "qBittorrent WebUI did not become ready in time"
     return 1
 }
 
@@ -102,7 +102,7 @@ set_credentials() {
     # Non-fatal: the notifications below must still get configured, and the WebUI
     # stays reachable behind the VPN + Authelia either way.
     if [ "$http_code" != "200" ]; then
-        log "WARNING: credentials setPreferences returned HTTP $http_code (WebUI login left unchanged)"
+        log_warn "credentials setPreferences returned HTTP $http_code (WebUI login left unchanged)"
         return 1
     fi
     log "Credentials set"
@@ -115,13 +115,13 @@ set_credentials() {
 configure_autorun() {
     local token program current prefs http_code
     token="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_QBITTORRENT_TOKEN)"
-    [ -n "$token" ] || { log "WARNING: NTFY_QBITTORRENT_TOKEN not found in $NTFY_ENV_FILE; skipping autorun"; return 0; }
+    [ -n "$token" ] || { log_warn "NTFY_QBITTORRENT_TOKEN not found in $NTFY_ENV_FILE; skipping autorun"; return 0; }
 
     program="/usr/bin/curl -sS -H \"Authorization: Bearer ${token}\" -H \"Title: Torrent complete\" -H \"Tags: white_check_mark\" -d %N ${NTFY_COMPLETE_URL}"
 
     current="$(qb_curl "$QB_API/app/preferences" 2>/dev/null | jq -r '.autorun_program // ""' 2>/dev/null || true)"
     if [ "$current" = "$program" ]; then
-        log "qBittorrent autorun (ntfy) already configured, skipping"
+        log_debug "qBittorrent autorun (ntfy) already configured, skipping"
         return 0
     fi
 
@@ -133,7 +133,7 @@ configure_autorun() {
     if [ "$http_code" = "200" ]; then
         log "Configured qBittorrent on-completion ntfy notification"
     else
-        log "WARNING: qBittorrent autorun setPreferences returned HTTP $http_code"
+        log_warn "qBittorrent autorun setPreferences returned HTTP $http_code"
     fi
 }
 
@@ -155,7 +155,7 @@ configure_category_relocation() {
     current="$(qb_curl "$QB_API/app/preferences" 2>/dev/null \
         | jq -r '.category_changed_tmm_enabled // false' 2>/dev/null || true)"
     if [ "$current" = "true" ]; then
-        log "qBittorrent category relocation already enabled, skipping"
+        log_debug "qBittorrent category relocation already enabled, skipping"
         return 0
     fi
 
@@ -167,7 +167,7 @@ configure_category_relocation() {
     if [ "$http_code" = "200" ]; then
         log "Enabled qBittorrent relocate-on-category-change"
     else
-        log "WARNING: qBittorrent category relocation setPreferences returned HTTP $http_code"
+        log_warn "qBittorrent category relocation setPreferences returned HTTP $http_code"
     fi
 }
 
@@ -194,7 +194,7 @@ ensure_library_categories() {
             | jq -r --arg c "$name" '.[$c].savePath // ""' 2>/dev/null || true)"
 
         if [ "$current" = "$path" ]; then
-            log "qBittorrent '$name' category already configured, skipping"
+            log_debug "qBittorrent '$name' category already configured, skipping"
             continue
         fi
 
@@ -213,7 +213,7 @@ ensure_library_categories() {
         if [ "$http_code" = "200" ]; then
             log "Set qBittorrent '$name' category save path to $path"
         else
-            log "WARNING: qBittorrent torrents/$endpoint for '$name' returned HTTP $http_code"
+            log_warn "qBittorrent torrents/$endpoint for '$name' returned HTTP $http_code"
         fi
     done
 }
@@ -228,7 +228,7 @@ main() {
 
     # Best-effort: a failure here must not stop the notification setup below.
     if credentials_configured "$username"; then
-        log "Credentials already configured, skipping"
+        log_debug "Credentials already configured, skipping"
     elif [ "${#username}" -lt 3 ]; then
         # qBittorrent 5.x rejects usernames < 3 chars; don't retry every boot.
         log "ADMIN_USER '$username' is under qBittorrent's 3-char minimum; leaving WebUI on its default login"
@@ -240,7 +240,7 @@ main() {
     configure_autorun
     configure_category_relocation
     ensure_library_categories
-    log "qBittorrent bootstrap complete"
+    log_debug "qBittorrent bootstrap complete"
 }
 
 main

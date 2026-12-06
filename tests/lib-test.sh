@@ -150,6 +150,24 @@ ok "a typed yes goes ahead"       "$(answer yes)" "0 Wipe it? Type 'yes' to conf
 ok "anything else aborts"         "$(answer y)" "1 Wipe it? Type 'yes' to confirm: Aborted"
 ok "so does the end of input"     "$(answer EOF)" "1 Wipe it? Type 'yes' to confirm: Aborted"
 
+# --- log levels ----------------------------------------------------------------
+
+# Usage: logged <LOG_LEVEL> [LOG_STYLE] - what each level prints, one line per call.
+logged() {
+    LOG_LEVEL="$1" LOG_STYLE_OVERRIDE="${2:-}" SCRIPT_NAME=t sh -c '
+        . "$0/scripts/lib.sh"
+        [ -z "$LOG_STYLE_OVERRIDE" ] || LOG_STYLE="$LOG_STYLE_OVERRIDE"
+        log_debug d; log i; log_warn w; log_error e
+    ' "$REPO_DIR" 2>&1 | sed 's/ [0-9][0-9]:[0-9][0-9]:[0-9][0-9]//' | tr '\n' '|'
+}
+
+ok "info by default, debug hidden"  "$(logged '')" "[t] i|[t] WARNING: w|[t] ERROR: e|"
+ok "debug shows everything"         "$(logged debug)" "[t] d|[t] i|[t] WARNING: w|[t] ERROR: e|"
+ok "warn keeps the problems only"   "$(logged warn)" "[t] WARNING: w|[t] ERROR: e|"
+ok "an unknown level reads as info" "$(logged loud)" "[t] i|[t] WARNING: w|[t] ERROR: e|"
+ok "a pipe gets no colour"          "$(logged '' | grep -c "$(printf '\033')")" 0
+ok "the journal gets a priority"    "$(logged '' journal)" "<6>[t] i|<4>[t] WARNING: w|<3>[t] ERROR: e|"
+
 # --- docker_curl_resolve -------------------------------------------------------
 #
 # Every bootstrap request goes through these pins: a URL left unpinned makes the

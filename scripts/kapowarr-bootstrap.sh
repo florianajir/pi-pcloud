@@ -26,10 +26,10 @@ main() {
     password="$(get_env_value PASSWORD)"
 
     KAP_USER="$user" KAP_PASS="$password" docker exec -i \
-        -e KAP_USER -e KAP_PASS "$KAPOWARR_CONTAINER" \
+        -e KAP_USER -e KAP_PASS -e LOG_LEVEL="${LOG_LEVEL:-info}" "$KAPOWARR_CONTAINER" \
         python3 - < "$SCRIPT_DIR/kapowarr-bootstrap.py"
 
-    log "Kapowarr bootstrap complete"
+    log_debug "Kapowarr bootstrap complete"
 }
 
 main "$@"

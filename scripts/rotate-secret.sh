@@ -114,7 +114,7 @@ drop_backups() {
 }
 
 fail() {
-    log "ERROR: $*"
+    log_error "$*"
     log "Rolling back."
     restore_backups
     die "rotation aborted; nothing should have changed"
@@ -344,7 +344,7 @@ rotate_restic() {
     backrest_config_patch '(.repos[] | select(.id==$r) | .password) = $p' --arg r "$_repo" --arg p "$_new"
     recreate_enabled backrest ||
         die "config.json is updated but backrest would not restart - run: docker compose up -d backrest"
-    wait_for_health "$BACKREST_CONTAINER" 60 2 || log "WARNING: backrest is slow to report healthy"
+    wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
 
     if ! check_restic "$_repo" "$_envkey"; then
         die "The new password is in .env and in the repository, but verification failed.
@@ -412,13 +412,13 @@ INNEREOF
           elif startswith("AWS_SECRET_ACCESS_KEY=") then "AWS_SECRET_ACCESS_KEY=" + $sk
           else . end)' --arg ak "$_ak" --arg sk "$_sk"
     recreate_enabled backrest || fail "could not recreate backrest"
-    wait_for_health "$BACKREST_CONTAINER" 60 2 || log "WARNING: backrest is slow to report healthy"
+    wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
 
     # Beszel keeps its own copy for its nightly database backup, and reads it
     # from nowhere else - this is the consumer that failed silently.
     if container_is_running pi-beszel; then
         run_script beszel-agent-bootstrap.py >/dev/null 2>&1 ||
-            log "WARNING: beszel-agent-bootstrap.py failed; Beszel may still hold the old keys"
+            log_warn "beszel-agent-bootstrap.py failed; Beszel may still hold the old keys"
     fi
 
     check_s3_keys || fail "verification failed after propagating the keys"
@@ -632,11 +632,11 @@ rotate_ntfy() {
               qbittorrent-bootstrap.sh shelfmark-settings-bootstrap.sh uptime-kuma-bootstrap.sh; do
         [ -f "${SCRIPT_DIR}/${_b}" ] || continue
         run_script "${_b}" >/dev/null 2>&1 ||
-            log "WARNING: ${_b} failed; that publisher may still hold an old ntfy credential"
+            log_warn "${_b} failed; that publisher may still hold an old ntfy credential"
     done
     if container_is_running pi-authelia; then
         systemctl restart pi-pcloud-authelia-ntfy.service 2>/dev/null ||
-            log "WARNING: could not restart the Authelia ntfy watcher"
+            log_warn "could not restart the Authelia ntfy watcher"
     fi
 }
 

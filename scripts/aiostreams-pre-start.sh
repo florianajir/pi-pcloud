@@ -72,7 +72,7 @@ previous_value() {
 # Prowlarr holds, and narrowing it is a preference the dashboard should own.
 write_prowlarr() {
     local key=""
-    service_enabled prowlarr || { log "Prowlarr is not enabled; leaving its scrape source off"; return 0; }
+    service_enabled prowlarr || { log_debug "Prowlarr is not enabled; leaving its scrape source off"; return 0; }
 
     key="$(prowlarr_api_key)"
     if [ -z "$key" ]; then
@@ -80,10 +80,10 @@ write_prowlarr() {
         # source that works, and Prowlarr only mints a new key on a reinstall.
         key="$(previous_value BUILTIN_PROWLARR_API_KEY)"
         if [ -z "$key" ]; then
-            log "WARNING: could not read the Prowlarr API key; leaving its scrape source off (retried next start)"
+            log_warn "could not read the Prowlarr API key; leaving its scrape source off (retried next start)"
             return 0
         fi
-        log "WARNING: could not read the Prowlarr API key; keeping the one already rendered"
+        log_warn "could not read the Prowlarr API key; keeping the one already rendered"
         printf 'BUILTIN_PROWLARR_URL=%s\n' 'http://prowlarr:9696'
         printf 'BUILTIN_PROWLARR_API_KEY=%s\n' "$key"
         return 0
@@ -129,7 +129,7 @@ render() {
             "$(escape_compose_env_value "$user")" \
             "$(escape_compose_env_value "$password")"
     else
-        log "WARNING: ADMIN_USER/PASSWORD not set; leaving the local operator account off (SSO only)"
+        log_warn "ADMIN_USER/PASSWORD not set; leaving the local operator account off (SSO only)"
     fi
 
     # The host copy, not `docker exec`: on a cold boot no container is up yet
@@ -143,10 +143,10 @@ render() {
         # answering invalid_client on every login.
         oidc_secret="$(previous_value AIOSTREAMS_OIDC_CLIENT_SECRET)"
         if [ -n "$oidc_secret" ]; then
-            log "WARNING: could not read the AIOStreams OIDC client secret; keeping the one already rendered"
+            log_warn "could not read the AIOStreams OIDC client secret; keeping the one already rendered"
             printf 'AIOSTREAMS_OIDC_CLIENT_SECRET=%s\n' "$oidc_secret"
         else
-            log "WARNING: could not read the AIOStreams OIDC client secret; leaving SSO unconfigured (retried next start)"
+            log_warn "could not read the AIOStreams OIDC client secret; leaving SSO unconfigured (retried next start)"
         fi
     fi
 
@@ -202,6 +202,8 @@ main() {
         die "$OUTPUT_FILE exists but is not readable - refusing to mint a new SECRET_KEY over it"
     fi
 
+    local before=""
+    before="$(file_digest "$OUTPUT_FILE")"
     write_file_atomic "$OUTPUT_FILE" render || die "Failed to render $OUTPUT_FILE"
     safe_chmod 600 "$OUTPUT_FILE"
     # write_file_atomic renames a mktemp into place, so the file is owned by
@@ -211,7 +213,7 @@ main() {
     fix_ownership "$OUTPUT_FILE"
     seed_addons_config
 
-    log "Rendered AIOStreams env to $OUTPUT_FILE"
+    [ "$(file_digest "$OUTPUT_FILE")" = "$before" ] || log "Rendered AIOStreams env to $OUTPUT_FILE"
 }
 
 main "$@"

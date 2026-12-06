@@ -41,6 +41,7 @@ from pilib import (
     fix_ownership,
     get_env_value,
     log,
+    log_warn,
     read_env_value_from_file,
     resolve_data_location_path,
     safe_chmod,
@@ -516,7 +517,7 @@ def ensure_nextcloud_token_dir(data_dir):
         try:
             os.chown(path, CONTAINER_UID, CONTAINER_UID)
         except OSError:
-            log(f"WARNING: could not chown {path} to {CONTAINER_UID}; the gateway cannot read it")
+            log_warn(f"could not chown {path} to {CONTAINER_UID}; the gateway cannot read it")
             return
 
 

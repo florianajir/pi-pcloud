@@ -64,11 +64,11 @@ write_redis_url() {
 
     previous="$(previous_value REDIS_URL)"
     if [ -n "$previous" ]; then
-        log "WARNING: could not read the Redis password; keeping the REDIS_URL already rendered"
+        log_warn "could not read the Redis password; keeping the REDIS_URL already rendered"
         printf 'REDIS_URL=%s\n' "$previous"
         return 0
     fi
-    log "WARNING: could not read the Redis password; leaving REDIS_URL unset - AIOMetadata will not serve (retried next start)"
+    log_warn "could not read the Redis password; leaving REDIS_URL unset - AIOMetadata will not serve (retried next start)"
 }
 
 write_oidc_secret() {
@@ -84,11 +84,11 @@ write_oidc_secret() {
     # secret is not "SSO off" but invalid_client on every login.
     secret="$(previous_value OIDC_CLIENT_SECRET)"
     if [ -n "$secret" ]; then
-        log "WARNING: could not read the AIOMetadata OIDC client secret; keeping the one already rendered"
+        log_warn "could not read the AIOMetadata OIDC client secret; keeping the one already rendered"
         printf 'OIDC_CLIENT_SECRET=%s\n' "$secret"
         return 0
     fi
-    log "WARNING: could not read the AIOMetadata OIDC client secret; leaving SSO unconfigured (retried next start)"
+    log_warn "could not read the AIOMetadata OIDC client secret; leaving SSO unconfigured (retried next start)"
 }
 
 render() {
@@ -182,6 +182,8 @@ main() {
         die "$OUTPUT_FILE exists but is not readable - refusing to overwrite it with new secrets"
     fi
 
+    local before=""
+    before="$(file_digest "$OUTPUT_FILE")"
     write_file_atomic "$OUTPUT_FILE" render || die "Failed to render $OUTPUT_FILE"
     safe_chmod 600 "$OUTPUT_FILE"
     # Unconditional, and for the reason tests/stack-up-test.sh enforces: the
@@ -191,7 +193,7 @@ main() {
 
     seed_api_keys
 
-    log "Rendered AIOMetadata env to $OUTPUT_FILE"
+    [ "$(file_digest "$OUTPUT_FILE")" = "$before" ] || log "Rendered AIOMetadata env to $OUTPUT_FILE"
 }
 
 main "$@"

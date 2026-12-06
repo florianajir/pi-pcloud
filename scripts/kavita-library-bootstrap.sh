@@ -102,7 +102,7 @@ ensure_libraries() {
     local existing="" desired="" name="" current="" id="" code="" drift="" excludes=""
     existing="$(kv_curl -H "Authorization: Bearer $TOKEN" "$API/Library/libraries" 2>/dev/null)"
     printf '%s' "$existing" | jq -e 'type == "array"' >/dev/null 2>&1 || {
-        log "WARNING: could not list Kavita libraries; skipping"
+        log_warn "could not list Kavita libraries; skipping"
         return 0
     }
 
@@ -115,7 +115,7 @@ ensure_libraries() {
             code="$(library_payload "$desired" 0 | kv_post "Library/create")"
             case "$code" in
                 20*) log "Created Kavita library '$name'" ;;
-                *)   log "WARNING: creating Kavita library '$name' returned HTTP $code" ;;
+                *)   log_warn "creating Kavita library '$name' returned HTTP $code" ;;
             esac
             continue
         fi
@@ -131,7 +131,7 @@ ensure_libraries() {
             or (.enableMetadata != (if ($d | has("enableMetadata")) then $d.enableMetadata else true end))')"
 
         if [ "$drift" != "true" ]; then
-            log "Kavita library '$name' already correct"
+            log_debug "Kavita library '$name' already correct"
             continue
         fi
 
@@ -139,7 +139,7 @@ ensure_libraries() {
         code="$(library_payload "$desired" "$id" "$excludes" | kv_post "Library/update")"
         case "$code" in
             20*) log "Updated Kavita library '$name' (type/folders/file types/metadata)" ;;
-            *)   log "WARNING: updating Kavita library '$name' returned HTTP $code" ;;
+            *)   log_warn "updating Kavita library '$name' returned HTTP $code" ;;
         esac
     done
 }
@@ -151,7 +151,7 @@ ensure_oidc_default_libraries() {
     local settings="" ids="" updated="" code=""
     settings="$(kv_curl -H "Authorization: Bearer $TOKEN" "$API/Settings" 2>/dev/null)"
     printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1 || {
-        log "WARNING: could not read Kavita settings; skipping OIDC default libraries"
+        log_warn "could not read Kavita settings; skipping OIDC default libraries"
         return 0
     }
 
@@ -160,7 +160,7 @@ ensure_oidc_default_libraries() {
     [ -n "$ids" ] || return 0
 
     if [ "$(printf '%s' "$settings" | jq -c --argjson i "$ids" '(.oidcConfig.defaultLibraries | sort) == $i')" = "true" ]; then
-        log "OIDC default libraries already cover every library"
+        log_debug "OIDC default libraries already cover every library"
         return 0
     fi
 
@@ -168,7 +168,7 @@ ensure_oidc_default_libraries() {
     code="$(printf '%s' "$updated" | kv_post "Settings")"
     case "$code" in
         20*) log "OIDC default libraries set to $ids" ;;
-        *)   log "WARNING: updating Kavita settings returned HTTP $code" ;;
+        *)   log_warn "updating Kavita settings returned HTTP $code" ;;
     esac
 }
 
@@ -179,13 +179,13 @@ main() {
     TOKEN="$(kavita_token "$KAVITA_CONTAINER" || true)"
     if [ -z "${TOKEN:-}" ]; then
         # Expected on a fresh install: no admin has registered yet, so no API key.
-        log "WARNING: no Kavita admin API key yet; skipping library bootstrap"
+        log_warn "no Kavita admin API key yet; skipping library bootstrap"
         return 0
     fi
 
     ensure_libraries
     ensure_oidc_default_libraries
-    log "Kavita library bootstrap complete"
+    log_debug "Kavita library bootstrap complete"
 }
 
 main "$@"
