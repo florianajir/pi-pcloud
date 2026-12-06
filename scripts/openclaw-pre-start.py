@@ -187,6 +187,10 @@ def agents_for(people, server_name, family_room):
     return entries, bindings
 
 
+def matrix_ids(people, server_name):
+    return [f"@{person['id']}:{server_name}" for person in people]
+
+
 def rooms_for(people, server_name, family_room):
     """The family room is the only room answered. Listing its people is what
     lets them run commands there (//new): with no list, anyone in the room
@@ -197,7 +201,7 @@ def rooms_for(people, server_name, family_room):
         "groupPolicy": "allowlist",
         "groups": {
             family_room: {
-                "users": [f"@{person['id']}:{server_name}" for person in people],
+                "users": matrix_ids(people, server_name),
                 # Every accepted room message gets a reply, so without a mention
                 # each one would be a model turn and an answer.
                 "requireMention": True,
@@ -379,6 +383,15 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
         # config/openclaw/plugins/reminder-guard keeps each job in the
         # conversation that created it.
         "cron": {"enabled": True, "triggers": {"enabled": False}},
+        # OpenClaw lets only command owners use `automations`, whatever the tool
+        # policy says, so everyone the bot answers is one. That also lets each
+        # agent manage the others' reminders; restart: false keeps /restart and
+        # /update out of the chat, and the other owner commands are off by
+        # default.
+        "commands": {
+            "restart": False,
+            "ownerAllowFrom": [f"matrix:{matrix_id}" for matrix_id in matrix_ids(people, server_name)],
+        },
         "browser": {"enabled": False},
         "tools": {
             # The groups that execute, browse or fetch, and the tools that
@@ -505,7 +518,7 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
                 **rooms_for(people, server_name, family_room),
                 "dm": {
                     "policy": "allowlist",
-                    "allowFrom": [f"@{person['id']}:{server_name}" for person in people],
+                    "allowFrom": matrix_ids(people, server_name),
                 },
             }
         },
