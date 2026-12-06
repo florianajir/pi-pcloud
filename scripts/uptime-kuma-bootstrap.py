@@ -89,6 +89,7 @@ GROUPS = [
         # for every other alert, so its own outage is a critical event.
         "containers": [
             "pi-traefik",
+            "pi-socket-proxy",
             "pi-authelia",
             "pi-lldap",
             "pi-postgres",

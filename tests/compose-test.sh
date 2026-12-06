@@ -170,8 +170,16 @@ catches "a service_healthy wait on a service this profile drops" HEALTH '{"servi
   "waiter": {"image": "x:1", "depends_on": {"absent": {"condition": "service_healthy"}}}
 }}'
 
-catches "a Docker socket mount outside DOCKER_SOCKET" SOCKET '{"services": {"nosy": {
-  "image": "x:1", "volumes": [{"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"}]}}}'
+# Every DOCKER_SOCKET entry is rendered, so only the mount can be what reports.
+catches "a Docker socket mount outside DOCKER_SOCKET" SOCKET '{"services": {
+  "socket-proxy": {"image": "x:1"}, "dockhand": {"image": "x:1"}, "headplane": {"image": "x:1"},
+  "beszel-agent": {"image": "x:1"}, "system-tools": {"image": "x:1"},
+  "nosy": {"image": "x:1", "volumes": [{"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"}]}}}'
+
+catches "a bind of a directory above the Docker socket" SOCKET '{"services": {
+  "socket-proxy": {"image": "x:1"}, "dockhand": {"image": "x:1"}, "headplane": {"image": "x:1"},
+  "beszel-agent": {"image": "x:1"}, "system-tools": {"image": "x:1"},
+  "nosy": {"image": "x:1", "volumes": [{"type": "bind", "source": "/", "target": "/hostfs"}]}}}'
 
 catches "a moving tag" IMAGE '{"services": {"drifting": {"image": "somewhere/thing:latest"}}}'
 

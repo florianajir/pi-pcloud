@@ -74,6 +74,13 @@ DOCKER_SOCKET = {
 }
 DOCKER_SOCKET_PATHS = {"/var/run/docker.sock", "/run/docker.sock"}
 
+
+def exposes_docker_socket(source):
+    """The socket itself, or a directory above it: a bind of / or /run reaches it too."""
+    prefix = source.rstrip("/") + "/"
+    return any(path == source or path.startswith(prefix) for path in DOCKER_SOCKET_PATHS)
+
+
 # Floors, not just non-empty checks: a profile list that half-breaks still
 # renders *something*, and every assertion below would pass having inspected
 # four services. Raise these when the stack grows well past them, and never
@@ -957,7 +964,7 @@ def main():
                 report("PORT", f"{name} publishes {published} with no host address, so it binds [::] too")
 
     for name, service in sorted(services.items()):
-        if DOCKER_SOCKET_PATHS & set(service["bind_sources"]) and name not in DOCKER_SOCKET:
+        if any(map(exposes_docker_socket, service["bind_sources"])) and name not in DOCKER_SOCKET:
             report("SOCKET", f"{name} mounts the Docker socket: read it through socket-proxy "
                              "on docker_api, or list it in DOCKER_SOCKET with the reason")
     for name in sorted(set(DOCKER_SOCKET) - set(services)):
