@@ -478,8 +478,12 @@ a `plan` call in the same turn.
   log streams and event sources, and the guard admits only agent-turn and system-event payloads, so
   no job runs a command. The heartbeat is an automation job only an interactive setup creates, which
   never runs here.
-- **Time.** A time without an offset is UTC; a cron expression without a time zone uses the
-  container's `TZ`, which compose sets from `TIMEZONE`, and so does `agents.defaults.userTimezone`.
+- **Time.** OpenClaw reads a one-shot time without an offset as UTC, and the model labels local
+  time as UTC. The guard therefore reads such a time in `TIMEZONE`, and turns a delay
+  (`{"kind": "at", "in": "10m"}`, its own field) into a time from the gateway's clock. A cron
+  expression without a time zone uses the container's `TZ`, which compose sets from `TIMEZONE`, and
+  so does `agents.defaults.userTimezone`. A missing `sessionTarget`, which OpenClaw requires,
+  becomes `isolated`.
 - **Seeing them.** `docker exec pi-openclaw node openclaw.mjs automations list` lists every job with
   the delivery route it resolves to; a person asks the assistant for theirs, and to cancel one.
 

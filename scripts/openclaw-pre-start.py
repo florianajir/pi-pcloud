@@ -229,12 +229,14 @@ def maigret_plugin(people):
     }
 
 
-def reminder_guard_plugin(people, server_name):
-    """Who may be reminded from someone else's conversation, and the name the
-    reminder says it comes from."""
+def reminder_guard_plugin(people, server_name, timezone):
+    """Who may be reminded from someone else's conversation, the name the
+    reminder says it comes from, and the time zone a time without an offset
+    is read in."""
     return {
         "enabled": True,
         "config": {
+            "timezone": timezone,
             "people": [
                 {
                     "agent": person["agent"],
@@ -242,7 +244,7 @@ def reminder_guard_plugin(people, server_name):
                     "matrixId": matrix_id(person, server_name),
                 }
                 for person in people
-            ]
+            ],
         },
     }
 
@@ -507,7 +509,7 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
                     },
                 },
                 "agentgateway": {"enabled": True},
-                "reminder-guard": reminder_guard_plugin(people, server_name),
+                "reminder-guard": reminder_guard_plugin(people, server_name, timezone),
                 "matrix": {"enabled": True},
                 "memory-core": {"config": {"dreaming": {"enabled": False}}},
                 # Skills are saved when asked, never by a background review of
