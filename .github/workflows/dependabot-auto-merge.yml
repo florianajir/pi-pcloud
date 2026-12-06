@@ -45,11 +45,19 @@ jobs:
       # fixes and policy changes, and what decides whether this agent can do
       # more than it should - which tools a deny group covers, what a config
       # key still means - is nothing CI's start-and-healthcheck exercises.
+      #
+      # So do two images for the same reason. agentgateway's minors change
+      # behaviour (1.7 encrypts MCP sessions, 1.8 redefines `passthrough`) and
+      # its distroless image has no healthcheck to fail. qBittorrent is
+      # ci-excluded, and a minor can migrate the settings layout its config
+      # template and bootstrap read, as 5.3 did with the [WebUI] section.
       - name: Enable auto-merge for patch and minor bumps
         if: >-
           contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'),
           steps.metadata.outputs.update-type)
           && !contains(steps.metadata.outputs.dependency-names, 'openclaw/openclaw')
+          && !contains(steps.metadata.outputs.dependency-names, 'agentgateway')
+          && !contains(steps.metadata.outputs.dependency-names, 'linuxserver/qbittorrent')
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}

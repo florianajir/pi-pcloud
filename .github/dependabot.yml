@@ -1,4 +1,15 @@
 version: 2
+# Image registries off Dependabot's default egress allowlist. Its update jobs
+# run behind a proxy that answers any other host with a 403 ("egress not
+# allowlisted"), and the image is then never bumped. Declaring the registry,
+# without credentials, and listing it on the update is what lets the job in.
+registries:
+  forgejo:
+    type: docker-registry
+    url: https://data.forgejo.org
+  agentgateway:
+    type: docker-registry
+    url: https://cr.agentgateway.dev
 updates:
   # Docker images in the Compose files. The fetcher neither recurses nor follows
   # compose `include:`, so compose/ is named; the root pins nothing.
@@ -10,6 +21,9 @@ updates:
   - package-ecosystem: "docker-compose"
     directories:
       - "/compose"
+    registries:
+      - forgejo
+      - agentgateway
     # Images that must carry their sibling's tag. Ungrouped they arrive as two
     # pull requests and auto-merge lands them minutes apart; the skew is a
     # runtime API mismatch, not a startup failure, so the smoke test starts both
