@@ -184,7 +184,7 @@ services:
       - "traefik.http.routers.uptime-kuma.tls=true"
       - "traefik.http.services.uptime-kuma.loadbalancer.server.port=3001"
     cpu_shares: *cpu-prio-normal
-    mem_limit: 256m
+    mem_limit: 384m
     oom_score_adj: *oom-score-important
 
   # The metric half of monitoring, beside Beszel's hardware and Uptime Kuma's
