@@ -283,11 +283,6 @@ services:
     # OIDC discovery through Traefik, on vaultwarden_web.
     extra_hosts:
       - "auth.${HOST_NAME:-pi.lan}:172.30.14.250"
-    # Neither SSO_CLIENT_SECRET nor ADMIN_TOKEN has a *_FILE variant, so the
-    # mounted secrets are exported before the image's /start.sh. ADMIN_TOKEN is
-    # an Argon2id digest from scripts/vaultwarden-pre-start.sh, deliberately not
-    # PASSWORD.
-    entrypoint: ["sh", "-c", "export SSO_CLIENT_SECRET=$(cat /run/secrets/oidc_vaultwarden_secret) ADMIN_TOKEN=$(cat /run/secrets/admin_token_hash) && exec /start.sh"]
     environment:
       - DOMAIN=https://vault.${HOST_NAME:-pi.lan}
       - DATABASE_URL=postgresql://vaultwarden:${PASSWORD}@postgres/vaultwarden
@@ -295,9 +290,13 @@ services:
       # anyone on the tailnet create a vault. Invite from /admin instead.
       - SIGNUPS_ALLOWED=false
       - INVITATIONS_ALLOWED=true
+      # The Argon2id digest from scripts/vaultwarden-pre-start.sh, deliberately
+      # not PASSWORD. Every Vaultwarden setting accepts a <KEY>_FILE variant.
+      - ADMIN_TOKEN_FILE=/run/secrets/admin_token_hash
       - SSO_ENABLED=true
       - SSO_AUTHORITY=https://auth.${HOST_NAME:-pi.lan}
       - SSO_CLIENT_ID=vaultwarden
+      - SSO_CLIENT_SECRET_FILE=/run/secrets/oidc_vaultwarden_secret
       - SSO_SCOPES=profile email offline_access
       # No native login, so everyone - emergency-access contacts included - must
       # exist in LLDAP. An invitation only creates a stub, claimed through
