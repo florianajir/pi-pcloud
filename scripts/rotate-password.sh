@@ -167,8 +167,10 @@ rotate_postgres_role() {
         return 1
     fi
 
+    # The container's own service name, not localhost: pg_hba trusts loopback
+    # without a password, so a login there would pass with any value at all.
     if PGPASSWORD="$NEW_PASSWORD" compose exec -T -e PGPASSWORD postgres \
-        psql -U "$role" -d "$db" -h localhost -tAc "SELECT 1;" >/dev/null 2>&1; then
+        psql -U "$role" -d "$db" -h postgres -tAc "SELECT 1;" >/dev/null 2>&1; then
         note "✔ Rotated + verified postgres role '$role'"
         return 0
     fi
