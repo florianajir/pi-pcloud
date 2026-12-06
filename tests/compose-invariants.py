@@ -818,7 +818,12 @@ def main():
             if not service["has_build"]:
                 report("IMAGE", f"{name} has neither an image nor a build")
             continue
-        tag = image.rsplit("/", 1)[-1]
+        tag = image.split("@", 1)[0].rsplit("/", 1)[-1]
+        # Dependabot only offers a tag with the same suffix, and linuxserver's
+        # -lsNNN build number changes with every build: such a pin never moves.
+        if re.search(r"-ls\d+$", tag):
+            report("IMAGE", f"{name} uses {image}, whose -lsNNN build suffix Dependabot never "
+                            "bumps: pin the plain version tag, with a digest")
         if "@sha256:" in image or tag.endswith(":local"):
             continue
         if ":" not in tag:

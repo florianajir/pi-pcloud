@@ -166,6 +166,9 @@ catches "a moving tag" IMAGE '{"services": {"drifting": {"image": "somewhere/thi
 
 catches "an image with no tag at all" IMAGE '{"services": {"untagged": {"image": "somewhere/thing"}}}'
 
+catches "a linuxserver build suffix Dependabot never bumps, digest or not" IMAGE '{"services": {"stuck": {
+  "image": "lscr.io/linuxserver/thing:1.2.3-ls45@sha256:0000000000000000000000000000000000000000000000000000000000000000"}}}'
+
 catches "a locally built image Dockhand would look up" IMAGE '{"services": {"homemade": {
   "image": "pi-homemade:local", "build": {"context": "config/homemade"}}}}'
 

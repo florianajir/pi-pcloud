@@ -34,6 +34,11 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    ignore:
+      # Plain 14.3.9 and 20.04.1 tags left from an old numbering outrank every
+      # 5.x release, and Dependabot compares plain tags by version alone.
+      - dependency-name: "linuxserver/qbittorrent"
+        versions: [">= 14"]
 
   # Base images in custom Dockerfiles. Same fetcher shape as above - one
   # directory listing, no descent - so every config/<svc>/Dockerfile needs its

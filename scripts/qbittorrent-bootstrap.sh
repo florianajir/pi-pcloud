@@ -71,16 +71,24 @@ wait_for_qbittorrent() {
     return 1
 }
 
+# Prints the value of <key> in the [<section>] of the INI document on stdin. By
+# section, because a key name recurs across them: [Network] has a proxy Username.
+ini_value() {
+    awk -v section="[$1]" -v key="$2=" '
+        /^\[/ { in_section = ($0 == section); next }
+        in_section && index($0, key) == 1 { print substr($0, length(key) + 1); exit }
+    '
+}
+
 # Returns 0 when expected credentials are persisted in qBittorrent.conf.
 # We intentionally avoid auth/login checks here because localhost bypass can
 # make login checks return false positives.
 credentials_configured() {
     local username="$1"
-    local conf
+    local conf=""
     conf=$(docker exec "$QB_CONTAINER" cat /config/qBittorrent/qBittorrent.conf 2>/dev/null) || return 1
-    printf '%s\n' "$conf" | grep -Fq "WebUI\\Username=$username" || return 1
-    printf '%s\n' "$conf" | grep -Fq 'WebUI\Password_PBKDF2=' || return 1
-    return 0
+    [ "$(printf '%s\n' "$conf" | ini_value WebUI Username)" = "$username" ] || return 1
+    [ -n "$(printf '%s\n' "$conf" | ini_value WebUI Password_PBKDF2)" ] || return 1
 }
 
 # lib.sh's qbittorrent_set_credentials is the shared call; rotate-password.sh

@@ -39,8 +39,8 @@ main() {
 
     mkdir -p "$config_dir"
 
-    # qBittorrent writes WebUI\Password_PBKDF2 and the ntfy bearer token back into
-    # this file, so it must not be world-readable.
+    # qBittorrent writes the WebUI password hash and the ntfy bearer token back
+    # into this file, so it must not be world-readable.
     sed \
         -e "s|__ALLOW_IP_RANGES__|$(sed_escape "$allow_ip_ranges_ini")|g" \
         -e "s|__USER__|$(sed_escape "$user")|g" \
