@@ -309,6 +309,8 @@ jobs:
           test -z "$(find /tmp/pi-pcloud-ci-data/authelia-config/secrets -name 'vaultwarden_admin_token*')"
           test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
           test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
+          test -f /tmp/pi-pcloud-ci-data/postgres-secrets/roles/authelia
+          test ! -d /tmp/pi-pcloud-ci-data/postgres-secrets/roles/authelia
           test -f ./config/headscale/config.yaml
           test -f ./config/headscale/policy.hujson
 
@@ -372,7 +374,7 @@ jobs:
           fi
 
       # Before the bootstraps, so this judges init-databases.sh, not the hook
-      # that repairs it. The two good logins prove the TCP path works, so the
+      # that repairs it. The good logins prove the TCP path works, so the
       # refusals cannot pass for another reason.
       - name: Check who PASSWORD logs in as
         run: |
@@ -381,9 +383,13 @@ jobs:
             PGPASSWORD="$2" docker compose exec -T -e PGPASSWORD postgres \
               psql -h postgres -U "$1" -d "$1" -Atc 'SELECT 1'
           }
-          login lldap "${PASSWORD}" >/dev/null
-          login vaultwarden "$(cat /tmp/pi-pcloud-ci-data/postgres-secrets/roles/vaultwarden)" >/dev/null
-          for role in postgres vaultwarden; do
+          own_roles="$(sed -n 's/^OWN_PASSWORD_SERVICES="\([^"]*\)".*/\1/p' config/postgres/init-databases.sh)"
+          test -n "$own_roles"
+          login immich "${PASSWORD}" >/dev/null
+          for role in $own_roles; do
+            login "$role" "$(cat "/tmp/pi-pcloud-ci-data/postgres-secrets/roles/$role")" >/dev/null
+          done
+          for role in postgres $own_roles; do
             if login "$role" "${PASSWORD}" >/dev/null 2>&1; then
               echo "::error::the $role role accepts PASSWORD over TCP"
               exit 1

@@ -22,7 +22,7 @@ SERVICES="immich nextcloud authelia lldap open-webui vaultwarden freshrss forgej
 # Roles a container holding PASSWORD must not open, each with a password file
 # from scripts/postgres-pre-start.sh. Kept out of rotate-password.sh; on an
 # existing cluster, a role added here needs `make rotate-secret TARGET=postgres-roles`.
-OWN_PASSWORD_SERVICES="vaultwarden"
+OWN_PASSWORD_SERVICES="vaultwarden authelia"
 OWN_PASSWORD_DIR=/run/secrets/postgres
 
 role_password() {

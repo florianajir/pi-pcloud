@@ -163,6 +163,7 @@ services:
       - ${DATA_LOCATION:-./data}/authelia-config/configuration.yml:/config/configuration.yml
       - ${DATA_LOCATION:-./data}/authelia-config/secrets:/config/secrets
       - ${DATA_LOCATION:-./data}/authelia-config:/config/data
+      - ${DATA_LOCATION:-./data}/postgres-secrets/roles/authelia:/run/secrets/postgres_password:ro
 
   # --- lldap: set JWT secret inline for CI ---
   # `required: false` on compose.yaml's lldap.env only suppresses ENOENT, not

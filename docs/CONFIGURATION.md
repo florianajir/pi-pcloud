@@ -333,7 +333,7 @@ Editing `.env` alone is **not enough**: LLDAP does not reset an existing admin's
 
 `rotate-password-full` additionally covers Nextcloud, Pi-hole, qBittorrent, Prowlarr, Kapowarr, Beszel, ntfy and Dockhand, in an order that matters — the header of `scripts/rotate-password.sh` explains it. Done by hand out of order, it breaks things.
 
-A Postgres role and the connection string in its container's environment must move together. A role rotated without its container being recreated keeps working on the established connection, then fails at the *next* recreate — an unrelated reboot or image bump much later. `rotate-password-full` does both; do not rotate roles by hand. The roles with a password of their own, Vaultwarden's, are not in it: `make rotate-secret TARGET=postgres-roles` rotates those.
+A Postgres role and the connection string in its container's environment must move together. A role rotated without its container being recreated keeps working on the established connection, then fails at the *next* recreate — an unrelated reboot or image bump much later. `rotate-password-full` does both; do not rotate roles by hand. The roles with a password of their own, Vaultwarden's and Authelia's, are not in it: `make rotate-secret TARGET=postgres-roles` rotates those.
 
 **A regular user** resets their own password from the Authelia portal (**Account → Change password**) or has it reset from the LLDAP admin UI.
 

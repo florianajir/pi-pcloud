@@ -114,10 +114,6 @@ main() {
     # Authelia binds to lldap as its admin, whose password is PASSWORD.
     write_password_secret ldap_password
 
-    # The credential Authelia actually reads; AUTHELIA_DB_PASSWORD in compose/compose-identity.yaml
-    # is not.
-    write_password_secret db_password
-
     if [ ! -s "$SECRETS_DIR/oidc_private_key.pem" ]; then
         generate_rsa_key "$SECRETS_DIR/oidc_private_key.pem"
         safe_chmod 600 "$SECRETS_DIR/oidc_private_key.pem"

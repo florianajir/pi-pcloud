@@ -123,6 +123,8 @@ services:
       - ${DATA_LOCATION:-./data}/authelia-config/configuration.yml:/config/configuration.yml:ro
       - ${DATA_LOCATION:-./data}/authelia-config/secrets:/config/secrets:ro
       - ${DATA_LOCATION:-./data}/authelia-config:/config/data
+      # Its role's own file, not the directory: that one holds the vault's too.
+      - ${DATA_LOCATION:-./data}/postgres-secrets/roles/authelia:/run/secrets/postgres_password:ro
     depends_on:
       lldap:
         condition: service_healthy
