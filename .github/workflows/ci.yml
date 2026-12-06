@@ -305,8 +305,8 @@ jobs:
           test ! -d ./config/headplane/config.yaml
           test -f /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_admin_token_hash
           test ! -d /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_admin_token_hash
-          test -f /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_database_url
-          test ! -d /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_database_url
+          test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
+          test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
           test -f ./config/headscale/config.yaml
           test -f ./config/headscale/policy.hujson
 
@@ -369,10 +369,9 @@ jobs:
             exit 1
           fi
 
-      # Before the bootstraps, so this judges init-databases.sh and not the
-      # hook that repairs it. Each refusal has a control on the same TCP path -
-      # lldap with PASSWORD, vaultwarden with its own file - so a refusal for
-      # any other reason fails too.
+      # Before the bootstraps, so this judges init-databases.sh, not the hook
+      # that repairs it. The two good logins prove the TCP path works, so the
+      # refusals cannot pass for another reason.
       - name: Check who PASSWORD logs in as
         run: |
           set -euo pipefail
@@ -381,7 +380,7 @@ jobs:
               psql -h postgres -U "$1" -d "$1" -Atc 'SELECT 1'
           }
           login lldap "${PASSWORD}" >/dev/null
-          login vaultwarden "$(cat /tmp/pi-pcloud-ci-data/authelia-config/secrets/postgres/vaultwarden)" >/dev/null
+          login vaultwarden "$(cat /tmp/pi-pcloud-ci-data/postgres-secrets/roles/vaultwarden)" >/dev/null
           for role in postgres vaultwarden; do
             if login "$role" "${PASSWORD}" >/dev/null 2>&1; then
               echo "::error::the $role role accepts PASSWORD over TCP"

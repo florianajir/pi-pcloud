@@ -216,17 +216,16 @@ resolve_postgres_data_location_path() {
     absolute_data_root "$postgres_data_location"
 }
 
-# The Postgres roles that keep a generated password of their own instead of
-# PASSWORD, and the host directory holding one file per role, named after it.
-# The list is config/postgres/init-databases.sh's, which sets those passwords on
-# a new cluster; compose mounts the directory into postgres for it.
+# The Postgres roles with a generated password of their own, and the directory
+# holding one file per role. Outside authelia-config: Authelia mounts that one
+# and shares a network with postgres.
 postgres_own_password_roles() {
     sed -n 's/^OWN_PASSWORD_SERVICES="\([^"]*\)".*/\1/p' \
         "$PROJECT_DIR/config/postgres/init-databases.sh"
 }
 
 postgres_role_password_dir() {
-    printf '%s/authelia-config/secrets/postgres' "$(resolve_data_location_path)"
+    printf '%s/postgres-secrets/roles' "$(resolve_data_location_path)"
 }
 
 # --- Permissions ---

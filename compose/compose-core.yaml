@@ -205,10 +205,9 @@ services:
       # wants low seek latency and a truthful fsync. docs/ARCHITECTURE.md.
       - ${POSTGRES_DATA_LOCATION:-${DATA_LOCATION:-./data}}/postgres18:/var/lib/postgresql
       - ./config/postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh
-      # The passwords of the roles that do not share PASSWORD, which
-      # init-databases.sh sets when it creates them. Written by
-      # scripts/postgres-pre-start.sh; a directory, so it is there for any role.
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/postgres:/run/secrets/postgres:ro
+      # The roles that do not share PASSWORD: init-databases.sh creates them
+      # with these. A directory, so it is there for any role.
+      - ${DATA_LOCATION:-./data}/postgres-secrets/roles:/run/secrets/postgres:ro
     networks:
       - immich
       - nextcloud

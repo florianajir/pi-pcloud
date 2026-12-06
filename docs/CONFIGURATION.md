@@ -222,7 +222,7 @@ These need no configuration, must not be edited by hand, and have no effect if s
 - **`BACKREST_AUTH_PASSWORD`** — the Backrest UI/API password. `scripts/backrest-pre-start.sh` generates it into `config/backrest/backrest.env`, loaded as an `env_file`, and the image entrypoint hashes it into `config.json` on every start; Backrest refuses to start with no login at all. Read it with `grep BACKREST_AUTH_PASSWORD config/backrest/backrest.env`. Rotate it with `make rotate-secret TARGET=backrest-auth`, which also updates Homepage's copy in `config/homepage/secrets/backrest_password` — without that, the Homepage widget answers `401 Unauthorized`.
 - **`N8N_RUNNERS_AUTH_TOKEN`** — `scripts/n8n-pre-start.sh` generates it into `config/n8n/n8n.env`, loaded by both `n8n` and `n8n-runners`. Rotate it with `make rotate-secret TARGET=n8n-runner`.
 
-Most of the rest are generated on first start, mode `600`, under `${DATA_LOCATION}/authelia-config/secrets/` — by `scripts/authelia-pre-start.sh`, plus the Vaultwarden `/admin` token from `scripts/vaultwarden-pre-start.sh` and the passwords of the Postgres roles that do not share `PASSWORD` from `scripts/postgres-pre-start.sh`; `scripts/headscale-init.sh` generates `config/headplane/headscale_api_key`. Full inventory: [Security → Secrets](SECURITY.md#secrets).
+Most of the rest are generated on first start, mode `600`, under `${DATA_LOCATION}/authelia-config/secrets/` — by `scripts/authelia-pre-start.sh`, plus the Vaultwarden `/admin` token from `scripts/vaultwarden-pre-start.sh`; `scripts/headscale-init.sh` generates `config/headplane/headscale_api_key`. Full inventory: [Security → Secrets](SECURITY.md#secrets). The passwords of the Postgres roles that do not share `PASSWORD` live apart, under `${DATA_LOCATION}/postgres-secrets/` and `${DATA_LOCATION}/vaultwarden-secrets/`, away from the directory Authelia mounts — see [Security → The shared PostgreSQL](SECURITY.md#the-shared-postgresql).
 
 ## Choosing which services run
 
@@ -337,7 +337,7 @@ A Postgres role and the connection string in its container's environment must mo
 
 **A regular user** resets their own password from the Authelia portal (**Account → Change password**) or has it reset from the LLDAP admin UI.
 
-**Authelia's own secrets** are auto-generated. To regenerate them all, delete `${DATA_LOCATION}/authelia-config/secrets/` and restart — this invalidates every session and everyone must log in again. The Postgres role passwords under its `postgres/` directory come back new as well, and only reach their roles through `make rotate-secret TARGET=postgres-roles`.
+**Authelia's own secrets** are auto-generated. To regenerate them all, delete `${DATA_LOCATION}/authelia-config/secrets/` and restart — this invalidates every session and everyone must log in again.
 
 ## Customising further
 

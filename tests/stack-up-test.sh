@@ -463,10 +463,9 @@ ok "the hook reads the services init-databases.sh declares" \
 ok "  and that list is not empty" \
     "$([ -n "$services_from_hook" ] && echo yes || echo no)" yes
 
-# The roles with a password of their own come from the same file, through the
-# lib.sh helper postgres-pre-start.sh, postgres-bootstrap.sh and rotate-secret.sh
-# share. An empty parse would leave the vault's role on PASSWORD, its URL and
-# backrest on a file the role never got.
+# The same file lists the roles with a password of their own, read through one
+# lib.sh helper. An empty parse would leave the vault's role on PASSWORD while
+# its service and backrest read a file the role never got.
 own_from_lib="$({
     sed -n '/^postgres_own_password_roles()/,/^}$/p' "$REPO_DIR/scripts/lib.sh"
     echo postgres_own_password_roles

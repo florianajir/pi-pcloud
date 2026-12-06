@@ -2,9 +2,8 @@
 set -eu
 
 # Runs once from docker-entrypoint-initdb.d, on a fresh PGDATA: one role plus
-# one database per Postgres-backed service, sharing $POSTGRES_PASSWORD except
-# where a role keeps its own (OWN_PASSWORD_SERVICES below). Rotating the shared
-# one afterwards is scripts/rotate-password.sh's job.
+# one database per Postgres-backed service, sharing $POSTGRES_PASSWORD unless
+# OWN_PASSWORD_SERVICES says otherwise. Rotating it is rotate-password.sh's job.
 
 TEMP_SQL=$(mktemp)
 trap 'rm -f "$TEMP_SQL"' EXIT
@@ -20,12 +19,9 @@ sql_escape() {
 # Role name and database name are identical for every service.
 SERVICES="immich nextcloud authelia lldap open-webui vaultwarden freshrss forgejo"
 
-# These roles keep a generated password of their own, so a container holding
-# PASSWORD cannot log in as them. scripts/postgres-pre-start.sh writes one file
-# per role into the directory compose mounts here, before this script can run;
-# `make rotate-secret TARGET=postgres-roles` rotates them, and rotate-password.sh
-# must leave them out. On a cluster that already exists, a role added here
-# takes that rotation once.
+# Roles a container holding PASSWORD must not open, each with a password file
+# from scripts/postgres-pre-start.sh. Kept out of rotate-password.sh; on an
+# existing cluster, a role added here needs `make rotate-secret TARGET=postgres-roles`.
 OWN_PASSWORD_SERVICES="vaultwarden"
 OWN_PASSWORD_DIR=/run/secrets/postgres
 
@@ -87,10 +83,9 @@ CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;
 \connect postgres
 EOF
 
-# No password for the superuser: every service and backrest holds PASSWORD on a
-# network this cluster listens on, and with one any of them could log in as
-# postgres. scram-sha-256 refuses a role without a password over TCP, while the
-# local socket still trusts `docker exec ... psql -U postgres`.
+# Every service holding PASSWORD could otherwise log in as postgres over TCP.
+# With no password scram refuses it there, while the local socket still trusts
+# `docker exec ... psql -U postgres`.
 cat >> "$TEMP_SQL" << 'EOF'
 ALTER ROLE postgres WITH PASSWORD NULL;
 EOF

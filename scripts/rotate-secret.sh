@@ -624,9 +624,9 @@ check_postgres_roles() {
             log "UNKNOWN: $POSTGRES_CONTAINER is not running"
             _unknown=1
         elif postgres_role_accepts "$_role" "$_dir/$_role"; then
-            log "OK: the $_role role accepts the password in the secrets directory"
+            log "OK: the $_role role accepts the password in $_dir"
         else
-            log "DRIFT: the $_role role rejects the password in the secrets directory"
+            log "DRIFT: the $_role role rejects the password in $_dir"
             _drift=1
         fi
     done
@@ -638,11 +638,11 @@ check_postgres_roles() {
 # in its pre-start hook (vaultwarden's database URL). Backrest reads the file at
 # every dump, so it needs no recreate.
 rotate_postgres_roles() {
-    [ "$(id -u)" -eq 0 ] ||
-        die "the Authelia secrets directory is root:root 0700 - re-run with sudo"
     container_is_running "$POSTGRES_CONTAINER" ||
         die "$POSTGRES_CONTAINER is not running, so no role can take a new password"
     _dir="$(postgres_role_password_dir)"
+    [ ! -e "$_dir" ] || [ -w "$_dir" ] ||
+        die "$_dir is not writable as $(id -un) - re-run with sudo"
     _roles="$(postgres_own_password_roles)"
     [ -n "$_roles" ] || { log "no Postgres role keeps a password of its own"; return 0; }
 
@@ -658,9 +658,9 @@ rotate_postgres_roles() {
         printf "ALTER ROLE \"%s\" WITH PASSWORD '%s';\n" "$_role" "$(sql_escape "$(cat "$_dir/$_role")")" |
             docker exec -i "$POSTGRES_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q >/dev/null ||
             fail "could not give the $_role role its new password"
-        # The role now refuses the old password: putting the old file back would
-        # break what a rollback is meant to repair.
-        ROLLBACK_ENABLED=0
+        # This role now refuses its old password, so a later failure must not
+        # restore its old file; the roles not yet altered still get theirs back.
+        rm -f "$_dir/$_role$BACKUP_SUFFIX"
     done
 
     for _role in $_roles; do

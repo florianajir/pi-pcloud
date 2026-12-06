@@ -151,7 +151,7 @@ services:
     volumes: !override
       - postgres_ci_data:/var/lib/postgresql
       - ./config/postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/postgres:/run/secrets/postgres:ro
+      - ${DATA_LOCATION:-./data}/postgres-secrets/roles:/run/secrets/postgres:ro
 
   # --- authelia: keep generated config mounts writable in CI ---
   # CI pre-renders configuration.yml and secrets into DATA_LOCATION before the

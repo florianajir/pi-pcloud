@@ -69,11 +69,9 @@ psql_immich() {
 # database and cannot authenticate at all - `make enable freshrss` on an
 # existing install started a container that could only crash-loop.
 #
-# CREATE, never ALTER: the password of an existing role belongs to
-# scripts/rotate-password.sh, or to `rotate-secret.sh postgres-roles` for a role
-# with one of its own, and re-asserting it here would undo a rotation on the
-# next boot. A new role gets what its service is handed - PASSWORD, or the file
-# postgres-pre-start.sh wrote for it - so both sides read the same value.
+# CREATE, never ALTER: an existing role's password belongs to rotate-password.sh
+# or `rotate-secret.sh postgres-roles`, and re-asserting it would undo a
+# rotation. A new role gets what its service reads: PASSWORD, or its own file.
 
 # The one list, read from the script that owns it rather than restated here.
 postgres_backed_services() {
@@ -199,11 +197,8 @@ ensure_immich_not_superuser() {
 
 # --- The superuser must have no password ---
 #
-# Every service and backrest holds PASSWORD on a network this cluster listens
-# on, so a superuser password would let any of them in as postgres, to every
-# database. Without one, scram-sha-256 refuses it over TCP; the local socket
-# still trusts `docker exec ... psql -U postgres`. A failure fails the hook:
-# unlike the repairs above, this one is the boundary itself.
+# With one, every container holding PASSWORD could log in as postgres over TCP.
+# A failure fails the hook: unlike the repairs above, this is the boundary itself.
 ensure_superuser_without_password() {
     has_password="$(psql_postgres -c \
         "SELECT rolpassword IS NOT NULL FROM pg_authid WHERE rolname = 'postgres';")" \

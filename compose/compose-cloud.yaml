@@ -324,7 +324,7 @@ services:
       - ${DATA_LOCATION:-./data}/vaultwarden:/data
       - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_vaultwarden_secret.txt:/run/secrets/oidc_vaultwarden_secret:ro
       - ${DATA_LOCATION:-./data}/authelia-config/secrets/vaultwarden_admin_token_hash:/run/secrets/admin_token_hash:ro
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/vaultwarden_database_url:/run/secrets/database_url:ro
+      - ${DATA_LOCATION:-./data}/vaultwarden-secrets/database_url:/run/secrets/database_url:ro
     depends_on:
       postgres:
         condition: service_healthy
