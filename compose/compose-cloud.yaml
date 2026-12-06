@@ -274,6 +274,18 @@ services:
     image: vaultwarden/server:1.37.5
     container_name: pi-vaultwarden
     profiles: ["vaultwarden", "all"]
+    # Root without DAC_OVERRIDE can neither open the 0600 secrets the pre-start
+    # hook hands to the project owner nor write a data directory that owner
+    # created. Port 80 needs no capability (ip_unprivileged_port_start is 0).
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    # A fork-bomb ceiling, not a budget: tokio's blocking pool grows with
+    # concurrent database queries.
+    pids_limit: 128
     # Not frontend: it has no east-west consumer.
     networks:
       - vaultwarden_web
