@@ -5,6 +5,10 @@ on its configured base URL, so that is what this serves:
 
     POST /v1/audio/transcriptions   multipart: file, model, language -> {"text": ...}
 
+`response_format=text` returns the transcript alone, as OpenAI's endpoint does:
+OpenClaw transcribes the assistant's voice notes with curl, whose output is
+taken as the transcript (scripts/openclaw-pre-start.py).
+
 `language` is accepted and ignored. Parakeet v3 has no language conditioning -
 it was trained on 25 European languages and picks one acoustically - which is
 the point here: whisper's failure mode on a short French clip is to decide the
@@ -27,8 +31,8 @@ from contextlib import asynccontextmanager
 import numpy as np
 import onnx_asr
 import onnxruntime as ort
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("parakeet-openai")
@@ -166,7 +170,8 @@ def transcriptions(
     file: UploadFile = File(...),
     model: str | None = Form(None),
     language: str | None = Form(None),
-) -> JSONResponse:
+    response_format: str = Form("json"),
+) -> Response:
     # Read in bounded chunks and stop one byte past the limit. `read()` then
     # checking the length buffers the whole upload first, so a body larger than
     # the container's mem_limit is an OOM kill before the check ever runs.
@@ -188,6 +193,8 @@ def transcriptions(
     seconds = waveform.size / SAMPLE_RATE
     text = transcribe(waveform)
     log.info("transcribed %s (%.1fs) -> %d chars", file.filename, seconds, len(text))
+    if response_format == "text":
+        return PlainTextResponse(text)
     return JSONResponse({"text": text})
 
 
