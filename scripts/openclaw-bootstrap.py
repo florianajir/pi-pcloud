@@ -298,20 +298,36 @@ def ensure_bot_account(server_name, password):
     return created
 
 
+# The gateway start for which the room-key backup was last found on the server.
+ROOM_KEY_BACKUP_FILE = "room-key-backup-checked"
+
+
 def ensure_room_key_backup():
     """Server-side room-key backup for the bot's device: what lets a crypto
     store lost to an unclean shutdown (upstream issue #158784) be restored
     rather than leave every encrypted DM unreadable. Output discarded: the
     bootstrap can print the recovery key, which then only lives in the state
-    volume - and in Backrest's snapshots of it."""
+    volume - and in Backrest's snapshots of it.
+
+    Checked once per gateway start: the CLI takes over 30 s to start on a Pi,
+    and only this step creates the backup, which lives on the homeserver."""
+    started = inspect(CONTAINER, "{{.State.StartedAt}}")
+    marker = data_dir() / ROOM_KEY_BACKUP_FILE
+    if started and marker.is_file() and marker.read_text(encoding="utf-8").strip() == started:
+        log_debug("The room-key backup was already confirmed for this gateway start")
+        return
     openclaw = ["exec", CONTAINER, "node", "openclaw.mjs", "matrix", "verify"]
-    status = docker(*openclaw, "status", timeout=180).stdout
-    if "Backup: missing" not in status:
+    status = docker(*openclaw, "status", timeout=180)
+    if "Backup: missing" in status.stdout:
+        if docker(*openclaw, "bootstrap", timeout=300).returncode != 0:
+            log_warn("could not create the bot's room-key backup; run `openclaw matrix verify bootstrap` by hand")
+            return
+        log("Created the bot's server-side room-key backup")
+    elif status.returncode != 0 or "Backup:" not in status.stdout:
         return
-    if docker(*openclaw, "bootstrap", timeout=300).returncode != 0:
-        log_warn("could not create the bot's room-key backup; run `openclaw matrix verify bootstrap` by hand")
-        return
-    log("Created the bot's server-side room-key backup")
+    if started:
+        pilib.write_file_atomic(marker, started + "\n")
+        fix_ownership(marker)
 
 
 # --- 3. The people it answers ---

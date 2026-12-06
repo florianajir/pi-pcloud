@@ -717,7 +717,9 @@ other way, it gets the same at the next quarter hour.
   in that variable, and `docker compose up -d openclaw` — an `env_file` is read at container creation.
 - **Encryption**: the bootstrap creates a server-side room-key backup for the bot's device the first
   time. A crypto store lost to an unclean shutdown is then restorable with
-  `openclaw matrix verify backup restore`, rather than leaving every encrypted DM unreadable.
+  `openclaw matrix verify backup restore`, rather than leaving every encrypted DM unreadable. It
+  checks once per gateway start (the CLI takes over 30 s to start), recorded in
+  `room-key-backup-checked` beside the other state the bootstrap keeps.
 - **Memory search is keyword-only** (`memory.search.provider: "none"`). Left unset it means OpenAI
   embeddings, which the gateway cannot reach: the index then stalls on a provider mismatch. And
   OpenClaw does not rebuild an index whose scope changed — adding the family room's paths to every

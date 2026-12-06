@@ -40,8 +40,10 @@ main() {
     wait_for_container "pi-uptime-kuma" "$MAX_RETRIES" "$RETRY_INTERVAL"
     wait_for_health "pi-uptime-kuma" "$MAX_RETRIES" "$RETRY_INTERVAL"
 
-    # The healthcheck passes a little before the Socket.IO endpoint answers.
-    sleep 5
+    # The healthcheck passes a little before the Socket.IO endpoint answers, on a
+    # container that has only just started.
+    started="$(docker inspect -f '{{.State.StartedAt}}' pi-uptime-kuma)"
+    [ "$(($(date +%s) - $(date -d "$started" +%s 2>/dev/null || echo 0)))" -gt 60 ] || sleep 5
 
     docker image inspect "$PYTHON_IMAGE" >/dev/null 2>&1 || docker pull "$PYTHON_IMAGE"
 
