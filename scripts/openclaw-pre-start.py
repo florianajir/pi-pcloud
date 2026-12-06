@@ -187,8 +187,12 @@ def agents_for(people, server_name, family_room):
     return entries, bindings
 
 
+def matrix_id(person, server_name):
+    return f"@{person['id']}:{server_name}"
+
+
 def matrix_ids(people, server_name):
-    return [f"@{person['id']}:{server_name}" for person in people]
+    return [matrix_id(person, server_name) for person in people]
 
 
 def rooms_for(people, server_name, family_room):
@@ -221,6 +225,24 @@ def maigret_plugin(people):
             # By container name, on the internal `assistant` network.
             "maigretUrl": "http://maigret:5000",
             "agents": [person["agent"] for person in people],
+        },
+    }
+
+
+def reminder_guard_plugin(people, server_name):
+    """Who may be reminded from someone else's conversation, and the name the
+    reminder says it comes from."""
+    return {
+        "enabled": True,
+        "config": {
+            "people": [
+                {
+                    "agent": person["agent"],
+                    "name": person.get("name") or person["id"],
+                    "matrixId": matrix_id(person, server_name),
+                }
+                for person in people
+            ]
         },
     }
 
@@ -381,7 +403,7 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
         # interactive setup provisions, which never runs here - and no
         # triggers, which run scripts, watch streams and admit events.
         # config/openclaw/plugins/reminder-guard keeps each job in the
-        # conversation that created it.
+        # conversation that created it, or a family member's DM.
         "cron": {"enabled": True, "triggers": {"enabled": False}},
         # OpenClaw lets only command owners use `automations`, whatever the tool
         # policy says, so everyone the bot answers is one. That also lets each
@@ -390,7 +412,7 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
         # default.
         "commands": {
             "restart": False,
-            "ownerAllowFrom": [f"matrix:{matrix_id}" for matrix_id in matrix_ids(people, server_name)],
+            "ownerAllowFrom": [f"matrix:{owner}" for owner in matrix_ids(people, server_name)],
         },
         "browser": {"enabled": False},
         "tools": {
@@ -468,8 +490,9 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
             # (config/openclaw/plugins/agentgateway): without it OpenClaw cuts
             # the Gemini thought signature out of every tool-call id, and every
             # tool loop fails on its second request. reminder-guard, ours as
-            # well, keeps every reminder in its conversation. maigret, this
-            # stack's own too, only while the maigret service runs.
+            # well, keeps every reminder in its conversation or a family
+            # member's DM. maigret, this stack's own too, only while the
+            # maigret service runs.
             "allow": ["matrix", "memory-core", "searxng", "document-extract", "skill-workshop", *household_plugins],
             "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
@@ -484,7 +507,7 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
                     },
                 },
                 "agentgateway": {"enabled": True},
-                "reminder-guard": {"enabled": True},
+                "reminder-guard": reminder_guard_plugin(people, server_name),
                 "matrix": {"enabled": True},
                 "memory-core": {"config": {"dreaming": {"enabled": False}}},
                 # Skills are saved when asked, never by a background review of
@@ -523,7 +546,6 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
             }
         },
     }
-
 
 
 def main():

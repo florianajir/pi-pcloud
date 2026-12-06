@@ -1,8 +1,10 @@
 {
   "id": "reminder-guard",
   "name": "reminder-guard",
-  "description": "Keeps reminders in the conversation that asked for them, at most hourly.",
-  "categories": ["tools"],
+  "description": "Keeps reminders in their conversation or a family member's DM, at most hourly.",
+  "categories": [
+    "tools"
+  ],
   "activation": {
     "onStartup": true
   },
@@ -10,6 +12,30 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "properties": {}
+    "properties": {
+      "people": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "agent",
+            "name",
+            "matrixId"
+          ],
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "matrixId": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
   }
 }
