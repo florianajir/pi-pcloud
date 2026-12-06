@@ -922,33 +922,82 @@ get_oidc_secret() {
     return 1
 }
 
-# --- Docker API helpers ---
+# --- HTTP to a compose service ---
 
-# A throwaway container, so no service needs curl installed to be probed.
+# curl runs on the host, which Docker lets reach a container's unpublished ports
+# at its address on any bridge network (Engine 28 release notes); only the name
+# needs resolving. A curl container per request would cost 3-4 s on a Pi.
 #
 # The timeouts matter: these run from hooks under a Type=oneshot unit with no
 # TimeoutStartSec, so a service that accepts the connection and never answers
 # hangs the whole start sequence forever.
-CURL_IMAGE="${CURL_IMAGE:-curlimages/curl:8.12.1}"
 CURL_TIMEOUTS="--connect-timeout 5 --max-time 30"
 
-# Which network the throwaway container joins. Almost every service is on
-# frontend; a caller whose target sits on a dedicated segment overrides it.
-# Getting it wrong is not subtle: the service name does not resolve at all.
+# The network whose address a service name resolves to. Almost every service is
+# on frontend; a caller whose target sits on a dedicated segment overrides it.
 DOCKER_CURL_NETWORK="${DOCKER_CURL_NETWORK:-frontend}"
 
+# The address Docker's DNS gives <name> on DOCKER_CURL_NETWORK, empty when no
+# running container answers to that name there.
+# Usage: docker_dns_address <name>
+docker_dns_address() {
+    docker ps -q --filter "network=$DOCKER_CURL_NETWORK" </dev/null 2>/dev/null \
+        | xargs -r docker inspect --format \
+            "{{with index .NetworkSettings.Networks \"$DOCKER_CURL_NETWORK\"}}{{.IPAddress}} {{join .DNSNames \" \"}}{{end}}" \
+            2>/dev/null \
+        | awk -v name="$1" '{ for (i = 2; i <= NF; i++) if ($i == name) { print $1; exit } }'
+}
+
+# A `--resolve` pin for each http(s) URL among curl's arguments, so the URL and
+# its Host header stay what the service expects. Fails like curl on an unknown
+# host (exit 6) when a name has no address on the network.
+# Usage: docker_curl_resolve <curl args...>
+docker_curl_resolve() {
+    local _arg="" _authority="" _host="" _port="" _address=""
+    for _arg in "$@"; do
+        case "$_arg" in
+            http://*) _port=80 ;;
+            https://*) _port=443 ;;
+            *) continue ;;
+        esac
+        _authority="${_arg#*://}"
+        _authority="${_authority%%[/?#]*}"
+        _authority="${_authority##*@}"
+        _host="${_authority%%:*}"
+        [ "$_host" = "$_authority" ] || _port="${_authority#*:}"
+        # localhost and an IPv4 literal are used as given.
+        case "$_host" in
+            localhost) continue ;;
+            *[!0-9.]*) ;;
+            *) continue ;;
+        esac
+        _address="$(docker_dns_address "$_host")"
+        if [ -z "$_address" ]; then
+            echo "curl: (6) $_host has no address on the $DOCKER_CURL_NETWORK network" >&2
+            return 6
+        fi
+        printf -- '--resolve %s:%s:%s\n' "$_host" "$_port" "$_address"
+    done
+}
+
+# docker_curl without -fsS, for a caller that reads an error status itself.
+docker_curl_raw() {
+    local _resolve=""
+    _resolve="$(docker_curl_resolve "$@")" || return 6
+    # shellcheck disable=SC2086  # flag pairs, split on purpose; none holds whitespace
+    curl $CURL_TIMEOUTS $_resolve "$@"
+}
+
 docker_curl() {
-    # shellcheck disable=SC2086  # CURL_TIMEOUTS is two flag pairs, split on purpose
-    docker run --rm --network "$DOCKER_CURL_NETWORK" "$CURL_IMAGE" -fsS $CURL_TIMEOUTS "$@"
+    docker_curl_raw -fsS "$@"
 }
 
 # Same, but the request body is read from stdin (`--data @-`) instead of being
-# passed as an argument. `docker run` puts its whole argv in the host's process
-# table, so a `-d '{"password":"..."}'` is readable by any local `ps` for the
-# length of the call. Use this whenever the payload carries a credential.
+# passed as an argument: argv is in the host's process table, so a
+# `-d '{"password":"..."}'` is readable by any local `ps` for the length of the
+# call. Use this whenever the payload carries a credential.
 docker_curl_stdin() {
-    # shellcheck disable=SC2086  # CURL_TIMEOUTS is two flag pairs, split on purpose
-    docker run --rm -i --network "$DOCKER_CURL_NETWORK" "$CURL_IMAGE" -fsS $CURL_TIMEOUTS --data @- "$@"
+    docker_curl_raw -fsS --data @- "$@"
 }
 
 # Usage: api_send_json_stdin <method> <base_url> <path> [cookie]  (body on stdin)

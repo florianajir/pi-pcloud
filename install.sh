@@ -193,7 +193,8 @@ $label"
 
 ensure_base_tools() {
     local missing="" cmd=""
-    for cmd in git make; do
+    # curl: every hook reaches its service with the host's curl.
+    for cmd in git make curl; do
         have "$cmd" || missing="$missing $cmd"
     done
     [ -n "$missing" ] || return 0
@@ -215,9 +216,6 @@ ensure_base_tools() {
 # Downloaded to a file first: `curl | sh` would hide a download failure (the
 # pipeline reports sh's status, and sh on empty input exits 0).
 install_docker() {
-    # Checked here, not up front: this is curl's only use, so a wget-only host
-    # that already has Docker (or declines this install) must not be refused.
-    have curl || die "curl is required to download https://get.docker.com — install curl, or install Docker yourself (https://docs.docker.com/engine/install/debian/), then re-run"
     DOCKER_SCRIPT="$(mktemp)"
     curl -fsSL https://get.docker.com -o "$DOCKER_SCRIPT" \
         || die "could not download https://get.docker.com — check network access and retry"

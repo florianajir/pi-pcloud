@@ -39,8 +39,8 @@ dockhand_api_get() {
 }
 
 # The payloads here carry the local admin password and the OIDC client secret,
-# so the body goes in on stdin - `docker run ... -d "$payload"` would put it in
-# the host's process table for the length of the call.
+# so the body goes in on stdin - `curl -d "$payload"` would put it in the
+# host's process table for the length of the call.
 dockhand_api_post_json() {
     local path="$1"
     local payload="$2"
@@ -67,8 +67,7 @@ dockhand_login_with_user() {
     # the password reaches jq through the environment, never through argv.
     response="$(DH_PASSWORD="$password" jq -nc --arg u "$username" \
             '{username:$u,password:$ENV.DH_PASSWORD,provider:"local"}' \
-        | docker run --rm -i --network "$DOCKER_CURL_NETWORK" "$CURL_IMAGE" $CURL_TIMEOUTS \
-            -sS -i -X POST \
+        | docker_curl_raw -sS -i -X POST \
             -H 'Content-Type: application/json' --data @- \
             "$DOCKHAND_URL_DOCKER/api/auth/login" 2>/dev/null || true)"
 

@@ -150,4 +150,31 @@ ok "a typed yes goes ahead"       "$(answer yes)" "0 Wipe it? Type 'yes' to conf
 ok "anything else aborts"         "$(answer y)" "1 Wipe it? Type 'yes' to confirm: Aborted"
 ok "so does the end of input"     "$(answer EOF)" "1 Wipe it? Type 'yes' to confirm: Aborted"
 
+# --- docker_curl_resolve -------------------------------------------------------
+#
+# Every bootstrap request goes through these pins: a URL left unpinned makes the
+# host's resolver look up a compose service name, and a wrong port pins nothing.
+
+docker_dns_address() {
+    case "$1" in
+        trilium) echo 192.0.2.14 ;;
+        pi-audiobookshelf) echo 192.0.2.20 ;;
+    esac
+}
+
+# Usage: pins <curl args...> - prints the status, then the pins on one line.
+pins() {
+    local rc=0 out=""
+    out="$(docker_curl_resolve "$@" 2>/dev/null)" || rc=$?
+    printf '%s %s' "$rc" "$(printf '%s' "$out" | tr '\n' ' ')"
+}
+
+ok "a service name and its port"  "$(pins -H 'X: y' http://trilium:8080/api/setup)" "0 --resolve trilium:8080:192.0.2.14"
+ok "the scheme's default port"    "$(pins -X POST http://pi-audiobookshelf/login)" "0 --resolve pi-audiobookshelf:80:192.0.2.20"
+ok "a query and no path"          "$(pins 'https://trilium?a=b')" "0 --resolve trilium:443:192.0.2.14"
+ok "userinfo is not the host"     "$(pins http://bot@trilium:8080/)" "0 --resolve trilium:8080:192.0.2.14"
+ok "an IP literal is left alone"  "$(pins http://127.0.0.1:8080/api)" "0 "
+ok "and so is localhost"          "$(pins http://localhost:9696/)" "0 "
+ok "a name nobody answers fails"  "$(pins http://nosuch:80/)" "6 "
+
 finish
