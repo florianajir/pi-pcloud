@@ -149,7 +149,7 @@ The group decides the check interval, the retry budget and the ntfy priority:
 
 | Group | Contents | Interval | Priority | Alerts from |
 |-------|----------|----------|----------|-------------|
-| **Core** | traefik, authelia, lldap, postgres, redis, unbound, pihole, ntfy | 60 s | 5 (critical) | each monitor |
+| **Core** | traefik, socket-proxy, authelia, lldap, postgres, redis, unbound, pihole, ntfy | 60 s | 5 (critical) | each monitor |
 | **Remote Access** | headscale, headplane, tailscale | 60 s | 4 (high) | each monitor |
 | **Internet** | internet, ddns-updater, gluetun, DNS resolution, VPN public IP | 60 s | 4 (high) | the group only |
 | **External Chain** | route checks, TLS certificate | 120 s | 4 (high) | each monitor |

@@ -10,12 +10,13 @@
 # stopped backend gives, so the first half below asks Traefik itself rather than
 # guessing from a status code.
 #
-# Three parts:
+# Four parts:
 #   * every router Traefik loaded is enabled and carries no error, and every
 #     router compose.yaml declares is one Traefik loaded
 #   * each router answers a request from a LAN address, and refuses the same
 #     request from outside the ip allowlist — so the gate is known to be doing
 #     something rather than merely configured
+#   * TLS 1.2 accepts an AEAD suite and refuses CBC
 #   * Immich's share links, whose public router admits a path at a time: every
 #     operation the running image declares anonymous reaches it from outside,
 #     and nothing else does
@@ -238,6 +239,31 @@ if [ "$probed" = "$declared_probes" ]; then
     ok "all $probed routers named in the records were probed"
 else
     no "only $probed of $declared_probes routers were probed; the loop stopped early"
+fi
+
+# --- TLS 1.2 suites (config/traefik/tls.yaml) --------------------------------
+#
+# The CBC refusal must be the handshake's own (curl exit 35), and the AEAD
+# handshake on the same host must succeed: a Traefik answering nothing passes
+# neither.
+TLS_HOST="$(awk '$1 == "PROBE" { print $3; exit }' "$RECORDS")"
+tls12() {
+    compose exec -T "$PROBER" curl -sS -k -o /dev/null --http1.1 --max-time "$TIMEOUT" \
+        --tls-max 1.2 --ciphers "$1" --connect-to "$TLS_HOST:443:traefik:443" \
+        "https://$TLS_HOST/" </dev/null 2>/dev/null
+}
+if tls12 ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256; then
+    ok "TLS 1.2 accepts an AEAD suite"
+else
+    no "TLS 1.2 refused an AEAD suite on $TLS_HOST"
+fi
+cbc_rc=0
+tls12 ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA \
+    || cbc_rc=$?
+if [ "$cbc_rc" = 35 ]; then
+    ok "TLS 1.2 refuses the CBC suites"
+else
+    no "TLS 1.2 CBC handshake on $TLS_HOST ended with curl exit $cbc_rc, expected 35"
 fi
 
 # --- Immich's anonymous API, as the running image declares it ----------------

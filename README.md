@@ -60,7 +60,7 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 | **Search** | SearXNG, Maigret (username search) |
 | **AI** | Open WebUI, Agentgateway, llama.cpp, Piper (TTS), Parakeet (STT), system-tools |
 | **Monitoring & backup** | Beszel, Uptime Kuma, Prometheus + Grafana, Homepage, Backrest, Dockhand |
-| **Infrastructure** | PostgreSQL, Redis (Valkey), ddns-updater |
+| **Infrastructure** | PostgreSQL, Redis (Valkey), ddns-updater, socket-proxy |
 
 You don't have to run all of it. Core infrastructure always starts; every other service is toggled per-install with `make enable` / `make disable`, or the `make config` checklist — see [Choosing which services run](docs/CONFIGURATION.md#choosing-which-services-run).
 
@@ -87,6 +87,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | `headscale.<HOST_NAME>` lookups from tailnet devices | Cloudflare and Quad9, straight from the device ([why](docs/TAILSCALE.md#remote-networks-numbered-like-yours)) | Always |
 | VPN traffic between two devices that cannot connect directly | Tailscale's public DERP relays, end-to-end encrypted | When a direct link fails |
 | Backups | Your S3 bucket, encrypted by restic before upload | If configured |
+| The domain of each login saved in Vaultwarden | That site, from the Pi's address, to fetch its icon for the Bitwarden clients; cached 30 days | If `vaultwarden` runs |
 | Messages, photos and documents sent to `@assistant` | Google Gemini, then OpenRouter once the free quota is spent ([details](docs/AI.md#the-family-assistant-openclaw)) | If `openclaw` runs |
 | Requests your own clients send to the gateway's `/groq/v1` and `/openrouter/v1` routes | Groq, OpenRouter | If you use them |
 | Web searches from the chat or the dashboard | The public engines SearXNG queries, from the Pi's address; Wikipedia, Wikidata and OpenStreetMap also receive this project's repository URL in the User-Agent | If `searxng` runs |
