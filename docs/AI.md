@@ -331,8 +331,7 @@ branches: it is a copy of a repository file, not memory.
 The skills in `config/openclaw/skills/` teach procedures — how to search, how to propose a change to
 the knowledge base — and hold no rule. A skill of the same name that an agent writes into its own
 workspace, or saves with `skill_workshop`, takes precedence over them, so the agent can replace one;
-it cannot touch the household rules. No bundled skill loads: `skills.allowBundled` is `["none"]`, not
-`[]`, which OpenClaw reads as no allowlist at all, loading every bundled skill into every prompt.
+it cannot touch the household rules. No bundled skill loads: `skills.allowBundled` is empty.
 
 ### One agent per person
 
@@ -400,11 +399,16 @@ Podman), or on a separate host over SSH. Neither belongs here, so the boundary i
   search, `web_search`, reading its own past sessions, and the reply; photos and PDFs it is sent
   arrive with the message.
 - **No tool that reaches another agent.** The other agents belong to other people, so
-  `sessions_spawn`, `sessions_send` and `agents_list` are denied, along with tools that do nothing in a
-  DM but cost prompt tokens (`conversations_*`, `subagents`, `agents_wait`, `sessions_yield`,
-  `presence`). What a generalist assistant uses stays: `skill_workshop` (teach it a procedure, kept as
-  a skill — only when asked: the bundled `skill-workshop` plugin is in `plugins.allow` with its
-  background learning off), goals, `ask_user`, and its own sessions.
+  `sessions_spawn`, `sessions_create` (the same spawn, visible), `sessions_send` and `agents_list` are
+  denied, along with tools that do nothing in a DM but cost prompt tokens (`conversations_*`,
+  `subagents`, `agents_wait`, `sessions_yield`, `presence`, `session_project`). What a generalist
+  assistant uses stays: `skill_workshop` (teach it a procedure, kept as a skill — only when asked: the
+  bundled `skill-workshop` plugin is in `plugins.allow` with its background learning off), goals,
+  `ask_user`, and its own sessions.
+- **No code mode.** `tools.codeMode` is `false`: unset, it means "auto", which would have a model its
+  provider catalog favours call the tools from JavaScript run in `node:vm`, not an isolation boundary.
+- **The bot's own account is not a tool.** The Matrix plugin's `profile` and `verification` actions are
+  off: the bot's name and avatar are the family's, and only the bootstrap verifies its device.
 - **No route out.** The container sits on `ai` (agentgateway, SearXNG) and `assistant` (Tuwunel,
   Forgejo, Nextcloud), both internal. A prompt injection has nowhere to send what it finds.
 - **Replies stay in their conversation.** `tools.message.crossContext` defaults to letting the
@@ -464,11 +468,12 @@ as an unreadable attachment.
   content, with OpenClaw's defaults: 20 MB, 20 pages, 60,000 characters. A page with under 200
   characters of text — a scan — is rendered to an image for the model instead. On the Pi a 20-page
   PDF takes about 0.3 s and 120 MiB.
-- **`view_image` and `pdf` are denied, by necessity.** OpenClaw registers them once the model takes
-  images, to look at an earlier attachment again. Both declare `exclusiveMinimum` in their parameters,
-  which agentgateway passes to Gemini as is, and Gemini rejects: with either tool present, every
-  request to every agent fails with `400 Invalid JSON payload … Unknown name "exclusiveMinimum"`. The
-  cost: OpenClaw drops image data from the history after three turns, and the agent cannot look again.
+- **`view_image` and `pdf` are denied.** OpenClaw registers them once the model takes images, to look
+  at an earlier attachment again. Both also fetch any http(s) URL they are given, and both declare
+  `exclusiveMinimum` in their parameters, which agentgateway passes to Gemini as is, and Gemini
+  rejects: with either tool present, every request to every agent fails with
+  `400 Invalid JSON payload … Unknown name "exclusiveMinimum"`. The cost: OpenClaw drops image data
+  from the history after three turns, and the agent cannot look again.
 - **Kept a week, both copies.** OpenClaw keeps each attachment twice: in its media directory, pruned
   by `attachments.ttlHours: 168` (the most it allows), and in the receiving agent's workspace
   (`media/inbound/openclaw-staged-*`), which that setting does not touch and `openclaw-sync.py` prunes
