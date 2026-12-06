@@ -930,7 +930,8 @@ def main():
             if authelia_hosts is None:
                 report("AUTHELIA", "could not read access_control from config/authelia/configuration.yml.template")
             elif not host or host.group(1) not in authelia_hosts:
-                report("AUTHELIA", f"{router} ({spec['_service']}) uses authelia@docker, but no access_control rule names its host")
+                report("AUTHELIA", f"{router} ({spec['_service']}) uses authelia@docker, "
+                                   "but no access_control rule names its host")
 
     # A bare "443:443" binds [::] as well as 0.0.0.0, and an IPv6 listener in
     # front of a container with no IPv6 address is served by userland
