@@ -326,11 +326,8 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
         },
         "skills": {
             # No bundled skill: they mostly drive tools this agent does not
-            # have, and each one listed costs prompt tokens. Not [], which
-            # OpenClaw reads as no allowlist at all - every bundled skill
-            # loaded (measured: 13 of them). A name no skill has is how to
-            # allow none.
-            "allowBundled": ["none"],
+            # have, and each one listed costs prompt tokens.
+            "allowBundled": [],
             # config/openclaw/skills, as compose mounts it. A skill of the same
             # name that an agent writes into its workspace or saves with
             # skill_workshop takes precedence over these, so they teach
@@ -364,6 +361,8 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
                 "web_fetch",
                 "x_search",
                 "sessions_spawn",
+                # A visible sessions_spawn under another name, agentId included.
+                "sessions_create",
                 "sessions_send",
                 # Tools that do nothing here but cost prompt tokens: conversation
                 # addresses are scoped to this agent's own DM, spawning is denied
@@ -378,14 +377,17 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
                 "sessions_yield",
                 "presence",
                 "agents_list",
-                # Registered once the model takes images, and both declare
-                # `exclusiveMinimum`, which agentgateway hands to Gemini as is:
-                # every request then failed with 400 "Unknown name
-                # exclusiveMinimum" (measured). A photo or PDF sent in the
-                # conversation is still read without them.
+                "session_project",
+                # Registered once the model takes images. Both fetch any http(s)
+                # URL they are given, and both declare `exclusiveMinimum`, which
+                # Gemini refuses with a 400 on every request. A photo or PDF
+                # sent in the conversation is still read without them.
                 "view_image",
                 "pdf",
             ],
+            # "auto" when unset: a model its provider catalog flags would run
+            # the tools from JavaScript in node:vm, which is no isolation.
+            "codeMode": False,
             "web": {"search": {"provider": "searxng"}},
             # Both default to true: an instruction planted in a search result
             # could otherwise have one person's agent post into another family
@@ -455,6 +457,9 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
                 # the family room.
                 "autoJoin": "always",
                 "joinIntro": False,
+                # Both default to on: the bot's name and avatar are the whole
+                # family's, and only the bootstrap verifies its device.
+                "actions": {"profile": False, "verification": False},
                 **rooms_for(people, server_name, family_room),
                 "dm": {
                     "policy": "allowlist",
