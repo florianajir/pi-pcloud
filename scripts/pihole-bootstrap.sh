@@ -87,7 +87,16 @@ get_session() {
     printf '%s' "$response" | jq -r '.session.sid // empty' 2>/dev/null || true
 }
 
-# Returns 0 if newly added, 1 if already present or on error.
+# What Pi-hole already holds at <endpoint>, one entry per line, so only the
+# missing ones are posted and a POST that fails is an error, not a duplicate.
+# Usage: present_entries <sid> <endpoint> <jq filter>
+present_entries() {
+    local json=""
+    json="$(pihole_curl -f -H "sid: $1" "$PIHOLE_API/$2")" || return 1
+    printf '%s' "$json" | jq -r "$3"
+}
+
+# Returns 0 if added, 1 on error.
 add_list() {
     local sid="$1"
     local url="$2"
@@ -104,7 +113,7 @@ add_list() {
 
     case "$http_code" in
         2*) log "Added: $url"; return 0 ;;
-        *)  log_debug "Already present or error (HTTP $http_code): $url"; return 1 ;;
+        *)  log_warn "could not add block list (HTTP $http_code): $url"; return 1 ;;
     esac
 }
 
@@ -124,7 +133,7 @@ add_allow() {
         "$PIHOLE_API/domains/allow/exact")
     case "$http_code" in
         2*) log "Allowed: $domain"; return 0 ;;
-        *)  return 1 ;;
+        *)  log_warn "could not allow (HTTP $http_code): $domain"; return 1 ;;
     esac
 }
 
@@ -166,10 +175,17 @@ main() {
         die "Could not authenticate with Pi-hole API (check PASSWORD in .env)"
     fi
     log_debug "Authenticated with Pi-hole API"
+    # Pi-hole caps concurrent API sessions, and an unclosed one holds its seat
+    # until it times out: a few restarts in a row would lock the API out.
+    SESSION="$sid"
+    trap 'pihole_curl -o /dev/null -X DELETE -H "sid: $SESSION" "$PIHOLE_API/auth" || true' EXIT
 
-    local newly_added=0
+    local newly_added=0 present=""
+    present="$(present_entries "$sid" 'lists?type=block' '.lists[].address')" ||
+        die "could not read Pi-hole's block lists"
     for url in $BLOCK_LISTS; do
         [ -z "$url" ] && continue
+        printf '%s\n' "$present" | grep -qxF "$url" && continue
         if add_list "$sid" "$url"; then
             newly_added=$((newly_added + 1))
         fi
@@ -177,8 +193,11 @@ main() {
 
     # Allow entries take effect on the next list reload, not on a gravity
     # rebuild, so they never need to trigger one on their own.
+    present="$(present_entries "$sid" 'domains/allow/exact' '.domains[].domain')" ||
+        die "could not read Pi-hole's allowed domains"
     for domain in $ALLOW_LISTS; do
         [ -z "$domain" ] && continue
+        printf '%s\n' "$present" | grep -qxF "$domain" && continue
         add_allow "$sid" "$domain" || true
     done
 
