@@ -21,9 +21,11 @@ a stand-in for agentgateway's Gemini route. Gemini refuses a tool loop whose
 tool-call id comes back without the thought signature agentgateway put in it,
 and only config/openclaw/plugins/agentgateway keeps OpenClaw from rewriting
 that id; a release that stops honouring the plugin fails here rather than in
-every conversation. A second turn asks for a reminder routed to another
-person: config/openclaw/plugins/reminder-guard must refuse it, and a release
+every conversation. A second turn asks for a reminder for someone outside the
+family: config/openclaw/plugins/reminder-guard must refuse it, and a release
 that stops calling its hook would let any reminder land in any conversation.
+The guard's rules themselves - who may be reminded, and the isolated, toolless
+run that names its creator - are checked against its handler.
 
 The stack's own plugins (config/openclaw/plugins) also import modules from the
 image by absolute path. A release that moves or renames one breaks that tool at
@@ -72,23 +74,25 @@ FAKE_UPSTREAM = ROOT / "tests" / "openclaw-fake-upstream.mjs"
 FAKE_UPSTREAM_PORT = 4000
 TOOL_LOOP_DONE = "TOOL-LOOP-OK"
 TOOL_LOOP_TIMEOUT = 300
-# A reminder for another person's DM, through Tool Search's dispatcher as the
-# model reaches a deferred tool, and what the guard answers it.
-ROUTED_REMINDER = {
-    "name": "dispatch_action",
-    "arguments": {
-        "id": "automations",
-        "args": {
-            "action": "add",
-            "job": {
-                "name": "contract",
-                "schedule": {"kind": "at", "at": "2030-01-01T08:00:00Z"},
-                "payload": {"kind": "agentTurn", "message": "contract"},
-                "delivery": {"channel": "matrix", "to": "@bob.k:chat.test.local"},
-            },
-        },
-    },
-}
+
+
+# A reminder for a Matrix user, through Tool Search's dispatcher as the model
+# reaches a deferred tool. OpenClaw saves a job only once the same turn has
+# declared it with `plan`.
+def reminder_for(matrix_id):
+    def automations(args):
+        return {"name": "dispatch_action", "arguments": {"id": "automations", "args": args}}
+
+    job = {
+        "name": "contract",
+        "schedule": {"kind": "at", "at": "2030-01-01T08:00:00Z"},
+        "payload": {"kind": "agentTurn", "message": "contract"},
+        "delivery": {"channel": "matrix", "to": matrix_id},
+    }
+    return [automations({"action": "plan", "names": ["contract"]}), automations({"action": "add", "job": job})]
+
+
+OUTSIDER_REMINDER = reminder_for("@mallory:chat.test.local")
 REMINDER_REFUSED = "Automation refused"
 # Stamped on every write, so they would show in every diff.
 NOISE_PREFIXES = ("meta.lastTouchedVersion", "wizard.")
@@ -347,7 +351,7 @@ def owned_by_root(member):
     return member
 
 
-def tool_loop_failure(image, config, agent, call=None, expected_result=""):
+def tool_loop_failure(image, config, agent, calls=None, expected_result=""):
     """None when one agent turn completes a tool loop against the stand-in for
     agentgateway's Gemini route, else why it did not. The stand-in listens on
     the loopback of the agent's own container, which still has no network.
@@ -358,8 +362,8 @@ def tool_loop_failure(image, config, agent, call=None, expected_result=""):
     config = copy.deepcopy(config)
     config["models"]["providers"]["agentgateway"]["baseUrl"] = f"http://127.0.0.1:{FAKE_UPSTREAM_PORT}/assistant/v1"
     upstream = f"node /opt/fake-upstream.mjs {FAKE_UPSTREAM_PORT} {TOOL_LOOP_DONE}"
-    if call:
-        upstream += f" {shlex.quote(json.dumps(call))} {shlex.quote(expected_result)}"
+    if calls:
+        upstream += f" {shlex.quote(json.dumps(calls))} {shlex.quote(expected_result)}"
     turn = f"node openclaw.mjs agent --local --agent {agent} --message hello --json --timeout {TOOL_LOOP_TIMEOUT}"
     container = f"openclaw-contract-loop-{os.getpid()}"
     args = docker_args([*DOCTOR_ENV, "OPENCLAW_CONFIG_READONLY=1"], entrypoint="sh", mounts=())
@@ -414,16 +418,139 @@ def check_tool_loop(image):
     return False
 
 
-def check_reminder_guard(image):
-    """True when the guard refuses a reminder routed to another conversation."""
+# reminder-guard's rules, run against its before_tool_call handler with the
+# image's node: what each call becomes, or why it is refused.
+GUARD_PROBE = """
+const { default: plugin } = await import(process.env.GUARD);
+let handler;
+plugin.register({ pluginConfig: JSON.parse(process.env.GUARD_CONFIG), on: (_name, fn) => (handler = fn) });
+const results = {};
+for (const [name, { agent, params }] of Object.entries(JSON.parse(process.env.GUARD_CASES))) {
+  results[name] = handler({ params }, { agentId: agent }) ?? { params };
+}
+console.log(JSON.stringify(results));
+"""
+
+
+def guard_job(delivery=None, **fields):
+    job = {
+        "name": "contract",
+        "schedule": {"kind": "at", "at": "2030-01-01T08:00:00Z"},
+        "payload": {"kind": "agentTurn", "message": "take the bins out"},
+        **fields,
+    }
+    return {**job, "delivery": delivery} if delivery is not None else job
+
+
+# name: (agent, params, check on the handler's answer)
+GUARD_CASES = {
+    "a family member is reminded in their DM, isolated, without tools, from its creator": (
+        "alice",
+        {"action": "add", "job": guard_job({"to": "user:@bob.k:chat.test.local"})},
+        lambda r: (
+            r.get("params", {}).get("job", {}).get("delivery", {}).get("to") == "@bob.k:chat.test.local"
+            and r["params"]["job"]["sessionTarget"] == "isolated"
+            and r["params"]["job"]["toolsAllow"] == []
+            and "Alice asked you to remind Bob of this: take the bins out" in r["params"]["job"]["payload"]["message"]
+        ),
+    ),
+    "a family member can be named by their first name": (
+        "alice",
+        {"action": "add", "job": guard_job({"to": "bob"})},
+        lambda r: r["params"]["job"]["delivery"]["to"] == "@bob.k:chat.test.local",
+    ),
+    "a reminder to oneself loses its route": (
+        "alice",
+        {"action": "add", "job": guard_job({"channel": "matrix", "to": "@alice:chat.test.local"})},
+        lambda r: "delivery" not in r.get("params", {}).get("job", {"delivery": True}),
+    ),
+    "someone outside the family is refused": (
+        "alice",
+        {"action": "add", "job": guard_job({"to": "@mallory:chat.test.local"})},
+        lambda r: r.get("block") is True,
+    ),
+    "the family room's agent cannot remind one person": (
+        pre_start.FAMILY_AGENT,
+        {"action": "add", "job": guard_job({"to": "@bob.k:chat.test.local"})},
+        lambda r: r.get("block") is True,
+    ),
+    "an update cannot retarget a job": (
+        "alice",
+        {"action": "update", "jobId": "j", "job": {"delivery": {"to": "@bob.k:chat.test.local"}}},
+        lambda r: r.get("block") is True,
+    ),
+    "an update cannot change what a job runs": (
+        "alice",
+        {"action": "update", "jobId": "j", "job": {"payload": {"kind": "agentTurn", "message": "x"}}},
+        lambda r: r.get("block") is True,
+    ),
+}
+
+
+def holds(check, answer):
+    try:
+        return bool(check(answer))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def check_guard_rules(image):
+    """True when reminder-guard's handler answers each case as expected."""
     people, family_room, _ = FIXTURES["household with a family room"]
     config = pre_start.render_config(people, "test.local", "UTC", family_room)
-    failure = tool_loop_failure(image, config, people[0]["agent"], ROUTED_REMINDER, REMINDER_REFUSED)
+    env = {
+        "GUARD": f"{pre_start.HOUSEHOLD_PLUGINS}/reminder-guard/index.js",
+        "GUARD_CONFIG": json.dumps(config["plugins"]["entries"]["reminder-guard"]["config"]),
+        "GUARD_CASES": json.dumps({name: {"agent": a, "params": p} for name, (a, p, _) in GUARD_CASES.items()}),
+    }
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            *docker_args([f"{k}={v}" for k, v in env.items()]),
+            image,
+            "--input-type=module",
+            "-e",
+            GUARD_PROBE,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    try:
+        answers = json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        answers = None
+    if answers is None:
+        failed = [f"the probe printed no answers (exit {result.returncode}): {result.stderr.strip()[-500:]}"]
+    else:
+        failed = [
+            f"{name}: {json.dumps(answers.get(name))[:300]}"
+            for name, (*_, ok) in GUARD_CASES.items()
+            if not holds(ok, answers.get(name) or {})
+        ]
+    if not failed:
+        print(f"PASS reminder-guard's rules ({len(GUARD_CASES)} cases)", flush=True)
+        return True
+    lines = ["FAIL reminder-guard's rules", *(f"  {line}" for line in failed)]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
+def check_reminder_guard(image):
+    """True when the guard refuses a reminder for someone outside the family.
+    A local turn has no Gateway to save a job, so this proves the hook runs;
+    check_guard_rules() covers what it rewrites."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room)
+    failure = tool_loop_failure(image, config, people[0]["agent"], OUTSIDER_REMINDER, REMINDER_REFUSED)
     if failure is None:
-        print("PASS reminder routed to another person refused", flush=True)
+        print("PASS reminder for someone outside the family refused", flush=True)
         return True
     lines = [
-        "FAIL reminder routed to another person refused",
+        "FAIL reminder for someone outside the family refused",
         f"  {failure}",
         "  config/openclaw/plugins/reminder-guard did not block it: check that its before_tool_call",
         "  hook still runs for `automations` and that the job's fields are still where it reads them.",
@@ -444,13 +571,13 @@ def main():
         if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, **services))
     ]
     tool_loop_passed = check_tool_loop(image)
-    guard_passed = check_reminder_guard(image)
+    guard_passed = check_guard_rules(image) and check_reminder_guard(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
         sys.exit("openclaw-config-contract: tool loops would fail on their second request")
     if not guard_passed:
-        sys.exit("openclaw-config-contract: an agent could deliver a reminder into any conversation")
+        sys.exit("openclaw-config-contract: reminders could escape the family, or lose who set them")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 

@@ -296,11 +296,11 @@ background features — the heartbeat, automation triggers and memory consolidat
 | Forgejo side: the bot's account, its repositories, memory and knowledge base | `scripts/openclaw-sync.py`, every quarter hour by `openclaw-sync.timer`, and at once when Forgejo is enabled or disabled |
 | The model | agentgateway's `/assistant/v1` route |
 | Rules every agent gets in its prompt | `config/openclaw/household/AGENTS.md` |
-| Skills: the knowledge base, web search | `config/openclaw/skills/` |
+| Skills: the knowledge base, web search, reminders | `config/openclaw/skills/` |
 | The Nextcloud tools | `config/openclaw/plugins/nextcloud/` |
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 | The maigret search | `config/openclaw/plugins/maigret/` |
-| What keeps reminders in their conversation | `config/openclaw/plugins/reminder-guard/` |
+| What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -440,8 +440,10 @@ and refuses a tool-call id that comes back without its signature, as Gemini does
 
 "Remind me tomorrow at 8 to call the plumber" in a DM, or "remind everyone on Saturday at 10" in the
 family room, becomes an OpenClaw automation job (`cron.enabled`), whose result comes back into the
-conversation that asked for it. Each time a job fires is one model turn, on the same quota as a
-message.
+conversation that asked for it. "Remind Alex at 6 to take the bins out" in a DM reaches Alex's own
+DM with the bot instead, saying who asked. Each time a job fires is one model turn, on the same quota
+as a message. The `reminders` skill gives the model the exact calls: OpenClaw saves a job only after
+a `plan` call in the same turn.
 
 - **Everyone is a command owner.** OpenClaw lets only the senders listed in
   `commands.ownerAllowFrom` use `automations`, whatever the tool policy says, so the render lists
@@ -450,14 +452,25 @@ message.
   it only with an allowlist of every tool, which every release would have to re-check.
   `commands.restart: false` keeps `/restart` and `/update` out of the chat; the other owner commands
   (`/config`, `/plugins`, `/mcp`, `/debug`) are off by default.
-- **Into its own conversation, and nowhere else.** A job may name its own destination — another
-  room, another person's DM, a webhook — and its delivery does not go through
+- **Into its own conversation, or a family member's DM.** A job may name its own destination —
+  another room, anyone's DM, a webhook — and its delivery does not go through
   `tools.message.crossContext`, which is what keeps the message tool in its conversation. Our plugin
-  `config/openclaw/plugins/reminder-guard` refuses any job that names a route, or that would run as
-  another agent or in another session, so OpenClaw falls back to the conversation that created it.
-  It checks the job's fields against an allowlist, so a release that adds a new way to route a job is
-  refused until reviewed. `make openclaw-check` asks for a reminder addressed to another person and
-  fails unless the guard refuses it.
+  `config/openclaw/plugins/reminder-guard` refuses any route but a person in the render's people list
+  (by Matrix ID, account name, full name or a first name only one person has), and any job that would
+  run as another agent or in another session. With no route, OpenClaw delivers into the conversation
+  that created the job. It checks the job's fields against an allowlist, so a release that adds a new
+  way to route a job is refused until reviewed.
+- **A reminder for someone else carries nothing of its creator's.** The guard rewrites it to run
+  `isolated` with `toolsAllow: []`, so the run that writes to the recipient reads neither the
+  creator's conversation nor their memory or files, and to a prompt that names the creator. Only a
+  person's own agent can set one; the family room's reminders stay in the room. An update can change
+  a job's name, schedule or enabled state, never its route or prompt, since the guard cannot see the
+  stored job: the assistant removes the job and adds a new one. The recipient's agent does not see the
+  reminder in its own conversation (OpenClaw writes a result into a chat of another agent nowhere), so
+  a reply to it starts from scratch.
+- **Tested.** `make openclaw-check` runs the guard's rules against its handler, and asks a local
+  agent turn for a reminder for someone outside the family, which fails unless the guard refuses it.
+  A local turn has no Gateway to save a job, so the rewrite itself is not exercised end to end there.
 - **At most hourly.** A recurring job fires at most once an hour — an interval of an hour or more, or
   a cron expression with one fixed minute — and nothing re-arms itself (`pacing`, `next_check`): a
   job planted by a search result cannot drain the free tier's daily requests.
