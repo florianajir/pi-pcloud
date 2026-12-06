@@ -292,13 +292,15 @@ jobs:
             /tmp/pi-pcloud-ci-data/nextcloud-config \
             /tmp/pi-pcloud-ci-data/nextcloud-themes
 
-          # agentgateway is the same shape one uid along: it runs as
-          # 1000:1000 and opens SQLite under /data, which the project owner
-          # owns on the Pi. A runner's user is uid 1001, so the directory
-          # backrest's pre-start creates is one the container cannot write and
-          # it exits with "unable to open database file".
+          # agentgateway and vaultwarden are the same shape one uid along:
+          # they run as 1000:1000 and write under /data, which the project
+          # owner owns on the Pi. A runner's user is uid 1001, so the directory
+          # backrest's pre-start creates is one the container cannot write:
+          # agentgateway exits with "unable to open database file", and
+          # vaultwarden-pre-start.sh, not root here, cannot chown it.
           sudo install -d -m 0755 -o 1000 -g 1000 \
-            /tmp/pi-pcloud-ci-data/agentgateway
+            /tmp/pi-pcloud-ci-data/agentgateway \
+            /tmp/pi-pcloud-ci-data/vaultwarden
 
           # Guard against bind-mount path type mismatches in CI
           test -f ./config/headplane/config.yaml
@@ -309,6 +311,8 @@ jobs:
           test -z "$(find /tmp/pi-pcloud-ci-data/authelia-config/secrets -name 'vaultwarden_admin_token*')"
           test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
           test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
+          test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/sso_client_secret
+          test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/sso_client_secret
           test -f /tmp/pi-pcloud-ci-data/postgres-secrets/roles/authelia
           test ! -d /tmp/pi-pcloud-ci-data/postgres-secrets/roles/authelia
           test -f /tmp/pi-pcloud-ci-data/lldap-secrets/database_url
