@@ -204,6 +204,7 @@ GROUPS = [
             "pi-open-webui",
             "pi-llama-cpp",
             "pi-piper",
+            "pi-parakeet",
             # Here rather than with FreshRSS in Personal Data: it stores nothing,
             # and what actually breaks when it is down is the chat's web search.
             "pi-searxng",

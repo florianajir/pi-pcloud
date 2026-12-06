@@ -261,6 +261,10 @@ ok "  drops the tool before maigret stops" \
 run_rc maigret,openclaw,kavita disable kavita
 lacks    "another service's change leaves the tools alone" "$out" "openclaw-bootstrap.py"
 
+# Voice notes follow parakeet the same way.
+run_rc openclaw enable parakeet
+contains "enable parakeet with the assistant on re-renders its config" "$out" "openclaw-pre-start.py"
+
 # --- the two networking modes stay exclusive ---------------------------------
 
 # "all" already runs stremio, so this must not silently start a second server

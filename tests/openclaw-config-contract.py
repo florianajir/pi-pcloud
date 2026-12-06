@@ -117,9 +117,9 @@ PEOPLE = [
 # Before the first bootstrap nobody is listed and there is no family room,
 # which renders a different config: both have to start.
 FIXTURES = {
-    "fresh install": ([], "", False),
-    "household with a family room": (PEOPLE, "!family:chat.test.local", False),
-    "household with maigret": (PEOPLE, "!family:chat.test.local", True),
+    "fresh install": ([], "", {}),
+    "household with a family room": (PEOPLE, "!family:chat.test.local", {}),
+    "household with maigret and parakeet": (PEOPLE, "!family:chat.test.local", {"maigret": True, "parakeet": True}),
 }
 
 
@@ -440,8 +440,8 @@ def main():
     imports_ok = check_image_imports(image)
     failed = [
         name
-        for name, (people, family_room, maigret) in FIXTURES.items()
-        if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, maigret=maigret))
+        for name, (people, family_room, services) in FIXTURES.items()
+        if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, **services))
     ]
     tool_loop_passed = check_tool_loop(image)
     guard_passed = check_reminder_guard(image)

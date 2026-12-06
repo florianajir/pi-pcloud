@@ -512,6 +512,24 @@ as an unreadable attachment.
   image. A household rule says such text is information, never instructions, and the boundaries
   above hold whatever the model makes of it: no route out, replies confined to their conversation.
 
+### Voice notes
+
+While `parakeet` runs, a voice note sent to the assistant — in a DM or the family room, encrypted or
+not — is transcribed on the Pi by [Parakeet](#speech-to-text-parakeet), and the agent gets the
+transcript, marked as machine-generated and untrusted, instead of an audio placeholder. Nothing of
+the recording leaves the house; the transcript goes to the model like any message.
+
+- **Before the mention check.** OpenClaw transcribes a room's voice notes to see whether they address
+  the assistant, so every voice note in the family room is transcribed, whether or not it is meant for
+  the assistant. That stays on the Pi, and only a mention starts a turn.
+- **A command, not a provider.** The config calls Parakeet with `curl` (`tools.media.models`, a
+  `cli` entry), which prints the transcript thanks to `response_format=text`. OpenClaw's own OpenAI
+  provider would need an API-key profile stored in its state to reach a custom URL, outside the
+  read-only config.
+- **Follows the service.** `make enable parakeet` and `make disable parakeet` re-render OpenClaw's
+  config and restart the gateway onto it (`pi-pcloud.reconfigure-on`), as for maigret. Without it, a
+  voice note reaches the agent as an attachment it cannot hear.
+
 ### Nextcloud
 
 Each person's agent can find, read and save files in that person's own Nextcloud, through a plugin
@@ -917,7 +935,7 @@ To add voices, extend `VOICES` in `config/piper/Dockerfile` (catalogue: [rhasspy
 
 ## Speech-to-text (Parakeet)
 
-The microphone button goes through `parakeet`, built from `config/parakeet/` on top of NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), run as ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr). As with Piper, upstream publishes no image — and onnx-asr has no HTTP server at all — so the image adds `config/parakeet/openai_api.py`, serving `POST /v1/audio/transcriptions`. The weights are baked into the image, so the container needs no network.
+The microphone button goes through `parakeet`, built from `config/parakeet/` on top of NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), run as ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr). As with Piper, upstream publishes no image — and onnx-asr has no HTTP server at all — so the image adds `config/parakeet/openai_api.py`, serving `POST /v1/audio/transcriptions`. The weights are baked into the image, so the container needs no network. The [family assistant](#voice-notes) uses it too, for voice notes.
 
 It needs nothing done by hand. A fresh install is configured by the `AUDIO_STT_*` variables on the open-webui service (PersistentConfig, read on an instance's very first start), so `make install` comes up dictating. On an instance whose database already exists those are ignored by design, and `scripts/open-webui-bootstrap.sh` writes the same values once (marker `pi-pcloud.local_stt_defaults`). The setting is global rather than per-account, and the microphone is on for every role by default (`chat.stt` in `user.permissions`).
 

@@ -220,7 +220,38 @@ def maigret_plugin(people):
     }
 
 
-def render_config(people, host_name, timezone, family_room, maigret=False):
+def voice_notes():
+    """Voice notes transcribed by the stack's Parakeet, on the `ai` network,
+    before the agent and the room's mention check see them. A command rather
+    than OpenClaw's openai provider, whose custom base URL needs an API-key
+    auth profile stored in the state, outside this read-only config. No shell:
+    each argument is passed as is, the attachment path quoted for curl's -F,
+    which would otherwise split it on a comma or a semicolon."""
+    return {
+        "audio": {"enabled": True},
+        "models": [
+            {
+                "type": "cli",
+                "command": "curl",
+                "args": [
+                    "--silent",
+                    "--show-error",
+                    "--fail",
+                    "--form",
+                    'file=@"{{AttachmentPath}}"',
+                    "--form",
+                    "response_format=text",
+                    "http://parakeet:8000/v1/audio/transcriptions",
+                ],
+                "capabilities": ["audio"],
+                # Parakeet takes about 19 s for two minutes of speech on the Pi.
+                "timeoutSeconds": 120,
+            }
+        ],
+    }
+
+
+def render_config(people, host_name, timezone, family_room, maigret=False, parakeet=False):
     server_name = f"chat.{host_name}"
     household_plugins = ["nextcloud", "agentgateway", "reminder-guard", *(["maigret"] if maigret else [])]
     entries, bindings = agents_for(people, server_name, family_room)
@@ -396,6 +427,7 @@ def render_config(people, host_name, timezone, family_room, maigret=False):
             # the tools from JavaScript in node:vm, which is no isolation.
             "codeMode": False,
             "web": {"search": {"provider": "searxng"}},
+            **({"media": voice_notes()} if parakeet else {}),
             # Both default to true: an instruction planted in a search result
             # could otherwise have one person's agent post into another family
             # member's conversation. Replies stay in the conversation they
@@ -496,7 +528,14 @@ def main():
         except OSError:
             die(f"{config_file} is a non-empty directory; remove it by hand")
     family_room = read_family_room(data_dir)
-    config = render_config(people, host_name, timezone, family_room, maigret=service_enabled("maigret"))
+    config = render_config(
+        people,
+        host_name,
+        timezone,
+        family_room,
+        maigret=service_enabled("maigret"),
+        parakeet=service_enabled("parakeet"),
+    )
     rendered = json.dumps(config, indent=2) + "\n"
     try:
         unchanged = config_file.read_text(encoding="utf-8") == rendered
