@@ -4,7 +4,9 @@
 # (POST / + GET /voices) rather than the /v1/audio/speech shape Open WebUI's
 # "OpenAI" TTS engine calls. openai_api.py is that translation layer; it uses
 # Piper's Python API directly, so this stays a single process.
-FROM python:3.15-slim
+# 3.14, not 3.15: onnxruntime publishes no cp315 wheel yet
+# (https://pypi.org/project/onnxruntime/#files), so pip finds no version.
+FROM python:3.14-slim
 
 # piper-tts publishes a manylinux aarch64 wheel, so nothing is compiled here and
 # the image builds in seconds on the Pi. Pinned, like every other image here.
