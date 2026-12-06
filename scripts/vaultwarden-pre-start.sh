@@ -19,10 +19,13 @@ set -eu
 # Only used to borrow its `crypto hash` CLI; keep in step with compose/compose-cloud.yaml.
 AUTHELIA_IMAGE="${AUTHELIA_IMAGE:-authelia/authelia:4.39.20}"
 
-DATA_DIR="$(resolve_data_location_path)"
-SECRETS_DIR="$DATA_DIR/authelia-config/secrets"
+# Not under authelia-config/: Authelia mounts that whole directory, and nothing
+# here is for any container but Vaultwarden.
+SECRETS_DIR="$(resolve_data_location_path)/vaultwarden-secrets"
 TOKEN_FILE="$SECRETS_DIR/vaultwarden_admin_token"
 HASH_FILE="$SECRETS_DIR/vaultwarden_admin_token_hash"
+URL_FILE="$SECRETS_DIR/database_url"
+ROLE_PASSWORD_FILE="$(postgres_role_password_dir)/vaultwarden"
 
 # The token lands in the container's argv for as long as the hash takes (~1s).
 # That is unavoidable with this CLI, and acceptable only because the value is a
@@ -33,7 +36,10 @@ hash_argon2() {
         sed -n 's/^Digest: //p'
 }
 
+[ -s "$ROLE_PASSWORD_FILE" ] ||
+    die "no Postgres password for the vaultwarden role in $ROLE_PASSWORD_FILE (postgres-pre-start.sh writes it)"
 mkdir -p "$SECRETS_DIR"
+safe_chmod 700 "$SECRETS_DIR"
 
 # A regenerated token invalidates any existing digest, so the two are kept in
 # step here rather than each being tested for existence independently.
@@ -60,24 +66,8 @@ if [ ! -s "$HASH_FILE" ] || [ "$_token_is_new" = "1" ]; then
     log "Generated Vaultwarden admin token hash"
 fi
 
-# Both files, every run: authelia-pre-start.sh sweeps this directory with the
-# same call, but it runs *before* this hook - so a token written here by a root
-# boot stayed root-owned until the next one, and `rotate-secret.sh vaultwarden`
-# could only read it with sudo in between.
-fix_ownership "$TOKEN_FILE"
-fix_ownership "$HASH_FILE"
-
 # Vaultwarden takes a database URL, not a password, so its role's password is
 # rendered into one, re-rendered when it changes. Hex, so it needs no escaping.
-# Not beside the token: Authelia mounts that directory.
-ROLE_PASSWORD_FILE="$(postgres_role_password_dir)/vaultwarden"
-URL_DIR="$DATA_DIR/vaultwarden-secrets"
-URL_FILE="$URL_DIR/database_url"
-
-[ -s "$ROLE_PASSWORD_FILE" ] ||
-    die "no Postgres password for the vaultwarden role in $ROLE_PASSWORD_FILE (postgres-pre-start.sh writes it)"
-mkdir -p "$URL_DIR"
-safe_chmod 700 "$URL_DIR"
 _url="postgresql://vaultwarden:$(cat "$ROLE_PASSWORD_FILE")@postgres/vaultwarden"
 if [ "$(cat "$URL_FILE" 2>/dev/null || true)" != "$_url" ]; then
     printf '%s\n' "$_url" | write_secret_file "$URL_FILE" ||
@@ -85,4 +75,4 @@ if [ "$(cat "$URL_FILE" 2>/dev/null || true)" != "$_url" ]; then
     safe_chmod 600 "$URL_FILE"
     log "Rendered the Vaultwarden database URL"
 fi
-fix_ownership "$URL_DIR"
+fix_ownership "$SECRETS_DIR"

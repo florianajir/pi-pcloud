@@ -29,7 +29,8 @@ The full list of what goes in is the `backrest` service's volumes in
 under `DATA_LOCATION`), the Postgres cluster's files (the dumps replace them), and the
 volumes that only hold caches or re-downloadable data — model weights, Prometheus and
 Grafana, Redis, the search and streaming caches, Tuwunel's live database (its own backup
-is taken instead) and the Pi's own Tailscale node state.
+is taken instead), the Pi's own Tailscale node state, and `vaultwarden-secrets/`, which
+`scripts/vaultwarden-pre-start.sh` regenerates: after a restore, `/admin` takes a new token.
 
 Configure the plans with the `S3_*` and `BACKREST_*` variables — see
 [Configuration](CONFIGURATION.md#backrest-restic-backups).

@@ -59,7 +59,7 @@ Targets:
                                                  -> config.json, Beszel's PocketBase settings
   beszel-token    Beszel agent universal token   -> agent.env, the agent container
   n8n-runner      n8n task-broker token          -> config/n8n/n8n.env, n8n + n8n-runners
-  vaultwarden     Vaultwarden /admin token       -> the secrets dir, vaultwarden
+  vaultwarden     Vaultwarden /admin token       -> vaultwarden-secrets/, vaultwarden
   ntfy            every ntfy password and token  -> ntfy.env and every publisher
   redis-auth      the shared Redis password      -> the secrets dir, valkey's included
                                                     conf, authelia + immich + nextcloud
@@ -501,7 +501,7 @@ do_check() {
         s3-keys)       check_s3_keys ;;
         beszel-token)  check_generated_env_file "${PROJECT_DIR}/config/beszel-agent/agent.env" TOKEN "agent.env" pi-beszel-agent ;;
         n8n-runner)    check_generated_env_file "${PROJECT_DIR}/config/n8n/n8n.env" N8N_RUNNERS_AUTH_TOKEN "n8n.env" pi-n8n ;;
-        vaultwarden)   check_secret_file "$(resolve_data_location_path)/authelia-config/secrets/vaultwarden_admin_token" "the Vaultwarden admin token" ;;
+        vaultwarden)   check_secret_file "$(resolve_data_location_path)/vaultwarden-secrets/vaultwarden_admin_token" "the Vaultwarden admin token" ;;
         redis-auth)    check_redis_auth ;;
         ntfy)          check_generated_env_file "${PROJECT_DIR}/config/ntfy/ntfy.env" NTFY_AUTH_USERS "ntfy.env" pi-ntfy ;;
         postgres-roles) check_postgres_roles ;;
@@ -587,9 +587,9 @@ rotate_redis_auth() {
 }
 
 rotate_vaultwarden() {
-    [ "$(id -u)" -eq 0 ] ||
-        die "the Authelia secrets directory is root:root 0700 - re-run with sudo"
-    _dir="$(resolve_data_location_path)/authelia-config/secrets"
+    _dir="$(resolve_data_location_path)/vaultwarden-secrets"
+    [ ! -e "$_dir" ] || [ -w "$_dir" ] ||
+        die "$_dir is not writable as $(id -un) - re-run with sudo"
     backup_path "$_dir/vaultwarden_admin_token"
     backup_path "$_dir/vaultwarden_admin_token_hash"
     rm -f "$_dir/vaultwarden_admin_token" "$_dir/vaultwarden_admin_token_hash"

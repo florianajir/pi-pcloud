@@ -259,10 +259,10 @@ Served at `https://vault.<HOST_NAME>`. Its data lives in the shared PostgreSQL i
 **Accounts.** `SIGNUPS_ALLOWED` is `false`: the router sits behind the LAN allowlist only, so open registration would let anyone on the LAN or the tailnet create a vault. `INVITATIONS_ALLOWED` stays `true`, and `ADMIN_TOKEN` is set, so `/admin` is where you invite people. Read the token with:
 
 ```bash
-sudo cat ${DATA_LOCATION}/authelia-config/secrets/vaultwarden_admin_token
+sudo cat ${DATA_LOCATION}/vaultwarden-secrets/vaultwarden_admin_token
 ```
 
-**The admin token is not `PASSWORD`.** `scripts/vaultwarden-pre-start.sh` generates a random token on first start and hands the container only its Argon2id digest, so the plaintext never appears in `compose/compose-cloud.yaml`, the container's environment or `docker inspect`. `/admin` also sits behind Authelia's `admin` gate, which checks the SSO password: a token equal to it would leave the second factor as the only other key to the panel. `rotate-password.sh` deliberately leaves it alone; rotate it with `make rotate-secret TARGET=vaultwarden`.
+**The admin token is not `PASSWORD`.** `scripts/vaultwarden-pre-start.sh` generates a random token on first start and hands the container only its Argon2id digest, so the plaintext never appears in `compose/compose-cloud.yaml`, the container's environment or `docker inspect`. Token, digest and database URL sit in `${DATA_LOCATION}/vaultwarden-secrets/` (`0700`, files `600`), outside every directory another container mounts; Vaultwarden mounts the digest and the URL file by file, and no container mounts the token. Backrest does not snapshot that directory: the hook regenerates all three, the URL from the role password the snapshot does carry, so a restore only means reading a new token. `/admin` also sits behind Authelia's `admin` gate, which checks the SSO password: a token equal to it would leave the second factor as the only other key to the panel. `rotate-password.sh` deliberately leaves it alone; rotate it with `make rotate-secret TARGET=vaultwarden`.
 
 **Frame headers.** Vaultwarden sets its own `X-Frame-Options` and CSP, and its `/admin` diagnostics validate them end to end — so a reverse proxy that overwrites them shows up there as an `HTTP Response validation` error. Its API needs `SAMEORIGIN`, and `webauthn-connector.html` / `sso-connector.html` need *no* frame header, because the browser extension frames them from a `chrome-extension://` origin that any value would block. That is why these two routers are exempt from `frame-deny` ([above](#the-middleware-chain)); the connector router exists purely to carve those paths out.
 
@@ -293,10 +293,10 @@ Generated on first start, mode `600`, under `${DATA_LOCATION}/authelia-config/se
 | `db_password` | Authelia's Postgres password |
 | `ldap_password` | LLDAP bind password |
 | `redis_password` | The shared Redis password — see [below](#the-shared-redis-is-authenticated). Written by `scripts/redis-pre-start.sh` |
-| `vaultwarden_admin_token` | Vaultwarden `/admin` token, plaintext — the one you type. Written by `scripts/vaultwarden-pre-start.sh`, never mounted into any container |
-| `vaultwarden_admin_token_hash` | Argon2id digest of the above, the only form Vaultwarden receives |
 | `freshrss_oidc_crypto_key` | `OIDCCryptoPassphrase` for FreshRSS's `mod_auth_openidc`, which encrypts that module's session cookie and cache. Independent of `PASSWORD`; regenerating it only signs everyone out. Written by `scripts/freshrss-pre-start.sh` |
 | `homepage_auth_secret` | `HOMEPAGE_AUTH_SECRET` — the key NextAuth signs and encrypts Homepage's session cookie with. Independent of `PASSWORD`; regenerating it only signs everyone out. Written by `scripts/homepage-pre-start.sh` |
+
+Authelia mounts that directory whole, so the vault's secrets stay out of it: the Vaultwarden `/admin` token ([above](#vaultwarden)) and the passwords of the Postgres roles that do not share `PASSWORD` ([below](#the-shared-postgresql)) each live in a directory of their own.
 
 SearXNG keeps its own the way the other per-service env files do: `SEARXNG_SECRET` in
 `config/searxng/searxng.env` (mode `600`, gitignored), written by `scripts/searxng-pre-start.sh`.
