@@ -11,13 +11,20 @@ the same turn: first `plan`, then `add`. Never `run` a job to set a reminder:
 `run` fires an existing job now.
 
 1. `{"action": "plan", "names": ["Fin de cuisson"]}`
-2. `{"action": "add", "job": {"name": "Fin de cuisson", "schedule": {"kind": "at", "at": "2026-12-06T17:20:00+01:00"}, "payload": {"kind": "agentTurn", "message": "Fin de cuisson : sors le plat du four."}}}`
+2. `{"action": "add", "job": {"name": "Fin de cuisson", "schedule": {"kind": "at", "in": "10m"}, "payload": {"kind": "agentTurn", "message": "Fin de cuisson : sors le plat du four."}}}`
 
-- **When.** `at` is an ISO 8601 time with the person's UTC offset: without
-  one it is read as UTC. For "in 10 minutes", add 10 minutes to the current
-  time. A one-shot reminder deletes itself once delivered.
+Copy this shape exactly. For a single reminder, pass no `planId`, `slotId`
+or `position` to `add`, and no other job field.
+
+- **In a while.** `{"kind": "at", "in": "10m"}`: minutes `m`, hours `h`,
+  days `d`, combined as in `"1h30m"`. Prefer it whenever the person gives a
+  delay: it is counted from the real clock.
+- **At a time.** `{"kind": "at", "at": "2030-01-31T08:00"}`: the date and the
+  time on the family's clock, with no `Z` and no offset. Check the date
+  against today's before you write it. A one-shot reminder deletes itself
+  once delivered.
 - **Recurring.** `{"kind": "cron", "expr": "0 8 * * 1"}` (every Monday at
-  8:00, in the home time zone). At most once an hour, with one fixed minute.
+  8:00 on the family's clock). At most once an hour, with one fixed minute.
 - **What.** `payload.message` is what the reminder must say, written as you
   would say it to the person, in their language.
 - **Where.** Leave `delivery` out: the reminder comes back into this
@@ -27,6 +34,8 @@ the same turn: first `plan`, then `add`. Never `run` a job to set a reminder:
   comes from the person who asked. If the name is refused, the refusal lists
   who can be reminded. In the family room, a reminder is for the room: leave
   `delivery` out there too.
+- **Refused?** The refusal says what to fix and shows the expected shape:
+  fix the job and call `add` again in the same turn, without a new `plan`.
 - **See or cancel.** `{"action": "list"}` shows the saved jobs and their ids;
   `{"action": "remove", "jobId": "..."}` cancels one. To change a reminder's
   text or recipient, remove it and add a new one.

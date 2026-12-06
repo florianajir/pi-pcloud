@@ -19,6 +19,12 @@
  * Every run is a model turn on the family's shared free quota, so a recurring
  * job fires at most hourly, and nothing re-arms itself (pacing, next_check).
  *
+ * The model gets times wrong - local time labelled UTC, a day off - so a
+ * one-shot may give a delay (`in: "10m"`), turned into a time here from the
+ * gateway's clock, and a time without an offset is read in the home time zone
+ * rather than UTC. A missing sessionTarget, which OpenClaw requires, becomes
+ * isolated, and every refusal of an add shows the shape expected.
+ *
  * An allowlist of the job's fields rather than a denylist: a release that adds
  * a way to route a job is refused here until it is reviewed.
  */
@@ -47,6 +53,13 @@ const REFUSED_ACTIONS = new Set(["next_check"]);
 const HOUR_MS = 3_600_000;
 // The minute field of a cron expression, as one fixed minute.
 const FIXED_MINUTE = /^\d{1,2}$/;
+const DURATION = /^(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?$/i;
+const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const LOCAL_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
+const JOB_SHAPE =
+  'job: {"name": "...", "schedule": {"kind": "at", "in": "10m"} or {"kind": "at", "at": "YYYY-MM-DDTHH:MM"} ' +
+  '(home time), "payload": {"kind": "agentTurn", "message": "..."}}, plus "delivery": {"to": "<name>"} ' +
+  "for another family member";
 // The forms the Matrix plugin accepts for a user target.
 const USER_TARGET_PREFIX = /^(matrix:)?(user:)?/i;
 
@@ -56,6 +69,52 @@ class Refusal extends Error {}
 
 function refuse(problem) {
   throw new Refusal(problem);
+}
+
+/** How far a wall-clock time in timeZone is ahead of UTC at utcMs. */
+function zoneOffsetMs(utcMs, timeZone) {
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  });
+  const part = Object.fromEntries(format.formatToParts(new Date(utcMs)).map(({ type, value }) => [type, Number(value)]));
+  const wall = Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute, part.second);
+  return wall - Math.floor(utcMs / 1000) * 1000;
+}
+
+function durationMs(text) {
+  const match = DURATION.exec(String(text).trim());
+  const [days, hours, minutes] = (match ?? []).slice(1).map((value) => Number(value ?? 0));
+  const total = ((days * 24 + hours) * 60 + minutes) * 60_000;
+  if (!match || !(total > 0)) refuse(`schedule.in must be a delay such as "10m", "2h" or "1d"`);
+  return total;
+}
+
+function homeTimeToIso(at, timeZone) {
+  const match = LOCAL_TIME.exec(at.trim());
+  if (!match) refuse('schedule.at must be "YYYY-MM-DDTHH:MM" in home time');
+  const [year, month, day, hour, minute, second] = match.slice(1).map((value) => Number(value ?? 0));
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second);
+  // Twice, so a time just across a DST change takes that side's offset.
+  const first = wall - zoneOffsetMs(wall, timeZone);
+  return new Date(wall - zoneOffsetMs(first, timeZone)).toISOString();
+}
+
+/** The schedule as OpenClaw takes it: a one-shot's delay or home time made absolute. */
+function normalizeSchedule(schedule, timeZone, now) {
+  if (!isRecord(schedule) || schedule.kind !== "at") return schedule;
+  const { in: delay, ...rest } = schedule;
+  if (delay !== undefined) return { ...rest, at: new Date(now + durationMs(delay)).toISOString() };
+  if (typeof schedule.at === "string" && !HAS_OFFSET.test(schedule.at.trim())) {
+    return { ...rest, at: homeTimeToIso(schedule.at, timeZone) };
+  }
+  return schedule;
 }
 
 function checkSchedule(schedule) {
@@ -144,24 +203,41 @@ function forSomeoneElse(job, creator, recipient) {
   };
 }
 
-/** The params to run with; throws a Refusal. */
-function guard(params, people, agentId) {
-  const action = String(params.action ?? "");
-  if (REFUSED_ACTIONS.has(action)) refuse(`${action} is not available here`);
-  if (action === "update") checkJob(params.job, UPDATE_FIELDS, action);
-  if (action !== "add") return params;
-  checkJob(params.job, JOB_FIELDS, action);
-  const recipient = recipientOf(params.job.delivery, people);
-  if (!recipient) return params;
+function withoutRoute(job) {
+  const { delivery: _route, ...rest } = job;
+  const { channel, to, ...delivery } = job.delivery;
+  // OpenClaw refuses an empty delivery object.
+  return Object.keys(delivery).length ? { ...rest, delivery } : rest;
+}
+
+function guardAdd(job, people, agentId) {
+  checkJob(job, JOB_FIELDS, "add");
+  if (!isRecord(job.payload)) refuse('the reminder goes in payload: {"kind": "agentTurn", "message": "..."}');
+  const ready = { sessionTarget: "isolated", ...job };
+  const recipient = recipientOf(job.delivery, people);
+  if (!recipient) return ready;
   const creator = people.find((person) => person.agent === agentId);
   if (!creator) refuse("only a family member's own assistant can remind someone else");
-  if (recipient === creator) {
-    const { delivery: _route, ...job } = params.job;
-    const { channel, to, ...delivery } = params.job.delivery;
-    // OpenClaw refuses an empty delivery object.
-    return { ...params, job: Object.keys(delivery).length ? { ...job, delivery } : job };
+  return recipient === creator ? withoutRoute(ready) : forSomeoneElse(ready, creator, recipient);
+}
+
+/** The params to run with; throws a Refusal. */
+function guard(params, { people, timeZone, agentId, now }) {
+  const action = String(params.action ?? "");
+  if (REFUSED_ACTIONS.has(action)) refuse(`${action} is not available here`);
+  if (action !== "add" && action !== "update") return params;
+  const job = isRecord(params.job) ? { ...params.job } : params.job;
+  if (isRecord(job) && job.schedule !== undefined) job.schedule = normalizeSchedule(job.schedule, timeZone, now);
+  if (action === "update") {
+    checkJob(job, UPDATE_FIELDS, action);
+    return { ...params, job };
   }
-  return { ...params, job: forSomeoneElse(params.job, creator, recipient) };
+  try {
+    return { ...params, job: guardAdd(job, people, agentId) };
+  } catch (error) {
+    if (error instanceof Refusal) refuse(`${error.message}. Expected ${JOB_SHAPE}`);
+    throw error;
+  }
 }
 
 export default {
@@ -170,13 +246,14 @@ export default {
   description: "Keeps reminders in their conversation or a family member's DM, at most hourly.",
   register(api) {
     const people = Array.isArray(api.pluginConfig?.people) ? api.pluginConfig.people : [];
+    const timeZone = api.pluginConfig?.timezone || "UTC";
     api.on(
       "before_tool_call",
       (event, ctx) => {
         const params = isRecord(event.params) ? event.params : {};
         try {
-          const guarded = guard(params, people, ctx?.agentId);
-          return guarded === params ? undefined : { params: guarded };
+          const guarded = guard(params, { people, timeZone, agentId: ctx?.agentId, now: Date.now() });
+          return JSON.stringify(guarded) === JSON.stringify(params) ? undefined : { params: guarded };
         } catch (error) {
           if (!(error instanceof Refusal)) throw error;
           return { block: true, blockReason: `Automation refused: ${error.message}.` };

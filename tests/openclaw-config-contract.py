@@ -49,6 +49,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -459,6 +460,30 @@ GUARD_CASES = {
         {"action": "add", "job": guard_job({"to": "bob"})},
         lambda r: r["params"]["job"]["delivery"]["to"] == "@bob.k:chat.test.local",
     ),
+    "a delay becomes a time from the gateway's clock": (
+        "alice",
+        {"action": "add", "job": guard_job(schedule={"kind": "at", "in": "10m"})},
+        lambda r: (
+            9 * 60
+            <= (datetime.fromisoformat(r["params"]["job"]["schedule"]["at"]) - datetime.now(UTC)).total_seconds()
+            <= 11 * 60
+        ),
+    ),
+    "a time without an offset is home time": (
+        "alice",
+        {"action": "add", "job": guard_job(schedule={"kind": "at", "at": "2030-01-01T08:00"})},
+        lambda r: r["params"]["job"]["schedule"]["at"] == "2030-01-01T07:00:00.000Z",
+    ),
+    "a missing sessionTarget becomes isolated": (
+        "alice",
+        {"action": "add", "job": guard_job()},
+        lambda r: r["params"]["job"]["sessionTarget"] == "isolated",
+    ),
+    "a job without a payload is refused with the shape expected": (
+        "alice",
+        {"action": "add", "job": {"name": "contract", "schedule": {"kind": "at", "in": "10m"}}},
+        lambda r: r["block"] is True and '"payload": {"kind": "agentTurn"' in r["blockReason"],
+    ),
     "a reminder to oneself loses its route": (
         "alice",
         {"action": "add", "job": guard_job({"channel": "matrix", "to": "@alice:chat.test.local"})},
@@ -497,7 +522,8 @@ def holds(check, answer):
 def check_guard_rules(image):
     """True when reminder-guard's handler answers each case as expected."""
     people, family_room, _ = FIXTURES["household with a family room"]
-    config = pre_start.render_config(people, "test.local", "UTC", family_room)
+    # A zone off UTC, so reading a time in it shows.
+    config = pre_start.render_config(people, "test.local", "Europe/Paris", family_room)
     env = {
         "GUARD": f"{pre_start.HOUSEHOLD_PLUGINS}/reminder-guard/index.js",
         "GUARD_CONFIG": json.dumps(config["plugins"]["entries"]["reminder-guard"]["config"]),
