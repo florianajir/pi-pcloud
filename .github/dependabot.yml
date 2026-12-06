@@ -64,8 +64,6 @@ updates:
     directories:
       - "/config/backrest"
       - "/config/beszel-agent"
-      - "/config/parakeet"
-      - "/config/piper"
       - "/config/system-tools"
     schedule:
       interval: "daily"
@@ -76,6 +74,26 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+
+  # The two images that pip-install onnxruntime, held on Python 3.14 until it
+  # ships a cp315 wheel. Both are ci-excluded, so CI never builds them and a
+  # base-image bump would auto-merge however broken.
+  - package-ecosystem: "docker"
+    directories:
+      - "/config/parakeet"
+      - "/config/piper"
+    schedule:
+      interval: "daily"
+      time: "04:00"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    ignore:
+      - dependency-name: "python"
+        versions: [">= 3.15"]
 
   # Pinned linters (ruff, yamllint) shared by `make lint` and the CI lint job
   - package-ecosystem: "pip"
