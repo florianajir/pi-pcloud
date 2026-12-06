@@ -80,6 +80,8 @@ services:
       - "--providers.docker.watch=true"
       - "--providers.docker.network=frontend"
       - "--providers.docker.exposedbydefault=false"
+      # TLS options have no Docker-label form.
+      - "--providers.file.directory=/etc/traefik/dynamic"
       - "--certificatesresolvers.cloudflare.acme.email=${EMAIL}"
       - "--certificatesresolvers.cloudflare.acme.storage=/letsencrypt/acme.json"
       - "--certificatesresolvers.cloudflare.acme.dnschallenge.provider=cloudflare"
@@ -160,6 +162,9 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ${DATA_LOCATION:-./data}/traefik/letsencrypt:/letsencrypt
+      # The directory, not the file: a single-file mount pins the inode, and an
+      # edit would never reach the provider's watch.
+      - ./config/traefik:/etc/traefik/dynamic:ro
     networks:
       frontend:
         ipv4_address: 172.30.11.250

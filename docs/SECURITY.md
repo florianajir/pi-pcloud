@@ -197,6 +197,8 @@ flowchart LR
     Auth -->|valid session| Backend["backend service"]
 ```
 
+**TLS 1.2 is limited to AEAD suites.** Go's defaults would also accept ECDHE with AES-CBC and SHA-1, so `config/traefik/tls.yaml` sets the `default` TLS options to ECDHE with AES-GCM or ChaCha20-Poly1305. TLS 1.3 negotiates its own suites, and the list does not touch it. TLS options cannot be set from Docker labels, so this is the only file Traefik's file provider loads. `make smoke` checks that a CBC handshake fails.
+
 **Security headers**, on the `websecure` entrypoint:
 
 | Header | Value | Why |
