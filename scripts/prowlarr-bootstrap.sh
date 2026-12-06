@@ -1,14 +1,13 @@
 #!/bin/sh
 # Bootstrap Prowlarr (idempotent, best-effort — warns, never fails the start):
 #   1. register qBittorrent as a download client
-#   2. register FlareSolverr as an indexer proxy (Cloudflare solver) with a tag
-#   3. maintain a patched copy of one bundled indexer definition, so it maps the
+#   2. maintain a patched copy of one bundled indexer definition, so it maps the
 #      infohash the feed sends
-#   4. point a health/update notification at ntfy
-# Every call runs inside the Prowlarr container: qBittorrent is gluetun:8080,
-# FlareSolverr flaresolverr:8191 and the Prowlarr API localhost:9696. The API key
-# is read straight from config.xml (rendered by prowlarr-pre-start.sh). A
-# post-start hook, so it runs after compose up.
+#   3. point a health/update notification at ntfy
+# Every call runs inside the Prowlarr container: qBittorrent is gluetun:8080 and
+# the Prowlarr API localhost:9696. The API key is read straight from config.xml
+# (rendered by prowlarr-pre-start.sh). A post-start hook, so it runs after
+# compose up.
 
 set -eu
 
@@ -63,9 +62,6 @@ QB_CATEGORY_MAP='[
   {"clientCategory":"magazines","categories":[7010,107010]},
   {"clientCategory":"books","categories":[7000,7020,7040,7050,7060]}
 ]'
-FLARESOLVERR_NAME="FlareSolverr"
-FLARESOLVERR_TAG="flaresolverr"
-FLARESOLVERR_HOST="http://flaresolverr:8191/"
 NTFY_ENV_FILE="$PROJECT_DIR/config/ntfy/ntfy.env"
 NTFY_URL="http://ntfy"
 NTFY_TOPIC="downloads"
@@ -92,14 +88,6 @@ px_put() {
     local path="$1"
     docker exec -i "$PROWLARR_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
         -X PUT -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
-        --data @- "$API/$path"
-}
-
-px_post_body() {
-    # px_post_body <path> ; JSON body on stdin. Echoes the response body.
-    local path="$1"
-    docker exec -i "$PROWLARR_CONTAINER" curl -sS \
-        -X POST -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
         --data @- "$API/$path"
 }
 
@@ -192,73 +180,6 @@ ensure_download_client() {
     case "$code" in
         20*) log "Added qBittorrent download client to Prowlarr (host: $QB_HOST)" ;;
         *)   log "WARNING: Prowlarr downloadclient POST returned HTTP $code" ;;
-    esac
-}
-
-# Return the id of the FlareSolverr tag, creating it if needed. Empty on failure.
-ensure_tag() {
-    local tags id
-    tags="$(px_curl -H "X-Api-Key: $KEY" "$API/tag" 2>/dev/null)"
-    id="$(printf '%s' "$tags" | jq -r --arg l "$FLARESOLVERR_TAG" '.[]? | select(.label==$l) | .id' 2>/dev/null)"
-    if [ -n "$id" ] && [ "$id" != "null" ]; then
-        printf '%s' "$id"
-        return 0
-    fi
-    printf '{"label":"%s"}' "$FLARESOLVERR_TAG" | px_post_body "tag" 2>/dev/null \
-        | jq -r '.id // empty' 2>/dev/null
-}
-
-# Wait until FlareSolverr answers, else Prowlarr's connection test on save fails
-# (Chrome needs ~45s to init on a fresh boot).
-wait_for_flaresolverr() {
-    wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" px_curl -f "${FLARESOLVERR_HOST%/}/health"
-}
-
-ensure_flaresolverr_proxy() {
-    local existing current current_host id tag_id schema payload code updated
-    existing="$(px_curl -H "X-Api-Key: $KEY" "$API/indexerproxy" 2>/dev/null)"
-    current="$(printf '%s' "$existing" | jq -c --arg n "$FLARESOLVERR_NAME" '.[]? | select(.name==$n)' 2>/dev/null)"
-
-    if [ -n "$current" ] && [ "$current" != "null" ]; then
-        current_host="$(printf '%s' "$current" | jq -r '.fields[]? | select(.name=="host") | .value' 2>/dev/null)"
-        [ "$current_host" = "$FLARESOLVERR_HOST" ] && { log "FlareSolverr proxy already present, skipping"; return 0; }
-    fi
-
-    if ! wait_for_flaresolverr; then
-        log "WARNING: FlareSolverr not reachable at $FLARESOLVERR_HOST; skipping proxy (will retry next start)"
-        return 0
-    fi
-
-    if [ -n "$current" ] && [ "$current" != "null" ]; then
-        # Migrate the host (e.g. localhost:8191 -> flaresolverr:8191 after moving off the VPN).
-        id="$(printf '%s' "$current" | jq -r '.id')"
-        updated="$(printf '%s' "$current" | jq -c --arg h "$FLARESOLVERR_HOST" \
-            '.fields = ([.fields[] | if .name=="host" then .value=$h else . end])')"
-        code="$(printf '%s' "$updated" | px_put "indexerproxy/$id")"
-        case "$code" in
-            20*) log "Updated FlareSolverr proxy host to $FLARESOLVERR_HOST" ;;
-            *)   log "WARNING: FlareSolverr proxy PUT returned HTTP $code" ;;
-        esac
-        return 0
-    fi
-
-    tag_id="$(ensure_tag)"
-    [ -n "$tag_id" ] || { log "WARNING: could not obtain '$FLARESOLVERR_TAG' tag; skipping FlareSolverr proxy"; return 0; }
-
-    schema="$(px_curl -H "X-Api-Key: $KEY" "$API/indexerproxy/schema" 2>/dev/null)"
-    payload="$(printf '%s' "$schema" | jq -c \
-        --arg name "$FLARESOLVERR_NAME" --arg host "$FLARESOLVERR_HOST" --argjson tag "$tag_id" '
-        (.[] | select(.implementation == "FlareSolverr"))
-        | .name = $name
-        | .tags = [$tag]
-        | .fields = ([.fields[] | if .name=="host" then .value=$host else . end])
-    ' 2>/dev/null)"
-    [ -n "$payload" ] && [ "$payload" != "null" ] || { log "WARNING: could not build FlareSolverr payload from schema"; return 0; }
-
-    code="$(printf '%s' "$payload" | px_post "indexerproxy")"
-    case "$code" in
-        20*) log "Added FlareSolverr proxy to Prowlarr (host: $FLARESOLVERR_HOST, tag: $FLARESOLVERR_TAG)" ;;
-        *)   log "WARNING: Prowlarr indexerproxy POST returned HTTP $code" ;;
     esac
 }
 
@@ -383,7 +304,6 @@ main() {
     # First: it may restart Prowlarr, and the calls below want a live API.
     ensure_tr4ker_patched_definition
     ensure_download_client
-    ensure_flaresolverr_proxy
     ensure_ntfy_notification
 }
 

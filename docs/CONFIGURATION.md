@@ -236,7 +236,7 @@ COMPOSE_PROFILES=                                             # core services on
 
 **Core services always run** (they carry no profile): `traefik`, `authelia`, `lldap`, `postgres`, `redis`, `pihole`, `unbound`, `headscale`, `tailscale`, `ntfy`, `backrest`, `ddns-updater`, `homepage`. Pi-hole and Unbound stay core because subdomain resolution depends on the Pi-hole wildcard record; Headscale and Tailscale stay core because they provide remote access to everything else.
 
-**Optional services:** `beszel`, `beszel-agent`, `uptime-kuma`, `dockhand`, `n8n`, `n8n-runners`, `headplane`, `immich-server`, `immich-machine-learning`, `nextcloud`, `gluetun`, `qbittorrent`, `stremio`, `stremio-lan`, `aiostreams`, `aiometadata`, `stremthru`, `prowlarr`, `kapowarr`, `flaresolverr`, `kavita`, `shelfmark`, `audiobookshelf`, `freshrss`, `searxng`, `maigret`, `trilium`, `changedetection`, `forgejo`, `tuwunel`, `element`, `vaultwarden`, `llama-cpp`, `piper`, `parakeet`, `system-tools`, `open-webui`, `agentgateway`, `openclaw`, `prometheus`, `grafana`.
+**Optional services:** `beszel`, `beszel-agent`, `uptime-kuma`, `dockhand`, `n8n`, `n8n-runners`, `headplane`, `immich-server`, `immich-machine-learning`, `nextcloud`, `gluetun`, `qbittorrent`, `stremio`, `stremio-lan`, `aiostreams`, `aiometadata`, `stremthru`, `prowlarr`, `kapowarr`, `kavita`, `shelfmark`, `audiobookshelf`, `freshrss`, `searxng`, `maigret`, `trilium`, `changedetection`, `forgejo`, `tuwunel`, `element`, `vaultwarden`, `llama-cpp`, `piper`, `parakeet`, `system-tools`, `open-webui`, `agentgateway`, `openclaw`, `prometheus`, `grafana`.
 
 `stremio` and `stremio-lan` are the same server in two networking modes and are **mutually exclusive** — they share one data volume and the same Traefik host rules. `stremio` is the default (VPN); pick `stremio-lan` only to cast to a DLNA/UPnP renderer, and read the trade-off in [Networking → Casting](NETWORKING.md#casting-to-a-dlna-renderer) first. `stremio-lan` is not part of `all`.
 
@@ -255,7 +255,6 @@ make enable stremio-lan
 | `stremio-lan` | nothing — it is deliberately off the VPN |
 | `n8n-runners` | `n8n` |
 | `beszel-agent` | `beszel` |
-| `prowlarr` | `flaresolverr` |
 | `open-webui` | `agentgateway` (it reaches the models through the gateway, not `llama-cpp` directly) and `searxng` (its web search) |
 | `openclaw` | `tuwunel`, `element`, `agentgateway` and `searxng` — the [assistant](AI.md#the-family-assistant-openclaw) is a bot on that homeserver that thinks through the gateway and searches through SearXNG. Forgejo is optional: without it, the assistant's memory stays in its own volume |
 | `tuwunel` | `element` |
@@ -283,7 +282,6 @@ RAM ceilings 35.6G of 15.6G · 2.3x — overcommitted, as designed
 measured here 8.6G held, 22.6G at their peaks · 5 never run here
 ── Download ──────────────────────────────────────────────────────────────
  [x] prowlarr              173M/512M  Torrent search aggregator
- [x]   flaresolverr        382M/768M  Cloudflare challenge solver for Prowlarr
  [x] qbittorrent            72M/512M  Torrent client (VPN protected)
 ── Video ─────────────────────────────────────────────────────────────────
  [x] stremio                    1.0G  Movie and TV streaming (VPN protected)

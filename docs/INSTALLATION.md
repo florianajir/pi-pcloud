@@ -130,8 +130,8 @@ Release sources:
   `scripts/shelfmark-settings-bootstrap.sh`. Mirrors move: the list is **seeded, not
   enforced**, so edit it under **Settings → Mirrors** and the bootstrap leaves your version
   alone. Challenge pages are solved by the browser bundled in the full Shelfmark image
-  (`USING_EXTERNAL_BYPASSER=false`), not by the stack's FlareSolverr, which cannot pass
-  them — that browser is why the full image is used rather than `-lite`.
+  (`USING_EXTERNAL_BYPASSER=false`). The `-lite` image relies on an external FlareSolverr,
+  which cannot pass them, so the full image is used.
 - **The other audiobook sources**, IRC included, stay off: each needs a hostname or
   network only you can supply.
 

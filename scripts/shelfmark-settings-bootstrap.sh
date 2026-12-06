@@ -193,7 +193,7 @@ configure_proxy() {
     # through the tunnel. The entries are compared rather than the whole string,
     # because rewriting the value would only restart Shelfmark, which would
     # convert it again on every run.
-    no_proxy="localhost,127.0.0.1,gluetun,gluetun.docker,prowlarr,flaresolverr,ntfy,auth.${host_name},*.${host_name}"
+    no_proxy="localhost,127.0.0.1,gluetun,gluetun.docker,prowlarr,ntfy,auth.${host_name},*.${host_name}"
 
     apply network \
         --arg proxy "$GLUETUN_HTTP_PROXY" \

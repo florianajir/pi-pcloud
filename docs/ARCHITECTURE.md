@@ -76,7 +76,6 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Gluetun** | VPN gateway; owns the network namespace for qBittorrent, Kapowarr and Stremio | those three |
 | **qBittorrent** | Torrent client, all traffic through Gluetun | users |
 | **Prowlarr** | Indexer manager | users |
-| **FlareSolverr** | Solves the Cloudflare challenges of Prowlarr's protected indexers and Kapowarr's download source | Prowlarr and Kapowarr |
 | **Kapowarr** | Comics and manga manager; feeds the Kavita libraries | users |
 | **Shelfmark** | Book and audiobook search; files what it downloads into the Kavita Books library | users |
 | **Audiobookshelf** | Audiobook player for `download/audiobooks/`, with Audible metadata matching and progress sync | users |
@@ -315,7 +314,7 @@ routers that disappear when gluetun goes unhealthy. Its outbound traffic still e
 through the tunnel, via gluetun's internal HTTP proxy (`HTTPPROXY=on`, port `8888`), set
 in Shelfmark's `plugins/network.json` (Settings → Network). Shelfmark applies that proxy
 to everything it sends: metadata lookups, the bypasser and the direct downloads. Docker
-service names (Prowlarr, FlareSolverr, ntfy, qBittorrent) go direct, and so does every
+service names (Prowlarr, ntfy, qBittorrent) go direct, and so does every
 host in its No Proxy list. `auth.<HOST_NAME>` is listed there by name, so the OIDC login
 reaches Authelia directly. A `*.<HOST_NAME>` pattern would not cover it: Shelfmark saves
 it back as `.<HOST_NAME>`, which its own matcher no longer applies to subdomains. A
