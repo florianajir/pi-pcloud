@@ -150,7 +150,7 @@ storage:
     address: 'tcp://postgres:5432'
     database: authelia
     username: authelia
-    password: '{{ secret "/config/secrets/db_password" }}'
+    password: '{{ secret "/run/secrets/postgres_password" }}'
 
 identity_providers:
   oidc:

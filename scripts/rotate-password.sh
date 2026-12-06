@@ -19,11 +19,6 @@
 #     admin user. The only way to actually change it is the LDAP
 #     password-modify extended operation (ldappasswd), authenticated with the
 #     OLD password.
-#   - Authelia's real Postgres credential is the `db_password` SECRET FILE
-#     (referenced by configuration.yml.template), not the AUTHELIA_DB_PASSWORD
-#     env var in compose/compose-identity.yaml (that env var is effectively vestigial/unused by
-#     Authelia itself). Writing it before the `authelia` Postgres role is
-#     actually rotated makes Authelia crash-loop on DB ping.
 #   - Nextcloud's DB password lives in config.php, written once at install.
 #     You MUST update it via `occ config:system:set dbpassword` while the OLD
 #     Postgres role password is still valid (i.e. BEFORE rotating the
@@ -89,9 +84,9 @@ confirm() {
         echo "   .env is NOT touched and no Postgres role or other service is rotated."
     else
         echo "⚠️  This will rotate PASSWORD everywhere it's persisted:"
-        echo "   Postgres roles (immich, nextcloud, authelia, lldap, open-webui,"
+        echo "   Postgres roles (immich, nextcloud, lldap, open-webui,"
         echo "   freshrss, forgejo), the LLDAP admin account (LDAP password-modify, not env),"
-        echo "   Authelia's ldap_password + db_password secrets, Nextcloud (DB + admin"
+        echo "   Authelia's ldap_password secret, Nextcloud (DB + admin"
         echo "   login), Pi-hole, Beszel, ntfy, qBittorrent, Prowlarr, Kapowarr, Trilium,"
         echo "   Dockhand,"
         echo "   and recreates the containers that bake it into their environment."
@@ -186,12 +181,11 @@ rotate_postgres_role() {
 rotate_postgres_roles() {
     if ! container_is_running "pi-postgres"; then
         note "✘ SKIPPED all postgres roles (pi-postgres not running)"
-        IMMICH_ROLE_OK=0; AUTHELIA_ROLE_OK=0; LLDAP_ROLE_OK=0; OPEN_WEBUI_ROLE_OK=0
+        IMMICH_ROLE_OK=0; LLDAP_ROLE_OK=0; OPEN_WEBUI_ROLE_OK=0
         FRESHRSS_ROLE_OK=0; FORGEJO_ROLE_OK=0
         return 0
     fi
     rotate_postgres_role immich immich          && IMMICH_ROLE_OK=1     || IMMICH_ROLE_OK=0
-    rotate_postgres_role authelia authelia      && AUTHELIA_ROLE_OK=1   || AUTHELIA_ROLE_OK=0
     rotate_postgres_role lldap lldap            && LLDAP_ROLE_OK=1      || LLDAP_ROLE_OK=0
     rotate_postgres_role open-webui open-webui  && OPEN_WEBUI_ROLE_OK=1 || OPEN_WEBUI_ROLE_OK=0
     rotate_postgres_role forgejo forgejo        && FORGEJO_ROLE_OK=1     || FORGEJO_ROLE_OK=0
@@ -254,11 +248,9 @@ rotate_lldap_admin_password() {
     return "$rc"
 }
 
-# --- Authelia secrets (files, not env - a restart re-reads them) ---
-# Split in two and called at different points in main() because their
-# dependencies differ: ldap_password needs only the LLDAP rotation, so it goes
-# out immediately to keep the SSO outage short, while db_password is only safe to
-# write once the `authelia` Postgres role has rotated.
+# --- Authelia's LDAP bind secret (a file, not env - a restart re-reads it) ---
+# Needs only the LLDAP rotation, so it goes out at once to keep the SSO outage
+# short. Its Postgres password is not PASSWORD (OWN_PASSWORD_SERVICES).
 
 rotate_authelia_ldap_secret() {
     local data_root secrets_dir
@@ -294,42 +286,6 @@ rotate_authelia_ldap_secret() {
             note "✔ Restarted Authelia to load new ldap_password"
         else
             note "✘ FAILED to restart Authelia (ldap_password written but not loaded - restart manually)"
-        fi
-    fi
-}
-
-rotate_authelia_db_secret() {
-    local data_root secrets_dir
-
-    if [ "$AUTHELIA_ROLE_OK" != "1" ]; then
-        note "… Skipped Authelia db_password update - the 'authelia' Postgres role did not rotate, leaving db_password unchanged so Authelia doesn't crash-loop on its own DB ping"
-        return 0
-    fi
-
-    data_root="$(resolve_data_location_path)"
-    secrets_dir="$data_root/authelia-config/secrets"
-    if [ ! -d "$secrets_dir" ]; then
-        note "✘ SKIPPED Authelia db_password ($secrets_dir missing)"
-        return 0
-    fi
-
-    if ! backup_secret_file "$secrets_dir/db_password" "$secrets_dir/db_password.bak"; then
-        note "⚠ Could not back up Authelia db_password before overwriting it (proceeding anyway)"
-    fi
-
-    if write_secret_file "$secrets_dir/db_password" "$NEW_PASSWORD"; then
-        note "✔ Rewrote Authelia db_password secret"
-    else
-        note "✘ FAILED to rewrite Authelia db_password (check ownership on $secrets_dir) - authelia role is rotated but the secret isn't, restart would crash-loop it"
-        return 1
-    fi
-
-    if container_is_running "pi-authelia"; then
-        if compose restart authelia >/dev/null 2>&1; then
-            wait_for_health_warning "pi-authelia" 60 2 || true
-            note "✔ Restarted Authelia to load new db_password"
-        else
-            note "✘ FAILED to restart Authelia (db_password written but not loaded - restart manually)"
         fi
     fi
 }
@@ -870,9 +826,6 @@ main() {
         log "=== Remaining Postgres roles ==="
         rotate_postgres_roles
 
-        log "=== Authelia db_password (gated on the authelia role above) ==="
-        rotate_authelia_db_secret
-
         log "=== Recreating containers that bake PASSWORD into their environment ==="
         # Gated per role: a container whose role failed to rotate is left running
         # on its current, still-consistent env rather than recreated into a crash
@@ -902,7 +855,6 @@ main() {
         recreate backrest
         _stale_dumps=""
         [ "$NEXTCLOUD_ROLE_OK" = "1" ]   || _stale_dumps="$_stale_dumps nextcloud"
-        [ "$AUTHELIA_ROLE_OK" = "1" ]    || _stale_dumps="$_stale_dumps authelia"
         [ "$LLDAP_ROLE_OK" = "1" ]       || _stale_dumps="$_stale_dumps lldap"
         [ "$OPEN_WEBUI_ROLE_OK" = "1" ]  || _stale_dumps="$_stale_dumps open-webui"
         [ "$IMMICH_ROLE_OK" = "1" ]      || _stale_dumps="$_stale_dumps immich"

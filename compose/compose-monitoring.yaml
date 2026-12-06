@@ -526,7 +526,7 @@ services:
       - NEXTCLOUD_HOOK_STATE_FILE=/tmp/nextcloud-maintenance.state
       - AUTHELIA_DB_NAME=authelia
       - AUTHELIA_DB_USER=authelia
-      - AUTHELIA_DB_PASSWORD=${PASSWORD}
+      - AUTHELIA_DB_PASSWORD_FILE=/userdata/postgres-roles/authelia
       - AUTHELIA_SQL_BACKUP_DIR=/userdata/authelia-config/backups
       - AUTHELIA_SQL_BACKUP_KEEP=7
       - LLDAP_DB_NAME=lldap
@@ -605,7 +605,7 @@ services:
       - ${DATA_LOCATION:-./data}/freshrss/backups:/userdata/freshrss/backups
       - ${DATA_LOCATION:-./data}/forgejo/backups:/userdata/forgejo/backups
       - ${DATA_LOCATION:-./data}/authelia-config:/userdata/authelia-config
-      # db-backup.sh dumps vaultwarden with its role's own password, and a
+      # db-backup.sh dumps the roles with a password of their own with it, and a
       # restored cluster needs these files to match its roles.
       - ${DATA_LOCATION:-./data}/postgres-secrets/roles:/userdata/postgres-roles:ro
       - ${DATA_LOCATION:-./data}/open-webui/backups:/userdata/open-webui/backups

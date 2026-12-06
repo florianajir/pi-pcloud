@@ -290,7 +290,6 @@ Generated on first start, mode `600`, under `${DATA_LOCATION}/authelia-config/se
 | `oidc_hmac_secret` | OIDC token HMAC |
 | `oidc_private_key.pem` | RSA key for JWT RS256 |
 | `oidc_<client>_secret.txt` + `_hash` | Per-client shared secrets — plaintext mounted into the client, PBKDF2 hash for Authelia. One pair per client in the table above. Grafana's plaintext is the one `0644` exception — see [below](#the-shared-redis-is-authenticated) |
-| `db_password` | Authelia's Postgres password |
 | `ldap_password` | LLDAP bind password |
 | `redis_password` | The shared Redis password — see [below](#the-shared-redis-is-authenticated). Written by `scripts/redis-pre-start.sh` |
 | `freshrss_oidc_crypto_key` | `OIDCCryptoPassphrase` for FreshRSS's `mod_auth_openidc`, which encrypts that module's session cookie and cache. Independent of `PASSWORD`; regenerating it only signs everyone out. Written by `scripts/freshrss-pre-start.sh` |
@@ -446,16 +445,19 @@ upgrade, `rotate-password.sh` and a [dump restore](BACKUP.md#postgresql-dumps) n
 `init-databases.sh` drops it when the cluster is created, and `postgres-bootstrap.sh` on every boot
 as well, because the target cluster of a [major upgrade](POSTGRES-UPGRADE.md) starts with one.
 
-**The vault's role has a password of its own.** The service roles share `PASSWORD`, except those
-`OWN_PASSWORD_SERVICES` lists in `init-databases.sh`: `vaultwarden`, so that Vaultwarden and
-Backrest are the only containers without the Docker socket that can open the vault's database.
+**The vault's and the portal's roles have a password of their own.** The service roles share
+`PASSWORD`, except those `OWN_PASSWORD_SERVICES` lists in `init-databases.sh`: `vaultwarden` and
+`authelia`, so that only their own service and Backrest, among the containers without the Docker
+socket, can open those databases — the vault, and the portal's TOTP and WebAuthn secrets.
 `scripts/postgres-pre-start.sh` generates each such password into
 `${DATA_LOCATION}/postgres-secrets/roles/` before the cluster starts, so the role is
 created with it: `0644` files in a `0755` directory that postgres mounts, because its init script
-reads them as uid 999, inside a `0700` one. Vaultwarden reads its password inside the URL
-`vaultwarden-pre-start.sh` renders into `${DATA_LOCATION}/vaultwarden-secrets/`, and Backrest
-through `VAULTWARDEN_DB_PASSWORD_FILE`. Neither sits under `authelia-config/`: Authelia mounts it
-and shares the `auth` network with the cluster. `rotate-password.sh` leaves those roles alone:
+reads them as uid 999, inside a `0700` one. Each service gets its own file and no other: Authelia
+has `roles/authelia` mounted alone, and Vaultwarden reads its password inside the URL
+`vaultwarden-pre-start.sh` renders into `${DATA_LOCATION}/vaultwarden-secrets/`. Backrest mounts
+the directory and reads each through `<SERVICE>_DB_PASSWORD_FILE`. None sits under
+`authelia-config/`: Authelia mounts it and shares the `auth` network with the cluster.
+`rotate-password.sh` leaves those roles alone:
 `make rotate-secret TARGET=postgres-roles` rotates them, and moves a newly listed role onto its own
 password on a cluster that already exists.
 
