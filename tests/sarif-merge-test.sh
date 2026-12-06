@@ -148,6 +148,11 @@ jq '.runs[0].results[0].ruleIndex = 7' "$WORK/a.sarif" >"$WORK/badindex.sarif"
 refuses "a result pointing at a rule its file never defined" \
     "which the file does not define" "$WORK/badindex.sarif"
 
+jq 'del(.runs[0].results[0].ruleIndex) | .runs[0].results[0].ruleId = "CVE-0000"' \
+    "$WORK/a.sarif" >"$WORK/badid.sarif"
+refuses "a result naming a rule its file never defined" \
+    "which the file does not define" "$WORK/badid.sarif"
+
 jq 'del(.runs[0].tool.driver.rules[0].id)' "$WORK/a.sarif" >"$WORK/noid.sarif"
 refuses "a rule with no id to dedupe on" "has no id" "$WORK/noid.sarif"
 
@@ -198,6 +203,30 @@ ok "the survivors are the right ones" \
     "$(jq -r '[.runs[0].results[].ruleId] | sort | join(",")' "$WORK/crit.sarif")" \
     CVE-200,CVE-400
 ok "and each still resolves to its own rule" "$(mismatches "$WORK/crit.sarif")" 0
+
+# One CVE, two gradings: each distribution's advisory sets the severity, and
+# Ubuntu's can say HIGH where Debian's says CRITICAL. Each finding is judged by
+# the image it came from, whichever of the two is merged first.
+graded "ubuntu/image" CVE-500=HIGH >"$WORK/graded-high.sarif"
+graded "debian/image" CVE-500=CRITICAL >"$WORK/graded-critical.sarif"
+
+images() {
+    jq -r '[.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri] | join(",")' "$1"
+}
+
+python3 "$MERGE" --keep-tag CRITICAL "$WORK/high-first.sarif" \
+    "$WORK/graded-high.sarif" "$WORK/graded-critical.sarif" >/dev/null
+ok "a critical finding survives an image that graded its CVE lower first" \
+    "$(images "$WORK/high-first.sarif")" debian/image
+
+python3 "$MERGE" --keep-tag CRITICAL "$WORK/critical-first.sarif" \
+    "$WORK/graded-critical.sarif" "$WORK/graded-high.sarif" >/dev/null
+ok "and a lower-graded finding is not carried in by an image merged before it" \
+    "$(images "$WORK/critical-first.sarif")" debian/image
+
+ok "the rule the survivor points at carries the tag" \
+    "$(jq -r '.runs[0] as $r | $r.tool.driver.rules[$r.results[0].ruleIndex].properties.tags
+        | index("CRITICAL") != null' "$WORK/high-first.sarif")" true
 
 # A tag nothing carries has to give an empty run rather than an error: a week
 # where every image is clean of criticals still has to upload, or last week's
