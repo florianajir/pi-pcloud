@@ -148,7 +148,7 @@ The remaining clients have nowhere to put one, so signing out of them leaves the
 | AIOStreams | partial | — | ✓ | Three routers: a LAN-only catch-all, a public addon half on `rate-limit-auth` and a public catalogue half on `rate-limit-burst`. Public paths are `/stremio/<uuid>/<encryptedPassword>/*` — that URL *is* the credential — minus every `/configure` page; `/api/v1/debrid/playback/*`, the link Stremio follows to play a stream (a 307 to the debrid CDN, its blob encrypted with `SECRET_KEY`); and the `/static/*` status clips. The rest of `/api/v1/*` stays LAN-only, so enabling the built-in proxy or usenet means revisiting the rule: their playback URLs are not matched. No forward-auth: Stremio fetches manifests programmatically, and the operator surface has Authelia through OIDC, deny-by-default by group, with `AIOSTREAMS_AUTH_REQUIRED=true`. `rate-limit-auth` caps the stream path, where each request fans out to a dozen addons and a debrid API from the host's WAN IP. Local login is **off** (`AIOSTREAMS_OIDC_ALLOW_LOCAL_LOGIN=false`) and the login page redirects straight to Authelia (`AIOSTREAMS_OIDC_AUTO_REDIRECT=true`); the `AIOSTREAMS_AUTH` account survives only as the HTTP Basic credential of the built-in proxy and usenet engine. Disabling OIDC does **not** bring the login form back: if Authelia is down, set `AIOSTREAMS_OIDC_ALLOW_LOCAL_LOGIN` to `true` in `compose/compose-media.yaml`, `up -d`, and open `/login?local=1`, which skips the redirect. The app and Jellyfin clients (`/jellyfin/`, matched only by the LAN-only catch-all) sign in with the configuration's UUID and password, outside SSO. `JELLYFIN_PIN_SIGN_IN=true` lets a household user other than the primary one sign in on a sign-in address with their PIN alone (6 to 12 digits). A share-alias address (`/jellyfin/u/<alias>`) or a person's own address (`/jellyfin/p/<code>`) carries no configuration credential, so there the PIN is the only secret, bounded by AIOStreams' Jellyfin login limiter: 10 attempts per 5 minutes per client IP (Traefik is inside the default `TRUSTED_IPS`, so its `X-Forwarded-For` is honoured) |
 | AIOMetadata | partial | — | ✓ | Same three-router split. The addon protocol (`/stremio/<uuid>/*`) is public on `rate-limit-auth`, capping the fan-out each catalog page triggers to TMDB, TVDB and MDBList; the artwork routes (`/poster*`, `/logo*`, `/background*`, `/missing_poster.png`) are public on `rate-limit-burst`, because a Stremio home screen requests over a thousand images. The artwork route is an image proxy anyone holding an addon URL can aim at the internet, hence a limit at all, and `POSTER_PROXY_ALLOW_PRIVATE=false` stops it being aimed *inward*. `/dashboard`, `/api/*` and every configure page stay LAN-only. Its own OIDC gates the operator surface (`AUTH_REQUIRE_SIGNIN=true`). `ADMIN_KEY` is the bypass when the provider is unreachable, and also signs the artwork-proxy URLs. Provider API keys go in `config/aiometadata/api-keys.env` as `BUILT_IN_*` — never the bare names, which `/api/config` serves to every visitor even with sign-in required |
 
-Services with their own account system (Immich, Kavita, Shelfmark, Audiobookshelf, FreshRSS, Trilium, Forgejo, Tuwunel) deliberately do **not** stack forward-auth on top of OIDC — their apps and clients cannot complete an interactive portal. Homepage, Headplane and Grafana stack both: they are only ever opened in a browser, which completes both hops.
+Services with their own account system (Immich, Kavita, Shelfmark, Audiobookshelf, FreshRSS, Trilium, Forgejo, Tuwunel) deliberately do **not** stack forward-auth on top of OIDC — their apps and clients cannot complete an interactive portal. Homepage, Headplane and Grafana stack both: they are only ever opened in a browser, which completes both hops. So does Vaultwarden's `/admin`, the one path of the vault no client opens.
 
 ### Trilium's SSO has to be enrolled by hand, once
 
@@ -248,7 +248,7 @@ Two things follow from having exactly one group, and both are load-bearing:
 
 ## Two-factor authentication
 
-Enforced on every admin surface: Traefik, Pi-hole, Backrest, LLDAP, Grafana and Headplane through the forward-auth rules, plus Dockhand, Headplane, Agentgateway and Grafana through the `admin_only` OIDC policy.
+Enforced on every admin surface: Traefik, Pi-hole, Backrest, LLDAP, Grafana, Headplane and Vaultwarden's `/admin` through the forward-auth rules, plus Dockhand, Headplane, Agentgateway and Grafana through the `admin_only` OIDC policy.
 
 Users enrol at the Authelia portal under **Security**, with **TOTP** (any authenticator app) or **WebAuthn** (FIDO2 keys, platform authenticators). Save the backup codes.
 
@@ -274,7 +274,7 @@ sudo cat ${DATA_LOCATION}/authelia-config/secrets/vaultwarden_admin_token
 
   **The trade-off is where revocation lives.** Disabling an account in LLDAP or Authelia does not end sessions already open — they survive until the Vaultwarden refresh token idles out, up to 7 days. Revoke at `/admin` → the user's **Deauthorize sessions**, which is the authority for a vault anyway. For a password manager on `SSO_ONLY`, being locked *out* of your own credentials is the worse failure of the two; if your threat model reverses that, drop the variable and accept the lockout risk.
 
-Do **not** stack `authelia@docker` forward-auth on this router — the Bitwarden browser extension and mobile clients cannot complete an interactive portal. OIDC is a different mechanism, which they do support. `/admin` is the exception, because no client opens it: the `vaultwarden-admin` router adds `authelia@docker`, and the template gives that path a `two_factor` rule for the `admin` group, in front of the token.
+Do **not** stack `authelia@docker` forward-auth on this router — the Bitwarden browser extension and mobile clients cannot complete an interactive portal. OIDC is a different mechanism, which they do support. `/admin` is the exception, because no client opens it: the `vaultwarden-admin` router adds `authelia@docker`, and the template gives that path a `two_factor` rule for the `admin` group, in front of the token. It follows that `/admin` is down whenever Authelia is. An SSO outage does not need it: the SSO settings come from `compose/compose-cloud.yaml`, so `SSO_ONLY=false` and a recreate of `vaultwarden` reopen master-password login — unless settings saved from `/admin` into `${DATA_LOCATION}/vaultwarden/config.json` override compose, in which case edit that file.
 
 **Emergency access.** `EMERGENCY_ACCESS_ALLOWED` is `true`, and the flow is entirely email-driven — invite, grant, and the takeover notice that starts the waiting period — so it depends on working SMTP ([Email](EMAIL.md)). Because `SSO_ONLY` is on, a trusted contact also needs an LLDAP account: someone outside your directory cannot serve as an emergency contact without being added to LLDAP, or `SSO_ONLY` being turned off.
 
@@ -306,9 +306,9 @@ container process as uid 977. SearXNG signs its `/preferences` cookie and its im
 with it, so regenerating it invalidates saved preferences and nothing else; `rotate-password.sh`
 leaves it alone.
 
-The gateway keeps its own under `${DATA_LOCATION}/agentgateway/secrets/`, mode `600`, for the same
-reason as the Vaultwarden token — `llm.<HOST_NAME>` carries no forward-auth, so a `PASSWORD` leak must
-not also be admin over it. `make api-keys` prints the three a client presents:
+The gateway keeps its own under `${DATA_LOCATION}/agentgateway/secrets/`, mode `600`, independent of
+`PASSWORD`: `llm.<HOST_NAME>` carries no forward-auth, so a `PASSWORD` leak must not also be admin
+over it. `make api-keys` prints the three a client presents:
 
 | Secret | Purpose |
 |--------|---------|

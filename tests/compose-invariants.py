@@ -188,6 +188,18 @@ def project(service):
     }
 
 
+def authelia_rule_hosts(repo_dir):
+    """The hosts the Authelia template's access_control rules name, or None when
+    there is no template to read."""
+    path = Path(repo_dir, "config/authelia/configuration.yml.template")
+    if not path.is_file():
+        return None
+    match = re.search(r"^access_control:\n(.*?)^\S", path.read_text(), re.M | re.S)
+    if not match:
+        return None
+    return set(re.findall(r"'([a-z0-9-]+)\.__HOST_NAME__'", match.group(1)))
+
+
 def routers_of(services):
     routers = {}
     for name, service in services.items():
@@ -888,6 +900,7 @@ def main():
             report("IMAGE", f"{name} uses {image}, a moving tag")
 
     routers = routers_of(services)
+    authelia_hosts = authelia_rule_hosts(repo_dir)
     if len(routers) < MIN_ROUTERS:
         report("FLOOR", f"found only {len(routers)} Traefik routers, expected at least {MIN_ROUTERS}")
 
@@ -910,6 +923,14 @@ def main():
         #   rule + entrypoints            -> {"certResolver": "dummy", ...}
         if not any(key == "tls" or key.startswith("tls.") for key in spec):
             report("TLS", f"{router} ({spec['_service']}) is routed publicly with no tls label")
+        # Without a rule for its host, default_policy deny answers every request
+        # with a bare 403, and routing-smoke cannot probe a host several routers share.
+        if "authelia@docker" in [m.strip() for m in spec.get("middlewares", "").split(",")]:
+            host = re.search(r"Host\(`([a-z0-9-]+)\.", spec["rule"])
+            if authelia_hosts is None:
+                report("AUTHELIA", "could not read access_control from config/authelia/configuration.yml.template")
+            elif not host or host.group(1) not in authelia_hosts:
+                report("AUTHELIA", f"{router} ({spec['_service']}) uses authelia@docker, but no access_control rule names its host")
 
     # A bare "443:443" binds [::] as well as 0.0.0.0, and an IPv6 listener in
     # front of a container with no IPv6 address is served by userland

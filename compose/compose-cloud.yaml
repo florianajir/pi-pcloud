@@ -355,7 +355,8 @@ services:
       - "traefik.http.routers.vaultwarden-connector.service=vaultwarden"
       # /admin is the one path no Bitwarden client opens, so it alone takes
       # forward-auth, admin-only in the Authelia template, in front of the token.
-      - "traefik.http.routers.vaultwarden-admin.rule=Host(`vault.${HOST_NAME:-pi.lan}`) && PathPrefix(`/admin`)"
+      # The same paths as that rule's resource, so neither gate covers more.
+      - "traefik.http.routers.vaultwarden-admin.rule=Host(`vault.${HOST_NAME:-pi.lan}`) && (Path(`/admin`) || PathPrefix(`/admin/`))"
       - "traefik.http.routers.vaultwarden-admin.entrypoints=websecure"
       - "traefik.http.routers.vaultwarden-admin.middlewares=vaultwarden-frame@docker,lan@docker,authelia@docker"
       - "traefik.http.routers.vaultwarden-admin.tls=true"
