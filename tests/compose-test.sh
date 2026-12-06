@@ -81,6 +81,10 @@ none "every publicly routed router carries middlewares" ROUTER
 # service, instead of being served from the wildcard the stack already holds.
 none "every publicly routed router carries a tls label" TLS
 
+# authelia@docker on a host the template names no rule for is a bare 403 for
+# everyone, which the routing smoke test misses on a host several routers share.
+none "every authelia@docker router's host has an access_control rule" AUTHELIA
+
 # A config tree or a script the naming convention does not cover is answered by
 # changed-services.sh with ALL - a full-stack down/up on every `make update`
 # that touches it. Correct, and exactly the cost the targeted recreate exists to
