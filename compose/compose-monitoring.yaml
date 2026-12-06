@@ -149,7 +149,7 @@ services:
   uptime-kuma:
     <<: *service-defaults
     # -slim: no Chromium or embedded MariaDB, which no monitor here needs.
-    image: louislam/uptime-kuma:2.5.12-slim@sha256:f2a9bc853deb2a6f37df229649f96d62efc3cb24e38b08eee79234f76613d063
+    image: louislam/uptime-kuma:2.5.13-slim@sha256:4028be66c425621731407e992343d486f7b74e4e28956de032ce85552285beaa
     container_name: pi-uptime-kuma
     profiles: ["uptime-kuma", "all"]
     networks:
