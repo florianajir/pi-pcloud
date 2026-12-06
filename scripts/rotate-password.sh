@@ -23,7 +23,7 @@
 #     You MUST update it via `occ config:system:set dbpassword` while the OLD
 #     Postgres role password is still valid (i.e. BEFORE rotating the
 #     `nextcloud` role), or Nextcloud loses its DB connection in the gap.
-#   - .env's PASSWORD feeds Postgres connection strings for lldap,
+#   - .env's PASSWORD feeds Postgres connection strings for
 #     immich-server, open-webui, and backrest, AND local-login
 #     fallbacks for pihole/homepage. Writing a new PASSWORD into .env
 #     without also rotating the Postgres roles those services hold poisons .env
@@ -84,7 +84,7 @@ confirm() {
         echo "   .env is NOT touched and no Postgres role or other service is rotated."
     else
         echo "⚠️  This will rotate PASSWORD everywhere it's persisted:"
-        echo "   Postgres roles (immich, nextcloud, lldap, open-webui,"
+        echo "   Postgres roles (immich, nextcloud, open-webui,"
         echo "   freshrss, forgejo), the LLDAP admin account (LDAP password-modify, not env),"
         echo "   Authelia's ldap_password secret, Nextcloud (DB + admin"
         echo "   login), Pi-hole, Beszel, ntfy, qBittorrent, Prowlarr, Kapowarr, Trilium,"
@@ -181,12 +181,11 @@ rotate_postgres_role() {
 rotate_postgres_roles() {
     if ! container_is_running "pi-postgres"; then
         note "✘ SKIPPED all postgres roles (pi-postgres not running)"
-        IMMICH_ROLE_OK=0; LLDAP_ROLE_OK=0; OPEN_WEBUI_ROLE_OK=0
+        IMMICH_ROLE_OK=0; OPEN_WEBUI_ROLE_OK=0
         FRESHRSS_ROLE_OK=0; FORGEJO_ROLE_OK=0
         return 0
     fi
     rotate_postgres_role immich immich          && IMMICH_ROLE_OK=1     || IMMICH_ROLE_OK=0
-    rotate_postgres_role lldap lldap            && LLDAP_ROLE_OK=1      || LLDAP_ROLE_OK=0
     rotate_postgres_role open-webui open-webui  && OPEN_WEBUI_ROLE_OK=1 || OPEN_WEBUI_ROLE_OK=0
     rotate_postgres_role forgejo forgejo        && FORGEJO_ROLE_OK=1     || FORGEJO_ROLE_OK=0
     # nextcloud is rotated in rotate_nextcloud_db_password() and freshrss in
@@ -830,7 +829,9 @@ main() {
         # Gated per role: a container whose role failed to rotate is left running
         # on its current, still-consistent env rather than recreated into a crash
         # loop against a password Postgres does not have.
-        if [ "$LLDAP_ROLE_OK" = "1" ]; then recreate lldap; else note "… Skipped recreating lldap - its Postgres role didn't rotate"; fi
+        # Ungated: lldap's role keeps its own password, and only its
+        # LLDAP_LDAP_USER_PASS, which a restart never applies, follows PASSWORD.
+        recreate lldap
         if [ "$OPEN_WEBUI_ROLE_OK" = "1" ]; then recreate open-webui; else note "… Skipped recreating open-webui - its Postgres role didn't rotate"; fi
         if [ "$IMMICH_ROLE_OK" = "1" ]; then recreate immich-server pi-immich; else note "… Skipped recreating immich-server - its Postgres role didn't rotate"; fi
         if [ "$NEXTCLOUD_ROLE_OK" = "1" ]; then recreate nextcloud; else note "… Skipped recreating nextcloud - its Postgres role/dbpassword didn't rotate cleanly"; fi
@@ -855,7 +856,6 @@ main() {
         recreate backrest
         _stale_dumps=""
         [ "$NEXTCLOUD_ROLE_OK" = "1" ]   || _stale_dumps="$_stale_dumps nextcloud"
-        [ "$LLDAP_ROLE_OK" = "1" ]       || _stale_dumps="$_stale_dumps lldap"
         [ "$OPEN_WEBUI_ROLE_OK" = "1" ]  || _stale_dumps="$_stale_dumps open-webui"
         [ "$IMMICH_ROLE_OK" = "1" ]      || _stale_dumps="$_stale_dumps immich"
         [ "$FRESHRSS_ROLE_OK" = "1" ]    || _stale_dumps="$_stale_dumps freshrss"

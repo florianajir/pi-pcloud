@@ -531,7 +531,7 @@ services:
       - AUTHELIA_SQL_BACKUP_KEEP=7
       - LLDAP_DB_NAME=lldap
       - LLDAP_DB_USER=lldap
-      - LLDAP_DB_PASSWORD=${PASSWORD}
+      - LLDAP_DB_PASSWORD_FILE=/userdata/postgres-roles/lldap
       - LLDAP_SQL_BACKUP_DIR=/userdata/lldap/backups
       - LLDAP_SQL_BACKUP_KEEP=7
       - OPEN_WEBUI_DB_NAME=open-webui

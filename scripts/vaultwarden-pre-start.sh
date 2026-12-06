@@ -66,13 +66,5 @@ if [ ! -s "$HASH_FILE" ] || [ "$_token_is_new" = "1" ]; then
     log "Generated Vaultwarden admin token hash"
 fi
 
-# Vaultwarden takes a database URL, not a password, so its role's password is
-# rendered into one, re-rendered when it changes. Hex, so it needs no escaping.
-_url="postgresql://vaultwarden:$(cat "$ROLE_PASSWORD_FILE")@postgres/vaultwarden"
-if [ "$(cat "$URL_FILE" 2>/dev/null || true)" != "$_url" ]; then
-    printf '%s\n' "$_url" | write_secret_file "$URL_FILE" ||
-        die "could not write $URL_FILE"
-    safe_chmod 600 "$URL_FILE"
-    log "Rendered the Vaultwarden database URL"
-fi
+render_postgres_url postgresql vaultwarden "$URL_FILE" 600
 fix_ownership "$SECRETS_DIR"

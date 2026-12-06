@@ -59,8 +59,9 @@ fi
 # redis-pre-start.sh before authelia-pre-start.sh: the latter restarts Authelia
 # when configuration.yml changes, and that config carries the Redis password.
 # homepage-pre-start.sh after it too: homepage mounts the OIDC client secret
-# that one generates. postgres-pre-start.sh before vaultwarden-pre-start.sh,
-# which builds its connection string from the role password the former writes.
+# that one generates. postgres-pre-start.sh before lldap-pre-start.sh and
+# vaultwarden-pre-start.sh, which build their connection strings from the role
+# passwords the former writes.
 # No comments inside the list - it is word-split, so a '#' there is an entry,
 # not a comment.
 PRE_START_HOOKS='
@@ -69,6 +70,7 @@ authelia-pre-start.sh
 homepage-pre-start.sh
 headscale-pre-start.sh
 postgres-pre-start.sh
+lldap-pre-start.sh
 backrest-pre-start.sh
 ntfy-pre-start.sh
 vaultwarden:vaultwarden-pre-start.sh
