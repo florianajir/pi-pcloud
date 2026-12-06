@@ -60,7 +60,7 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 | **Search** | SearXNG, Maigret (username search) |
 | **AI** | Open WebUI, Agentgateway, llama.cpp, Piper (TTS), Parakeet (STT), system-tools |
 | **Monitoring & backup** | Beszel, Uptime Kuma, Prometheus + Grafana, Homepage, Backrest, Dockhand |
-| **Infrastructure** | PostgreSQL, Redis (Valkey), ddns-updater |
+| **Infrastructure** | PostgreSQL, Redis (Valkey), ddns-updater, socket-proxy |
 
 You don't have to run all of it. Core infrastructure always starts; every other service is toggled per-install with `make enable` / `make disable`, or the `make config` checklist — see [Choosing which services run](docs/CONFIGURATION.md#choosing-which-services-run).
 

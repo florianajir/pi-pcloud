@@ -252,6 +252,12 @@ networks:
     ipam:
       config:
         - subnet: 172.30.13.0/24
+  # socket-proxy and the containers that read the Docker API through it. A
+  # member can list every container's labels and environment.
+  docker_api:
+    driver: bridge
+    name: docker_api
+    internal: true
   vaultwarden_web:
     driver: bridge
     name: vaultwarden_web

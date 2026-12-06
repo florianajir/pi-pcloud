@@ -56,6 +56,9 @@ ROOT_GROUP = "pi-pcloud"
 # several hundred MB of SQLite for graphs nobody reads past a quarter.
 KEEP_DATA_PERIOD_DAYS = 90
 
+# Monitors read container state through socket-proxy, never the socket itself.
+DOCKER_HOST = {"name": "Local Docker", "dockerType": "tcp", "dockerDaemon": "tcp://socket-proxy:2375"}
+
 # Ceiling on the wait for the server to announce which login path applies.
 LOGIN_MODE_WAIT_SECONDS = 15
 
@@ -686,29 +689,30 @@ class UptimeKumaBootstrap:
         """Cap heartbeat retention so the SQLite file stays small on the USB drive."""
         self.apply_settings({"keepDataPeriodDays": days}, password)
 
-    def add_docker_host(self, name, docker_type="socket", docker_daemon="/var/run/docker.sock"):
-        """Add a Docker host.
+    def save_docker_host(self, host_id=None):
+        """Create the Docker host, or rewrite the one with that ID in place.
         Server signature: addDockerHost(dockerHost, dockerHostID, callback)
         """
-        r = self._call("addDockerHost", {
-            "name": name,
-            "dockerType": docker_type,
-            "dockerDaemon": docker_daemon,
-        }, None)
+        r = self._call("addDockerHost", dict(DOCKER_HOST), host_id)
         if not r.get("ok"):
-            raise Exception(r.get("msg", "Failed to add docker host"))
-        log(f"Added Docker host '{name}' (id={r.get('id')})")
+            raise Exception(r.get("msg", "Failed to save docker host"))
+        log(f"Saved Docker host '{DOCKER_HOST['name']}' on {DOCKER_HOST['dockerDaemon']} (id={r.get('id')})")
         return r.get("id")
 
     def ensure_docker_host(self):
-        """Ensure local Docker socket host exists. Returns its ID."""
-        for host in self.docker_hosts:
-            dtype = host.get("dockerType", host.get("_dockerType", ""))
-            if dtype in (1, "socket"):  # SOCKET
-                log_debug(f"Docker host exists (id={host['id']}, name={host['name']})")
-                return host["id"]
+        """Ensure the Docker host reads through socket-proxy. Returns its ID.
 
-        return self.add_docker_host("Local Docker")
+        Rewritten in place rather than replaced, so the container monitors keep
+        pointing at it.
+        """
+        for host in self.docker_hosts:
+            if host.get("name") != DOCKER_HOST["name"]:
+                continue
+            if all(host.get(key) == value for key, value in DOCKER_HOST.items()):
+                log_debug(f"Docker host already on {DOCKER_HOST['dockerDaemon']} (id={host['id']})")
+                return host["id"]
+            return self.save_docker_host(host["id"])
+        return self.save_docker_host()
 
     @staticmethod
     def _notification_config(notif):

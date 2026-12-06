@@ -116,7 +116,7 @@ The remaining clients have nowhere to put one, so signing out of them leaves the
 | Beszel | ✓ | — | ✓ | LAN-only + OIDC, password login disabled. The agent's WebSocket (`/api/beszel/agent-connect`) uses this same router: `beszel-agent` is `network_mode: host` and pins `beszel.<HOST_NAME>` to `HOST_LAN_IP` with `extra_hosts`, so it arrives from the host's own LAN address, on the static part of the allowlist. A *remote* agent would need a public router for that path, with a limiter |
 | Open WebUI | ✓ | — | ✓ | LAN-only + OIDC |
 | Agentgateway | ✓ | — | ✓ | LAN-only + OIDC + admin + 2FA on the UI, run by the gateway itself (`ui.policies.oidc`) because a forward-auth would intercept its `/oauth/callback`. That covers the UI **only**: `/v1` and the provider routes need an API key (401 without), `/mcp` a separate one, and an MCP target added through the UI has no policy until one is attached — see [Local AI](AI.md#three-surfaces-three-different-gates) |
-| Dockhand | ✓ | — | ✓ | LAN-only + OIDC + admin + 2FA, local login disabled. Off `frontend`, on the two-member `dockhand` segment with Traefik: it reads the Docker socket, so reaching `:3000` from a neighbour would be a path to every container on the host. Uptime Kuma watches it over `docker.sock`, not over HTTP; `dockhand-oidc-bootstrap.sh` and `rotate-password.sh` reach it from the host, at its address on that segment |
+| Dockhand | ✓ | — | ✓ | LAN-only + OIDC + admin + 2FA, local login disabled. Off `frontend`, on the two-member `dockhand` segment with Traefik: it reads the Docker socket, so reaching `:3000` from a neighbour would be a path to every container on the host. Uptime Kuma watches its container state through `socket-proxy`, not over HTTP; `dockhand-oidc-bootstrap.sh` and `rotate-password.sh` reach it from the host, at its address on that segment |
 | Headplane | ✓ | ✓ | ✓ | LAN-only + SSO + OIDC + admin + 2FA. The tailnet does not reach it from outside: tailnet devices resolve `headscale.<HOST_NAME>` through public resolvers (a Headscale split-DNS route), so a remote request arrives from the internet and `lan@docker` refuses it ([why](TAILSCALE.md#remote-networks-numbered-like-yours)). Its two static WebAssembly files (`/wasm_exec.js`, `/hp_ssh.wasm`) are served without the allowlist by `headplane-wasm`, rewritten onto `/admin/` |
 | Kavita | ✓ | — | ✓ | LAN-only + own accounts / OIDC — OPDS clients can't pass an interactive portal |
 | Shelfmark | ✓ | — | ✓ | LAN-only + OIDC only; password login disabled (`DISABLE_LOCAL_AUTH`), so requests and download history stay per-user |
@@ -460,6 +460,12 @@ through `VAULTWARDEN_DB_PASSWORD_FILE`. Neither sits under `authelia-config/`: A
 and shares the `auth` network with the cluster. `rotate-password.sh` leaves those roles alone:
 `make rotate-secret TARGET=postgres-roles` rotates them, and moves a newly listed role onto its own
 password on a cluster that already exists.
+
+## The Docker socket
+
+The socket is root on the host: `:ro` protects the file, not the API behind it, and anything that can open it can create a privileged container. Traefik, Homepage and Uptime Kuma only list containers, inspect them and follow events, so they reach the API through `socket-proxy` on the internal `docker_api` network. It answers `GET` on `/containers`, `/events`, `/version` and `/_ping` and refuses everything else: every write, and a container's logs, exec and archive endpoints too. What it still serves is every container's labels and environment, and some of those hold secrets: a compromised Traefik can read them, but cannot start, stop or exec into anything.
+
+Five services keep the socket itself, each for a reason `tests/compose-invariants.py` lists in `DOCKER_SOCKET`: Dockhand manages containers, Headplane restarts Headscale, `beszel-agent` runs on the host network, outside `docker_api`, and `system-tools` reads container logs, which the proxy would then serve to every member of `docker_api`. The fifth is `socket-proxy` itself. Any other service that mounts the socket fails `make test`.
 
 ## Network segmentation
 

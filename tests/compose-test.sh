@@ -115,6 +115,10 @@ none "every resource key is one the kernel actually reads" RESOURCE
 # source into ALLOW_IP_RANGES.
 none "every published port names a host address" PORT
 
+# The socket is root on the host. A service that only reads containers and
+# events goes through socket-proxy; the rest are named with their reason.
+none "only the services listed in DOCKER_SOCKET mount the Docker socket" SOCKET
+
 # An IPv6 subnet on a shared network reaches gluetun, and the three containers
 # sharing its namespace would then leave the VPN tunnel.
 none "only the two single-member networks enable IPv6" NETWORK
@@ -165,6 +169,9 @@ catches "a service_healthy wait on a service with no healthcheck" HEALTH '{"serv
 catches "a service_healthy wait on a service this profile drops" HEALTH '{"services":{
   "waiter": {"image": "x:1", "depends_on": {"absent": {"condition": "service_healthy"}}}
 }}'
+
+catches "a Docker socket mount outside DOCKER_SOCKET" SOCKET '{"services": {"nosy": {
+  "image": "x:1", "volumes": [{"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"}]}}}'
 
 catches "a moving tag" IMAGE '{"services": {"drifting": {"image": "somewhere/thing:latest"}}}'
 

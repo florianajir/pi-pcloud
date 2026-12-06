@@ -56,6 +56,7 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 |---------|---------|------------|
 | **Traefik** | Reverse proxy, TLS termination, middleware chains | the internet, on 443 |
 | **ddns-updater** | Keeps the Cloudflare records pointed at your public IP | Cloudflare API |
+| **socket-proxy** | Read-only filter in front of the Docker API: container lists, inspects and events, nothing else — see [Security](SECURITY.md#the-docker-socket) | Traefik, Homepage, Uptime Kuma |
 | **Authelia** | SSO portal, OIDC provider, forward-auth backend | all users |
 | **LLDAP** | The user and group directory — one source of truth | Authelia, Nextcloud, Dockhand |
 | **PostgreSQL** | Database for Nextcloud, Immich, Authelia, LLDAP, Vaultwarden, Open WebUI, FreshRSS, Forgejo | app containers |
