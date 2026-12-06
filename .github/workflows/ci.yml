@@ -303,8 +303,10 @@ jobs:
           # Guard against bind-mount path type mismatches in CI
           test -f ./config/headplane/config.yaml
           test ! -d ./config/headplane/config.yaml
-          test -f /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_admin_token_hash
-          test ! -d /tmp/pi-pcloud-ci-data/authelia-config/secrets/vaultwarden_admin_token_hash
+          test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/vaultwarden_admin_token_hash
+          test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/vaultwarden_admin_token_hash
+          # Authelia mounts its whole secrets directory: no Vaultwarden secret belongs there.
+          test -z "$(find /tmp/pi-pcloud-ci-data/authelia-config/secrets -name 'vaultwarden_admin_token*')"
           test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
           test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
           test -f ./config/headscale/config.yaml
