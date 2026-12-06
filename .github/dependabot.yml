@@ -7,9 +7,13 @@ registries:
   forgejo:
     type: docker-registry
     url: https://data.forgejo.org
+    username: ""
+    password: ""
   agentgateway:
     type: docker-registry
     url: https://cr.agentgateway.dev
+    username: ""
+    password: ""
 updates:
   # Docker images in the Compose files. The fetcher neither recurses nor follows
   # compose `include:`, so compose/ is named; the root pins nothing.
