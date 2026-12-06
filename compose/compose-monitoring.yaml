@@ -546,7 +546,8 @@ services:
       - IMMICH_SQL_BACKUP_KEEP=7
       - VAULTWARDEN_DB_NAME=vaultwarden
       - VAULTWARDEN_DB_USER=vaultwarden
-      - VAULTWARDEN_DB_PASSWORD=${PASSWORD}
+      # The role's own password, from scripts/postgres-pre-start.sh.
+      - VAULTWARDEN_DB_PASSWORD_FILE=/userdata/postgres-roles/vaultwarden
       - VAULTWARDEN_SQL_BACKUP_DIR=/userdata/vaultwarden/backups
       - VAULTWARDEN_SQL_BACKUP_KEEP=7
       - FRESHRSS_DB_NAME=freshrss
@@ -604,6 +605,9 @@ services:
       - ${DATA_LOCATION:-./data}/freshrss/backups:/userdata/freshrss/backups
       - ${DATA_LOCATION:-./data}/forgejo/backups:/userdata/forgejo/backups
       - ${DATA_LOCATION:-./data}/authelia-config:/userdata/authelia-config
+      # db-backup.sh dumps vaultwarden with its role's own password, and a
+      # restored cluster needs these files to match its roles.
+      - ${DATA_LOCATION:-./data}/postgres-secrets/roles:/userdata/postgres-roles:ro
       - ${DATA_LOCATION:-./data}/open-webui/backups:/userdata/open-webui/backups
       # The only copy of the models, providers and keys added through its UI.
       - ${DATA_LOCATION:-./data}/agentgateway:/userdata/agentgateway:ro

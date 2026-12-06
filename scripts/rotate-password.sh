@@ -7,7 +7,8 @@
 # etc). It does NOT rotate ADMIN_USER, EMAIL, or any of the independent
 # per-service secrets (NTFY_*_PASSWORD, Backrest's
 # config/backrest/backrest.env, the Vaultwarden admin token, OIDC client secrets,
-# S3/backup keys) - those aren't derived from PASSWORD and don't need touching here.
+# S3/backup keys, the Postgres roles with a password of their own) - those aren't
+# derived from PASSWORD and don't need touching here.
 # AIOStreams' SECRET_KEY is in that set and must *never* rotate: it encrypts every
 # stored addon configuration, so a new one un-resolves every installed addon URL.
 #
@@ -28,7 +29,7 @@
 #     Postgres role password is still valid (i.e. BEFORE rotating the
 #     `nextcloud` role), or Nextcloud loses its DB connection in the gap.
 #   - .env's PASSWORD feeds Postgres connection strings for lldap,
-#     immich-server, open-webui, vaultwarden, and backrest, AND local-login
+#     immich-server, open-webui, and backrest, AND local-login
 #     fallbacks for pihole/homepage. Writing a new PASSWORD into .env
 #     without also rotating the Postgres roles those services hold poisons .env
 #     for a FUTURE, unrelated container recreate (a reboot, `make restart`, an
@@ -88,8 +89,8 @@ confirm() {
         echo "   .env is NOT touched and no Postgres role or other service is rotated."
     else
         echo "⚠️  This will rotate PASSWORD everywhere it's persisted:"
-        echo "   Postgres roles (postgres, immich, nextcloud, authelia, lldap, open-webui,"
-        echo "   vaultwarden, freshrss, forgejo), the LLDAP admin account (LDAP password-modify, not env),"
+        echo "   Postgres roles (immich, nextcloud, authelia, lldap, open-webui,"
+        echo "   freshrss, forgejo), the LLDAP admin account (LDAP password-modify, not env),"
         echo "   Authelia's ldap_password + db_password secrets, Nextcloud (DB + admin"
         echo "   login), Pi-hole, Beszel, ntfy, qBittorrent, Prowlarr, Kapowarr, Trilium,"
         echo "   Dockhand,"
@@ -167,8 +168,10 @@ rotate_postgres_role() {
         return 1
     fi
 
+    # The container's own service name, not localhost: pg_hba trusts loopback
+    # without a password, so a login there would pass with any value at all.
     if PGPASSWORD="$NEW_PASSWORD" compose exec -T -e PGPASSWORD postgres \
-        psql -U "$role" -d "$db" -h localhost -tAc "SELECT 1;" >/dev/null 2>&1; then
+        psql -U "$role" -d "$db" -h postgres -tAc "SELECT 1;" >/dev/null 2>&1; then
         note "✔ Rotated + verified postgres role '$role'"
         return 0
     fi
@@ -178,21 +181,19 @@ rotate_postgres_role() {
 }
 
 # The per-role *_ROLE_OK flags let main() gate each dependent step on whether THAT
-# role rotated, not on whether the batch as a whole ran. `postgres` gets no flag:
-# nothing else authenticates as it, so there is nothing to gate.
+# role rotated, not on whether the batch as a whole ran. The postgres superuser is
+# not rotated: it has no password at all (scripts/postgres-bootstrap.sh).
 rotate_postgres_roles() {
     if ! container_is_running "pi-postgres"; then
         note "✘ SKIPPED all postgres roles (pi-postgres not running)"
         IMMICH_ROLE_OK=0; AUTHELIA_ROLE_OK=0; LLDAP_ROLE_OK=0; OPEN_WEBUI_ROLE_OK=0
-        VAULTWARDEN_ROLE_OK=0; FRESHRSS_ROLE_OK=0; FORGEJO_ROLE_OK=0
+        FRESHRSS_ROLE_OK=0; FORGEJO_ROLE_OK=0
         return 0
     fi
-    rotate_postgres_role postgres postgres
     rotate_postgres_role immich immich          && IMMICH_ROLE_OK=1     || IMMICH_ROLE_OK=0
     rotate_postgres_role authelia authelia      && AUTHELIA_ROLE_OK=1   || AUTHELIA_ROLE_OK=0
     rotate_postgres_role lldap lldap            && LLDAP_ROLE_OK=1      || LLDAP_ROLE_OK=0
     rotate_postgres_role open-webui open-webui  && OPEN_WEBUI_ROLE_OK=1 || OPEN_WEBUI_ROLE_OK=0
-    rotate_postgres_role vaultwarden vaultwarden && VAULTWARDEN_ROLE_OK=1 || VAULTWARDEN_ROLE_OK=0
     rotate_postgres_role forgejo forgejo        && FORGEJO_ROLE_OK=1     || FORGEJO_ROLE_OK=0
     # nextcloud is rotated in rotate_nextcloud_db_password() and freshrss in
     # rotate_freshrss(), each after its own config.php is updated - see the
@@ -880,11 +881,7 @@ main() {
         if [ "$OPEN_WEBUI_ROLE_OK" = "1" ]; then recreate open-webui; else note "… Skipped recreating open-webui - its Postgres role didn't rotate"; fi
         if [ "$IMMICH_ROLE_OK" = "1" ]; then recreate immich-server pi-immich; else note "… Skipped recreating immich-server - its Postgres role didn't rotate"; fi
         if [ "$NEXTCLOUD_ROLE_OK" = "1" ]; then recreate nextcloud; else note "… Skipped recreating nextcloud - its Postgres role/dbpassword didn't rotate cleanly"; fi
-        # Vaultwarden reads DATABASE_URL from env, so the recreate is what actually
-        # applies the new role password. Its ADMIN_TOKEN is independent of PASSWORD
-        # and deliberately untouched here - see scripts/vaultwarden-pre-start.sh.
-        if [ "$VAULTWARDEN_ROLE_OK" = "1" ]; then recreate vaultwarden; else note "… Skipped recreating vaultwarden - its Postgres role didn't rotate"; fi
-        # Same shape as vaultwarden: FORGEJO__database__PASSWD is env, so the
+        # FORGEJO__database__PASSWD is in its environment, so the
         # recreate is what applies the new role password. Its OIDC client secret
         # is independent of PASSWORD and untouched here - see
         # scripts/forgejo-oidc-bootstrap.sh.
@@ -895,9 +892,9 @@ main() {
         # backrest is NOT gated on the roles, unlike the containers above.
         # Its UI login is no longer PASSWORD - that lives in
         # config/backrest/backrest.env and is untouched by a rotation - so the
-        # only thing the recreate carries is the five *_DB_PASSWORD values its
+        # only thing the recreate carries is the *_DB_PASSWORD values its
         # snapshot hooks use for pg_dump. The gate would not buy consistency
-        # anyway: backrest bundles all five roles into one environment, so after
+        # anyway: backrest bundles those roles into one environment, so after
         # a partial rotation *some* dump password is wrong either way.
         # Recreating makes the rotated majority work; skipping breaks them
         # instead. backrest touches Postgres only from its snapshot hooks, so
@@ -908,14 +905,13 @@ main() {
         [ "$AUTHELIA_ROLE_OK" = "1" ]    || _stale_dumps="$_stale_dumps authelia"
         [ "$LLDAP_ROLE_OK" = "1" ]       || _stale_dumps="$_stale_dumps lldap"
         [ "$OPEN_WEBUI_ROLE_OK" = "1" ]  || _stale_dumps="$_stale_dumps open-webui"
-        [ "$VAULTWARDEN_ROLE_OK" = "1" ] || _stale_dumps="$_stale_dumps vaultwarden"
         [ "$IMMICH_ROLE_OK" = "1" ]      || _stale_dumps="$_stale_dumps immich"
         [ "$FRESHRSS_ROLE_OK" = "1" ]    || _stale_dumps="$_stale_dumps freshrss"
         [ "$FORGEJO_ROLE_OK" = "1" ]     || _stale_dumps="$_stale_dumps forgejo"
         if [ -n "$_stale_dumps" ]; then
             note "⚠ backrest now holds the new PASSWORD, but these roles did not rotate:$_stale_dumps"
-            note "  Their db-backup.sh dumps will fail until the role is fixed. nextcloud and"
-            note "  vaultwarden are ON_ERROR_FATAL hooks, so a failure there aborts the snapshot."
+            note "  Their db-backup.sh dumps will fail until the role is fixed. nextcloud's is"
+            note "  an ON_ERROR_FATAL hook, so a failure there aborts the snapshot."
         fi
         recreate pihole
         recreate beszel

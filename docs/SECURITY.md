@@ -254,7 +254,7 @@ Users enrol at the Authelia portal under **Security**, with **TOTP** (any authen
 
 ## Vaultwarden
 
-Served at `https://vault.<HOST_NAME>`. Its data lives in the shared PostgreSQL instance (database and role `vaultwarden`, created by `config/postgres/init-databases.sh`), so it is dumped by `scripts/db-backup.sh vaultwarden` from a Backrest snapshot hook like every other database here. Only attachments, sends and the RSA signing key stay on disk, in `${DATA_LOCATION}/vaultwarden`. It reaches PostgreSQL over its own internal `vault` network, which deliberately does not include LLDAP.
+Served at `https://vault.<HOST_NAME>`. Its data lives in the shared PostgreSQL instance (database and role `vaultwarden`, created by `config/postgres/init-databases.sh` with a password of its own rather than `PASSWORD` — see [The shared PostgreSQL](#the-shared-postgresql)), so it is dumped by `scripts/db-backup.sh vaultwarden` from a Backrest snapshot hook like every other database here. Only attachments, sends and the RSA signing key stay on disk, in `${DATA_LOCATION}/vaultwarden`. It reaches PostgreSQL over its own internal `vault` network, which deliberately does not include LLDAP.
 
 **Accounts.** `SIGNUPS_ALLOWED` is `false`: the router sits behind the LAN allowlist only, so open registration would let anyone on the LAN or the tailnet create a vault. `INVITATIONS_ALLOWED` stays `true`, and `ADMIN_TOKEN` is set, so `/admin` is where you invite people. Read the token with:
 
@@ -430,6 +430,34 @@ OIDC client secret is read by a root process and stays `0600`.
 **The healthcheck authenticates, and matches on the reply.** `valkey-cli ping` exits 0 even while
 printing `NOAUTH Authentication required`, so the probe reads the password from the mounted file and
 greps for `PONG`; `make check-secrets` proves the same thing from outside.
+
+## The shared PostgreSQL
+
+One cluster serves every Postgres-backed service, each with a role and database of its own
+(`config/postgres/init-databases.sh`), and it sits on each one's internal segment: `immich`,
+`nextcloud`, `auth`, `ai`, `vault`, `rss` and `forge`. Backrest reaches it over `immich`,
+`nextcloud` and `auth`.
+
+**The superuser has no password.** `PASSWORD` is in the environment of most of those services and of
+Backrest, so a superuser that accepted it would make any of them the owner of every database.
+Without one, `scram-sha-256` refuses `postgres` over TCP, while `docker exec pi-postgres psql -U
+postgres` still gets in through the local socket's `trust` — all that the bootstrap, the major
+upgrade, `rotate-password.sh` and a [dump restore](BACKUP.md#postgresql-dumps) need.
+`init-databases.sh` drops it when the cluster is created, and `postgres-bootstrap.sh` on every boot
+as well, because the target cluster of a [major upgrade](POSTGRES-UPGRADE.md) starts with one.
+
+**The vault's role has a password of its own.** The service roles share `PASSWORD`, except those
+`OWN_PASSWORD_SERVICES` lists in `init-databases.sh`: `vaultwarden`, so that Vaultwarden and
+Backrest are the only containers without the Docker socket that can open the vault's database.
+`scripts/postgres-pre-start.sh` generates each such password into
+`${DATA_LOCATION}/postgres-secrets/roles/` before the cluster starts, so the role is
+created with it: `0644` files in a `0755` directory that postgres mounts, because its init script
+reads them as uid 999, inside a `0700` one. Vaultwarden reads its password inside the URL
+`vaultwarden-pre-start.sh` renders into `${DATA_LOCATION}/vaultwarden-secrets/`, and Backrest
+through `VAULTWARDEN_DB_PASSWORD_FILE`. Neither sits under `authelia-config/`: Authelia mounts it
+and shares the `auth` network with the cluster. `rotate-password.sh` leaves those roles alone:
+`make rotate-secret TARGET=postgres-roles` rotates them, and moves a newly listed role onto its own
+password on a cluster that already exists.
 
 ## Network segmentation
 

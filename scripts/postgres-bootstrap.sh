@@ -1,10 +1,10 @@
 #!/bin/sh
 # Keep the shared cluster in the shape config/postgres/init-databases.sh creates
 # it: one role and database per Postgres-backed service, the immich role without
-# SUPERUSER, and the immich database's extensions at the versions the running
-# postgres image ships. A post-start hook (scripts/stack-up.sh), and a pre-start
-# one on `make enable` (scripts/services.sh). Idempotent, cheap, and safe on
-# every boot.
+# SUPERUSER, the superuser without a password, and the immich database's
+# extensions at the versions the running postgres image ships. A post-start hook
+# (scripts/stack-up.sh), and a pre-start one on `make enable`
+# (scripts/services.sh). Idempotent, cheap, and safe on every boot.
 #
 # It repairs three things nothing else can:
 #
@@ -17,8 +17,10 @@
 #     scripts/pg-major-upgrade.sh (whose pg_dumpall --roles-only faithfully
 #     reproduces the source's role attributes), carries whatever the source had
 #     — including the SUPERUSER the immich role was created with before the
-#     current init script dropped it. Re-asserting it here means the cutover
-#     runbook cannot forget the step, and a restore cannot silently regress it.
+#     current init script dropped it. The upgrade's target cluster also starts
+#     from POSTGRES_PASSWORD, so its superuser has a password again. Re-asserting
+#     both here means the cutover runbook cannot forget a step, and a restore
+#     cannot silently regress one.
 #
 #   * immich-server's bootstrap aborts when a newer vchord is available but its
 #     own role cannot install it: vchord.control sets `superuser = true`, and
@@ -67,10 +69,9 @@ psql_immich() {
 # database and cannot authenticate at all - `make enable freshrss` on an
 # existing install started a container that could only crash-loop.
 #
-# CREATE, never ALTER: the password of an existing role belongs to
-# scripts/rotate-password.sh, and re-asserting PASSWORD here would undo a
-# rotation on the next boot. A new role gets PASSWORD because that is what the
-# service is handed in its environment - the same value both sides read.
+# CREATE, never ALTER: an existing role's password belongs to rotate-password.sh
+# or `rotate-secret.sh postgres-roles`, and re-asserting it would undo a
+# rotation. A new role gets what its service reads: PASSWORD, or its own file.
 
 # The one list, read from the script that owns it rather than restated here.
 postgres_backed_services() {
@@ -146,15 +147,19 @@ ensure_service_roles() {
 
     [ -n "$missing" ] || return 0
 
-    password="$(get_env_value PASSWORD)"
-    if [ -z "$password" ]; then
-        log_warn "PASSWORD is empty, cannot create the missing role(s):$missing"
-        return 0
-    fi
-    password_sql="$(sql_escape "$password")"
-
+    own_roles=" $(postgres_own_password_roles) "
     for service in $missing; do
-        if ! create_role_and_database "$service" "$password_sql" >/dev/null; then
+        # Never PASSWORD for a role that keeps its own: a file this run cannot
+        # read (a non-root `make enable`) must not quietly become the shared one.
+        case "$own_roles" in
+            *" $service "*) password="$(cat "$(postgres_role_password_dir)/$service" 2>/dev/null || true)" ;;
+            *) password="$(get_env_value PASSWORD)" ;;
+        esac
+        if [ -z "$password" ]; then
+            log_warn "no password to create the $service role with; it stays missing"
+            continue
+        fi
+        if ! create_role_and_database "$service" "$(sql_escape "$password")" >/dev/null; then
             log_warn "could not create the $service role and database"
             continue
         fi
@@ -187,6 +192,29 @@ ensure_immich_not_superuser() {
             ;;
         '') log "no immich role in this cluster, nothing to assert" ;;
         *)  log_warn "unexpected rolsuper value '$is_super' for the immich role" ;;
+    esac
+}
+
+# --- The superuser must have no password ---
+#
+# With one, every container holding PASSWORD could log in as postgres over TCP.
+# A failure fails the hook: unlike the repairs above, this is the boundary itself.
+ensure_superuser_without_password() {
+    has_password="$(psql_postgres -c \
+        "SELECT rolpassword IS NOT NULL FROM pg_authid WHERE rolname = 'postgres';")" \
+        || { log_error "could not read whether the postgres superuser has a password"; return 1; }
+
+    case "$has_password" in
+        f) log_debug "the postgres superuser has no password" ;;
+        t)
+            psql_postgres -c 'ALTER ROLE postgres WITH PASSWORD NULL;' >/dev/null \
+                || { log_error "could not remove the postgres superuser's password"; return 1; }
+            log "removed the postgres superuser's password: TCP logins as postgres are refused"
+            ;;
+        *)
+            log_error "unexpected answer '$has_password' about the postgres superuser's password"
+            return 1
+            ;;
     esac
 }
 
@@ -257,3 +285,5 @@ update_immich_extensions() {
 ensure_service_roles
 ensure_immich_not_superuser
 update_immich_extensions
+# Last, because a failure here ends the hook and must not skip the repairs above.
+ensure_superuser_without_password

@@ -463,6 +463,18 @@ ok "the hook reads the services init-databases.sh declares" \
 ok "  and that list is not empty" \
     "$([ -n "$services_from_hook" ] && echo yes || echo no)" yes
 
+# The same file lists the roles with a password of their own, read through one
+# lib.sh helper. An empty parse would leave the vault's role on PASSWORD while
+# its service and backrest read a file the role never got.
+own_from_lib="$({
+    sed -n '/^postgres_own_password_roles()/,/^}$/p' "$REPO_DIR/scripts/lib.sh"
+    echo postgres_own_password_roles
+} | PROJECT_DIR="$REPO_DIR" sh)"
+ok "lib.sh reads the roles init-databases.sh gives a password of their own" \
+    "$own_from_lib" \
+    "$(sed -n 's/^OWN_PASSWORD_SERVICES="\([^"]*\)".*/\1/p' "$REPO_DIR/config/postgres/init-databases.sh")"
+contains "  vaultwarden among them" "$own_from_lib" "vaultwarden"
+
 # --- a log level is a function, not a word in the message --------------------
 #
 # `log "WARNING: ..."` logs at info: LOG_LEVEL=warn hides it, it is not coloured,

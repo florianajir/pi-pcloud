@@ -285,7 +285,9 @@ services:
       - "auth.${HOST_NAME:-pi.lan}:172.30.14.250"
     environment:
       - DOMAIN=https://vault.${HOST_NAME:-pi.lan}
-      - DATABASE_URL=postgresql://vaultwarden:${PASSWORD}@postgres/vaultwarden
+      # Its role's own password, never PASSWORD, which a dozen other containers
+      # hold. Rendered by scripts/vaultwarden-pre-start.sh.
+      - DATABASE_URL_FILE=/run/secrets/database_url
       # Only the LAN allowlist is in front, so open registration would let
       # anyone on the tailnet create a vault. Invite from /admin instead.
       - SIGNUPS_ALLOWED=false
@@ -322,6 +324,7 @@ services:
       - ${DATA_LOCATION:-./data}/vaultwarden:/data
       - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_vaultwarden_secret.txt:/run/secrets/oidc_vaultwarden_secret:ro
       - ${DATA_LOCATION:-./data}/authelia-config/secrets/vaultwarden_admin_token_hash:/run/secrets/admin_token_hash:ro
+      - ${DATA_LOCATION:-./data}/vaultwarden-secrets/database_url:/run/secrets/database_url:ro
     depends_on:
       postgres:
         condition: service_healthy

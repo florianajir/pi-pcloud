@@ -103,6 +103,13 @@ If it reads `t`, the bootstrap hook did not run (check `make logs`) and the fix 
 docker exec pi-postgres psql -U postgres -c 'ALTER ROLE immich WITH NOSUPERUSER;'
 ```
 
+The target cluster also gives the superuser `POSTGRES_PASSWORD` as a password, which the same hook removes ([why](SECURITY.md#the-shared-postgresql)). The check must read `t`, and the fix is `ALTER ROLE postgres WITH PASSWORD NULL;`:
+
+```sh
+docker exec pi-postgres psql -U postgres -Atc \
+  "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname = 'postgres';"
+```
+
 The same hook creates the role and database of any service the source cluster lacked, since `init-databases.sh` never covers a service added after the cluster was initialised. It only ever creates, so a password rotated since is left alone.
 
 Extension versions need the same check on a cluster that came from a restore rather than this script:

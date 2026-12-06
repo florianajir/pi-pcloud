@@ -14,7 +14,7 @@ under [The `.env` file, twice](#the-env-file-twice).
 | | `s3-backup` |
 |---|---|
 | **Runs** | Nightly at 04:00 |
-| **Backs up** | `/userdata/` — Immich, Nextcloud (data, config, themes), LLDAP, Vaultwarden, Uptime Kuma, Authelia config and secrets, Beszel, Open WebUI, Headscale (node keys, ACLs), Headplane, n8n, ntfy ACLs, Kavita, Pi-hole, Traefik's ACME certificates, qBittorrent, Prowlarr, Kapowarr, Shelfmark, Audiobookshelf, FreshRSS, Trilium, changedetection.io (watch list, settings and history), Forgejo (bare repositories and LFS objects — a branch pushed only to this forge exists nowhere else), Agentgateway, AIOStreams, AIOMetadata, Tuwunel (uploads and the RocksDB backup described below), OpenClaw (workspaces, sessions and the Matrix crypto state its device needs to stay trusted) |
+| **Backs up** | `/userdata/` — Immich, Nextcloud (data, config, themes), LLDAP, Vaultwarden, Uptime Kuma, Authelia config and secrets, the passwords of the Postgres roles that do not share `PASSWORD`, Beszel, Open WebUI, Headscale (node keys, ACLs), Headplane, n8n, ntfy ACLs, Kavita, Pi-hole, Traefik's ACME certificates, qBittorrent, Prowlarr, Kapowarr, Shelfmark, Audiobookshelf, FreshRSS, Trilium, changedetection.io (watch list, settings and history), Forgejo (bare repositories and LFS objects — a branch pushed only to this forge exists nowhere else), Agentgateway, AIOStreams, AIOMetadata, Tuwunel (uploads and the RocksDB backup described below), OpenClaw (workspaces, sessions and the Matrix crypto state its device needs to stay trusted) |
 | **Excludes** | Caches, previews, thumbnails and model caches; logs and their rotations; every SQLite `-wal`/`-shm`; Pi-hole's query log, list cache and `gravity.db`; Forgejo's indexes, queues, sessions and generated archives; Trilium's own rotating copies; OpenClaw's installed plugin, sync git directories and knowledge-base export — all regenerable, or replaced by a consistent copy (below). `/userdata/tuwunel-backups/**` is re-included after the `*.log` exclusion, because its RocksDB write-ahead logs carry that extension |
 | **Databases** | Dumped or copied by pre-snapshot hooks — see [Databases](#databases) |
 | **Retention** | 7 daily, 4 weekly, 4 monthly |
@@ -60,9 +60,9 @@ snapshot, so a lost root disk does not take them.
 Restore a dump **as the `postgres` superuser**: `config/postgres/init-databases.sh`
 grants each schema's default privileges as `postgres`, so a service role replaying its
 own dump is refused on the `ALTER DEFAULT PRIVILEGES` lines. Use the `psql` inside the
-postgres container (or the Backrest one, which `config/backrest/Dockerfile` pins to the
-server major): the dumps open with a `\restrict` line that only `psql` 17.6 and newer
-understands.
+postgres container, through `docker exec`: the superuser has no password, so only the
+container's local socket lets it in ([why](SECURITY.md#the-shared-postgresql)). That `psql`
+also reads the `\restrict` line the dumps open with, which needs 17.6 or newer.
 
 ### Consistent copies of the live SQLite databases
 

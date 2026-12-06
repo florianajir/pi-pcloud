@@ -222,7 +222,7 @@ These need no configuration, must not be edited by hand, and have no effect if s
 - **`BACKREST_AUTH_PASSWORD`** — the Backrest UI/API password. `scripts/backrest-pre-start.sh` generates it into `config/backrest/backrest.env`, loaded as an `env_file`, and the image entrypoint hashes it into `config.json` on every start; Backrest refuses to start with no login at all. Read it with `grep BACKREST_AUTH_PASSWORD config/backrest/backrest.env`. Rotate it with `make rotate-secret TARGET=backrest-auth`, which also updates Homepage's copy in `config/homepage/secrets/backrest_password` — without that, the Homepage widget answers `401 Unauthorized`.
 - **`N8N_RUNNERS_AUTH_TOKEN`** — `scripts/n8n-pre-start.sh` generates it into `config/n8n/n8n.env`, loaded by both `n8n` and `n8n-runners`. Rotate it with `make rotate-secret TARGET=n8n-runner`.
 
-Most of the rest are generated on first start, mode `600`, under `${DATA_LOCATION}/authelia-config/secrets/` — by `scripts/authelia-pre-start.sh`, plus the Vaultwarden `/admin` token from `scripts/vaultwarden-pre-start.sh`; `scripts/headscale-init.sh` generates `config/headplane/headscale_api_key`. Full inventory: [Security → Secrets](SECURITY.md#secrets).
+Most of the rest are generated on first start, mode `600`, under `${DATA_LOCATION}/authelia-config/secrets/` — by `scripts/authelia-pre-start.sh`, plus the Vaultwarden `/admin` token from `scripts/vaultwarden-pre-start.sh`; `scripts/headscale-init.sh` generates `config/headplane/headscale_api_key`. Full inventory: [Security → Secrets](SECURITY.md#secrets). The passwords of the Postgres roles that do not share `PASSWORD` live apart, under `${DATA_LOCATION}/postgres-secrets/` and `${DATA_LOCATION}/vaultwarden-secrets/`, away from the directory Authelia mounts — see [Security → The shared PostgreSQL](SECURITY.md#the-shared-postgresql).
 
 ## Choosing which services run
 
@@ -331,9 +331,9 @@ make rotate-password-full    # the above, plus every Postgres role and every ser
 
 Editing `.env` alone is **not enough**: LLDAP does not reset an existing admin's password to match the env var on startup. `make rotate-password` performs the actual LDAP password-modify operation and updates Authelia's `ldap_password` secret — and since everything logs in through Authelia SSO, that is the credential a leaked `PASSWORD` actually exposes.
 
-`rotate-password-full` additionally covers Nextcloud, Vaultwarden, Pi-hole, qBittorrent, Prowlarr, Kapowarr, Beszel, ntfy and Dockhand, in an order that matters — the header of `scripts/rotate-password.sh` explains it. Done by hand out of order, it breaks things.
+`rotate-password-full` additionally covers Nextcloud, Pi-hole, qBittorrent, Prowlarr, Kapowarr, Beszel, ntfy and Dockhand, in an order that matters — the header of `scripts/rotate-password.sh` explains it. Done by hand out of order, it breaks things.
 
-A Postgres role and the connection string in its container's environment must move together. A role rotated without its container being recreated keeps working on the established connection, then fails at the *next* recreate — an unrelated reboot or image bump much later. `rotate-password-full` does both; do not rotate roles by hand.
+A Postgres role and the connection string in its container's environment must move together. A role rotated without its container being recreated keeps working on the established connection, then fails at the *next* recreate — an unrelated reboot or image bump much later. `rotate-password-full` does both; do not rotate roles by hand. The roles with a password of their own, Vaultwarden's, are not in it: `make rotate-secret TARGET=postgres-roles` rotates those.
 
 **A regular user** resets their own password from the Authelia portal (**Account → Change password**) or has it reset from the LLDAP admin UI.
 

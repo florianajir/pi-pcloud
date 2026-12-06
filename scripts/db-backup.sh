@@ -11,6 +11,8 @@
 #   ${SERVICE}_DB_NAME          — database name  (falls back to DB_NAME, then service name)
 #   ${SERVICE}_DB_USER          — database user   (falls back to DB_USER, then service name)
 #   ${SERVICE}_DB_PASSWORD      — database password (falls back to DB_PASSWORD)
+#   ${SERVICE}_DB_PASSWORD_FILE — a file holding it instead, for a role with a
+#                                 password of its own; never falls back
 #   DB_HOST                     — PostgreSQL host  (default: postgres)
 #
 # Nextcloud-specific:
@@ -50,10 +52,17 @@ eval "KEEP_COUNT=\"\${${SERVICE_UPPER}_SQL_BACKUP_KEEP:-7}\""
 DB_HOST="${DB_HOST:-postgres}"
 eval "DB_NAME=\"\${${SERVICE_UPPER}_DB_NAME:-\${DB_NAME:-$SERVICE}}\""
 eval "DB_USER=\"\${${SERVICE_UPPER}_DB_USER:-\${DB_USER:-$SERVICE}}\""
-eval "DB_PASSWORD=\"\${${SERVICE_UPPER}_DB_PASSWORD:-\${DB_PASSWORD:-}}\""
+eval "DB_PASSWORD_FILE=\"\${${SERVICE_UPPER}_DB_PASSWORD_FILE:-}\""
+# A role with a password of its own must not fall back to DB_PASSWORD, the
+# shared one, which that role refuses.
+if [ -n "$DB_PASSWORD_FILE" ]; then
+    DB_PASSWORD="$(cat "$DB_PASSWORD_FILE")"
+else
+    eval "DB_PASSWORD=\"\${${SERVICE_UPPER}_DB_PASSWORD:-\${DB_PASSWORD:-}}\""
+fi
 
 if [ -z "$DB_PASSWORD" ]; then
-    echo "${SERVICE_UPPER}_DB_PASSWORD (or DB_PASSWORD) is required" >&2
+    echo "${SERVICE_UPPER}_DB_PASSWORD, ${SERVICE_UPPER}_DB_PASSWORD_FILE or DB_PASSWORD is required" >&2
     exit 1
 fi
 

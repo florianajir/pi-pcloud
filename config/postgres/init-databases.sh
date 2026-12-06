@@ -2,8 +2,8 @@
 set -eu
 
 # Runs once from docker-entrypoint-initdb.d, on a fresh PGDATA: one role plus
-# one database per Postgres-backed service, all sharing $POSTGRES_PASSWORD.
-# Rotating that password afterwards is scripts/rotate-password.sh's job.
+# one database per Postgres-backed service, sharing $POSTGRES_PASSWORD unless
+# OWN_PASSWORD_SERVICES says otherwise. Rotating it is rotate-password.sh's job.
 
 TEMP_SQL=$(mktemp)
 trap 'rm -f "$TEMP_SQL"' EXIT
@@ -16,12 +16,32 @@ sql_escape() {
     printf '%s' "$1" | sed "s/'/''/g"
 }
 
-PASSWORD_SQL=$(sql_escape "$POSTGRES_PASSWORD")
-
 # Role name and database name are identical for every service.
 SERVICES="immich nextcloud authelia lldap open-webui vaultwarden freshrss forgejo"
 
+# Roles a container holding PASSWORD must not open, each with a password file
+# from scripts/postgres-pre-start.sh. Kept out of rotate-password.sh; on an
+# existing cluster, a role added here needs `make rotate-secret TARGET=postgres-roles`.
+OWN_PASSWORD_SERVICES="vaultwarden"
+OWN_PASSWORD_DIR=/run/secrets/postgres
+
+role_password() {
+    case " $OWN_PASSWORD_SERVICES " in
+        *" $1 "*)
+            if [ ! -s "$OWN_PASSWORD_DIR/$1" ]; then
+                echo "no password file for the $1 role in $OWN_PASSWORD_DIR" >&2
+                return 1
+            fi
+            cat "$OWN_PASSWORD_DIR/$1"
+            ;;
+        *) printf '%s' "$POSTGRES_PASSWORD" ;;
+    esac
+}
+
 for service in $SERVICES; do
+    # Two assignments: a failure inside a nested substitution would not stop set -e.
+    password=$(role_password "$service")
+    PASSWORD_SQL=$(sql_escape "$password")
     cat >> "$TEMP_SQL" << EOF
 -- $service
 DO \$\$
@@ -61,6 +81,13 @@ cat >> "$TEMP_SQL" << 'EOF'
 CREATE EXTENSION IF NOT EXISTS vchord CASCADE;
 CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;
 \connect postgres
+EOF
+
+# Every service holding PASSWORD could otherwise log in as postgres over TCP.
+# With no password scram refuses it there, while the local socket still trusts
+# `docker exec ... psql -U postgres`.
+cat >> "$TEMP_SQL" << 'EOF'
+ALTER ROLE postgres WITH PASSWORD NULL;
 EOF
 
 psql -v ON_ERROR_STOP=1 --username postgres --dbname postgres < "$TEMP_SQL"

@@ -205,6 +205,9 @@ services:
       # wants low seek latency and a truthful fsync. docs/ARCHITECTURE.md.
       - ${POSTGRES_DATA_LOCATION:-${DATA_LOCATION:-./data}}/postgres18:/var/lib/postgresql
       - ./config/postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh
+      # The roles that do not share PASSWORD: init-databases.sh creates them
+      # with these. A directory, so it is there for any role.
+      - ${DATA_LOCATION:-./data}/postgres-secrets/roles:/run/secrets/postgres:ro
     networks:
       - immich
       - nextcloud
