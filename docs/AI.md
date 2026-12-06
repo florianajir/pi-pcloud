@@ -443,6 +443,13 @@ family room, becomes an OpenClaw automation job (`cron.enabled`), whose result c
 conversation that asked for it. Each time a job fires is one model turn, on the same quota as a
 message.
 
+- **Everyone is a command owner.** OpenClaw lets only the senders listed in
+  `commands.ownerAllowFrom` use `automations`, whatever the tool policy says, so the render lists
+  every person the bot answers. An owner's agent can also list, change and cancel the other people's
+  reminders; `tools.gatewayPolicy.automations.scope: "caller"` would prevent it, but OpenClaw takes
+  it only with an allowlist of every tool, which every release would have to re-check.
+  `commands.restart: false` keeps `/restart` and `/update` out of the chat; the other owner commands
+  (`/config`, `/plugins`, `/mcp`, `/debug`) are off by default.
 - **Into its own conversation, and nowhere else.** A job may name its own destination — another
   room, another person's DM, a webhook — and its delivery does not go through
   `tools.message.crossContext`, which is what keeps the message tool in its conversation. Our plugin
