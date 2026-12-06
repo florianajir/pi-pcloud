@@ -274,29 +274,33 @@ services:
     image: vaultwarden/server:1.37.5
     container_name: pi-vaultwarden
     profiles: ["vaultwarden", "all"]
-    # Root without DAC_OVERRIDE can neither open the 0600 secrets the pre-start
-    # hook hands to the project owner nor write a data directory that owner
-    # created. Port 80 needs no capability (ip_unprivileged_port_start is 0).
+    # The uid scripts/vaultwarden-pre-start.sh hands the data directory and the
+    # mounted secrets to. Vaultwarden writes nowhere but /data, its tmp/ included.
+    user: "1000:1000"
+    read_only: true
     cap_drop:
       - ALL
-    cap_add:
-      - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
     # A fork-bomb ceiling, not a budget: tokio's blocking pool grows with
     # concurrent database queries.
     pids_limit: 128
+    tmpfs:
+      - /tmp
     # Not frontend: it has no east-west consumer.
     networks:
       - vaultwarden_web
       - vault
     expose:
-      - 80
+      - 8080
     # OIDC discovery through Traefik, on vaultwarden_web.
     extra_hosts:
       - "auth.${HOST_NAME:-pi.lan}:172.30.14.250"
     environment:
       - DOMAIN=https://vault.${HOST_NAME:-pi.lan}
+      # Unprivileged whatever the daemon's ip_unprivileged_port_start. The
+      # image's /healthcheck.sh reads it too.
+      - ROCKET_PORT=8080
       # Its role's own password, never PASSWORD, which a dozen other containers
       # hold. Rendered by scripts/vaultwarden-pre-start.sh.
       - DATABASE_URL_FILE=/run/secrets/database_url
@@ -310,7 +314,7 @@ services:
       - SSO_ENABLED=true
       - SSO_AUTHORITY=https://auth.${HOST_NAME:-pi.lan}
       - SSO_CLIENT_ID=vaultwarden
-      - SSO_CLIENT_SECRET_FILE=/run/secrets/oidc_vaultwarden_secret
+      - SSO_CLIENT_SECRET_FILE=/run/secrets/sso_client_secret
       - SSO_SCOPES=profile email offline_access
       # No native login, so everyone - emergency-access contacts included - must
       # exist in LLDAP. An invitation only creates a stub, claimed through
@@ -334,7 +338,7 @@ services:
       - TZ=${TIMEZONE:-Europe/Paris}
     volumes:
       - ${DATA_LOCATION:-./data}/vaultwarden:/data
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_vaultwarden_secret.txt:/run/secrets/oidc_vaultwarden_secret:ro
+      - ${DATA_LOCATION:-./data}/vaultwarden-secrets/sso_client_secret:/run/secrets/sso_client_secret:ro
       - ${DATA_LOCATION:-./data}/vaultwarden-secrets/vaultwarden_admin_token_hash:/run/secrets/admin_token_hash:ro
       - ${DATA_LOCATION:-./data}/vaultwarden-secrets/database_url:/run/secrets/database_url:ro
     depends_on:
@@ -376,7 +380,7 @@ services:
       - "traefik.http.routers.vaultwarden-admin.middlewares=vaultwarden-frame@docker,lan@docker,authelia@docker"
       - "traefik.http.routers.vaultwarden-admin.tls=true"
       - "traefik.http.routers.vaultwarden-admin.service=vaultwarden"
-      - "traefik.http.services.vaultwarden.loadbalancer.server.port=80"
+      - "traefik.http.services.vaultwarden.loadbalancer.server.port=8080"
     cpu_shares: *cpu-prio-normal
     mem_limit: 256m
     mem_reservation: 32m
