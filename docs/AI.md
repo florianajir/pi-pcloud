@@ -683,7 +683,8 @@ other way, it gets the same at the next quarter hour.
   restarted a second time for the rebuild. Both stops can come while the new image is still
   migrating the state database. The gateway finishes the migration before it exits, so the
   bootstrap waits up to 330 s, OpenClaw's own stop budget, instead of compose's 2 min. Another
-  container is then refused the state for 90 s, so the install and the rebuild retry for up to two
+  container is then refused the state for 90 s — or times out on the state's file lock, when the stop
+  came while the gateway was still starting — so the install and the rebuild retry for up to two
   minutes.
 
 ## How Open WebUI is wired

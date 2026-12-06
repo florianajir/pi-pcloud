@@ -137,8 +137,10 @@ GATEWAY_STOP_TIMEOUT = 330
 
 # That migration's last step holds the state's offline-maintenance lock until
 # the exit. From another container OpenClaw cannot tell whether the holder still
-# lives, so it refuses the state until the lock's heartbeat is 90 s old.
-STATE_LOCKED = "undergoing offline maintenance"
+# lives, so it refuses the state until the lock's heartbeat is 90 s old. A
+# gateway stopped while still starting can leave its state file lock behind,
+# and the next command times out on it (measured on the 2026.12.3 upgrade).
+STATE_LOCKED = ("undergoing offline maintenance", "file_lock_timeout")
 STATE_LOCK_WAIT = 120
 STATE_LOCK_RETRY_INTERVAL = 15
 
@@ -152,7 +154,8 @@ def retry_while_state_locked(run):
     deadline = time.monotonic() + STATE_LOCK_WAIT
     while True:
         proc = run()
-        if proc.returncode == 0 or STATE_LOCKED not in proc.stdout + proc.stderr or time.monotonic() >= deadline:
+        output = proc.stdout + proc.stderr
+        if proc.returncode == 0 or not any(lock in output for lock in STATE_LOCKED) or time.monotonic() >= deadline:
             return proc
         log(f"The state is still locked by the stopped gateway; retrying in {STATE_LOCK_RETRY_INTERVAL} s")
         time.sleep(STATE_LOCK_RETRY_INTERVAL)
