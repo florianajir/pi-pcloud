@@ -96,6 +96,7 @@ services:
       - ./config/nextcloud/custom.config.php:/var/www/html/config/custom.config.php:ro
       - ./config/nextcloud/security-headers.conf:/etc/apache2/conf-enabled/security-headers.conf:ro
       - ./config/nextcloud/zz-opcache-jit.ini:/usr/local/etc/php/conf.d/zz-opcache-jit.ini:ro
+      - ./config/nextcloud/hooks/pre-installation:/docker-entrypoint-hooks.d/pre-installation:ro
       - ./config/nextcloud/hooks/post-installation:/docker-entrypoint-hooks.d/post-installation:ro
       # The 0644 copy, not the 0600 original: redis.config.php keeps the
       # `_FILE` branch and re-reads it per request, so www-data needs it too.

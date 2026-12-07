@@ -1,22 +1,23 @@
 {
   "id": "nextcloud",
   "name": "Nextcloud",
-  "description": "Find, read and save files in the person's own Nextcloud, as that person.",
+  "description": "Files and calendars in the person's own Nextcloud, as that person.",
   "categories": ["documents-files"],
   "activation": {
     "onStartup": true
   },
   "enabledByDefault": false,
   "contracts": {
-    "tools": ["nextcloud_search", "nextcloud_list", "nextcloud_fetch", "nextcloud_save"]
+    "tools": ["nextcloud_search", "nextcloud_list", "nextcloud_fetch", "nextcloud_save", "calendar_events", "calendar_add_event"]
   },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["baseUrl", "tokenDir", "accounts"],
+    "required": ["baseUrl", "tokenDir", "timezone", "accounts"],
     "properties": {
       "baseUrl": { "type": "string" },
       "tokenDir": { "type": "string" },
+      "timezone": { "type": "string" },
       "accounts": {
         "type": "object",
         "additionalProperties": { "type": "string" }

@@ -95,7 +95,7 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **stremio-lan** | The same Stremio server on a LAN macvlan address instead of the VPN, for DLNA casting — mutually exclusive with `stremio` | users, LAN renderers |
 | **Open WebUI** | Local AI chat frontend — see [Local AI](AI.md) | users |
 | **Agentgateway** | LLM and MCP gateway in front of llama.cpp: one OpenAI-compatible endpoint, one MCP endpoint, virtual keys and token rate limits | Open WebUI, and any API or MCP client |
-| **OpenClaw** | The family assistant, `@assistant` in the Matrix chat: one agent per LLDAP account plus a shared agent in a family room, thinking through agentgateway's `/assistant/v1` route. No tool that executes, browses or fetches, and no network that leads out; it searches through SearXNG, works in each person's own Nextcloud, reads the server's status from system-tools and sends a person their photos of a year ago from Immich — see [Local AI](AI.md#the-family-assistant-openclaw) | family members, in an encrypted DM or the family room |
+| **OpenClaw** | The family assistant, `@assistant` in the Matrix chat: one agent per LLDAP account plus a shared agent in a family room, thinking through agentgateway's `/assistant/v1` route. No tool that executes, browses or fetches, and no network that leads out; it searches through SearXNG, works in each person's own Nextcloud files and calendars, reads the server's status from system-tools and sends a person their photos of a year ago from Immich — see [Local AI](AI.md#the-family-assistant-openclaw) | family members, in an encrypted DM or the family room |
 | **llama.cpp / Piper / Parakeet / system-tools** | Inference, TTS, STT and the host-status tool | Agentgateway, Open WebUI, and OpenClaw for system-tools and Parakeet |
 | **Homepage** | Dashboard with live widgets | users |
 | **Beszel** | Hardware metrics and threshold alerts | admins |
@@ -373,6 +373,15 @@ Kapowarr's `volume_folder_naming` is deliberately flat (`{series_name} ({year})`
 volume subfolder): Kavita's ComicVine parser takes the series name from the deepest
 folder below the scan root, so any intermediate folder makes every series come out
 named `Volume 01`.
+
+### Nextcloud's configuration
+
+`config/nextcloud/custom.config.php` is bind-mounted into Nextcloud's config directory,
+which makes that directory non-empty before the image's entrypoint looks at it, so the
+image no longer seeds its own `*.config.php` files there (Redis with its password, the
+`custom_apps` path, SMTP). The *pre-installation* hook
+`config/nextcloud/hooks/pre-installation/10-seed-config.sh` copies the ones missing, on a
+fresh install only.
 
 ### The libraries in Nextcloud
 
