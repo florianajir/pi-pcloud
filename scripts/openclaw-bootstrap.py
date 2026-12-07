@@ -24,7 +24,9 @@
 6. Its Nextcloud side, when Nextcloud runs: an app password per person, which
    the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with.
 7. Its Immich side, when Immich runs: an API key per person, which the immich
-   plugin (config/openclaw/plugins/immich) reads their photos with.
+   plugin (config/openclaw/plugins/immich) reads their photos with, and once
+   per person who can be written to, a morning job sending them their photos
+   of that day in an earlier year.
 
 Its Forgejo side is scripts/openclaw-sync.py's, which runs whenever Forgejo
 starts or stops rather than when this does.
@@ -397,7 +399,6 @@ def sync_people():
         cached = json.loads(people_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         cached = None
-    mark_photo_owners(people, cached or [])
     if cached == people:
         return False
 
@@ -784,38 +785,9 @@ def immich_key_works(secret):
     return proc.returncode == 0 and proc.stdout.strip() == "200"
 
 
-IMMICH_PHOTO_OWNERS_SQL = """
-SELECT lower(email) FROM "user" u WHERE "deletedAt" IS NULL AND EXISTS (
-  SELECT 1 FROM asset a WHERE a."ownerId" = u.id AND a."deletedAt" IS NULL AND a.type = 'IMAGE'
-);
-"""
-
-
-def mark_photo_owners(people, cached):
-    """Who has at least one photo in Immich: only their agents get
-    immich_on_this_day, whose entry would otherwise sit in every prompt of
-    someone with nothing to send. Kept from the cache while Immich does not
-    answer, so a slow start does not restart the gateway twice."""
-    owners = None
-    if pilib.container_is_running(IMMICH):
-        proc = immich_sql(IMMICH_PHOTO_OWNERS_SQL)
-        if proc.returncode == 0:
-            owners = set(proc.stdout.split())
-        else:
-            log_warn(f"could not read who has photos in Immich: {proc.stderr.strip()[-200:]}")
-    before = {person["agent"]: person.get("photos", False) for person in cached}
-    for person in people:
-        if owners is None:
-            person["photos"] = before.get(person["agent"], False)
-        else:
-            person["photos"] = bool(person["email"]) and person["email"].lower() in owners
-
-
 def ensure_immich_api_keys(people):
     """One API key per person with an Immich account, limited to what the
     immich plugin reads, so it sees that person's photos and nobody else's.
-    Minted whether or not they have photos yet: the tool itself waits for the
-    first one (mark_photo_owners), and needs no new key then.
     An account only exists after its owner's first sign-in: until then that
     person is skipped, and gets one at the next start. Returns False when a
     key was minted but Immich refused it - the bump that changed how keys are
@@ -836,7 +808,7 @@ def ensure_immich_api_keys(people):
             email=person["email"],
         )
         if proc.returncode != 0:
-            log_warn(f"could not mint {person['agent']}'s Immich key: {proc.stderr.strip()[-200:]}")
+            log_warn(f"could not mint {person['agent']}'s Immich key: psql exited {proc.returncode}")
             return False
         key_id = proc.stdout.strip()
         if not key_id:
@@ -854,6 +826,59 @@ def ensure_immich_api_keys(people):
             log_warn(f"could not chown {key_file} to {CONTAINER_UID}; the gateway cannot read it")
         log(f"Minted {person['agent']}'s Immich key")
     return True
+
+
+# The morning photos: one job per person, created once. A person who moves it
+# or stops it, through their assistant, keeps it that way: the record of who
+# already got one is what stops it coming back at the next start.
+MORNING_PHOTOS_FILE = "morning-photos.json"
+MORNING_PHOTOS_NAME = "Morning photos from a year ago"
+MORNING_PHOTOS_CRON = "0 8 * * *"
+# config/openclaw/plugins/immich's MORNING_MARKER: its before_agent_reply hook
+# answers the job with the photos, so the run never reaches the model.
+MORNING_PHOTOS_MARKER = "[immich:on-this-day]"
+
+
+def ensure_morning_photos(people, server_name):
+    """A daily job for each person who has an Immich key and a Matrix account,
+    delivered to their own conversation with the assistant."""
+    state_file = data_dir() / MORNING_PHOTOS_FILE
+    try:
+        given = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        given = {}
+    key_dir = data_dir() / "secrets" / "immich"
+    timezone = get_env_value("TIMEZONE") or "Europe/Paris"
+    changed = False
+    for person in people:
+        user_id = f"@{person['id']}:{server_name}"
+        if person["agent"] in given or not has_secret_file(key_dir / person["agent"]):
+            continue
+        if not matrix_account_exists(user_id):
+            continue
+        proc = docker(
+            "exec", CONTAINER, "node", "openclaw.mjs", "automations", "add",
+            "--agent", person["agent"], "--name", MORNING_PHOTOS_NAME,
+            "--cron", MORNING_PHOTOS_CRON, "--tz", timezone, "--exact",
+            "--session", "isolated", "--message", MORNING_PHOTOS_MARKER, "--tools", "",
+            "--announce", "--channel", "matrix", "--to", user_id,
+            "--declaration-key", f"pi-pcloud:morning-photos:{person['agent']}", "--json",
+            timeout=120,
+        )  # fmt: skip
+        try:
+            added = json.loads(proc.stdout) if proc.returncode == 0 else {}
+        except json.JSONDecodeError:
+            added = {}
+        job_id = added.get("id") or (added.get("job") or {}).get("id")
+        if not job_id:
+            log_warn(f"could not create {person['agent']}'s morning photos: {proc.stderr.strip()[-300:]}")
+            continue
+        given[person["agent"]] = job_id
+        changed = True
+        log(f"Created {person['agent']}'s morning photos, at 08:00")
+    if changed:
+        pilib.write_file_atomic(state_file, json.dumps(given, indent=2) + "\n")
+        fix_ownership(state_file)
 
 
 def main():
@@ -889,6 +914,7 @@ def main():
     ensure_household_rules()
     ensure_nextcloud_app_passwords(read_people())
     immich_ok = ensure_immich_api_keys(read_people())
+    ensure_morning_photos(read_people(), server_name)
     if not restart:
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.

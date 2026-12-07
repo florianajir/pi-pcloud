@@ -650,42 +650,52 @@ the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconf
 
 ### Photos from a year ago
 
-A person can ask their assistant for "my photos from a year ago", or set a daily reminder that asks for
-them — "every morning at 8, send me my photos from this day last year". `immich_on_this_day`, from a
-plugin of this stack's own (`config/openclaw/plugins/immich`), picks up to four of the photos that
-person took on that day in their own Immich, and the assistant sends each one with a one-line caption.
+Every morning at 8, each person who has an Immich account and has signed in to the chat gets the photos
+they took on that day a year earlier — or, if they took none, two years earlier, and so on up to ten —
+in their own conversation with the assistant, with a line for each:
+the time, who is in it, where, and which album. Nobody has to ask for it, and it costs no model call. A
+person can also ask for them, or for another day's, at any time. Both come from a plugin of this
+stack's own, `config/openclaw/plugins/immich`.
 
-- **Which four.** Favourites first, then by rating, then by how many named people are in it; one per
-  ten minutes, so a burst sends its best shot only; screenshots left out. The day is the
-  photographer's own, from Immich's `localDateTime`. On a day with no photo, a scheduled run says
-  nothing.
-- **The caption is what Immich knows**, not what is in the picture: the time, who Immich recognised
-  (hidden people left out), the town and country, and the albums it is in. The model gets that text
-  only. The photos go from Immich to the workspace (`media/immich/`, pruned after a week like
-  Nextcloud's) and on to the person through Matrix, never to the model.
-- **An API key per person, minted by the bootstrap.** `scripts/openclaw-bootstrap.py` gives
-  everyone with an Immich account a key named "Family assistant (OpenClaw)", limited to `asset.read`,
-  `asset.view` and `album.read`, which the person sees and can delete under API keys in Immich's
-  account settings. Immich's API mints a key only for the account that asks, so the bootstrap writes
-  the row into Immich's database as Immich itself does — the secret's SHA-256 digest — then tries the
-  key from inside the gateway and drops it, failing the start, if Immich refuses it: the bump that
-  changed how keys are stored. The secret goes to `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted
-  outside every workspace. An Immich account exists only after its owner's first sign-in; that
-  person gets a key at the next start. A key deleted in Immich is not minted again until its file is
-  removed. The family room's agent never gets the tool.
-- **Only for people with photos.** At each start the bootstrap reads which accounts hold at least
-  one photo and records it in `people.json`; only their agents get the tool, so its entry is in no
-  one else's prompt. Someone's first photos give them the tool at the next start, which re-renders
-  the config and restarts the gateway like any change to the people list. A person who never talks
-  to the assistant costs nothing either way: an agent runs only when it is sent a message or a
-  reminder fires.
+- **Which ones.** Up to four: favourites first, then by rating, then by how many named people are in
+  it; one per ten minutes, so a burst sends its best shot only; screenshots left out. The day is the
+  photographer's own, from Immich's `localDateTime`; the message says how many years back it is. On
+  29 February the years without one use the 28th.
+- **The morning job never reaches the model.** `scripts/openclaw-bootstrap.py` creates one automation
+  job per person, once, at 08:00 in `TIMEZONE`, whose message is a marker. The plugin's
+  `before_agent_reply` hook answers that run itself, with the photos and a caption it writes from
+  Immich's data, in `DEFAULT_LANGUAGE` (French or English words, the date in that locale); on a day
+  without photos in any of the ten years it answers with silence. A morning costs at most ten Immich
+  searches and nothing else. The hook
+  needs `hooks.allowConversationAccess` to read the run's message; it claims no other run.
+- **Each person moves or stops their own.** "Send my photos at 7 instead", "stop the morning photos":
+  the assistant changes the job's schedule or removes it, like any reminder. The bootstrap records who
+  already got a job (`${DATA_LOCATION}/openclaw/morning-photos.json`) and never creates a second one, so
+  a stopped job stays stopped; asked to start it again, the assistant adds a daily job with the marker,
+  which the tool's description gives it.
+- **When asked**, `immich_on_this_day` gives the model the same facts as text, and the assistant sends
+  the photos with the message tool. The photos go from Immich to the workspace (`media/immich/`, pruned
+  after a week like Nextcloud's) and on to the person through Matrix, never to the model.
+- **An API key per person, minted by the bootstrap.** Everyone with an Immich account gets a key named
+  "Family assistant (OpenClaw)", limited to `asset.read`, `asset.view` and `album.read`, which they see
+  and can delete under API keys in Immich's account settings. Immich's API mints a key only for the
+  account that asks, so the bootstrap writes the row into Immich's database as Immich itself does — the
+  secret's SHA-256 digest — then tries the key from inside the gateway and drops it, failing the start,
+  if Immich refuses it: the bump that changed how keys are stored. The secret goes to
+  `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside every workspace. A key deleted in Immich
+  is not minted again until its file is removed. The family room's agent never gets the tool.
+- **At the next start.** An Immich account and a Matrix account exist only after their owner's first
+  sign-in to each; the key and the morning job follow at the next start of the stack (a reboot or
+  `make update`).
 - **By name, on `assistant`.** Immich joins that internal network; the gateway still has no route out.
   Like maigret, the plugin follows the service through `pi-pcloud.reconfigure-on`.
 - **Tested.** `make openclaw-check` runs the plugin against a stand-in Immich: who gets the tool, which
-  photos it picks, and that the model gets no image. `make smoke`, which CI runs on every Immich bump,
+  photos it picks, that the model gets no image, and that the morning hook answers its own runs alone,
+  in the stack's language, silent on an empty day. `make smoke`, which CI runs on every Immich bump,
   checks the running image's `/api/spec.json` for every operation, permission and field the plugin
   uses, and fails on one Immich has deprecated. CI's boot gives the LLDAP admin an Immich account
-  before the bootstraps run, so the minting and the key's first use run there on every pull request.
+  before the bootstraps run, so the key's minting and first use run there on every pull request; the
+  morning job needs a Matrix account, which CI has none of.
 
 ### The weekly check
 

@@ -248,18 +248,21 @@ def system_status_plugin(people, family_room):
     }
 
 
-def immich_plugin(people, timezone):
-    """immich_on_this_day for the agents of people with photos in Immich, as
-    openclaw-bootstrap.py found at the last start, that have an API key; never
-    the family room's: the photos are one person's own."""
+def immich_plugin(people, timezone, locale):
+    """immich_on_this_day for every person's agent that has an API key, and the
+    hook that answers their morning job; never the family room's: the photos
+    are one person's own."""
     return {
         "enabled": True,
+        # The hook reads the morning job's message to recognise it.
+        "hooks": {"allowConversationAccess": True},
         "config": {
             # By container name, on the internal `assistant` network.
             "baseUrl": "http://immich-server:2283",
             "keyDir": IMMICH_KEYS,
             "timezone": timezone,
-            "agents": [person["agent"] for person in people if person.get("photos")],
+            "locale": locale,
+            "agents": [person["agent"] for person in people],
         },
     }
 
@@ -316,7 +319,15 @@ def voice_notes():
 
 
 def render_config(
-    people, host_name, timezone, family_room, maigret=False, parakeet=False, system_tools=False, immich=False
+    people,
+    host_name,
+    timezone,
+    family_room,
+    maigret=False,
+    parakeet=False,
+    system_tools=False,
+    immich=False,
+    locale="en-US",
 ):
     server_name = f"chat.{host_name}"
     household_plugins = [
@@ -549,7 +560,7 @@ def render_config(
             "entries": {
                 **({"maigret": maigret_plugin(people)} if maigret else {}),
                 **({"system-status": system_status_plugin(people, family_room)} if system_tools else {}),
-                **({"immich": immich_plugin(people, timezone)} if immich else {}),
+                **({"immich": immich_plugin(people, timezone, locale)} if immich else {}),
                 # By container name, on the internal `assistant` network.
                 "nextcloud": {
                     "enabled": True,
@@ -626,6 +637,7 @@ def main():
         parakeet=service_enabled("parakeet"),
         system_tools=service_enabled("system-tools"),
         immich=service_enabled("immich-server"),
+        locale=get_env_value("DEFAULT_LANGUAGE") or "en-US",
     )
     rendered = json.dumps(config, indent=2) + "\n"
     try:

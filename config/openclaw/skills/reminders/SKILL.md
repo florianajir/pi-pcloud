@@ -39,5 +39,9 @@ or `position` to `add`, and no other job field.
 - **See or cancel.** `{"action": "list"}` shows the saved jobs and their ids;
   `{"action": "remove", "jobId": "..."}` cancels one. To change a reminder's
   text or recipient, remove it and add a new one.
+- **Morning photos.** The job named "Morning photos from a year ago" is
+  one too. To move it: `{"action": "update", "jobId": "...", "job":
+  {"schedule": {"kind": "cron", "expr": "0 7 * * *"}}}`; to stop it,
+  `remove` it.
 
 After saving, confirm the time and the text in one short sentence.

@@ -18,6 +18,7 @@
       "baseUrl": { "type": "string" },
       "keyDir": { "type": "string" },
       "timezone": { "type": "string" },
+      "locale": { "type": "string" },
       "agents": { "type": "array", "items": { "type": "string" } }
     }
   }
