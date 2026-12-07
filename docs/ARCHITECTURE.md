@@ -374,6 +374,15 @@ volume subfolder): Kavita's ComicVine parser takes the series name from the deep
 folder below the scan root, so any intermediate folder makes every series come out
 named `Volume 01`.
 
+### Nextcloud's configuration
+
+`config/nextcloud/custom.config.php` is bind-mounted into Nextcloud's config directory,
+which makes that directory non-empty before the image's entrypoint looks at it, so the
+image no longer seeds its own `*.config.php` files there (Redis with its password, the
+`custom_apps` path, SMTP). The *pre-installation* hook
+`config/nextcloud/hooks/pre-installation/10-seed-config.sh` copies the ones missing, on a
+fresh install only.
+
 ### The libraries in Nextcloud
 
 The libraries are also mounted into Nextcloud as `files_external` mounts (`Comics`,

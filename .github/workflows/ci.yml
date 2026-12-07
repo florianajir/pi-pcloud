@@ -431,42 +431,9 @@ jobs:
       # made by occ for the LLDAP admin's email gives openclaw-bootstrap.py
       # someone to mint the assistant's app password for, which the calendar
       # check below acts with. As the bootstrap runs occ: from root, which occ
-      # turns into config.php's owner. On failure, what www-data sees of the
-      # Redis password file, never its content.
+      # turns into config.php's owner.
       - name: Give the LLDAP admin a Nextcloud account
-        run: |
-          set -euo pipefail
-          if ! docker compose exec -T nextcloud php occ user:add --generate-password "${EMAIL}"; then
-            stat -c 'host copy: %a %U %s bytes' /tmp/pi-pcloud-ci-data/redis/redis-password || true
-            docker compose exec -T nextcloud sh -c '
-              f="$REDIS_HOST_PASSWORD_FILE"
-              stat -c "in the container: %a %u:%g %s bytes" "$f"
-              su -s /bin/sh www-data -c "test -r \"$f\"" && echo "www-data can read it" || echo "www-data cannot read it"
-              su -s /bin/sh www-data -c "printenv REDIS_HOST_PASSWORD_FILE >/dev/null" \
-                && echo "www-data has the variable" || echo "www-data lacks the variable"' || true
-            docker compose exec -T -u www-data nextcloud php <<'PHP' || true
-          <?php
-          $files = array_merge(['/var/www/html/config/config.php'], glob('/var/www/html/config/*.config.php'));
-          foreach ($files as $file) {
-              unset($CONFIG);
-              include $file;
-              if (isset($CONFIG['redis'])) {
-                  printf("%s: redis %s, password length %d\n", basename($file), $CONFIG['redis']['host'] ?? '?',
-                      strlen((string) ($CONFIG['redis']['password'] ?? '')));
-              }
-          }
-          $password = trim((string) @file_get_contents(getenv('REDIS_HOST_PASSWORD_FILE')));
-          $redis = new Redis();
-          $redis->connect('redis', 6379);
-          try {
-              printf("file password length %d, AUTH %s, PING %s\n", strlen($password),
-                  var_export($redis->auth($password), true), var_export($redis->ping(), true));
-          } catch (Throwable $error) {
-              printf("file password length %d: %s\n", strlen($password), $error->getMessage());
-          }
-          PHP
-            exit 1
-          fi
+        run: docker compose exec -T nextcloud php occ user:add --generate-password "${EMAIL}"
 
       # The other half of the boot sequence. Blocking, unlike on a real boot: a
       # bootstrap that cannot finish is what this is here to catch, where on the
