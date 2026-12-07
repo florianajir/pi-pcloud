@@ -9,7 +9,8 @@ the agent is given no tool that executes, browses or fetches a URL, and the
 container no route out (compose.yaml, the `assistant` network). Its windows on
 the web are web_search through the stack's SearXNG, which returns snippets, not
 pages, and maigret_search, which sends a username to maigret's fixed list of
-sites and returns site names and links.
+sites and returns site names and links. system_status reads the host through
+system-tools, which takes a topic and nothing else.
 
 One agent per person. The upstream trust model treats everyone allowed to DM a
 gateway as able to steer it, and a shared agent injects the same MEMORY.md into
@@ -229,6 +230,21 @@ def maigret_plugin(people):
     }
 
 
+def system_status_plugin(people, family_room):
+    """system_status for everyone, the family room included; its diagnostic
+    topics only for the admins' own agents (config/openclaw/plugins/system-status)."""
+    agents = [person["agent"] for person in people] + ([FAMILY_AGENT] if family_room else [])
+    return {
+        "enabled": True,
+        "config": {
+            # By container name, on the internal `ai` network.
+            "url": "http://system-tools:8000",
+            "agents": agents,
+            "adminAgents": [person["agent"] for person in people if person.get("admin")],
+        },
+    }
+
+
 def reminder_guard_plugin(people, server_name, timezone):
     """Who may be reminded from someone else's conversation, the name the
     reminder says it comes from, and the time zone a time without an offset
@@ -280,9 +296,15 @@ def voice_notes():
     }
 
 
-def render_config(people, host_name, timezone, family_room, maigret=False, parakeet=False):
+def render_config(people, host_name, timezone, family_room, maigret=False, parakeet=False, system_tools=False):
     server_name = f"chat.{host_name}"
-    household_plugins = ["nextcloud", "agentgateway", "reminder-guard", *(["maigret"] if maigret else [])]
+    household_plugins = [
+        "nextcloud",
+        "agentgateway",
+        "reminder-guard",
+        *(["maigret"] if maigret else []),
+        *(["system-status"] if system_tools else []),
+    ]
     entries, bindings = agents_for(people, server_name, family_room)
     agents = {
         "defaults": {
@@ -493,12 +515,13 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
             # the Gemini thought signature out of every tool-call id, and every
             # tool loop fails on its second request. reminder-guard, ours as
             # well, keeps every reminder in its conversation or a family
-            # member's DM. maigret, this stack's own too, only while the
-            # maigret service runs.
+            # member's DM. maigret and system-status, this stack's own too, only
+            # while the maigret and system-tools services run.
             "allow": ["matrix", "memory-core", "searxng", "document-extract", "skill-workshop", *household_plugins],
             "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
                 **({"maigret": maigret_plugin(people)} if maigret else {}),
+                **({"system-status": system_status_plugin(people, family_room)} if system_tools else {}),
                 # By container name, on the internal `assistant` network.
                 "nextcloud": {
                     "enabled": True,
@@ -573,6 +596,7 @@ def main():
         family_room,
         maigret=service_enabled("maigret"),
         parakeet=service_enabled("parakeet"),
+        system_tools=service_enabled("system-tools"),
     )
     rendered = json.dumps(config, indent=2) + "\n"
     try:

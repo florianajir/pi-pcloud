@@ -301,6 +301,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 | The maigret search | `config/openclaw/plugins/maigret/` |
 | What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
+| The server's status | `config/openclaw/plugins/system-status/` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -617,6 +618,30 @@ room's agent does not get it: everyone in the room reads its replies.
   which CI runs when the image or the plugin changes, drives them against the pinned image the way
   the plugin does.
 
+### The server's status
+
+When the `system-tools` service runs, every agent gets `system_status` from a plugin of this stack's
+own (`config/openclaw/plugins/system-status`), which asks
+[system-tools](#asking-the-assistant-about-the-server) for one topic. Without it, asked how "the
+server" is doing, the model reports `session_status`, which describes OpenClaw alone, and makes up
+the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconfigure-on`.
+
+- **Vital signs for everyone, diagnostics for admins.** Every agent, the family room's included, gets
+  `overview`, `disk`, `cpu`, `memory` and `uptime`. The diagnostic topics — `anomalies`, `services`,
+  `restarts`, `backups` and `devices` — name every container and list each person's devices, so only
+  the agents of people in the LLDAP `admin` group get them, never the family room's.
+  `scripts/openclaw-bootstrap.py` reads that group into `people.json` when the stack starts and on
+  `make update`: a change of group reaches the assistant then.
+- **No `errors`.** Every tool result goes to the cloud model, and a crashing service's log tail can
+  hold a connection string; `make doctor` and Open WebUI's local model still read it.
+- **The plugin draws the line, not system-tools**, which answers any topic to anything on `ai`. The
+  agents reach it only through this tool: they have nothing that fetches a URL.
+- **Device names come back as untrusted text**, in the envelope web content gets: anyone on the
+  tailnet names their own device.
+- **Tested.** `make openclaw-check` asks the plugin, for an admin, someone else, the family room and an
+  unknown agent, which topics it offers and whether it refuses an admin one, and checks that the
+  plugin sorts every topic `config/system-tools/app.py` serves.
+
 ### The weekly check
 
 `maigret-watch.timer` checks the email address of everyone the assistant answers, on Sunday mornings,
@@ -917,7 +942,9 @@ There is deliberately **no `network` topic**: routes and link speeds are static 
 ### Extending it
 
 - **Another model, same capability:** add `server:pi-system` to its `toolIds` in **Workspace → Models**; the tool server itself is registered once, globally.
-- **A new topic:** extend `TOPICS` and the `Topic` literal in `config/system-tools/app.py`.
+- **A new topic:** extend `TOPICS` and the `Topic` literal in `config/system-tools/app.py`, and sort it
+  into the assistant's `TOPICS`, `ADMIN_TOPICS` or `WITHHELD` in
+  `config/openclaw/plugins/system-status/index.js`; `make openclaw-check` fails until you do.
 - **Another drive:** add its mount point to `FILESYSTEMS` in the same file (one that is not mounted is skipped, so a drive that comes and goes is safe to list).
 
 Either way, `docker compose build system-tools` afterwards.

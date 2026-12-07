@@ -1,0 +1,23 @@
+{
+  "id": "system-status",
+  "name": "System status",
+  "description": "The household server's live status, from the stack's system-tools.",
+  "categories": ["tools"],
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "contracts": {
+    "tools": ["system_status"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["url", "agents", "adminAgents"],
+    "properties": {
+      "url": { "type": "string" },
+      "agents": { "type": "array", "items": { "type": "string" } },
+      "adminAgents": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}

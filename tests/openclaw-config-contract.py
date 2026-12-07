@@ -37,6 +37,7 @@ no volumes. A candidate image can be checked before the bump is committed:
   make openclaw-check image=ghcr.io/openclaw/openclaw:<tag>
 """
 
+import ast
 import copy
 import importlib.util
 import io
@@ -116,7 +117,7 @@ console.log(JSON.stringify(failures));
 """
 
 PEOPLE = [
-    {"id": "alice", "agent": "alice", "name": "Alice", "email": "alice@example.com"},
+    {"id": "alice", "agent": "alice", "name": "Alice", "email": "alice@example.com", "admin": True},
     {"id": "bob.k", "agent": "bob-k", "name": "Bob"},
 ]
 # Before the first bootstrap nobody is listed and there is no family room,
@@ -124,7 +125,11 @@ PEOPLE = [
 FIXTURES = {
     "fresh install": ([], "", {}),
     "household with a family room": (PEOPLE, "!family:chat.test.local", {}),
-    "household with maigret and parakeet": (PEOPLE, "!family:chat.test.local", {"maigret": True, "parakeet": True}),
+    "household with every optional service": (
+        PEOPLE,
+        "!family:chat.test.local",
+        {"maigret": True, "parakeet": True, "system_tools": True},
+    ),
 }
 
 
@@ -570,6 +575,104 @@ def check_guard_rules(image):
     return False
 
 
+# system-status's tool as each agent gets it: the topics it offers, and what it
+# answers `backups`, an admin topic: refused at once for anyone else, sent on
+# for an admin (and failed, as nothing answers here).
+STATUS_PROBE = """
+const plugin = await import(process.env.STATUS);
+let factory;
+plugin.default.register({ pluginConfig: JSON.parse(process.env.STATUS_CONFIG), registerTool: (fn) => (factory = fn) });
+const results = {};
+for (const agent of JSON.parse(process.env.STATUS_AGENTS)) {
+  const tool = factory({ agentId: agent });
+  let refusal = null;
+  try {
+    await tool?.execute("probe", { topic: "backups" });
+  } catch (error) {
+    refusal = String(error.message);
+  }
+  const refused = Boolean(refusal?.startsWith("Unknown topic"));
+  results[agent] = tool ? { description: tool.description, refused } : null;
+}
+const topics = [plugin.TOPICS, plugin.ADMIN_TOPICS].flatMap(Object.keys);
+console.log(JSON.stringify({ results, topics: [...topics, ...plugin.WITHHELD] }));
+"""
+
+# agent: (what it should get, check on the probe's answer)
+STATUS_CASES = {
+    "alice": (
+        "an admin gets the diagnostic topics",
+        lambda r: "backups (" in r["description"] and not r["refused"],
+    ),
+    "bob-k": (
+        "anyone else gets the vital signs only",
+        lambda r: "memory (" in r["description"] and "backups (" not in r["description"] and r["refused"],
+    ),
+    pre_start.FAMILY_AGENT: (
+        "the family room never gets the diagnostic topics",
+        lambda r: "disk (" in r["description"] and r["refused"],
+    ),
+    "stranger": ("an agent outside the household gets no tool", lambda r: r is None),
+}
+
+
+def system_tools_topics():
+    """The topics config/system-tools/app.py serves, from its Topic literal."""
+    tree = ast.parse((ROOT / "config" / "system-tools" / "app.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "Topic" for t in node.targets):
+            return {element.value for element in node.value.slice.elts}
+    return set()
+
+
+def check_system_status(image):
+    """True when system-status offers each agent the topics it should."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room, system_tools=True)
+    env = {
+        "STATUS": f"{pre_start.HOUSEHOLD_PLUGINS}/system-status/index.js",
+        "STATUS_CONFIG": json.dumps(config["plugins"]["entries"]["system-status"]["config"]),
+        "STATUS_AGENTS": json.dumps(list(STATUS_CASES)),
+    }
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            *docker_args([f"{k}={v}" for k, v in env.items()]),
+            image,
+            "--input-type=module",
+            "-e",
+            STATUS_PROBE,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    try:
+        answers = json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        answers = None
+    if answers is None:
+        failed = [f"the probe printed no answers (exit {result.returncode}): {result.stderr.strip()[-500:]}"]
+    else:
+        failed = [
+            f"{rule}: {json.dumps(answers['results'].get(agent))[:300]}"
+            for agent, (rule, ok) in STATUS_CASES.items()
+            if not holds(ok, answers["results"].get(agent))
+        ]
+        served, sorted_out = system_tools_topics(), set(answers["topics"])
+        if served != sorted_out:
+            failed.append(f"the plugin sorts {sorted(sorted_out)}, system-tools serves {sorted(served)}")
+    if not failed:
+        print(f"PASS system-status's topics per agent ({len(STATUS_CASES)} cases)", flush=True)
+        return True
+    lines = ["FAIL system-status's topics per agent", *(f"  {line}" for line in failed)]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
 def check_reminder_guard(image):
     """True when the guard refuses a reminder for someone outside the family.
     A local turn has no Gateway to save a job, so this proves the hook runs;
@@ -603,12 +706,15 @@ def main():
     ]
     tool_loop_passed = check_tool_loop(image)
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
+    status_passed = check_system_status(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
         sys.exit("openclaw-config-contract: tool loops would fail on their second request")
     if not guard_passed:
         sys.exit("openclaw-config-contract: reminders could escape the family, or lose who set them")
+    if not status_passed:
+        sys.exit("openclaw-config-contract: the server's diagnostics could reach someone who is not an admin")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 
