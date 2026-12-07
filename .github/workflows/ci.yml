@@ -430,12 +430,22 @@ jobs:
       # Nextcloud too creates an account at its owner's first SSO sign-in. One
       # made by occ for the LLDAP admin's email gives openclaw-bootstrap.py
       # someone to mint the assistant's app password for, which the calendar
-      # check below acts with.
+      # check below acts with. As the bootstrap runs occ: from root, which occ
+      # turns into config.php's owner. On failure, what www-data sees of the
+      # Redis password file, never its content.
       - name: Give the LLDAP admin a Nextcloud account
         run: |
           set -euo pipefail
-          docker compose exec -T -u www-data -e OC_PASS=ci-only-password nextcloud \
-            php occ user:add --password-from-env "${EMAIL}"
+          if ! docker compose exec -T nextcloud php occ user:add --generate-password "${EMAIL}"; then
+            stat -c 'host copy: %a %U %s bytes' /tmp/pi-pcloud-ci-data/redis/redis-password || true
+            docker compose exec -T nextcloud sh -c '
+              f="$REDIS_HOST_PASSWORD_FILE"
+              stat -c "in the container: %a %u:%g %s bytes" "$f"
+              su -s /bin/sh www-data -c "test -r \"$f\"" && echo "www-data can read it" || echo "www-data cannot read it"
+              su -s /bin/sh www-data -c "printenv REDIS_HOST_PASSWORD_FILE >/dev/null" \
+                && echo "www-data has the variable" || echo "www-data lacks the variable"' || true
+            exit 1
+          fi
 
       # The other half of the boot sequence. Blocking, unlike on a real boot: a
       # bootstrap that cannot finish is what this is here to catch, where on the
