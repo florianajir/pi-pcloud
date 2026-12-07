@@ -109,13 +109,13 @@ def mint_key(person, key_file):
         try:
             pilib.write_file_atomic(key_file, secret)
         except OSError as exc:
-            log_warn(f"could not write {key_file}: {exc}")
+            log_warn(f"could not write {person['agent']}'s Immich key: {exc.strerror}")
         else:
             safe_chmod(0o600, key_file)
             try:
                 os.chown(key_file, OPENCLAW_UID, OPENCLAW_UID)
             except OSError:
-                log_warn(f"could not chown {key_file} to {OPENCLAW_UID}; the gateway cannot read it")
+                log_warn(f"could not hand {person['agent']}'s Immich key to uid {OPENCLAW_UID}; the gateway cannot read it")
             log(f"Minted {person['agent']}'s Immich key for the assistant")
             return True
     # A key that is not kept is dropped: the next run mints another, and they
