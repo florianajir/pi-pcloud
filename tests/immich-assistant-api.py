@@ -2,8 +2,9 @@
 """What the assistant's photo tool relies on in Immich's API, checked against
 the OpenAPI document the running image serves (`/api/spec.json`).
 
-config/openclaw/plugins/immich and scripts/openclaw-immich-key.py call these
-operations, with these permissions, and read these fields. Immich deprecates
+config/openclaw/plugins/immich calls these operations, with these
+permissions, and reads these fields; scripts/openclaw-bootstrap.py mints its
+keys with these permissions. Immich deprecates
 before it removes, so a deprecated one fails too: that is the bump to move the
 plugin on, while it still works.
 
@@ -18,7 +19,6 @@ OPERATIONS = {
     ("post", "/search/metadata"): ("asset.read", []),
     ("get", "/albums"): ("album.read", ["assetId"]),
     ("get", "/assets/{id}/thumbnail"): ("asset.view", ["size"]),
-    ("get", "/users/me"): ("user.read", []),
 }
 FIELDS = {
     "MetadataSearchDto": ["filter", "withExif", "withPeople", "size", "cursor"],
@@ -40,7 +40,6 @@ FIELDS = {
     "ExifResponseDto": ["city", "state", "country", "rating", "make"],
     "PersonResponseDto": ["name", "isHidden"],
     "AlbumResponseDto": ["albumName"],
-    "UserAdminResponseDto": ["email"],
 }
 ENUMS = {
     "AssetMediaSize": ["preview"],

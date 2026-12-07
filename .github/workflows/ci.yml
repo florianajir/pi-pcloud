@@ -409,6 +409,24 @@ jobs:
         timeout-minutes: 8
         run: sh ./tests/routing-smoke.sh
 
+      # Immich creates an account at its owner's first SSO sign-in, which CI
+      # never makes. Signing the LLDAP admin's email up as Immich's first user
+      # gives openclaw-bootstrap.py someone to mint the assistant's photo key
+      # for, and to try that key with, as on a real install.
+      - name: Give the LLDAP admin an Immich account
+        run: |
+          set -euo pipefail
+          docker compose exec -T -e IMMICH_EMAIL="$(sed -n 's/^EMAIL=//p' .env)" openclaw node --input-type=module -e '
+            const response = await fetch("http://immich-server:2283/api/auth/admin-sign-up", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ email: process.env.IMMICH_EMAIL, password: "ci-only-password", name: "CI" }),
+            });
+            if (response.status !== 201) {
+              console.error(`admin-sign-up answered ${response.status}: ${await response.text()}`);
+              process.exit(1);
+            }'
+
       # The other half of the boot sequence. Blocking, unlike on a real boot: a
       # bootstrap that cannot finish is what this is here to catch, where on the
       # Pi it is a slow service that the next start picks up.

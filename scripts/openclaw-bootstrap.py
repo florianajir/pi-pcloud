@@ -23,6 +23,8 @@
    scope changed.
 6. Its Nextcloud side, when Nextcloud runs: an app password per person, which
    the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with.
+7. Its Immich side, when Immich runs: an API key per person, which the immich
+   plugin (config/openclaw/plugins/immich) reads their photos with.
 
 Its Forgejo side is scripts/openclaw-sync.py's, which runs whenever Forgejo
 starts or stops rather than when this does.
@@ -37,6 +39,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -694,7 +697,7 @@ def mint_app_password(account):
     return lines[-1]
 
 
-def has_app_password(token_file):
+def has_secret_file(token_file):
     """The directory belongs to the gateway's uid, mode 0700: a non-root run
     by another user cannot look inside, and could not write a new one either."""
     try:
@@ -717,7 +720,7 @@ def ensure_nextcloud_app_passwords(people):
     for person in people:
         account = person.get("email")
         token_file = token_dir / person["agent"]
-        if not account or has_app_password(token_file):
+        if not account or has_secret_file(token_file):
             continue
         if docker("exec", NEXTCLOUD, "php", "occ", "user:info", account).returncode != 0:
             continue
@@ -732,6 +735,95 @@ def ensure_nextcloud_app_passwords(people):
         except OSError:
             log_warn(f"could not chown {token_file} to {CONTAINER_UID}; the gateway cannot read it")
         log(f"Minted {person['agent']}'s Nextcloud app password")
+
+
+# --- 7. Immich ---
+
+IMMICH = "pi-immich"
+# What the person sees under API keys in Immich's account settings, where they
+# can delete it.
+IMMICH_KEY_NAME = "Family assistant (OpenClaw)"
+# What config/openclaw/plugins/immich calls, and nothing more.
+IMMICH_PERMISSIONS = "asset.read,asset.view,album.read"
+# Immich mints a key only for the account that asks - its API has no admin route
+# to give someone one - so the row goes the way AGENTS.md allows when there is
+# no API: through the database, as Immich's own ApiKeyService writes it (the
+# SHA-256 digest of the secret). The key is then tried through the plugin's own
+# path before it is kept.
+IMMICH_MINT_SQL = """
+INSERT INTO api_key (name, key, "userId", permissions)
+SELECT :'key_name', decode(:'key_hash', 'hex'), id, string_to_array(:'permissions', ',')::varchar[]
+FROM "user" WHERE lower(email) = lower(:'email') AND "deletedAt" IS NULL
+RETURNING id;
+"""
+IMMICH_DROP_SQL = "DELETE FROM api_key WHERE id = :'key_id';\n"
+# From inside the gateway, on the `assistant` network, as the plugin calls it.
+IMMICH_TRY_KEY = """
+const key = (await new Response(process.stdin).text()).trim();
+const response = await fetch("http://immich-server:2283/api/search/metadata", {
+  method: "POST",
+  headers: { "x-api-key": key, "content-type": "application/json" },
+  body: JSON.stringify({ size: 1 }),
+});
+console.log(response.status);
+"""
+
+
+def immich_sql(sql, **variables):
+    args = [arg for name, value in variables.items() for arg in ("-v", f"{name}={value}")]
+    return subprocess.run(
+        ["docker", "compose", "exec", "-T", "postgres", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1",
+         *args, "-U", "postgres", "-d", "immich"],
+        input=sql, cwd=str(pilib.PROJECT_DIR), capture_output=True, text=True, check=False,
+    )  # fmt: skip
+
+
+def immich_key_works(secret):
+    proc = docker("exec", "-i", CONTAINER, "node", "--input-type=module", "-e", IMMICH_TRY_KEY, input_text=secret)
+    return proc.returncode == 0 and proc.stdout.strip() == "200"
+
+
+def ensure_immich_api_keys(people):
+    """One API key per person with an Immich account, limited to what the
+    immich plugin reads, so it sees that person's photos and nobody else's.
+    An account only exists after its owner's first sign-in: until then that
+    person is skipped, and gets one at the next start. Returns False when a
+    key was minted but Immich refused it - the bump that changed how keys are
+    stored."""
+    if not pilib.container_is_running(IMMICH):
+        return True
+    key_dir = data_dir() / "secrets" / "immich"
+    for person in people:
+        key_file = key_dir / person["agent"]
+        if not person.get("email") or has_secret_file(key_file):
+            continue
+        secret = secrets.token_urlsafe(32)
+        proc = immich_sql(
+            IMMICH_MINT_SQL,
+            key_name=IMMICH_KEY_NAME,
+            key_hash=hashlib.sha256(secret.encode()).hexdigest(),
+            permissions=IMMICH_PERMISSIONS,
+            email=person["email"],
+        )
+        if proc.returncode != 0:
+            log_warn(f"could not mint {person['agent']}'s Immich key: {proc.stderr.strip()[-200:]}")
+            return False
+        key_id = proc.stdout.strip()
+        if not key_id:
+            log_debug(f"{person['agent']} has no Immich account yet")
+            continue
+        if not immich_key_works(secret):
+            immich_sql(IMMICH_DROP_SQL, key_id=key_id)
+            log_warn(f"Immich refused the key minted for {person['agent']}: has it changed how it stores keys?")
+            return False
+        pilib.write_file_atomic(key_file, secret)
+        safe_chmod(0o600, key_file)
+        try:
+            os.chown(key_file, CONTAINER_UID, CONTAINER_UID)
+        except OSError:
+            log_warn(f"could not chown {key_file} to {CONTAINER_UID}; the gateway cannot read it")
+        log(f"Minted {person['agent']}'s Immich key")
+    return True
 
 
 def main():
@@ -766,10 +858,13 @@ def main():
         restart = True
     ensure_household_rules()
     ensure_nextcloud_app_passwords(read_people())
+    immich_ok = ensure_immich_api_keys(read_people())
     if not restart:
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.
         ensure_room_key_backup()
+    if not immich_ok:
+        die("could not give the assistant an Immich key; config/openclaw/plugins/immich has none to read photos with")
 
 
 if __name__ == "__main__":

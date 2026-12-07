@@ -663,20 +663,23 @@ person took on that day in their own Immich, and the assistant sends each one wi
   (hidden people left out), the town and country, and the albums it is in. The model gets that text
   only. The photos go from Immich to the workspace (`media/immich/`, pruned after a week like
   Nextcloud's) and on to the person through Matrix, never to the model.
-- **The person's own API key.** Immich has no way for an administrator to mint a key for someone
-  else, so the person creates one in Immich (Account settings → API keys) with `asset.read`,
-  `asset.view` and `album.read` for the plugin, and `user.read` for the check below, and the operator
-  stores it with `make assistant-immich-key person=<uid>`. The key is read without echo, checked from
-  inside the gateway's container — it must belong to that person and carry those permissions — and
-  written to `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside every workspace. That
-  person's agent has the tool from its next turn; delete the file, or the key in Immich, to take it
-  away. The family room's agent never gets it.
+- **An API key per person, minted by the bootstrap.** `scripts/openclaw-bootstrap.py` gives
+  everyone with an Immich account a key named "Family assistant (OpenClaw)", limited to `asset.read`,
+  `asset.view` and `album.read`, which the person sees and can delete under API keys in Immich's
+  account settings. Immich's API mints a key only for the account that asks, so the bootstrap writes
+  the row into Immich's database as Immich itself does — the secret's SHA-256 digest — then tries the
+  key from inside the gateway and drops it, failing the start, if Immich refuses it: the bump that
+  changed how keys are stored. The secret goes to `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted
+  outside every workspace. An Immich account exists only after its owner's first sign-in; that
+  person gets a key at the next start. A key deleted in Immich is not minted again until its file is
+  removed. The family room's agent never gets the tool.
 - **By name, on `assistant`.** Immich joins that internal network; the gateway still has no route out.
   Like maigret, the plugin follows the service through `pi-pcloud.reconfigure-on`.
 - **Tested.** `make openclaw-check` runs the plugin against a stand-in Immich: who gets the tool, which
   photos it picks, and that the model gets no image. `make smoke`, which CI runs on every Immich bump,
   checks the running image's `/api/spec.json` for every operation, permission and field the plugin
-  and the key check use, and fails on one Immich has deprecated.
+  uses, and fails on one Immich has deprecated. CI's boot gives the LLDAP admin an Immich account
+  before the bootstraps run, so the minting and the key's first use run there on every pull request.
 
 ### The weekly check
 

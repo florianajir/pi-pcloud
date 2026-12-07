@@ -11,7 +11,7 @@ the web are web_search through the stack's SearXNG, which returns snippets, not
 pages, and maigret_search, which sends a username to maigret's fixed list of
 sites and returns site names and links. system_status reads the host through
 system-tools, which takes a topic and nothing else, and immich_on_this_day reads
-a person's own photos with the API key they gave.
+a person's own photos with an API key of theirs.
 
 One agent per person. The upstream trust model treats everyone allowed to DM a
 gateway as able to steer it, and a shared agent injects the same MEMORY.md into
@@ -55,9 +55,8 @@ STATE_DIR = "/home/node/.openclaw"
 BOT_LOCALPART = "assistant"
 # The image's `node` user.
 CONTAINER_UID = 1000
-# config/openclaw/plugins, the app passwords openclaw-bootstrap.py mints for
-# Nextcloud and the Immich API keys `make assistant-immich-key` stores, as
-# compose/compose-ai.yaml mounts them.
+# config/openclaw/plugins, and the Nextcloud app passwords and Immich API keys
+# openclaw-bootstrap.py mints for them, as compose/compose-ai.yaml mounts them.
 HOUSEHOLD_PLUGINS = "/opt/household-plugins"
 NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
