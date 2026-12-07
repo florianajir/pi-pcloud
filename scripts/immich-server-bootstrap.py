@@ -33,7 +33,6 @@ from pilib import (
     log,
     log_debug,
     log_warn,
-    safe_chmod,
     service_enabled,
 )
 
@@ -111,7 +110,7 @@ def mint_key(person, key_file):
         except OSError as exc:
             log_warn(f"could not write {person['agent']}'s Immich key: {exc.strerror}")
         else:
-            safe_chmod(0o600, key_file)
+            # Already 0600: write_file_atomic writes through mkstemp.
             try:
                 os.chown(key_file, OPENCLAW_UID, OPENCLAW_UID)
             except OSError:
