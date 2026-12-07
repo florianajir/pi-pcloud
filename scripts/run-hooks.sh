@@ -95,8 +95,9 @@ aiometadata:aiometadata-pre-start.sh
 n8n:n8n-pre-start.sh
 '
 
-# immich-server-bootstrap.py before openclaw-bootstrap.py: the latter creates
-# the morning photos of whoever the former gave an Immich key.
+# immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
+# people it mints keys for, and before openclaw-morning-photos-bootstrap.py,
+# which gives whoever has a key their morning job.
 POST_START_HOOKS='
 postgres-bootstrap.sh
 headscale-init.sh
@@ -116,8 +117,9 @@ shelfmark:shelfmark-settings-bootstrap.sh
 audiobookshelf:audiobookshelf-bootstrap.sh
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
-immich-server:immich-server-bootstrap.py
 openclaw:openclaw-bootstrap.py
+immich-server:immich-server-bootstrap.py
+openclaw:openclaw-morning-photos-bootstrap.py
 changedetection:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 homepage-widgets-bootstrap.sh

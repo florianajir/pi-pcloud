@@ -302,7 +302,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | The maigret search | `config/openclaw/plugins/maigret/` |
 | What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
 | The server's status | `config/openclaw/plugins/system-status/` |
-| The photos from a year ago | `config/openclaw/plugins/immich/` |
+| The photos from a year ago | `config/openclaw/plugins/immich/`, the keys from `scripts/immich-server-bootstrap.py`, the morning jobs from `scripts/openclaw-morning-photos-bootstrap.py` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -666,15 +666,15 @@ so a morning job left behind stays silent.
   it; one per ten minutes, so a burst sends its best shot only; screenshots left out. The day is the
   photographer's own, from Immich's `localDateTime`; the message says how many years back it is. On
   29 February the years without one use the 28th.
-- **The morning job never reaches the model.** `scripts/openclaw-bootstrap.py` creates one automation
-  job per person, once, at 08:00 in `TIMEZONE`, whose message is a marker. The plugin's
+- **The morning job never reaches the model.** `scripts/openclaw-morning-photos-bootstrap.py` creates
+  one automation job per person, once, at 08:00 in `TIMEZONE`, whose message is a marker. The plugin's
   `before_agent_reply` hook answers that run itself, with the photos and a caption it writes from
   Immich's data, in `DEFAULT_LANGUAGE` (French or English words, the date in that locale); on a day
   without photos in any of the ten years it answers with silence. A morning costs one Immich search
   per year it looks back, ten at most, each of up to three pages, and no model call. The hook
   needs `hooks.allowConversationAccess` to read the run's message; it claims no other run.
 - **Each person moves or stops their own.** "Send my photos at 7 instead", "stop the morning photos":
-  the assistant changes the job's schedule or removes it, like any reminder. The bootstrap records who
+  the assistant changes the job's schedule or removes it, like any reminder. The hook records who
   already got a job (`${DATA_LOCATION}/openclaw/morning-photos.json`) and never creates a second one, so
   a stopped job stays stopped; asked to start it again, the assistant adds a daily job with the marker,
   which the tool's description gives it.
@@ -686,16 +686,18 @@ so a morning job left behind stays silent.
   they see and can delete under API keys in Immich's account settings. Immich's API mints a key only for
   the account that asks, so `scripts/immich-server-bootstrap.py` writes the row into Immich's database as
   Immich itself does — the secret's SHA-256 digest — then tries the key against Immich and drops it,
-  failing the start, if Immich refuses it: the bump that changed how keys are stored. It mints only
-  while the assistant runs, and runs before `openclaw-bootstrap.py`, which creates the morning job of
-  whoever has a key. The secret goes to
-  `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside every workspace. A key deleted in Immich
+  failing the start, if Immich refuses it: the bump that changed how keys are stored. A key that is
+  not kept is dropped, so none piles up. It mints only while the assistant runs, after
+  `openclaw-bootstrap.py` caches the people and before the morning photos' hook, so a first start
+  converges in one pass. The secret goes to `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside
+  every workspace. A key deleted in Immich
   is not minted again until its file is removed. The family room's agent never gets the tool.
 - **The next morning.** An Immich account and a Matrix account exist only after their owner's first
-  sign-in to each. `openclaw-immich.timer` runs Immich's bootstrap and then
-  `scripts/openclaw-bootstrap.py --immich` every day at 07:30, as does every start of the stack, so
-  someone who signed in yesterday gets their key, and their photos at 08:00. Both take a lock on the
-  key directory, so a timer's run that lands on a start's mints no second key and adds no second job.
+  sign-in to each. `openclaw-immich.timer` runs Immich's bootstrap and then the morning photos' hook
+  every day at 07:30, as does every start of the stack, so someone who signed in yesterday gets their
+  key, and their photos at 08:00. One person's key failing there does not hold back the others' jobs.
+  Both take a lock on the key directory, so a timer's run that lands on a start's mints no second key
+  and adds no second job.
 - **By name, on `assistant`.** Immich joins that internal network; the gateway still has no route out.
   Like maigret, the plugin follows the service through `pi-pcloud.reconfigure-on`.
 - **Tested.** `make openclaw-check` runs the plugin against a stand-in Immich: who gets the tool, which

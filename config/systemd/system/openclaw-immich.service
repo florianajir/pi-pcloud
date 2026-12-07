@@ -9,6 +9,8 @@ Type=oneshot
 # nextcloud-cron.service).
 ExecCondition=/bin/sh __PROJECT_PATH__/scripts/run-if-enabled.sh openclaw
 ExecCondition=/bin/sh __PROJECT_PATH__/scripts/run-if-enabled.sh immich-server
-# The keys first: the morning photos go to whoever has one.
-ExecStart=/usr/bin/python3 __PROJECT_PATH__/scripts/immich-server-bootstrap.py
-ExecStart=/usr/bin/python3 __PROJECT_PATH__/scripts/openclaw-bootstrap.py --immich
+# The keys first: the morning photos go to whoever has one. One person's key
+# failing must not hold back the jobs of those who have theirs; the failure
+# still shows in the journal, and blocks CI's boot.
+ExecStart=-/usr/bin/python3 __PROJECT_PATH__/scripts/immich-server-bootstrap.py
+ExecStart=/usr/bin/python3 __PROJECT_PATH__/scripts/openclaw-morning-photos-bootstrap.py

@@ -23,20 +23,14 @@
    scope changed.
 6. Its Nextcloud side, when Nextcloud runs: an app password per person, which
    the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with.
-7. Its Immich side, when Immich runs: once per person who has an Immich key
-   (minted by scripts/immich-server-bootstrap.py) and can be written to, a
-   morning job sending them their photos of that day in an earlier year.
 
 Its Forgejo side is scripts/openclaw-sync.py's, which runs whenever Forgejo
-starts or stops rather than when this does.
+starts or stops rather than when this does. The morning photos are
+scripts/openclaw-morning-photos-bootstrap.py's, after Immich's keys.
 
 Restarts the gateway once if the account, the people, the family room or the
 memory indexes' scope changed, or if the config it runs is not the one last
 rendered. Idempotent: the next start redoes nothing that is already in place.
-
-`--immich` runs step 7 alone, for openclaw-immich.timer every morning, after
-that day's keys: an Immich or Matrix account appears at its owner's first
-sign-in, not at a start.
 """
 
 import hashlib
@@ -56,7 +50,6 @@ from pilib import (
     CurlError,
     assistant_people,
     die,
-    directory_lock,
     fix_ownership,
     get_env_value,
     has_secret_file,
@@ -727,95 +720,6 @@ def ensure_nextcloud_app_passwords(people):
         log(f"Minted {person['agent']}'s Nextcloud app password")
 
 
-# --- 7. Immich ---
-
-IMMICH = "pi-immich"
-
-# The morning photos: one job per person, created once. A person who moves it
-# or stops it, through their assistant, keeps it that way: the record of who
-# already got one is what stops it coming back at the next run.
-MORNING_PHOTOS_FILE = "morning-photos.json"
-MORNING_PHOTOS_NAME = "Morning photos from a year ago"
-MORNING_PHOTOS_CRON = "0 8 * * *"
-# config/openclaw/plugins/immich's MORNING_MARKER: its before_agent_reply hook
-# answers the job with the photos, so the run never reaches the model.
-MORNING_PHOTOS_MARKER = "[immich:on-this-day]"
-
-
-def morning_photos_command(agent, user_id, timezone):
-    """The CLI call that creates one person's job, delivered to their own
-    conversation with the assistant. tests/openclaw-config-contract.py checks
-    every flag against the pinned image."""
-    return [
-        "node", "openclaw.mjs", "automations", "add",
-        "--agent", agent, "--name", MORNING_PHOTOS_NAME,
-        "--cron", MORNING_PHOTOS_CRON, "--tz", timezone, "--exact",
-        "--session", "isolated", "--message", MORNING_PHOTOS_MARKER, "--tools", "",
-        "--announce", "--channel", "matrix", "--to", user_id,
-        "--declaration-key", f"pi-pcloud:morning-photos:{agent}", "--json",
-    ]  # fmt: skip
-
-
-def ensure_morning_photos(people, server_name, key_dir):
-    """A daily job for each person who has an Immich key and a Matrix account.
-    Returns False when one could not be created."""
-    state_file = data_dir() / MORNING_PHOTOS_FILE
-    try:
-        given = json.loads(state_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        given = {}
-    timezone = get_env_value("TIMEZONE") or "Europe/Paris"
-    ok = True
-    created = False
-    for person in people:
-        user_id = f"@{person['id']}:{server_name}"
-        if person["agent"] in given or not has_secret_file(key_dir / person["agent"]):
-            continue
-        if not matrix_account_exists(user_id):
-            continue
-        command = morning_photos_command(person["agent"], user_id, timezone)
-        # A timeout must not skip the state write below: the jobs already
-        # created in this run would be created again at the next.
-        try:
-            proc = docker("exec", CONTAINER, *command, timeout=120)
-        except subprocess.TimeoutExpired:
-            log_warn(f"creating {person['agent']}'s morning photos timed out")
-            ok = False
-            continue
-        try:
-            added = json.loads(proc.stdout) if proc.returncode == 0 else {}
-        except json.JSONDecodeError:
-            added = {}
-        if not isinstance(added, dict):
-            added = {}
-        job_id = added.get("id") or (added.get("job") or {}).get("id")
-        if not job_id:
-            log_warn(f"could not create {person['agent']}'s morning photos: {proc.stderr.strip()[-300:]}")
-            ok = False
-            continue
-        given[person["agent"]] = job_id
-        created = True
-        log(f"Created {person['agent']}'s morning photos, at 08:00")
-    if created:
-        pilib.write_file_atomic(state_file, json.dumps(given, indent=2) + "\n")
-        fix_ownership(state_file)
-    return ok
-
-
-def ensure_immich_side(people, server_name):
-    """Step 7, at every start and every morning (--immich). Dies when it should
-    have created someone's job and could not."""
-    key_dir = pilib.assistant_secret_dir("immich")
-    if not pilib.container_is_running(IMMICH) or key_dir is None:
-        return
-    # Also taken by scripts/immich-server-bootstrap.py: a timer's run that lands
-    # on a start's would otherwise add a second job for the same person.
-    with directory_lock(key_dir):
-        jobs_ok = ensure_morning_photos(people, server_name, key_dir)
-    if not jobs_ok:
-        die("could not create someone's morning photos; the next run tries again")
-
-
 def main():
     if not pilib.wait_for_container(CONTAINER):
         die(f"{CONTAINER} is not running")
@@ -852,20 +756,7 @@ def main():
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.
         ensure_room_key_backup()
-    ensure_immich_side(assistant_people(), server_name)
-
-
-def immich_only():
-    """Step 7 on its own: keys and morning photos for whoever signed in to
-    Immich or the chat since the last run. Nothing here restarts the gateway."""
-    if not pilib.container_is_running(CONTAINER):
-        log_debug(f"{CONTAINER} is not running; nothing to do")
-        return
-    ensure_immich_side(assistant_people(), f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--immich"]:
-        immich_only()
-    else:
-        main()
+    main()

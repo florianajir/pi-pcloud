@@ -127,8 +127,10 @@ function checkZone(zone) {
 function normalizeSchedule(schedule, timeZone, now) {
   if (!isRecord(schedule)) return schedule;
   if (schedule.tz !== undefined) checkZone(schedule.tz);
-  if (schedule.kind !== "at") return schedule;
+  if (schedule.kind === "cron") return schedule;
   const { in: delay, tz, ...rest } = schedule;
+  // An interval has no clock to read a zone on.
+  if (schedule.kind !== "at") return rest;
   if (delay !== undefined) return { ...rest, at: new Date(now + durationMs(delay)).toISOString() };
   if (typeof schedule.at === "string" && !HAS_OFFSET.test(schedule.at.trim())) {
     return { ...rest, at: homeTimeToIso(schedule.at, tz ?? timeZone) };
@@ -246,12 +248,16 @@ function guard(params, { people, timeZone, agentId, now }) {
   if (REFUSED_ACTIONS.has(action)) refuse(`${action} is not available here`);
   if (action !== "add" && action !== "update") return params;
   const job = isRecord(params.job) ? { ...params.job } : params.job;
-  if (isRecord(job) && job.schedule !== undefined) job.schedule = normalizeSchedule(job.schedule, timeZone, now);
+  const normalize = () => {
+    if (isRecord(job) && job.schedule !== undefined) job.schedule = normalizeSchedule(job.schedule, timeZone, now);
+  };
   if (action === "update") {
+    normalize();
     checkJob(job, UPDATE_FIELDS, action);
     return { ...params, job };
   }
   try {
+    normalize();
     return { ...params, job: guardAdd(job, people, agentId) };
   } catch (error) {
     if (error instanceof Refusal) refuse(`${error.message}. Expected ${JOB_SHAPE}`);

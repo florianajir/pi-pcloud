@@ -58,7 +58,8 @@ BOT_LOCALPART = "assistant"
 # The image's `node` user.
 CONTAINER_UID = OPENCLAW_UID
 # config/openclaw/plugins, and the Nextcloud app passwords and Immich API keys
-# openclaw-bootstrap.py mints for them, as compose/compose-ai.yaml mounts them.
+# openclaw-bootstrap.py and immich-server-bootstrap.py mint for them, as
+# compose/compose-ai.yaml mounts them.
 HOUSEHOLD_PLUGINS = "/opt/household-plugins"
 NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"

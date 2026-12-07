@@ -11,9 +11,10 @@ that changes how keys are stored fails here rather than in the plugin.
 Only while the assistant runs: the people are those openclaw-bootstrap.py
 caches from LLDAP, and each key goes to the directory compose mounts into the
 gateway. An Immich account exists only after its owner's first sign-in, so
-openclaw-immich.timer also runs this every morning. Before openclaw-bootstrap.py
-in scripts/run-hooks.sh, which creates the morning photos of whoever has a key.
-Idempotent: a person with a key is skipped.
+openclaw-immich.timer also runs this every morning. Between openclaw-bootstrap.py,
+which caches the people, and openclaw-morning-photos-bootstrap.py, which gives
+whoever has a key their morning job, in scripts/run-hooks.sh. Idempotent: a
+person with a key is skipped.
 """
 
 import hashlib
@@ -66,14 +67,17 @@ console.log(status);
 def key_answer(secret):
     """200 when the key works, 401/403 when Immich refuses it, 0 when it did
     not answer."""
-    proc = subprocess.run(
-        ["docker", "exec", "-i", CONTAINER, "node", "--input-type=module", "-e", TRY_KEY],
-        input=secret,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["docker", "exec", "-i", CONTAINER, "node", "--input-type=module", "-e", TRY_KEY],
+            input=secret,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return 0
     try:
         return int(proc.stdout.strip().splitlines()[-1])
     except (IndexError, ValueError):
@@ -101,21 +105,28 @@ def mint_key(person, key_file):
         log_debug(f"{person['agent']} has no Immich account yet")
         return True
     answer = key_answer(secret)
+    if answer == 200:
+        try:
+            pilib.write_file_atomic(key_file, secret)
+        except OSError as exc:
+            log_warn(f"could not write {key_file}: {exc}")
+        else:
+            safe_chmod(0o600, key_file)
+            try:
+                os.chown(key_file, OPENCLAW_UID, OPENCLAW_UID)
+            except OSError:
+                log_warn(f"could not chown {key_file} to {OPENCLAW_UID}; the gateway cannot read it")
+            log(f"Minted {person['agent']}'s Immich key for the assistant")
+            return True
+    # A key that is not kept is dropped: the next run mints another, and they
+    # would pile up in the person's Immich settings.
+    if pilib.postgres_sql("immich", DROP_SQL, key_id=key_id).returncode != 0:
+        log_warn(f"could not drop the untried key {key_id}; {person['agent']} can delete it in Immich")
+    if answer in (401, 403):
+        log_warn(f"Immich refused the key minted for {person['agent']}: has it changed how it stores keys?")
+        return False
     if answer != 200:
-        if pilib.postgres_sql("immich", DROP_SQL, key_id=key_id).returncode != 0:
-            log_warn(f"could not drop the untried key {key_id}; {person['agent']} can delete it in Immich")
-        if answer in (401, 403):
-            log_warn(f"Immich refused the key minted for {person['agent']}: has it changed how it stores keys?")
-            return False
         log_warn(f"Immich did not answer the key minted for {person['agent']}; the next run retries")
-        return True
-    pilib.write_file_atomic(key_file, secret)
-    safe_chmod(0o600, key_file)
-    try:
-        os.chown(key_file, OPENCLAW_UID, OPENCLAW_UID)
-    except OSError:
-        log_warn(f"could not chown {key_file} to {OPENCLAW_UID}; the gateway cannot read it")
-    log(f"Minted {person['agent']}'s Immich key for the assistant")
     return True
 
 

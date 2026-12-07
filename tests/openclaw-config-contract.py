@@ -499,7 +499,12 @@ GUARD_CASES = {
     "an unknown zone is refused": (
         "alice",
         {"action": "add", "job": guard_job(schedule={"kind": "at", "at": "2030-01-01T08:00", "tz": "Mars/Olympus"})},
-        lambda r: r["block"] is True and "schedule.tz" in r["blockReason"],
+        lambda r: r["block"] is True and "schedule.tz" in r["blockReason"] and "Expected job:" in r["blockReason"],
+    ),
+    "an interval drops a zone it has no clock for": (
+        "alice",
+        {"action": "add", "job": guard_job(schedule={"kind": "every", "everyMs": 7200000, "tz": "Asia/Tokyo"})},
+        lambda r: r["params"]["job"]["schedule"] == {"kind": "every", "everyMs": 7200000},
     ),
     "a missing sessionTarget becomes isolated": (
         "alice",
@@ -912,18 +917,18 @@ def check_immich(image):
     return False
 
 
-_bootstrap_spec = importlib.util.spec_from_file_location(
-    "openclaw_bootstrap", ROOT / "scripts" / "openclaw-bootstrap.py"
+_morning_spec = importlib.util.spec_from_file_location(
+    "openclaw_morning_photos", ROOT / "scripts" / "openclaw-morning-photos-bootstrap.py"
 )
-bootstrap = importlib.util.module_from_spec(_bootstrap_spec)
-_bootstrap_spec.loader.exec_module(bootstrap)
+morning_photos = importlib.util.module_from_spec(_morning_spec)
+_morning_spec.loader.exec_module(morning_photos)
 
 
 def check_morning_photos_command(image):
-    """True when every flag openclaw-bootstrap.py creates a morning job with is
+    """True when every flag openclaw-morning-photos-bootstrap.py creates a job with is
     one the pinned image's `automations add` takes: CI's boot has no Matrix
     account, so it never creates one."""
-    command = bootstrap.morning_photos_command("alice", "@alice:chat.test.local", "UTC")
+    command = morning_photos.morning_photos_command("alice", "@alice:chat.test.local", "UTC")
     flags = [arg for arg in command if arg.startswith("--")]
     result = subprocess.run(
         ["docker", "run", "--rm", *docker_args(), image, *command[1:4], "--help"],
