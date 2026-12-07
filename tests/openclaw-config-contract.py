@@ -479,6 +479,28 @@ GUARD_CASES = {
         {"action": "add", "job": guard_job(schedule={"kind": "at", "at": "2030-01-01T08:00"})},
         lambda r: r["params"]["job"]["schedule"]["at"] == "2030-01-01T07:00:00.000Z",
     ),
+    "a time in a zone the person names is read in that zone": (
+        "alice",
+        {
+            "action": "add",
+            "job": guard_job(schedule={"kind": "at", "at": "2030-01-01T08:00", "tz": "America/New_York"}),
+        },
+        lambda r: r["params"]["job"]["schedule"] == {"kind": "at", "at": "2030-01-01T13:00:00.000Z"},
+    ),
+    "a cron job keeps the zone the person names": (
+        "alice",
+        {
+            "action": "update",
+            "jobId": "j",
+            "job": {"schedule": {"kind": "cron", "expr": "0 7 * * *", "tz": "Asia/Tokyo"}},
+        },
+        lambda r: r["params"]["job"]["schedule"]["tz"] == "Asia/Tokyo",
+    ),
+    "an unknown zone is refused": (
+        "alice",
+        {"action": "add", "job": guard_job(schedule={"kind": "at", "at": "2030-01-01T08:00", "tz": "Mars/Olympus"})},
+        lambda r: r["block"] is True and "schedule.tz" in r["blockReason"],
+    ),
     "a missing sessionTarget becomes isolated": (
         "alice",
         {"action": "add", "job": guard_job()},

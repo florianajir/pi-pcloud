@@ -23,10 +23,9 @@
    scope changed.
 6. Its Nextcloud side, when Nextcloud runs: an app password per person, which
    the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with.
-7. Its Immich side, when Immich runs: an API key per person, which the immich
-   plugin (config/openclaw/plugins/immich) reads their photos with, and once
-   per person who can be written to, a morning job sending them their photos
-   of that day in an earlier year.
+7. Its Immich side, when Immich runs: once per person who has an Immich key
+   (minted by scripts/immich-server-bootstrap.py) and can be written to, a
+   morning job sending them their photos of that day in an earlier year.
 
 Its Forgejo side is scripts/openclaw-sync.py's, which runs whenever Forgejo
 starts or stops rather than when this does.
@@ -35,8 +34,9 @@ Restarts the gateway once if the account, the people, the family room or the
 memory indexes' scope changed, or if the config it runs is not the one last
 rendered. Idempotent: the next start redoes nothing that is already in place.
 
-`--immich` runs step 7 alone, for openclaw-immich.timer every morning: an
-Immich or Matrix account appears at its owner's first sign-in, not at a start.
+`--immich` runs step 7 alone, for openclaw-immich.timer every morning, after
+that day's keys: an Immich or Matrix account appears at its owner's first
+sign-in, not at a start.
 """
 
 import hashlib
@@ -44,7 +44,6 @@ import hmac
 import json
 import os
 import re
-import secrets
 import subprocess
 import sys
 import time
@@ -52,11 +51,15 @@ from urllib.parse import quote
 
 import pilib
 from pilib import (
+    OPENCLAW_UID,
     TUWUNEL,
     CurlError,
+    assistant_people,
     die,
+    directory_lock,
     fix_ownership,
     get_env_value,
+    has_secret_file,
     log,
     log_debug,
     log_warn,
@@ -83,7 +86,7 @@ ADMIN_GROUP = "admin"
 # as one of two fixed words (Synapse's protocol, which Tuwunel implements).
 REGISTER_AS_USER = b"notadmin"
 # The image's `node` user, which the state volume's files belong to.
-CONTAINER_UID = 1000
+CONTAINER_UID = OPENCLAW_UID
 
 # Every generation of a plugin's install: a reinstall writes a sibling
 # `openclaw-matrix-<hash>__openclaw-generation__<id>` before retiring the old
@@ -412,13 +415,6 @@ def sync_people():
     return True
 
 
-def read_people():
-    try:
-        return json.loads((data_dir() / "people.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-
-
 def runs_stale_config():
     """Whether the gateway runs an older openclaw.json than the one rendered.
     compose mounts that file on its own, and write_file_atomic replaces it with
@@ -593,7 +589,7 @@ PLACE_RULES = f"""
 
 
 def ensure_household_rules():
-    agents = [person["agent"] for person in read_people()]
+    agents = [person["agent"] for person in assistant_people()]
     if family_room_state().get("room_id"):
         agents.append(FAMILY_AGENT)
     if not agents:
@@ -702,17 +698,6 @@ def mint_app_password(account):
     return lines[-1]
 
 
-def has_secret_file(token_file):
-    """The directory belongs to the gateway's uid, mode 0700: a non-root run
-    by another user cannot look inside, and could not write a new one either."""
-    try:
-        return bool(token_file.read_text(encoding="utf-8").strip())
-    except FileNotFoundError:
-        return False
-    except PermissionError:
-        return True
-
-
 def ensure_nextcloud_app_passwords(people):
     """One app password per person, minted as that person by occ, so the
     plugin acts with exactly their rights and nobody else's. A person whose
@@ -745,105 +730,6 @@ def ensure_nextcloud_app_passwords(people):
 # --- 7. Immich ---
 
 IMMICH = "pi-immich"
-# What the person sees under API keys in Immich's account settings, where they
-# can delete it.
-IMMICH_KEY_NAME = "Family assistant (OpenClaw)"
-# What config/openclaw/plugins/immich calls, and nothing more.
-IMMICH_PERMISSIONS = "asset.read,asset.view,album.read"
-# Immich mints a key only for the account that asks - its API has no admin route
-# to give someone one - so the row goes the way AGENTS.md allows when there is
-# no API: through the database, as Immich's own ApiKeyService writes it (the
-# SHA-256 digest of the secret). It lives here rather than in an Immich
-# bootstrap because the key is the assistant's, and is tried through the
-# plugin's own path before it is kept.
-IMMICH_MINT_SQL = """
-INSERT INTO api_key (name, key, "userId", permissions)
-SELECT :'key_name', decode(:'key_hash', 'hex'), id, string_to_array(:'permissions', ',')::varchar[]
-FROM "user" WHERE lower(email) = lower(:'email') AND "deletedAt" IS NULL
-RETURNING id;
-"""
-IMMICH_DROP_SQL = "DELETE FROM api_key WHERE id = :'key_id';\n"
-# From inside the gateway, on the `assistant` network, as the plugin calls it.
-# Prints the HTTP status, or 0 when Immich did not answer at all.
-IMMICH_TRY_KEY = """
-const key = (await new Response(process.stdin).text()).trim();
-const status = await fetch("http://immich-server:2283/api/search/metadata", {
-  method: "POST",
-  headers: { "x-api-key": key, "content-type": "application/json" },
-  body: JSON.stringify({ size: 1 }),
-  signal: AbortSignal.timeout(30000),
-}).then((response) => response.status, () => 0);
-console.log(status);
-"""
-
-
-def immich_key_answer(secret):
-    """200 when the key works, 401/403 when Immich refuses it, 0 when it did
-    not answer."""
-    proc = docker("exec", "-i", CONTAINER, "node", "--input-type=module", "-e", IMMICH_TRY_KEY, input_text=secret)
-    try:
-        return int(proc.stdout.strip().splitlines()[-1])
-    except (IndexError, ValueError):
-        return 0
-
-
-def readable_key_dir():
-    """The key directory, or None when this run cannot look inside it: it
-    belongs to the gateway's uid, mode 0700, so a non-root run sees no file -
-    and must not take that for "nobody has a key"."""
-    key_dir = data_dir() / "secrets" / "immich"
-    return key_dir if os.access(key_dir, os.R_OK | os.X_OK) else None
-
-
-def ensure_immich_api_keys(people):
-    """One API key per person with an Immich account, limited to what the
-    immich plugin reads, so it sees that person's photos and nobody else's.
-    An account only exists after its owner's first sign-in: until then that
-    person is skipped, and gets one at the next run. Returns False when a key
-    was minted but Immich refused it - the bump that changed how keys are
-    stored. Immich not answering is not that: the key is dropped and the next
-    run tries again."""
-    key_dir = readable_key_dir()
-    if key_dir is None:
-        log_debug("the Immich key directory is not readable by this user; skipping the keys")
-        return True
-    for person in people:
-        key_file = key_dir / person["agent"]
-        if not person.get("email") or key_file.exists():
-            continue
-        secret = secrets.token_urlsafe(32)
-        proc = pilib.postgres_sql(
-            "immich",
-            IMMICH_MINT_SQL,
-            key_name=IMMICH_KEY_NAME,
-            key_hash=hashlib.sha256(secret.encode()).hexdigest(),
-            permissions=IMMICH_PERMISSIONS,
-            email=person["email"],
-        )
-        if proc.returncode != 0:
-            log_warn(f"could not mint {person['agent']}'s Immich key: psql failed")
-            return False
-        key_id = proc.stdout.strip()
-        if not key_id:
-            log_debug(f"{person['agent']} has no Immich account yet")
-            continue
-        answer = immich_key_answer(secret)
-        if answer != 200:
-            pilib.postgres_sql("immich", IMMICH_DROP_SQL, key_id=key_id)
-            if answer in (401, 403):
-                log_warn(f"Immich refused the key minted for {person['agent']}: has it changed how it stores keys?")
-                return False
-            log_warn(f"Immich did not answer the key minted for {person['agent']}; the next run retries")
-            continue
-        pilib.write_file_atomic(key_file, secret)
-        safe_chmod(0o600, key_file)
-        try:
-            os.chown(key_file, CONTAINER_UID, CONTAINER_UID)
-        except OSError:
-            log_warn(f"could not chown {key_file} to {CONTAINER_UID}; the gateway cannot read it")
-        log(f"Minted {person['agent']}'s Immich key")
-    return True
-
 
 # The morning photos: one job per person, created once. A person who moves it
 # or stops it, through their assistant, keeps it that way: the record of who
@@ -870,13 +756,9 @@ def morning_photos_command(agent, user_id, timezone):
     ]  # fmt: skip
 
 
-def ensure_morning_photos(people, server_name):
+def ensure_morning_photos(people, server_name, key_dir):
     """A daily job for each person who has an Immich key and a Matrix account.
     Returns False when one could not be created."""
-    key_dir = readable_key_dir()
-    if key_dir is None:
-        log_debug("the Immich key directory is not readable by this user; skipping the morning photos")
-        return True
     state_file = data_dir() / MORNING_PHOTOS_FILE
     try:
         given = json.loads(state_file.read_text(encoding="utf-8"))
@@ -887,15 +769,24 @@ def ensure_morning_photos(people, server_name):
     created = False
     for person in people:
         user_id = f"@{person['id']}:{server_name}"
-        if person["agent"] in given or not (key_dir / person["agent"]).exists():
+        if person["agent"] in given or not has_secret_file(key_dir / person["agent"]):
             continue
         if not matrix_account_exists(user_id):
             continue
         command = morning_photos_command(person["agent"], user_id, timezone)
-        proc = docker("exec", CONTAINER, *command, timeout=120)
+        # A timeout must not skip the state write below: the jobs already
+        # created in this run would be created again at the next.
+        try:
+            proc = docker("exec", CONTAINER, *command, timeout=120)
+        except subprocess.TimeoutExpired:
+            log_warn(f"creating {person['agent']}'s morning photos timed out")
+            ok = False
+            continue
         try:
             added = json.loads(proc.stdout) if proc.returncode == 0 else {}
         except json.JSONDecodeError:
+            added = {}
+        if not isinstance(added, dict):
             added = {}
         job_id = added.get("id") or (added.get("job") or {}).get("id")
         if not job_id:
@@ -913,16 +804,14 @@ def ensure_morning_photos(people, server_name):
 
 def ensure_immich_side(people, server_name):
     """Step 7, at every start and every morning (--immich). Dies when it should
-    have given someone their key or job and could not."""
-    if not pilib.container_is_running(IMMICH):
+    have created someone's job and could not."""
+    key_dir = pilib.assistant_secret_dir("immich")
+    if not pilib.container_is_running(IMMICH) or key_dir is None:
         return
-    if not pilib.wait_for_health(IMMICH):
-        log_warn(f"{IMMICH} is not healthy; the next run gives out the keys and morning photos")
-        return
-    keys_ok = ensure_immich_api_keys(people)
-    jobs_ok = ensure_morning_photos(people, server_name)
-    if not keys_ok:
-        die("could not give the assistant an Immich key; config/openclaw/plugins/immich has none to read photos with")
+    # Also taken by scripts/immich-server-bootstrap.py: a timer's run that lands
+    # on a start's would otherwise add a second job for the same person.
+    with directory_lock(key_dir):
+        jobs_ok = ensure_morning_photos(people, server_name, key_dir)
     if not jobs_ok:
         die("could not create someone's morning photos; the next run tries again")
 
@@ -947,7 +836,7 @@ def main():
     password = matrix_password()
     restart = ensure_bot_account(server_name, password)
     restart = sync_people() or restart
-    restart = ensure_family_room(server_name, password, read_people()) or restart
+    restart = ensure_family_room(server_name, password, assistant_people()) or restart
     restart = runs_stale_config() or restart
     # After the steps above, which re-render the config it is read from.
     scope = memory_scope()
@@ -958,12 +847,12 @@ def main():
         restart_gateway(scope if reindex else None)
         restart = True
     ensure_household_rules()
-    ensure_nextcloud_app_passwords(read_people())
+    ensure_nextcloud_app_passwords(assistant_people())
     if not restart:
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.
         ensure_room_key_backup()
-    ensure_immich_side(read_people(), server_name)
+    ensure_immich_side(assistant_people(), server_name)
 
 
 def immich_only():
@@ -972,7 +861,7 @@ def immich_only():
     if not pilib.container_is_running(CONTAINER):
         log_debug(f"{CONTAINER} is not running; nothing to do")
         return
-    ensure_immich_side(read_people(), f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}")
+    ensure_immich_side(assistant_people(), f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}")
 
 
 if __name__ == "__main__":

@@ -25,6 +25,11 @@ or `position` to `add`, and no other job field.
   once delivered.
 - **Recurring.** `{"kind": "cron", "expr": "0 8 * * 1"}` (every Monday at
   8:00 on the family's clock). At most once an hour, with one fixed minute.
+- **Another time zone**, only when the person names one ("8:00 New York
+  time", "à 9 h heure de Tokyo"): add its name to the schedule, as in
+  `{"kind": "at", "at": "2030-01-31T08:00", "tz": "America/New_York"}` or
+  `{"kind": "cron", "expr": "0 9 * * *", "tz": "Asia/Tokyo"}`. Otherwise
+  leave `tz` out.
 - **What.** `payload.message` is what the reminder must say, written as you
   would say it to the person, in their language.
 - **Where.** Leave `delivery` out: the reminder comes back into this

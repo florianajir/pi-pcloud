@@ -13,7 +13,9 @@
  * A reminder for someone else is rewritten here: it runs isolated and without
  * tools, so the run that writes to them sees neither the creator's
  * conversation nor their files, and its prompt names the creator, so the
- * recipient knows who it is from. Updates cannot retarget a job or change what
+ * recipient knows who it is from. One exception, accepted: one whose text is
+ * the morning photos' marker gets the creator's photos of the day from
+ * config/openclaw/plugins/immich. Updates cannot retarget a job or change what
  * it runs, since the stored job is not visible here: remove and add instead.
  *
  * Every run is a model turn on the family's shared free quota, so a recurring
@@ -22,8 +24,9 @@
  * The model gets times wrong - local time labelled UTC, a day off - so a
  * one-shot may give a delay (`in: "10m"`), turned into a time here from the
  * gateway's clock, and a time without an offset is read in the home time zone
- * rather than UTC. A missing sessionTarget, which OpenClaw requires, becomes
- * isolated, and every refusal of an add shows the shape expected.
+ * rather than UTC, or in the zone the person named (`tz`), which OpenClaw
+ * takes only on a cron job. A missing sessionTarget, which OpenClaw requires,
+ * becomes isolated, and every refusal of an add shows the shape expected.
  *
  * An allowlist of the job's fields rather than a denylist: a release that adds
  * a way to route a job is refused here until it is reviewed.
@@ -60,7 +63,7 @@ const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 const LOCAL_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
 const JOB_SHAPE =
   'job: {"name": "...", "schedule": {"kind": "at", "in": "10m"} or {"kind": "at", "at": "YYYY-MM-DDTHH:MM"} ' +
-  '(home time), "payload": {"kind": "agentTurn", "message": "..."}}, plus "delivery": {"to": "<name>"} ' +
+  '(home time, or add "tz": "<zone>"), "payload": {"kind": "agentTurn", "message": "..."}}, plus "delivery": {"to": "<name>"} ' +
   "for another family member";
 // The forms the Matrix plugin accepts for a user target.
 const USER_TARGET_PREFIX = /^(matrix:)?(user:)?/i;
@@ -108,15 +111,29 @@ function homeTimeToIso(at, timeZone) {
   return new Date(wall - zoneOffsetMs(first, timeZone)).toISOString();
 }
 
-/** The schedule as OpenClaw takes it: a one-shot's delay or home time made absolute. */
+function checkZone(zone) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+  } catch {
+    refuse(`schedule.tz must be a time zone such as "America/New_York", not ${JSON.stringify(zone)}`);
+  }
+}
+
+/**
+ * The schedule as OpenClaw takes it: a one-shot's delay, or its time without
+ * an offset, made absolute - in the zone the person named, else at home. A cron
+ * job without tz runs on the gateway's clock, which compose sets to TIMEZONE.
+ */
 function normalizeSchedule(schedule, timeZone, now) {
-  if (!isRecord(schedule) || schedule.kind !== "at") return schedule;
-  const { in: delay, ...rest } = schedule;
+  if (!isRecord(schedule)) return schedule;
+  if (schedule.tz !== undefined) checkZone(schedule.tz);
+  if (schedule.kind !== "at") return schedule;
+  const { in: delay, tz, ...rest } = schedule;
   if (delay !== undefined) return { ...rest, at: new Date(now + durationMs(delay)).toISOString() };
   if (typeof schedule.at === "string" && !HAS_OFFSET.test(schedule.at.trim())) {
-    return { ...rest, at: homeTimeToIso(schedule.at, timeZone) };
+    return { ...rest, at: homeTimeToIso(schedule.at, tz ?? timeZone) };
   }
-  return schedule;
+  return rest;
 }
 
 function checkSchedule(schedule) {

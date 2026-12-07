@@ -84,10 +84,17 @@ done
 # safe_chmod is the signal because it is lib.sh's host-path helper: a bootstrap
 # that writes inside a container (shelfmark's, through `docker exec`) chowns to
 # the service's own uid instead and must not appear here.
+#
+# Deliberate exceptions, which hand every file they write to a container's uid
+# rather than to the project owner:
+#   immich-server-bootstrap.py - the assistant's Immich keys, for the gateway's
+#                                uid, in a 0700 directory only it reads
+HANDED_TO_A_CONTAINER='immich-server-bootstrap.py'
 for path in "$REPO_DIR"/scripts/*-pre-start.sh "$REPO_DIR"/scripts/*-pre-start.py \
              "$REPO_DIR"/scripts/*bootstrap.sh "$REPO_DIR"/scripts/*bootstrap.py; do
     grep -qE 'safe_chmod[ (](0o)?6[0-7][0-7]' "$path" || continue
     name="$(basename "$path")"
+    case " $HANDED_TO_A_CONTAINER " in *" $name "*) continue ;; esac
     if grep -q 'fix_ownership' "$path"; then
         pass=$((pass + 1))
     else
