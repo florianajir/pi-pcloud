@@ -37,6 +37,7 @@ no volumes. A candidate image can be checked before the bump is committed:
   make openclaw-check image=ghcr.io/openclaw/openclaw:<tag>
 """
 
+import ast
 import copy
 import importlib.util
 import io
@@ -575,38 +576,53 @@ def check_guard_rules(image):
 
 
 # system-status's tool as each agent gets it: the topics it offers, and what it
-# answers a topic outside them (refused before any request: no network here).
+# answers `backups`, an admin topic: refused at once for anyone else, sent on
+# for an admin (and failed, as nothing answers here).
 STATUS_PROBE = """
-const { default: plugin } = await import(process.env.STATUS);
+const plugin = await import(process.env.STATUS);
 let factory;
-plugin.register({ pluginConfig: JSON.parse(process.env.STATUS_CONFIG), registerTool: (fn) => (factory = fn) });
+plugin.default.register({ pluginConfig: JSON.parse(process.env.STATUS_CONFIG), registerTool: (fn) => (factory = fn) });
 const results = {};
 for (const agent of JSON.parse(process.env.STATUS_AGENTS)) {
   const tool = factory({ agentId: agent });
   let refusal = null;
   try {
-    await tool?.execute("probe", { topic: "errors" });
+    await tool?.execute("probe", { topic: "backups" });
   } catch (error) {
     refusal = String(error.message);
   }
-  results[agent] = tool ? { description: tool.description, errorsRefused: refusal?.startsWith("Unknown topic") } : null;
+  const refused = Boolean(refusal?.startsWith("Unknown topic"));
+  results[agent] = tool ? { description: tool.description, refused } : null;
 }
-console.log(JSON.stringify(results));
+const topics = [plugin.TOPICS, plugin.ADMIN_TOPICS].flatMap(Object.keys);
+console.log(JSON.stringify({ results, topics: [...topics, ...plugin.WITHHELD] }));
 """
 
 # agent: (what it should get, check on the probe's answer)
 STATUS_CASES = {
-    "alice": ("an admin gets the diagnostic topics", lambda r: "errors (" in r["description"]),
+    "alice": (
+        "an admin gets the diagnostic topics",
+        lambda r: "backups (" in r["description"] and not r["refused"],
+    ),
     "bob-k": (
         "anyone else gets the vital signs only",
-        lambda r: "memory (" in r["description"] and "errors (" not in r["description"] and r["errorsRefused"],
+        lambda r: "memory (" in r["description"] and "backups (" not in r["description"] and r["refused"],
     ),
     pre_start.FAMILY_AGENT: (
         "the family room never gets the diagnostic topics",
-        lambda r: "disk (" in r["description"] and r["errorsRefused"],
+        lambda r: "disk (" in r["description"] and r["refused"],
     ),
     "stranger": ("an agent outside the household gets no tool", lambda r: r is None),
 }
+
+
+def system_tools_topics():
+    """The topics config/system-tools/app.py serves, from its Topic literal."""
+    tree = ast.parse((ROOT / "config" / "system-tools" / "app.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "Topic" for t in node.targets):
+            return {element.value for element in node.value.slice.elts}
+    return set()
 
 
 def check_system_status(image):
@@ -619,8 +635,16 @@ def check_system_status(image):
         "STATUS_AGENTS": json.dumps(list(STATUS_CASES)),
     }
     result = subprocess.run(
-        ["docker", "run", "--rm", *docker_args([f"{k}={v}" for k, v in env.items()]), image]
-        + ["--input-type=module", "-e", STATUS_PROBE],
+        [
+            "docker",
+            "run",
+            "--rm",
+            *docker_args([f"{k}={v}" for k, v in env.items()]),
+            image,
+            "--input-type=module",
+            "-e",
+            STATUS_PROBE,
+        ],
         capture_output=True,
         text=True,
         timeout=120,
@@ -633,10 +657,13 @@ def check_system_status(image):
         failed = [f"the probe printed no answers (exit {result.returncode}): {result.stderr.strip()[-500:]}"]
     else:
         failed = [
-            f"{rule}: {json.dumps(answers.get(agent))[:300]}"
+            f"{rule}: {json.dumps(answers['results'].get(agent))[:300]}"
             for agent, (rule, ok) in STATUS_CASES.items()
-            if not holds(ok, answers.get(agent))
+            if not holds(ok, answers["results"].get(agent))
         ]
+        served, sorted_out = system_tools_topics(), set(answers["topics"])
+        if served != sorted_out:
+            failed.append(f"the plugin sorts {sorted(sorted_out)}, system-tools serves {sorted(served)}")
     if not failed:
         print(f"PASS system-status's topics per agent ({len(STATUS_CASES)} cases)", flush=True)
         return True

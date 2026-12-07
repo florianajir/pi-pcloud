@@ -628,15 +628,19 @@ the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconf
 
 - **Vital signs for everyone, diagnostics for admins.** Every agent, the family room's included, gets
   `overview`, `disk`, `cpu`, `memory` and `uptime`. The diagnostic topics — `anomalies`, `services`,
-  `restarts`, `errors`, `backups` and `devices` — name every container, quote their logs and list
-  each person's devices, so only the agents of people in the LLDAP `admin` group get them, never the
-  family room's. `scripts/openclaw-bootstrap.py` reads that group into `people.json`.
+  `restarts`, `backups` and `devices` — name every container and list each person's devices, so only
+  the agents of people in the LLDAP `admin` group get them, never the family room's.
+  `scripts/openclaw-bootstrap.py` reads that group into `people.json` when the stack starts and on
+  `make update`: a change of group reaches the assistant then.
+- **No `errors`.** Every tool result goes to the cloud model, and a crashing service's log tail can
+  hold a connection string; `make doctor` and Open WebUI's local model still read it.
 - **The plugin draws the line, not system-tools**, which answers any topic to anything on `ai`. The
   agents reach it only through this tool: they have nothing that fetches a URL.
-- **Log lines and device names come back as untrusted text**, in the envelope web content gets: a
-  crashing service or a device's name can carry an instruction.
+- **Device names come back as untrusted text**, in the envelope web content gets: anyone on the
+  tailnet names their own device.
 - **Tested.** `make openclaw-check` asks the plugin, for an admin, someone else, the family room and an
-  unknown agent, which topics it offers and whether it refuses `errors`.
+  unknown agent, which topics it offers and whether it refuses an admin one, and checks that the
+  plugin sorts every topic `config/system-tools/app.py` serves.
 
 ### The weekly check
 
@@ -938,7 +942,9 @@ There is deliberately **no `network` topic**: routes and link speeds are static 
 ### Extending it
 
 - **Another model, same capability:** add `server:pi-system` to its `toolIds` in **Workspace → Models**; the tool server itself is registered once, globally.
-- **A new topic:** extend `TOPICS` and the `Topic` literal in `config/system-tools/app.py`.
+- **A new topic:** extend `TOPICS` and the `Topic` literal in `config/system-tools/app.py`, and sort it
+  into the assistant's `TOPICS`, `ADMIN_TOPICS` or `WITHHELD` in
+  `config/openclaw/plugins/system-status/index.js`; `make openclaw-check` fails until you do.
 - **Another drive:** add its mount point to `FILESYSTEMS` in the same file (one that is not mounted is skipped, so a drive that comes and goes is safe to list).
 
 Either way, `docker compose build system-tools` afterwards.

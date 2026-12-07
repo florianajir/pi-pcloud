@@ -511,7 +511,8 @@ That discloses the tailnet inventory (device names and their owners), and `/stat
 the log tail of whatever is failing — empty in normal operation, but a crashing service often prints a
 connection string. Reaching any of it requires code execution in a `frontend` container first. The
 same holds on `ai`, where the assistant's `system_status` plugin offers the diagnostic topics only to
-admins' agents: the line is drawn in the plugin, and no agent has a tool that fetches a URL.
+admins' agents and `errors` to nobody: the line is drawn in the plugin, and no agent has a tool that
+fetches a URL.
 Binding the listener to the `ai` network instead — the fix used for Pi-hole's admin UI — does not work
 here: Uptime Kuma reads `/health/backups` over `frontend`, and uvicorn binds one address. Putting
 Uptime Kuma on `ai` would be worse, since `ai` is where Open WebUI runs admin-supplied Python. What
