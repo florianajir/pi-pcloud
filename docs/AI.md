@@ -301,6 +301,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 | The maigret search | `config/openclaw/plugins/maigret/` |
 | What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
+| The server's status | `config/openclaw/plugins/system-status/` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -616,6 +617,26 @@ room's agent does not get it: everyone in the room reads its replies.
   undocumented, and upstream tags one image per commit with no release notes. `make maigret-check`,
   which CI runs when the image or the plugin changes, drives them against the pinned image the way
   the plugin does.
+
+### The server's status
+
+When the `system-tools` service runs, every agent gets `system_status` from a plugin of this stack's
+own (`config/openclaw/plugins/system-status`), which asks
+[system-tools](#asking-the-assistant-about-the-server) for one topic. Without it, asked how "the
+server" is doing, the model reports `session_status`, which describes OpenClaw alone, and makes up
+the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconfigure-on`.
+
+- **Vital signs for everyone, diagnostics for admins.** Every agent, the family room's included, gets
+  `overview`, `disk`, `cpu`, `memory` and `uptime`. The diagnostic topics — `anomalies`, `services`,
+  `restarts`, `errors`, `backups` and `devices` — name every container, quote their logs and list
+  each person's devices, so only the agents of people in the LLDAP `admin` group get them, never the
+  family room's. `scripts/openclaw-bootstrap.py` reads that group into `people.json`.
+- **The plugin draws the line, not system-tools**, which answers any topic to anything on `ai`. The
+  agents reach it only through this tool: they have nothing that fetches a URL.
+- **Log lines and device names come back as untrusted text**, in the envelope web content gets: a
+  crashing service or a device's name can carry an instruction.
+- **Tested.** `make openclaw-check` asks the plugin, for an admin, someone else, the family room and an
+  unknown agent, which topics it offers and whether it refuses `errors`.
 
 ### The weekly check
 

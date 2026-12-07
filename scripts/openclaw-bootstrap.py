@@ -69,6 +69,8 @@ LLDAP = "http://lldap:17170"
 # LLDAP's own groups for bind and password-manager accounts: a service, not a
 # person, and nobody the assistant should answer.
 SERVICE_GROUPS = {"lldap_strict_readonly", "lldap_password_manager"}
+# The stack's administrators, as Authelia and the OIDC clients read them.
+ADMIN_GROUP = "admin"
 # The shared-secret registration MAC covers the account's admin flag, spelled
 # as one of two fixed words (Synapse's protocol, which Tuwunel implements).
 REGISTER_AS_USER = b"notadmin"
@@ -356,7 +358,8 @@ def lldap_people():
     people = []
     agents = {FAMILY_AGENT}
     for user in sorted(users, key=lambda user: user["id"].lower()):
-        if {group["displayName"] for group in user["groups"]} & SERVICE_GROUPS:
+        groups = {group["displayName"] for group in user["groups"]}
+        if groups & SERVICE_GROUPS:
             continue
         uid = user["id"].lower()
         agent = agent_id(uid)
@@ -368,7 +371,15 @@ def lldap_people():
             continue
         agents.add(agent)
         # The email is the Nextcloud account id: user_oidc maps uid to email.
-        people.append({"id": uid, "agent": agent, "name": user["displayName"] or uid, "email": user.get("email") or ""})
+        people.append(
+            {
+                "id": uid,
+                "agent": agent,
+                "name": user["displayName"] or uid,
+                "email": user.get("email") or "",
+                "admin": ADMIN_GROUP in groups,
+            }
+        )
     return people
 
 
