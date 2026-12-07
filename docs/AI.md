@@ -573,7 +573,7 @@ with six tools:
 | `nextcloud_list` | One folder's content |
 | `nextcloud_fetch` | A file's text (PDF, text files) or the image itself, wrapped as untrusted content like a web result, and a copy in the workspace that the message tool can send to the person |
 | `nextcloud_save` | A file from the workspace — an attachment as it arrived, or a note the agent wrote — into any folder, creating the missing ones. An existing file is never replaced: the new one gets a number (`Spec (2).pdf`). Nothing is ever deleted, moved or shared. Only a file inside the workspace can be saved, and no tool accepts a Nextcloud path containing `..` |
-| `calendar_events` | The events of a run of days, seven by default and at most 92, in every calendar the person sees: their own and those shared with them. Nextcloud expands recurring events into their occurrences. Also names the calendars, marking the default one and those the person cannot write to |
+| `calendar_events` | The events of a run of days, seven by default and at most 92, in every calendar the person sees: their own and those shared with them. Nextcloud expands recurring events into their occurrences. Also names the calendars, marking the default one and those the person cannot write to. A calendar that does not answer is named and the others still listed; a listing too long for one answer says how many events it leaves out |
 | `calendar_add_event` | One event, timed or all-day, in the person's default calendar or in another one they can write to, such as a family calendar shared with them. A read-only calendar is refused, and no event is ever changed or deleted |
 
 - **As that person, and only that person.** The bootstrap mints an app password per person with
@@ -585,7 +585,9 @@ with six tools:
   agent simply has no Nextcloud tool, and gets one at the next start. The family room's agent has none,
   so no calendar either.
 - **Calendars through CalDAV.** What a person sees in a shared calendar is what Nextcloud's sharing
-  gives them. Times are read and written on the stack's `TIMEZONE` clock. The default calendar is the
+  gives them. Times are read and written on the stack's `TIMEZONE` clock; a new event carries that
+  zone's clock changes as yearly rules, for the calendar apps that trust them over their own data.
+  A shared calendar's name, set by its owner, reaches the model only as untrusted content. The default calendar is the
   one chosen in Nextcloud Calendar's settings, read as CalDAV's `schedule-default-calendar-URL`;
   asking for it makes Nextcloud create a "Personal" calendar for an account that has none. An event
   sends no message, unlike a reminder.

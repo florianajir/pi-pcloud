@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const PLUGIN = "/opt/household-plugins/nextcloud/index.js";
+const ICALENDAR = "/opt/household-plugins/nextcloud/icalendar.js";
 const CONFIG = "/home/node/.openclaw/openclaw.json";
 // Not CI's UTC: a zone with clock changes, so a wrong offset shows.
 const ZONE = "Europe/Paris";
@@ -46,11 +47,19 @@ async function call(tools, name, params, agentId = agent) {
   }
 }
 
+function authorization() {
+  const secret = readFileSync(path.join(rendered.tokenDir, agent), "utf8").trim();
+  return `Basic ${Buffer.from(`${rendered.accounts[agent]}:${secret}`).toString("base64")}`;
+}
+
+async function stored(eventUrl) {
+  const response = await fetch(eventUrl, { headers: { Authorization: authorization() } });
+  return response.ok ? (await response.text()).replace(/\r\n[ \t]/g, "") : "";
+}
+
 // A weekly event written straight over CalDAV, as another app would: the
 // tools never create one, but read every occurrence of it.
 async function putWeekly(eventUrl) {
-  const secret = readFileSync(path.join(rendered.tokenDir, agent), "utf8").trim();
-  const user = rendered.accounts[agent];
   const uid = randomUUID();
   const href = new URL(`${uid}.ics`, eventUrl).href;
   const ics = [
@@ -70,10 +79,7 @@ async function putWeekly(eventUrl) {
   ].join("\r\n");
   const response = await fetch(href, {
     method: "PUT",
-    headers: {
-      Authorization: `Basic ${Buffer.from(`${user}:${secret}`).toString("base64")}`,
-      "Content-Type": "text/calendar; charset=utf-8",
-    },
+    headers: { Authorization: authorization(), "Content-Type": "text/calendar; charset=utf-8" },
     body: ics,
   });
   return response.status;
@@ -97,8 +103,11 @@ const added = {
 };
 const defaultCalendar = added.summer.details?.calendar ?? "";
 const weekly = added.summer.details?.url ? await putWeekly(added.summer.details.url) : 0;
+const summerIcs = added.summer.details?.url ? await stored(added.summer.details.url) : "";
+const { vtimezone } = await import(ICALENDAR);
+const rules = (zone) => vtimezone(zone, 2030).filter((line) => line.startsWith("RRULE:"));
 const read = {
-  summer: await call(paris, "calendar_events", { from: "2030-07-04", days: "1" }),
+  summer: await call(paris, "calendar_events", { from: "2030-07-04", days: "0" }),
   summerInUtc: await call(utc, "calendar_events", { from: "2030-07-04", days: "1" }),
   winter: await call(paris, "calendar_events", { from: "2030-01-10", days: "1" }),
   tripSecondDay: await call(paris, "calendar_events", { from: "2030-01-11", days: "1" }),
@@ -118,6 +127,17 @@ const CASES = {
     Boolean(defaultCalendar) && has(read.summer, `${defaultCalendar} (default for new events)`),
   "a summer time is read back as written, commas and semicolons intact": () =>
     has(read.summer, "Thu 2030-07-04 14:00-15:00: CI dentist, room 2; floor 1, at 12 rue X", "line one line two"),
+  "zero days asks for one": () => has(read.summer, "on Thu 2030-07-04"),
+  "the stored event carries the zone's real clock changes": () =>
+    summerIcs.includes("DTSTART;TZID=Europe/Paris:20300704T140000") &&
+    summerIcs.includes("RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU") &&
+    summerIcs.includes("RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU"),
+  "another hemisphere's and a zone without clock changes' rules": () =>
+    JSON.stringify(rules("America/New_York")) ===
+      JSON.stringify(["RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU"]) &&
+    JSON.stringify(rules("Australia/Sydney")) ===
+      JSON.stringify(["RRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=1SU", "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=1SU"]) &&
+    rules("Asia/Tokyo").length === 0,
   "Nextcloud reads it as summer time in the household's zone": () => has(read.summerInUtc, "Thu 2030-07-04 12:00-13:00"),
   "a winter time, with an end given as a time": () => has(read.winter, "Thu 2030-01-10 09:30-10:15: CI school"),
   "a two-day event spans both days, and not the next": () =>
@@ -128,8 +148,12 @@ const CASES = {
   "every occurrence of a recurring event, on the household's clock": () =>
     weekly === 201 &&
     has(read.weekly, "Mon 2030-03-04 18:00-19:00: CI swimming", "Mon 2030-03-11 18:00-19:00", "Mon 2030-03-18 18:00-19:00"),
-  "an unknown calendar is refused, naming those the person can use": () =>
-    Boolean(added.unknownCalendar.error?.includes(`"${defaultCalendar}"`)),
+  "an unknown calendar is refused, naming those the person can use as untrusted content": () =>
+    Boolean(
+      added.unknownCalendar.error?.includes("Nothing was added") &&
+        added.unknownCalendar.error.includes(defaultCalendar) &&
+        added.unknownCalendar.error.includes("EXTERNAL_UNTRUSTED_CONTENT"),
+    ),
 };
 
 let failed = 0;

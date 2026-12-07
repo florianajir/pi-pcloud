@@ -81,6 +81,7 @@ const ADD_PRIVILEGES = ["all", "write", "bind"];
 const DEFAULT_DAYS = 7;
 const MAX_DAYS = 92;
 const MAX_EVENTS = 150;
+const MAX_FIELD_SHOWN = 200;
 const MAX_NOTES_SHOWN = 300;
 const MAX_TITLE_CHARS = 200;
 const MAX_NOTES_CHARS = 2000;
@@ -488,21 +489,43 @@ function saveTool({ config, account, workspaceDir }) {
   };
 }
 
+function clip(text, max) {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
 function calendarList(calendars) {
   const described = calendars.map((calendar) => {
     const notes = [calendar.isDefault && "default for new events", !calendar.writable && "read-only"].filter(Boolean);
-    return notes.length ? `${calendar.name} (${notes.join(", ")})` : calendar.name;
+    const name = clip(calendar.name, MAX_FIELD_SHOWN);
+    return notes.length ? `${name} (${notes.join(", ")})` : name;
   });
   return `Calendars: ${described.join("; ")}`;
 }
 
 function eventLine(event, timeZone) {
-  const title = event.cancelled ? `(cancelled) ${event.title}` : event.title;
-  const place = event.location ? `, at ${event.location}` : "";
-  const line = `- ${when(event, timeZone)}: ${title}${place} [${event.calendar}]`;
+  const title = clip(event.cancelled ? `(cancelled) ${event.title}` : event.title, MAX_FIELD_SHOWN);
+  const place = event.location ? `, at ${clip(event.location, MAX_FIELD_SHOWN)}` : "";
+  const line = `- ${when(event, timeZone)}: ${title}${place} [${clip(event.calendar, MAX_FIELD_SHOWN)}]`;
   const notes = event.notes.replace(/\s+/g, " ");
-  if (!notes) return line;
-  return `${line}\n  ${notes.length > MAX_NOTES_SHOWN ? `${notes.slice(0, MAX_NOTES_SHOWN)}…` : notes}`;
+  return notes ? `${line}\n  ${clip(notes, MAX_NOTES_SHOWN)}` : line;
+}
+
+// Within wrapUntrusted's cut, so the model is told what it does not see
+// rather than handed a listing that stops mid-way.
+function eventListing(head, events, timeZone) {
+  const lines = [...head];
+  let size = lines.join("\n").length;
+  let shown = 0;
+  for (const event of events) {
+    const line = eventLine(event, timeZone);
+    if (shown === MAX_EVENTS || size + line.length + 1 > MAX_TEXT_CHARS - 200) break;
+    lines.push(line);
+    size += line.length + 1;
+    shown += 1;
+  }
+  if (events.length === 0) lines.push("No events.");
+  if (shown < events.length) lines.push(`… and ${events.length - shown} more: ask for fewer days.`);
+  return { text: lines.join("\n"), shown };
 }
 
 function eventsTool({ config, account }) {
@@ -523,56 +546,71 @@ function eventsTool({ config, account }) {
       const timeZone = config.timezone;
       const from = String(params?.from ?? "").trim() || today(timeZone);
       if (!isDay(from)) throw new Error('Give "from" as YYYY-MM-DD, or leave it out for today.');
-      const days = Math.min(Math.max(Number.parseInt(String(params?.days ?? ""), 10) || DEFAULT_DAYS, 1), MAX_DAYS);
+      const asked = Number.parseInt(String(params?.days ?? ""), 10);
+      const days = Math.min(Math.max(Number.isNaN(asked) ? DEFAULT_DAYS : asked, 1), MAX_DAYS);
       const until = shiftDay(from, days);
       const start = zonedEpoch(timeZone, from);
       const end = zonedEpoch(timeZone, until);
 
       const nextcloud = await Nextcloud.open(config, account);
       const calendars = await nextcloud.calendars();
-      const perCalendar = await Promise.all(
-        calendars.map(async (calendar) =>
-          (await nextcloud.events(calendar, start, end)).map((event) => {
-            const found = occurrence(event, timeZone);
-            return found && { ...found, calendar: calendar.name };
-          }),
-        ),
-      );
+      // One calendar that does not answer - a share revoked meanwhile - must
+      // not hide the others.
+      const results = await Promise.allSettled(calendars.map((calendar) => nextcloud.events(calendar, start, end)));
+      const unread = calendars.filter((_, index) => results[index].status === "rejected");
+      if (calendars.length > 0 && unread.length === calendars.length) throw results[0].reason;
       // The server matches a whole day in UTC; on the household's clock it
       // can fall just outside the days asked for.
-      const events = perCalendar
-        .flat()
+      const events = results
+        .flatMap((result, index) =>
+          result.status === "fulfilled"
+            ? result.value.map((event) => {
+                const found = occurrence(event, timeZone);
+                return found && { ...found, calendar: calendars[index].name };
+              })
+            : [],
+        )
         .filter((event) => event && (!event.allDay || (event.endDay > from && event.startDay < until)))
         .sort((a, b) => a.sortKey - b.sortKey);
 
+      const head = [calendarList(calendars)];
+      if (unread.length) {
+        head.push(`Could not be read, try again later: ${unread.map((calendar) => clip(calendar.name, MAX_FIELD_SHOWN)).join("; ")}`);
+      }
+      const listing = eventListing([...head, ""], events, timeZone);
       const period = days === 1 ? `on ${dayLabel(from)}` : `from ${dayLabel(from)} to ${dayLabel(shiftDay(until, -1))}`;
-      const shown = events.slice(0, MAX_EVENTS).map((event) => eventLine(event, timeZone));
-      if (events.length > MAX_EVENTS) shown.push(`… and ${events.length - MAX_EVENTS} more: ask for fewer days.`);
-      const body = [calendarList(calendars), "", ...(shown.length ? shown : ["No events."])].join("\n");
+      const count = listing.shown < events.length ? `${events.length} event(s), ${listing.shown} shown,` : `${events.length} event(s)`;
       return textResult(
-        `${events.length} event(s) ${period}, times in ${timeZone}:\n${await wrapUntrusted(body, "Nextcloud calendars")}`,
+        `${count} ${period}, times in ${timeZone}:\n${await wrapUntrusted(listing.text, "Nextcloud calendars")}`,
         { count: events.length, calendars: calendars.map((calendar) => calendar.name) },
       );
     },
   };
 }
 
-function pickCalendar(calendars, wanted) {
-  const writable = calendars.filter((calendar) => calendar.writable);
-  const choices = writable.map((calendar) => `"${calendar.name}"`).join(", ") || "none";
+// A shared calendar is named by its owner: its name reaches the model only
+// inside the untrusted-content envelope.
+async function calendarRefusal(problem, calendars) {
+  const names = calendars.filter((calendar) => calendar.writable).map((calendar) => clip(calendar.name, MAX_FIELD_SHOWN));
+  const choices = names.length ? `\n${await wrapUntrusted(names.join("\n"), "Nextcloud calendars")}` : " none.";
+  return new Error(`${problem} Nothing was added. The calendars the person can add events to:${choices}`);
+}
+
+async function pickCalendar(calendars, wanted) {
   if (!wanted) {
+    const writable = calendars.filter((candidate) => candidate.writable);
     const calendar = writable.find((candidate) => candidate.isDefault) ?? writable[0];
-    if (!calendar) throw new Error("The person has no calendar they can add an event to.");
+    if (!calendar) throw await calendarRefusal("The person has no calendar they can add an event to.", calendars);
     return calendar;
   }
   const key = folded(wanted);
   const exact = calendars.filter((calendar) => folded(calendar.name) === key);
   const matches = exact.length ? exact : calendars.filter((calendar) => folded(calendar.name).includes(key));
   if (matches.length !== 1) {
-    throw new Error(`${matches.length ? "Several" : "No"} calendars match "${wanted}". The person can add events to: ${choices}.`);
+    throw await calendarRefusal(`${matches.length ? "Several" : "No"} calendars match "${wanted}".`, calendars);
   }
   if (!matches[0].writable) {
-    throw new Error(`The calendar "${matches[0].name}" is read-only for the person. They can add events to: ${choices}.`);
+    throw await calendarRefusal(`The calendar matching "${wanted}" is read-only for the person.`, calendars);
   }
   return matches[0];
 }
@@ -612,7 +650,8 @@ function addEventTool({ config, account }) {
       const end = eventEnd(start, params?.end, timeZone);
 
       const nextcloud = await Nextcloud.open(config, account);
-      const calendar = pickCalendar(await nextcloud.calendars(), String(params?.calendar ?? "").trim());
+      const wanted = String(params?.calendar ?? "").trim();
+      const calendar = await pickCalendar(await nextcloud.calendars(), wanted);
       const uid = randomUUID();
       const location = String(params?.location ?? "").trim().slice(0, MAX_TITLE_CHARS);
       const notes = String(params?.notes ?? "").trim().slice(0, MAX_NOTES_CHARS);
@@ -622,7 +661,8 @@ function addEventTool({ config, account }) {
         ? { allDay: false, start: zonedEpoch(timeZone, start.day, start.time), end: zonedEpoch(timeZone, end.day, end.time) }
         : { allDay: true, startDay: start.day, endDay: shiftDay(end.day, 1) };
       const clock = start.time ? ` (${timeZone})` : "";
-      return textResult(`Added "${title}" to the calendar "${calendar.name}": ${when(added, timeZone)}${clock}.`, {
+      const where = wanted ? `the calendar matching "${wanted}"` : "the person's default calendar";
+      return textResult(`Added "${title}" to ${where}: ${when(added, timeZone)}${clock}.`, {
         calendar: calendar.name,
         url,
       });
