@@ -16,6 +16,7 @@ point in the boot where nothing beyond the base system is guaranteed to exist.
 """
 
 import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -244,6 +245,31 @@ def fix_ownership(path) -> None:
     for target in targets:
         with contextlib.suppress(OSError):
             os.chown(target, stat.st_uid, stat.st_gid)
+
+
+@contextlib.contextmanager
+def directory_lock(path):
+    """An exclusive lock on a directory, held for the block: the same step
+    started twice - a timer landing on a start - runs once at a time, and the
+    second finds the first's work in place."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def has_secret_file(path) -> bool:
+    """Whether a generated secret is in place. Its directory may belong to the
+    container that reads it, mode 0700: a non-root run cannot look inside, and
+    could not write a new one either, so for it the secret is there."""
+    try:
+        return bool(Path(path).read_text(encoding="utf-8").strip())
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        return True
 
 
 # --- Docker ---
@@ -512,6 +538,35 @@ def matrix_account_exists(user_id: str) -> bool:
     except CurlError:
         return False
     return True
+
+
+# --- The family assistant (OpenClaw) ---
+
+# The OpenClaw image's `node` user: the gateway reads the per-person secrets
+# minted for it as this uid.
+OPENCLAW_UID = 1000
+
+
+def assistant_secret_dir(plugin: str):
+    """Where openclaw-pre-start.py keeps the per-person secrets one of the
+    assistant's plugins reads, or None when this run cannot look inside: the
+    directory belongs to the gateway's uid, mode 0700, so a non-root run sees
+    no file - and must not take that for "nobody has one"."""
+    path = resolve_data_location_path() / "openclaw" / "secrets" / plugin
+    return path if os.access(path, os.R_OK | os.X_OK) else None
+
+
+def assistant_people() -> list:
+    """The people the assistant answers, as openclaw-bootstrap.py caches them
+    from LLDAP: none before its first run."""
+    path = resolve_data_location_path() / "openclaw" / "people.json"
+    try:
+        people = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"cannot read {path}: {exc}")
+    return sorted(people, key=lambda person: person["id"])
 
 
 # --- OIDC ---
