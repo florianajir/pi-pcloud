@@ -10,7 +10,8 @@ container no route out (compose.yaml, the `assistant` network). Its windows on
 the web are web_search through the stack's SearXNG, which returns snippets, not
 pages, and maigret_search, which sends a username to maigret's fixed list of
 sites and returns site names and links. system_status reads the host through
-system-tools, which takes a topic and nothing else.
+system-tools, which takes a topic and nothing else, and immich_on_this_day reads
+a person's own photos with an API key of theirs.
 
 One agent per person. The upstream trust model treats everyone allowed to DM a
 gateway as able to steer it, and a shared agent injects the same MEMORY.md into
@@ -54,10 +55,12 @@ STATE_DIR = "/home/node/.openclaw"
 BOT_LOCALPART = "assistant"
 # The image's `node` user.
 CONTAINER_UID = 1000
-# config/openclaw/plugins, and the app passwords openclaw-bootstrap.py mints
-# for it, as compose/compose-ai.yaml mounts them.
+# config/openclaw/plugins, and the Nextcloud app passwords and Immich API keys
+# openclaw-bootstrap.py mints for them, as compose/compose-ai.yaml mounts them.
 HOUSEHOLD_PLUGINS = "/opt/household-plugins"
 NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
+IMMICH_KEYS = "/run/immich-keys"
+PER_PERSON_DIRS = ("nextcloud", "immich")
 # The family room's agent and the room openclaw-bootstrap.py created for it.
 FAMILY_AGENT = "family"
 FAMILY_ROOM_FILE = "family-room.json"
@@ -245,6 +248,27 @@ def system_status_plugin(people, family_room):
     }
 
 
+def immich_plugin(people, timezone, locale):
+    """immich_on_this_day for every person's agent that has an API key, and the
+    hook that answers their morning job; never the family room's: the photos
+    are one person's own. With Immich off it lists nobody, and stays loaded:
+    the morning jobs outlive it, and its hook keeps them silent rather than
+    handing their marker to the model."""
+    return {
+        "enabled": True,
+        # The hook reads the morning job's message to recognise it.
+        "hooks": {"allowConversationAccess": True},
+        "config": {
+            # By container name, on the internal `assistant` network.
+            "baseUrl": "http://immich-server:2283",
+            "keyDir": IMMICH_KEYS,
+            "timezone": timezone,
+            "locale": locale,
+            "agents": [person["agent"] for person in people],
+        },
+    }
+
+
 def reminder_guard_plugin(people, server_name, timezone):
     """Who may be reminded from someone else's conversation, the name the
     reminder says it comes from, and the time zone a time without an offset
@@ -296,7 +320,17 @@ def voice_notes():
     }
 
 
-def render_config(people, host_name, timezone, family_room, maigret=False, parakeet=False, system_tools=False):
+def render_config(
+    people,
+    host_name,
+    timezone,
+    family_room,
+    maigret=False,
+    parakeet=False,
+    system_tools=False,
+    immich=False,
+    locale="en-US",
+):
     server_name = f"chat.{host_name}"
     household_plugins = [
         "nextcloud",
@@ -304,6 +338,7 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
         "reminder-guard",
         *(["maigret"] if maigret else []),
         *(["system-status"] if system_tools else []),
+        "immich",
     ]
     entries, bindings = agents_for(people, server_name, family_room)
     agents = {
@@ -520,12 +555,14 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
             # tool loop fails on its second request. reminder-guard, ours as
             # well, keeps every reminder in its conversation or a family
             # member's DM. maigret and system-status, this stack's own too, only
-            # while the maigret and system-tools services run.
+            # while the maigret and system-tools services run; immich always,
+            # for anyone only while immich-server runs.
             "allow": ["matrix", "memory-core", "searxng", "document-extract", "skill-workshop", *household_plugins],
             "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
                 **({"maigret": maigret_plugin(people)} if maigret else {}),
                 **({"system-status": system_status_plugin(people, family_room)} if system_tools else {}),
+                "immich": immich_plugin(people if immich else [], timezone, locale),
                 # By container name, on the internal `assistant` network.
                 "nextcloud": {
                     "enabled": True,
@@ -601,6 +638,8 @@ def main():
         maigret=service_enabled("maigret"),
         parakeet=service_enabled("parakeet"),
         system_tools=service_enabled("system-tools"),
+        immich=service_enabled("immich-server"),
+        locale=get_env_value("DEFAULT_LANGUAGE") or "en-US",
     )
     rendered = json.dumps(config, indent=2) + "\n"
     try:
@@ -615,14 +654,15 @@ def main():
     # and the people list here, and a root-run boot would otherwise leave it
     # root-owned for the next non-root run.
     fix_ownership(data_dir)
-    ensure_nextcloud_token_dir(data_dir)
+    for name in PER_PERSON_DIRS:
+        ensure_plugin_dir(data_dir, name)
 
 
-def ensure_nextcloud_token_dir(data_dir):
+def ensure_plugin_dir(data_dir, name):
     """Created before compose mounts it - Docker would create a missing source
     as root - and handed to the container's uid after fix_ownership, which
     gives everything here to the project's owner."""
-    token_dir = data_dir / "secrets" / "nextcloud"
+    token_dir = data_dir / "secrets" / name
     token_dir.mkdir(parents=True, exist_ok=True)
     safe_chmod(0o700, token_dir.parent)
     safe_chmod(0o700, token_dir)

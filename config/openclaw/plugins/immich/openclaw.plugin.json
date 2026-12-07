@@ -1,0 +1,25 @@
+{
+  "id": "immich",
+  "name": "Immich",
+  "description": "The person's photos from a year ago, from their own Immich.",
+  "categories": ["tools"],
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "contracts": {
+    "tools": ["immich_on_this_day"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["baseUrl", "keyDir", "timezone", "agents"],
+    "properties": {
+      "baseUrl": { "type": "string" },
+      "keyDir": { "type": "string" },
+      "timezone": { "type": "string" },
+      "locale": { "type": "string" },
+      "agents": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}

@@ -157,13 +157,9 @@ def drop_provisioning_token(owner):
     AGENTS.md allows when there is no API: through the database."""
     sql = (
         "DELETE FROM access_token WHERE name = :'token_name' "
-        'AND uid = (SELECT id FROM "user" WHERE lower_name = lower(:\'owner\'));\n'
+        "AND uid = (SELECT id FROM \"user\" WHERE lower_name = lower(:'owner'));\n"
     )
-    proc = subprocess.run(
-        ["docker", "compose", "exec", "-T", "postgres", "psql", "-q", "-v", "ON_ERROR_STOP=1",
-         "-v", f"owner={owner}", "-v", f"token_name={PROVISIONING_TOKEN}", "-U", "postgres", "-d", "forgejo"],
-        input=sql, cwd=str(pilib.PROJECT_DIR), capture_output=True, text=True, check=False,
-    )  # fmt: skip
+    proc = pilib.postgres_sql("forgejo", sql, owner=owner, token_name=PROVISIONING_TOKEN)
     if proc.returncode != 0:
         log_warn(f"could not delete {owner}'s {PROVISIONING_TOKEN} token; revoke it in Forgejo's settings")
 
@@ -491,12 +487,14 @@ def propose(git, owner, person):
 def prune_staged_media(image, volume):
     """OpenClaw copies every attachment a person sends into the receiving
     agent's workspace (media/inbound/openclaw-staged-*), and attachments.ttlHours
-    prunes only its own copy outside the workspaces; the nextcloud plugin puts
-    what it fetches in media/nextcloud/. A week, like that setting."""
+    prunes only its own copy outside the workspaces; the nextcloud and immich
+    plugins put what they fetch in media/nextcloud/ and media/immich/. A week,
+    like that setting."""
     proc = docker(
         "run", "--rm", "--network", "none", "--user", f"{CONTAINER_UID}:{CONTAINER_UID}", "-v", f"{volume}:{STATE}",
         "--entrypoint", "sh", image, "-c",
-        f'find {STATE}/workspaces/*/media/inbound {STATE}/workspaces/*/media/nextcloud -mindepth 1 -maxdepth 1 '
+        f'find {STATE}/workspaces/*/media/inbound {STATE}/workspaces/*/media/nextcloud '
+        f'{STATE}/workspaces/*/media/immich -mindepth 1 -maxdepth 1 '
         f'-type d -mtime +{STAGED_MEDIA_DAYS} -exec rm -rf {{}} + 2>/dev/null; true',
     )  # fmt: skip
     if proc.returncode != 0:

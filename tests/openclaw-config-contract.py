@@ -128,7 +128,7 @@ FIXTURES = {
     "household with every optional service": (
         PEOPLE,
         "!family:chat.test.local",
-        {"maigret": True, "parakeet": True, "system_tools": True},
+        {"maigret": True, "parakeet": True, "system_tools": True, "immich": True},
     ),
 }
 
@@ -706,6 +706,221 @@ def check_reminder_guard(image):
     return False
 
 
+IMMICH_PROBE = """
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+const plugin = await import(process.env.IMMICH);
+const config = { ...JSON.parse(process.env.IMMICH_CONFIG), keyDir: "/tmp/keys", locale: "fr-FR" };
+mkdirSync("/tmp/keys", { recursive: true });
+for (const agent of ["alice", "family"]) writeFileSync(`/tmp/keys/${agent}`, `key-of-${agent}\\n`);
+let factory;
+const hooks = {};
+plugin.default.register({
+  pluginConfig: config,
+  registerTool: (fn) => (factory = fn),
+  on: (name, handler, options) => (hooks[name] = { handler, options }),
+});
+const offered = {};
+for (const agent of ["alice", "bob-k", "family", "stranger"]) {
+  offered[agent] = Boolean(factory({ agentId: agent, workspaceDir: `/tmp/ws-${agent}` }));
+}
+// The photos of whichever day is asked for: the search window opens the day before it.
+const shots = (day, before) => [
+  {
+    id: "burst-plain",
+    localDateTime: `${day}T09:00:00.000Z`,
+    people: [{ name: "Alice" }],
+    exifInfo: { city: "Paris" },
+  },
+  { id: "burst-favourite", localDateTime: `${day}T09:03:00.000Z`, isFavorite: true, exifInfo: {} },
+  { id: "screenshot", localDateTime: `${day}T12:00:00.000Z`, originalFileName: "Screenshot_1.png", isFavorite: true },
+  {
+    id: "rated",
+    localDateTime: `${day}T15:00:00.000Z`,
+    people: [{ name: "Bob" }, { name: "Hidden", isHidden: true }],
+    exifInfo: { rating: 4, city: "Lyon", country: "France" },
+  },
+  { id: "day-before", localDateTime: `${before}T23:30:00.000Z`, isFavorite: true },
+  { id: "evening", localDateTime: `${day}T18:00:00.000Z` },
+  { id: "night", localDateTime: `${day}T20:00:00.000Z` },
+  { id: "late", localDateTime: `${day}T21:00:00.000Z` },
+];
+const seen = { keys: new Set(), searches: [] };
+let empty = false;
+let onlyYear = null;
+globalThis.fetch = async (url, init = {}) => {
+  seen.keys.add(init.headers?.["x-api-key"]);
+  const { pathname, searchParams } = new URL(url);
+  if (pathname === "/api/search/metadata") {
+    const body = JSON.parse(init.body);
+    seen.searches.push(body);
+    const before = body.filter.takenAt.gte.slice(0, 10);
+    const day = new Date(Date.parse(body.filter.takenAt.gte) + 86400000).toISOString().slice(0, 10);
+    const none = empty || (onlyYear && !day.startsWith(onlyYear));
+    return Response.json({ assets: { items: none ? [] : shots(day, before), nextCursor: null } });
+  }
+  if (pathname === "/api/albums") {
+    return Response.json(searchParams.get("assetId") === "rated" ? [{ albumName: "Lyon trip" }] : []);
+  }
+  if (pathname.endsWith("/thumbnail")) return new Response("jpeg", { headers: { "content-type": "image/jpeg" } });
+  return new Response("", { status: 404 });
+};
+const day = "2025-06-14";
+const result = await factory({ agentId: "alice", workspaceDir: "/tmp/ws-alice" }).execute("probe", { date: day });
+const text = result.content.map((item) => item.text ?? "").join("\\n");
+const morningHook = hooks.before_agent_reply;
+const cron = (agent) => ({ trigger: "cron", agentId: agent, workspaceDir: `/tmp/ws-${agent}` });
+const body = { cleanedBody: `Scheduled job: ${plugin.MORNING_MARKER}` };
+const morning = await morningHook.handler(body, cron("alice"));
+const other = await morningHook.handler({ cleanedBody: "Remind me to call the plumber" }, cron("alice"));
+const keyless = await morningHook.handler(body, cron("bob-k"));
+// Nothing a year ago: the hook looks back year by year, and finds three years ago.
+const now = new Date();
+const threeYearsAgo = String(now.getUTCFullYear() - 3);
+onlyYear = threeYearsAgo;
+const before = seen.searches.length;
+const back = await morningHook.handler(body, cron("alice"));
+const searchesBack = seen.searches.length - before;
+onlyYear = null;
+empty = true;
+const emptyBefore = seen.searches.length;
+const quiet = await morningHook.handler(body, cron("alice"));
+const searchesEmpty = seen.searches.length - emptyBefore;
+console.log(JSON.stringify({
+  offered,
+  picked: [...text.matchAll(/filePath "media\\/immich\\/[^/]+\\/([^.]+)\\./g)].map((match) => match[1]),
+  text,
+  onlyText: result.content.every((item) => item.type === "text"),
+  files: readdirSync(`/tmp/ws-alice/media/immich/${day}`).sort(),
+  keys: [...seen.keys],
+  window: seen.searches[0]?.filter?.takenAt,
+  leapDay: [plugin.yearsBefore("2028-02-29", 1), plugin.yearsBefore("2028-02-29", 4)],
+  searchesBack,
+  backText: back?.reply?.text ?? null,
+  triggers: morningHook.options?.eligibleTriggers,
+  morning,
+  other: other ?? null,
+  keyless,
+  quiet,
+  searchesEmpty,
+}));
+"""
+IMMICH_CASES = {
+    "only the agents of people with a key get the tool": lambda r: (
+        r["offered"] == {"alice": True, "bob-k": False, "family": False, "stranger": False}
+    ),
+    "favourites and ratings first, one per moment, no screenshot, that day only": lambda r: (
+        r["picked"] == ["burst-favourite", "rated", "evening", "night"]
+    ),
+    "who, where and which album, hidden people left out": lambda r: (
+        "with Bob" in r["text"]
+        and "Hidden" not in r["text"]
+        and "in Lyon, France" in r["text"]
+        and 'album "Lyon trip"' in r["text"]
+    ),
+    "the model gets text, the photos land in the workspace": lambda r: r["onlyText"] and len(r["files"]) == 4,
+    "the calling person's own key": lambda r: r["keys"] == ["key-of-alice"],
+    "a day either side of the photographer's day": lambda r: (
+        r["window"] == {"gte": "2025-06-13T00:00:00.000Z", "lt": "2025-06-16T00:00:00.000Z"}
+    ),
+    "29 February is the 28th in a year without one, the 29th in a leap year": lambda r: (
+        r["leapDay"] == ["2027-02-28", "2024-02-29"]
+    ),
+    "a year without photos looks a year further back, and says how far": lambda r: (
+        r["searchesBack"] == 3 and "il y a 3 ans" in (r["backText"] or "")
+    ),
+    "ten years without photos, ten searches, then silence": lambda r: r["searchesEmpty"] == 10,
+    "the morning hook answers scheduled runs only": lambda r: r["triggers"] == ["cron"],
+    "the morning job gets the photos and a caption in the stack's language, without the model": lambda r: (
+        r["morning"]["handled"] is True
+        and len(r["morning"]["reply"]["mediaUrls"]) == 4
+        and all(url.startswith("/tmp/ws-alice/media/immich/") for url in r["morning"]["reply"]["mediaUrls"])
+        and r["morning"]["reply"]["text"].startswith("Tes photos du ")
+        and "avec Bob" in r["morning"]["reply"]["text"]
+        and "« Lyon trip »" in r["morning"]["reply"]["text"]
+    ),
+    "any other scheduled run goes to the model": lambda r: r["other"] is None,
+    "a morning without photos, or without a key, sends nothing and costs no model call": lambda r: (
+        r["quiet"]["handled"] is True
+        and "reply" not in r["quiet"]
+        and r["keyless"]["handled"] is True
+        and "reply" not in r["keyless"]
+    ),
+}
+
+
+def check_immich(image):
+    """True when immich_on_this_day reaches only its person's photos and picks the best of the day."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room, immich=True)
+    env = {
+        "IMMICH": f"{pre_start.HOUSEHOLD_PLUGINS}/immich/index.js",
+        "IMMICH_CONFIG": json.dumps(config["plugins"]["entries"]["immich"]["config"]),
+    }
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            *docker_args([f"{k}={v}" for k, v in env.items()]),
+            image,
+            "--input-type=module",
+            "-e",
+            IMMICH_PROBE,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    try:
+        answers = json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        answers = None
+    if answers is None:
+        failed = [f"the probe printed no answers (exit {result.returncode}): {result.stderr.strip()[-500:]}"]
+    else:
+        failed = [rule for rule, ok in IMMICH_CASES.items() if not holds(ok, answers)]
+    if not failed:
+        print(f"PASS immich_on_this_day ({len(IMMICH_CASES)} cases)", flush=True)
+        return True
+    lines = ["FAIL immich_on_this_day", *(f"  {line}" for line in failed)]
+    if answers:
+        lines.append(f"  answers: {json.dumps(answers)[:600]}")
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
+_bootstrap_spec = importlib.util.spec_from_file_location(
+    "openclaw_bootstrap", ROOT / "scripts" / "openclaw-bootstrap.py"
+)
+bootstrap = importlib.util.module_from_spec(_bootstrap_spec)
+_bootstrap_spec.loader.exec_module(bootstrap)
+
+
+def check_morning_photos_command(image):
+    """True when every flag openclaw-bootstrap.py creates a morning job with is
+    one the pinned image's `automations add` takes: CI's boot has no Matrix
+    account, so it never creates one."""
+    command = bootstrap.morning_photos_command("alice", "@alice:chat.test.local", "UTC")
+    flags = [arg for arg in command if arg.startswith("--")]
+    result = subprocess.run(
+        ["docker", "run", "--rm", *docker_args(), image, *command[1:4], "--help"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    known = set(re.findall(r"(--[a-z][a-z-]*)", result.stdout))
+    missing = [flag for flag in flags if flag not in known]
+    if result.returncode == 0 and not missing:
+        print(f"PASS the morning photos' automations add ({len(flags)} flags)", flush=True)
+        return True
+    detail = f"exit {result.returncode}: {result.stderr.strip()[-300:]}" if result.returncode else ", ".join(missing)
+    lines = ["FAIL the morning photos' automations add", f"  {detail}"]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
 def main():
     image = pinned_image()
     ensure_image(image)
@@ -719,6 +934,7 @@ def main():
     tool_loop_passed = check_tool_loop(image)
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
     status_passed = check_system_status(image)
+    immich_passed = check_immich(image) and check_morning_photos_command(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
@@ -727,6 +943,8 @@ def main():
         sys.exit("openclaw-config-contract: reminders could escape the family, or lose who set them")
     if not status_passed:
         sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
+    if not immich_passed:
+        sys.exit("openclaw-config-contract: the photos from past years would reach the wrong person, or no one")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 

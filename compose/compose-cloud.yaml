@@ -178,6 +178,8 @@ services:
     networks:
       - frontend
       - immich
+      # The family assistant's photo tool reaches it by name.
+      - assistant
     depends_on:
       postgres:
         condition: service_healthy
