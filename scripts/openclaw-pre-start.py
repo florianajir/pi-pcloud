@@ -371,10 +371,11 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
         },
         "agents": agents,
         **({"bindings": bindings} if bindings else {}),
-        # No automatic reset: a conversation goes on until its person starts a
-        # new one, and compaction summarises it as it nears the context window.
-        # In Element a typed /new is taken for a client command; `//new` sends it.
-        "session": {"dmScope": "per-channel-peer"},
+        # A conversation starts over after four quiet hours: left to compaction
+        # alone, every request of a long-lived session carries it (measured: 27k
+        # tokens a request, against 10k fresh), on a per-minute token quota.
+        # session-memory saves its last exchanges first, as on `//new`.
+        "session": {"dmScope": "per-channel-peer", "reset": {"mode": "idle", "idleMinutes": 240}},
         "hooks": {
             "internal": {
                 "entries": {
@@ -383,9 +384,9 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
                     # puts a read-only copy of config/openclaw/household/AGENTS.md
                     # at this path in each one.
                     "bootstrap-extra-files": {"enabled": True, "paths": [".household/AGENTS.md"]},
-                    # On /new, the last exchanges of the conversation it ends go
-                    # to a dated note in memory/, so starting over loses nothing
-                    # memory_search cannot find again.
+                    # On //new or an idle reset, the last exchanges of the
+                    # conversation it ends go to a dated note in memory/, so
+                    # starting over loses nothing memory_search cannot find again.
                     "session-memory": {"enabled": True},
                 },
             }

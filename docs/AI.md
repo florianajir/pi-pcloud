@@ -307,10 +307,13 @@ The gateway reads its config only when it starts. compose mounts `openclaw.json`
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
 sees it. The bootstrap restarts the gateway whenever the config it runs is not the one last rendered.
 
-A conversation is one session that goes on until its person starts a new one — there is no
-automatic reset, and OpenClaw summarises older turns (compaction) as it nears the context window.
-`/new` starts over, and the `session-memory` hook first saves the last exchanges to a dated note in
-the agent's `memory/`, where memory search finds them again. **In Element, type `//new`**: a typed
+A conversation is one session, which starts over after four hours without a message
+(`session.reset`, the family room's included) or when its person sends `/new`; until then OpenClaw
+summarises older turns (compaction) as it nears the context window. Without the idle reset, every
+request of a long-lived session carries that summary and its recent turns — about 27k tokens
+measured, against 10k for a fresh one — on a per-minute token quota. Before either reset, the
+`session-memory` hook saves the last exchanges to a dated note in the agent's `memory/`, where memory
+search finds them again. **In Element, type `//new`**: a typed
 `/new` is taken for one of Element's own commands and answered with "Unknown command"; `//` sends the
 rest as text. The same goes for every OpenClaw command (`//context detail` lists what is injected
 into the prompt).
@@ -704,7 +707,7 @@ Gemini API terms before relying on it.
   far below what Flash-Lite takes, because compaction keeps a session under three quarters of it
   (its reserve is capped at 25%), and so it bounds every request: a tool loop at that size stays within
   the free tier's tokens-per-minute quota, where a 128k window would not over a long session — and the
-  family room's session is shared and never resets by itself. Smaller is no better: a session reaches
+  family room's session is shared by everyone in it. Smaller is no better: a session reaches
   about 22k tokens after a few searches, so it would compact every few turns, and each compaction is a
   request.
 
