@@ -60,7 +60,7 @@ CONTAINER_UID = 1000
 HOUSEHOLD_PLUGINS = "/opt/household-plugins"
 NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
-SECRET_DIRS = ("nextcloud", "immich")
+PER_PERSON_DIRS = ("nextcloud", "immich")
 # The family room's agent and the room openclaw-bootstrap.py created for it.
 FAMILY_AGENT = "family"
 FAMILY_ROOM_FILE = "family-room.json"
@@ -654,11 +654,11 @@ def main():
     # and the people list here, and a root-run boot would otherwise leave it
     # root-owned for the next non-root run.
     fix_ownership(data_dir)
-    for name in SECRET_DIRS:
-        ensure_secret_dir(data_dir, name)
+    for name in PER_PERSON_DIRS:
+        ensure_plugin_dir(data_dir, name)
 
 
-def ensure_secret_dir(data_dir, name):
+def ensure_plugin_dir(data_dir, name):
     """Created before compose mounts it - Docker would create a missing source
     as root - and handed to the container's uid after fix_ownership, which
     gives everything here to the project's owner."""
