@@ -592,7 +592,14 @@ for (const agent of JSON.parse(process.env.STATUS_AGENTS)) {
     refusal = String(error.message);
   }
   const refused = Boolean(refusal?.startsWith("Unknown topic"));
-  results[agent] = tool ? { description: tool.description, refused } : null;
+  let bare = null;
+  try {
+    await tool?.execute("probe", {});
+  } catch (error) {
+    bare = String(error.message);
+  }
+  const bareRefused = Boolean(bare?.startsWith("Unknown topic"));
+  results[agent] = tool ? { description: tool.description, refused, bareRefused } : null;
 }
 const topics = [plugin.TOPICS, plugin.ADMIN_TOPICS].flatMap(Object.keys);
 console.log(JSON.stringify({ results, topics: [...topics, ...plugin.WITHHELD] }));
@@ -605,8 +612,13 @@ STATUS_CASES = {
         lambda r: "backups (" in r["description"] and not r["refused"],
     ),
     "bob-k": (
-        "anyone else gets the vital signs only",
-        lambda r: "memory (" in r["description"] and "backups (" not in r["description"] and r["refused"],
+        "anyone else gets the vital signs only, and the overview when no topic is given",
+        lambda r: (
+            "memory (" in r["description"]
+            and "backups (" not in r["description"]
+            and r["refused"]
+            and not r["bareRefused"]
+        ),
     ),
     pre_start.FAMILY_AGENT: (
         "the family room never gets the diagnostic topics",
@@ -714,7 +726,7 @@ def main():
     if not guard_passed:
         sys.exit("openclaw-config-contract: reminders could escape the family, or lose who set them")
     if not status_passed:
-        sys.exit("openclaw-config-contract: the server's diagnostics could reach someone who is not an admin")
+        sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 
