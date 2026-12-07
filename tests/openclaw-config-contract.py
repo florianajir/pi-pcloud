@@ -128,7 +128,7 @@ FIXTURES = {
     "household with every optional service": (
         PEOPLE,
         "!family:chat.test.local",
-        {"maigret": True, "parakeet": True, "system_tools": True},
+        {"maigret": True, "parakeet": True, "system_tools": True, "immich": True},
     ),
 }
 
@@ -706,6 +706,126 @@ def check_reminder_guard(image):
     return False
 
 
+IMMICH_PROBE = """
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+const plugin = await import(process.env.IMMICH);
+const config = { ...JSON.parse(process.env.IMMICH_CONFIG), keyDir: "/tmp/keys" };
+mkdirSync("/tmp/keys", { recursive: true });
+for (const agent of ["alice", "family"]) writeFileSync(`/tmp/keys/${agent}`, `key-of-${agent}\\n`);
+let factory;
+plugin.default.register({ pluginConfig: config, registerTool: (fn) => (factory = fn) });
+const offered = {};
+for (const agent of ["alice", "bob-k", "family", "stranger"]) {
+  offered[agent] = Boolean(factory({ agentId: agent, workspaceDir: `/tmp/ws-${agent}` }));
+}
+const day = "2025-06-14";
+const at = (time) => `${day}T${time}:00.000Z`;
+const assets = [
+  { id: "burst-plain", localDateTime: at("09:00"), people: [{ name: "Alice" }], exifInfo: { city: "Paris" } },
+  { id: "burst-favourite", localDateTime: at("09:03"), isFavorite: true, exifInfo: {} },
+  { id: "screenshot", localDateTime: at("12:00"), originalFileName: "Screenshot_20250614.png", isFavorite: true },
+  {
+    id: "rated",
+    localDateTime: at("15:00"),
+    people: [{ name: "Bob" }, { name: "Hidden", isHidden: true }],
+    exifInfo: { rating: 4, city: "Lyon", country: "France" },
+  },
+  { id: "day-before", localDateTime: "2025-06-13T23:30:00.000Z", isFavorite: true },
+  { id: "evening", localDateTime: at("18:00") },
+  { id: "night", localDateTime: at("20:00") },
+  { id: "late", localDateTime: at("21:00") },
+];
+const seen = { keys: new Set(), searches: [] };
+globalThis.fetch = async (url, init = {}) => {
+  seen.keys.add(init.headers?.["x-api-key"]);
+  const { pathname, searchParams } = new URL(url);
+  if (pathname === "/api/search/metadata") {
+    seen.searches.push(JSON.parse(init.body));
+    return Response.json({ assets: { items: assets, nextCursor: null } });
+  }
+  if (pathname === "/api/albums") {
+    return Response.json(searchParams.get("assetId") === "rated" ? [{ albumName: "Lyon trip" }] : []);
+  }
+  if (pathname.endsWith("/thumbnail")) return new Response("jpeg", { headers: { "content-type": "image/jpeg" } });
+  return new Response("", { status: 404 });
+};
+const result = await factory({ agentId: "alice", workspaceDir: "/tmp/ws-alice" }).execute("probe", { date: day });
+const text = result.content.map((item) => item.text ?? "").join("\\n");
+console.log(JSON.stringify({
+  offered,
+  picked: [...text.matchAll(/filePath "media\\/immich\\/[^/]+\\/([^.]+)\\./g)].map((match) => match[1]),
+  text,
+  onlyText: result.content.every((item) => item.type === "text"),
+  files: readdirSync(`/tmp/ws-alice/media/immich/${day}`).sort(),
+  keys: [...seen.keys],
+  window: seen.searches[0]?.filter?.takenAt,
+  leapDay: plugin.aYearBefore("2028-02-29"),
+}));
+"""
+IMMICH_CASES = {
+    "only the agents of people with a key get the tool": lambda r: (
+        r["offered"] == {"alice": True, "bob-k": False, "family": False, "stranger": False}
+    ),
+    "favourites and ratings first, one per moment, no screenshot, that day only": lambda r: (
+        r["picked"] == ["burst-favourite", "rated", "evening", "night"]
+    ),
+    "who, where and which album, hidden people left out": lambda r: (
+        "with Bob" in r["text"]
+        and "Hidden" not in r["text"]
+        and "in Lyon, France" in r["text"]
+        and 'album "Lyon trip"' in r["text"]
+    ),
+    "the model gets text, the photos land in the workspace": lambda r: r["onlyText"] and len(r["files"]) == 4,
+    "the calling person's own key": lambda r: r["keys"] == ["key-of-alice"],
+    "a day either side of the photographer's day": lambda r: (
+        r["window"] == {"gte": "2025-06-13T00:00:00.000Z", "lt": "2025-06-16T00:00:00.000Z"}
+    ),
+    "29 February a year on is the 28th": lambda r: r["leapDay"] == "2027-02-28",
+}
+
+
+def check_immich(image):
+    """True when immich_on_this_day reaches only its person's photos and picks the best of the day."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room, immich=True)
+    env = {
+        "IMMICH": f"{pre_start.HOUSEHOLD_PLUGINS}/immich/index.js",
+        "IMMICH_CONFIG": json.dumps(config["plugins"]["entries"]["immich"]["config"]),
+    }
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            *docker_args([f"{k}={v}" for k, v in env.items()]),
+            image,
+            "--input-type=module",
+            "-e",
+            IMMICH_PROBE,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    try:
+        answers = json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        answers = None
+    if answers is None:
+        failed = [f"the probe printed no answers (exit {result.returncode}): {result.stderr.strip()[-500:]}"]
+    else:
+        failed = [rule for rule, ok in IMMICH_CASES.items() if not holds(ok, answers)]
+    if not failed:
+        print(f"PASS immich_on_this_day ({len(IMMICH_CASES)} cases)", flush=True)
+        return True
+    lines = ["FAIL immich_on_this_day", *(f"  {line}" for line in failed)]
+    if answers:
+        lines.append(f"  answers: {json.dumps(answers)[:600]}")
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
 def main():
     image = pinned_image()
     ensure_image(image)
@@ -719,6 +839,7 @@ def main():
     tool_loop_passed = check_tool_loop(image)
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
     status_passed = check_system_status(image)
+    immich_passed = check_immich(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
@@ -727,6 +848,8 @@ def main():
         sys.exit("openclaw-config-contract: reminders could escape the family, or lose who set them")
     if not status_passed:
         sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
+    if not immich_passed:
+        sys.exit("openclaw-config-contract: immich_on_this_day reaches the wrong photos or picks the wrong ones")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 

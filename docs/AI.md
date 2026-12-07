@@ -302,6 +302,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | The maigret search | `config/openclaw/plugins/maigret/` |
 | What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
 | The server's status | `config/openclaw/plugins/system-status/` |
+| The photos from a year ago | `config/openclaw/plugins/immich/` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -646,6 +647,36 @@ the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconf
 - **Tested.** `make openclaw-check` asks the plugin, for an admin, someone else, the family room and an
   unknown agent, which topics it offers and whether it refuses an admin one, and checks that the
   plugin sorts every topic `config/system-tools/app.py` serves.
+
+### Photos from a year ago
+
+A person can ask their assistant for "my photos from a year ago", or set a daily reminder that asks for
+them — "every morning at 8, send me my photos from this day last year". `immich_on_this_day`, from a
+plugin of this stack's own (`config/openclaw/plugins/immich`), picks up to four of the photos that
+person took on that day in their own Immich, and the assistant sends each one with a one-line caption.
+
+- **Which four.** Favourites first, then by rating, then by how many named people are in it; one per
+  ten minutes, so a burst sends its best shot only; screenshots left out. The day is the
+  photographer's own, from Immich's `localDateTime`. On a day with no photo, a scheduled run says
+  nothing.
+- **The caption is what Immich knows**, not what is in the picture: the time, who Immich recognised
+  (hidden people left out), the town and country, and the albums it is in. The model gets that text
+  only. The photos go from Immich to the workspace (`media/immich/`, pruned after a week like
+  Nextcloud's) and on to the person through Matrix, never to the model.
+- **The person's own API key.** Immich has no way for an administrator to mint a key for someone
+  else, so the person creates one in Immich (Account settings → API keys) with `asset.read`,
+  `asset.view` and `album.read` for the plugin, and `user.read` for the check below, and the operator
+  stores it with `make assistant-immich-key person=<uid>`. The key is read without echo, checked from
+  inside the gateway's container — it must belong to that person and carry those permissions — and
+  written to `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside every workspace. That
+  person's agent has the tool from its next turn; delete the file, or the key in Immich, to take it
+  away. The family room's agent never gets it.
+- **By name, on `assistant`.** Immich joins that internal network; the gateway still has no route out.
+  Like maigret, the plugin follows the service through `pi-pcloud.reconfigure-on`.
+- **Tested.** `make openclaw-check` runs the plugin against a stand-in Immich: who gets the tool, which
+  photos it picks, and that the model gets no image. `make smoke`, which CI runs on every Immich bump,
+  checks the running image's `/api/spec.json` for every operation, permission and field the plugin
+  and the key check use, and fails on one Immich has deprecated.
 
 ### The weekly check
 

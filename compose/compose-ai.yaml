@@ -487,11 +487,12 @@ services:
       - openclaw_state:/home/node/.openclaw
       - ${DATA_LOCATION:-./data}/openclaw/openclaw.json:/home/node/.openclaw/openclaw.json:ro
       - ./config/openclaw/skills:/opt/household-skills:ro
-      # The stack's own plugins (Nextcloud, agentgateway) and the per-person
-      # app passwords the Nextcloud one acts with, outside every workspace so
-      # no agent's file tools reach them.
+      # The stack's own plugins and the per-person secrets the Nextcloud and
+      # Immich ones act with, outside every workspace so no agent's file tools
+      # reach them.
       - ./config/openclaw/plugins:/opt/household-plugins:ro
       - ${DATA_LOCATION:-./data}/openclaw/secrets/nextcloud:/run/nextcloud-tokens:ro
+      - ${DATA_LOCATION:-./data}/openclaw/secrets/immich:/run/immich-keys:ro
     depends_on:
       tuwunel:
         condition: service_healthy
@@ -512,7 +513,7 @@ services:
       - "homepage.icon=mdi-robot-outline"
       - "homepage.href=https://chat.${HOST_NAME:-pi.lan}"
       - "homepage.description=Family assistant, @assistant in the chat"
-      - "pi-pcloud.reconfigure-on=maigret parakeet system-tools"
+      - "pi-pcloud.reconfigure-on=maigret parakeet system-tools immich-server"
     cpu_shares: *cpu-prio-normal
     # ~1.6 GiB peak in a turn, and every `openclaw` CLI call is a second Node
     # process in this cgroup: 2g left a turn plus a CLI call short of an OOM.

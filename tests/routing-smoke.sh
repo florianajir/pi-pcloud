@@ -301,6 +301,16 @@ else
         esac
     done <"$WORK/immich-verdict"
 fi
+# The same document says whether the assistant's photo tool still has what it calls.
+if [ -s "$WORK/immich-spec.json" ]; then
+    python3 "$TESTS_DIR/immich-assistant-api.py" <"$WORK/immich-spec.json" >"$WORK/immich-assistant"
+    while read -r result message; do
+        case "$result" in
+            ok) ok "$message" ;;
+            *) no "$message" ;;
+        esac
+    done <"$WORK/immich-assistant"
+fi
 
 printf '\n%s: %d passed, %d failed\n' "$(basename "$0")" "$pass" "$fail"
 [ "$fail" -eq 0 ]

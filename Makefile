@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys assistant-immich-key
 
 MAKEFLAGS += --no-print-directory
 
@@ -201,3 +201,9 @@ recovery-kit: ## Print the five values that open the off-site backup, to store o
 # UI, so a machine that is not this one has no other way to get them.
 api-keys: ## Print the gateway base URLs and tokens, to paste into a client elsewhere
 	@sh scripts/api-keys.sh
+
+assistant-immich-key: ## person=<uid> | Store the Immich API key a person created, for the assistant's photo tool
+	@if [ -z "$(person)" ]; then \
+		echo "❌ Person missing (use: make assistant-immich-key person=<uid>)"; exit 1; \
+	fi
+	@python3 scripts/openclaw-immich-key.py "$(person)"
