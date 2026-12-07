@@ -546,7 +546,8 @@ def render_config(
             # without it a PDF reaches the model as an unreadable attachment.
             # nextcloud is this stack's own (config/openclaw/plugins/nextcloud):
             # each person's agent finds, reads and saves files in that person's
-            # Nextcloud, with an app password picked by agent id in its code.
+            # Nextcloud and reads and adds events in their calendars, with an
+            # app password picked by agent id in its code.
             # skill-workshop provides skill_workshop, which keeps a procedure
             # the person teaches as a skill.
             # agentgateway is this stack's own too
@@ -569,6 +570,7 @@ def render_config(
                     "config": {
                         "baseUrl": "http://nextcloud",
                         "tokenDir": NEXTCLOUD_TOKENS,
+                        "timezone": timezone,
                         "accounts": {person["agent"]: person["email"] for person in people if person.get("email")},
                     },
                 },

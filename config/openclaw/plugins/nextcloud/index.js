@@ -1,12 +1,13 @@
 /**
- * The family assistant's window on each person's own Nextcloud.
+ * The family assistant's window on each person's own Nextcloud: their files,
+ * and through CalDAV their calendars and those shared with them.
  *
  * Every tool acts as the person whose agent calls it: the account and its app
  * password are picked from the calling agent's id, never from anything the
- * model says, so one person's agent cannot reach another's files. The app
- * passwords are minted by scripts/openclaw-bootstrap.py and read here at call
- * time, from a directory outside every workspace. Nothing is ever deleted,
- * moved, shared or overwritten.
+ * model says, so one person's agent cannot reach another's files or calendars.
+ * The app passwords are minted by scripts/openclaw-bootstrap.py and read here
+ * at call time, from a directory outside every workspace. Nothing is ever
+ * deleted, moved, shared or overwritten: files and events are only added.
  *
  * Every parameter is a plain string: agentgateway hands tool schemas to Gemini
  * as they are, and Gemini rejects JSON-Schema keywords such as
@@ -17,6 +18,21 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+import {
+  compactUtc,
+  dayLabel,
+  eventEnd,
+  eventIcs,
+  isDay,
+  occurrence,
+  parseEvents,
+  parseWhen,
+  shiftDay,
+  today,
+  when,
+  zonedEpoch,
+} from "./icalendar.js";
 
 // Shipped in the OpenClaw image this runs in: an XML parser for WebDAV, the
 // untrusted-content envelope OpenClaw wraps web results in, and its own PDF
@@ -44,6 +60,30 @@ const PROPFIND_BODY = `<?xml version="1.0"?>
 <d:propfind xmlns:d="DAV:"><d:prop>
 <d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getcontenttype/>
 </d:prop></d:propfind>`;
+const CALENDARS_BODY = `<?xml version="1.0"?>
+<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop>
+<d:displayname/><d:resourcetype/><d:current-user-privilege-set/><c:supported-calendar-component-set/>
+</d:prop></d:propfind>`;
+const DEFAULT_CALENDAR_BODY = `<?xml version="1.0"?>
+<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop>
+<c:schedule-default-calendar-URL/>
+</d:prop></d:propfind>`;
+// Expanded by Nextcloud: one VEVENT per occurrence of a recurring event.
+const eventsQuery = (start, end) => `<?xml version="1.0"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:prop><c:calendar-data><c:expand start="${start}" end="${end}"/></c:calendar-data></d:prop>
+<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
+<c:time-range start="${start}" end="${end}"/>
+</c:comp-filter></c:comp-filter></c:filter>
+</c:calendar-query>`;
+// Any of them lets the person add an event to a calendar (RFC 3744).
+const ADD_PRIVILEGES = ["all", "write", "bind"];
+const DEFAULT_DAYS = 7;
+const MAX_DAYS = 92;
+const MAX_EVENTS = 150;
+const MAX_NOTES_SHOWN = 300;
+const MAX_TITLE_CHARS = 200;
+const MAX_NOTES_CHARS = 2000;
 
 function accountFor(config, agentId) {
   const user = config?.accounts?.[agentId];
@@ -76,10 +116,34 @@ function withCopyNumber(name, number) {
   return `${name.slice(0, name.length - extension.length)} (${number})${extension}`;
 }
 
+function localName(element) {
+  return element.tagName.split(":").pop();
+}
+
 // By local name, whatever prefix the server picked. querySelectorAll, because
 // linkedom's getElementsByTagName("*") finds nothing in an XML document.
 function byLocalName(node, name) {
-  return [...node.querySelectorAll("*")].filter((element) => element.tagName.split(":").pop() === name);
+  return [...node.querySelectorAll("*")].filter((element) => localName(element) === name);
+}
+
+function firstText(node, name) {
+  return byLocalName(node, name)[0]?.textContent?.trim() ?? "";
+}
+
+async function parseXml(xml) {
+  const { DOMParser } = await import(XML_MODULE);
+  return new DOMParser().parseFromString(xml, "text/xml");
+}
+
+function samePath(href, other) {
+  const normal = (value) => {
+    try {
+      return decodeURIComponent(new URL(value, "http://nextcloud").pathname).replace(/\/+$/, "");
+    } catch {
+      return value;
+    }
+  };
+  return Boolean(href && other) && normal(href) === normal(other);
 }
 
 function textResult(text, details = {}) {
@@ -140,19 +204,77 @@ class Nextcloud {
   }
 
   async parseEntries(xml) {
-    const { DOMParser } = await import(XML_MODULE);
-    const document = new DOMParser().parseFromString(xml, "text/xml");
-    return byLocalName(document, "response").map((response) => {
-      const value = (name) => byLocalName(response, name)[0]?.textContent?.trim() ?? "";
-      const href = value("href").replace(/\/+$/, "");
+    return byLocalName(await parseXml(xml), "response").map((response) => {
+      const href = firstText(response, "href").replace(/\/+$/, "");
       return {
         name: decodeURIComponent(href.split("/").pop() ?? ""),
         folder: byLocalName(response, "collection").length > 0,
-        size: Number(value("getcontentlength")) || 0,
-        modified: value("getlastmodified"),
-        type: value("getcontenttype"),
+        size: Number(firstText(response, "getcontentlength")) || 0,
+        modified: firstText(response, "getlastmodified"),
+        type: firstText(response, "getcontenttype"),
       };
     });
+  }
+
+  // RFC 6638's default calendar: the one the person picked in Nextcloud
+  // Calendar's settings. Asking for it is also what makes Nextcloud create a
+  // "Personal" calendar for an account that has none yet.
+  async defaultCalendarHref() {
+    const url = `${this.baseUrl}/remote.php/dav/principals/users/${encodeURIComponent(this.user)}/`;
+    const response = await this.request("PROPFIND", url, {
+      headers: { Depth: "0", "Content-Type": "application/xml" },
+      body: DEFAULT_CALENDAR_BODY,
+    });
+    if (response.status !== 207) throw new Error(`Nextcloud answered ${response.status} looking up the default calendar.`);
+    const [property] = byLocalName(await parseXml(await response.text()), "schedule-default-calendar-URL");
+    return property ? firstText(property, "href") : "";
+  }
+
+  /** The event calendars the person sees, their own and those shared with them, the default first. */
+  async calendars() {
+    const defaultHref = await this.defaultCalendarHref();
+    const url = `${this.baseUrl}/remote.php/dav/calendars/${encodeURIComponent(this.user)}/`;
+    const response = await this.request("PROPFIND", url, {
+      headers: { Depth: "1", "Content-Type": "application/xml" },
+      body: CALENDARS_BODY,
+    });
+    if (response.status !== 207) throw new Error(`Nextcloud answered ${response.status} listing the calendars.`);
+    const calendars = [];
+    for (const entry of byLocalName(await parseXml(await response.text()), "response")) {
+      const [type] = byLocalName(entry, "resourcetype");
+      if (!type || byLocalName(type, "calendar").length === 0) continue;
+      const components = byLocalName(entry, "comp").map((comp) => comp.getAttribute("name"));
+      if (components.length > 0 && !components.includes("VEVENT")) continue;
+      const href = firstText(entry, "href");
+      const granted = new Set(byLocalName(entry, "privilege").flatMap((privilege) => [...privilege.children].map(localName)));
+      calendars.push({
+        href: href.endsWith("/") ? href : `${href}/`,
+        name: firstText(entry, "displayname") || decodeURIComponent(href.replace(/\/+$/, "").split("/").pop() ?? ""),
+        writable: ADD_PRIVILEGES.some((privilege) => granted.has(privilege)),
+        isDefault: samePath(href, defaultHref),
+      });
+    }
+    return calendars.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+  }
+
+  async events(calendar, start, end) {
+    const response = await this.request("REPORT", new URL(calendar.href, this.baseUrl).href, {
+      headers: { Depth: "1", "Content-Type": "application/xml" },
+      body: eventsQuery(compactUtc(start), compactUtc(end)),
+    });
+    if (response.status !== 207) throw new Error(`Nextcloud answered ${response.status} reading the calendar "${calendar.name}".`);
+    return byLocalName(await parseXml(await response.text()), "calendar-data").flatMap((data) => parseEvents(data.textContent));
+  }
+
+  async addEvent(calendar, uid, ics) {
+    const url = new URL(`${encodeURIComponent(uid)}.ics`, new URL(calendar.href, this.baseUrl)).href;
+    // If-None-Match: a new event, never one that replaces another.
+    const response = await this.request("PUT", url, {
+      headers: { "Content-Type": "text/calendar; charset=utf-8", "If-None-Match": "*" },
+      body: ics,
+    });
+    if (response.status !== 201) throw new Error(`Nextcloud answered ${response.status} adding the event.`);
+    return url;
   }
 
   async search(query) {
@@ -201,13 +323,9 @@ class Nextcloud {
   }
 }
 
-async function wrapUntrusted(text, source) {
+async function wrapUntrusted(text, subject) {
   const { buildSafeExternalPrompt } = await import(ENVELOPE_MODULE);
-  return buildSafeExternalPrompt({
-    content: text.slice(0, MAX_TEXT_CHARS),
-    source: "unknown",
-    subject: `Nextcloud file ${source}`,
-  });
+  return buildSafeExternalPrompt({ content: text.slice(0, MAX_TEXT_CHARS), source: "unknown", subject });
 }
 
 async function extractPdf(buffer) {
@@ -307,10 +425,10 @@ function fetchTool({ config, account, workspaceDir }) {
         content.push({ type: "image", data: buffer.toString("base64"), mimeType: type });
       } else if (type === "application/pdf" || extension === ".pdf") {
         const pdf = await extractPdf(buffer);
-        if (pdf.text?.trim()) content.push({ type: "text", text: await wrapUntrusted(pdf.text, remote) });
+        if (pdf.text?.trim()) content.push({ type: "text", text: await wrapUntrusted(pdf.text, `Nextcloud file ${remote}`) });
         for (const image of (pdf.images ?? []).slice(0, PDF_MAX_PAGE_IMAGES)) content.push(image);
       } else if (type.startsWith("text/") || TEXT_EXTENSIONS.has(extension)) {
-        content.push({ type: "text", text: await wrapUntrusted(buffer.toString("utf8"), remote) });
+        content.push({ type: "text", text: await wrapUntrusted(buffer.toString("utf8"), `Nextcloud file ${remote}`) });
       }
       return { content, details: { path: remote, workspacePath: relative, bytes: buffer.length } };
     },
@@ -370,17 +488,161 @@ function saveTool({ config, account, workspaceDir }) {
   };
 }
 
+function calendarList(calendars) {
+  const described = calendars.map((calendar) => {
+    const notes = [calendar.isDefault && "default for new events", !calendar.writable && "read-only"].filter(Boolean);
+    return notes.length ? `${calendar.name} (${notes.join(", ")})` : calendar.name;
+  });
+  return `Calendars: ${described.join("; ")}`;
+}
+
+function eventLine(event, timeZone) {
+  const title = event.cancelled ? `(cancelled) ${event.title}` : event.title;
+  const place = event.location ? `, at ${event.location}` : "";
+  const line = `- ${when(event, timeZone)}: ${title}${place} [${event.calendar}]`;
+  const notes = event.notes.replace(/\s+/g, " ");
+  if (!notes) return line;
+  return `${line}\n  ${notes.length > MAX_NOTES_SHOWN ? `${notes.slice(0, MAX_NOTES_SHOWN)}…` : notes}`;
+}
+
+function eventsTool({ config, account }) {
+  return {
+    name: "calendar_events",
+    label: "Calendar events",
+    description:
+      "What is planned (agenda, appointments) in the person's Nextcloud calendars - their own and those shared with them, such as a family calendar - over a run of days, recurring events included. Also names the calendars, for calendar_add_event. Every parameter is optional: by default, the next seven days.",
+    parameters: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "First day, YYYY-MM-DD. Default: today." },
+        days: { type: "string", description: `How many days from it, 1 to ${MAX_DAYS}. Default: ${DEFAULT_DAYS}.` },
+      },
+      additionalProperties: false,
+    },
+    async execute(_id, params) {
+      const timeZone = config.timezone;
+      const from = String(params?.from ?? "").trim() || today(timeZone);
+      if (!isDay(from)) throw new Error('Give "from" as YYYY-MM-DD, or leave it out for today.');
+      const days = Math.min(Math.max(Number.parseInt(String(params?.days ?? ""), 10) || DEFAULT_DAYS, 1), MAX_DAYS);
+      const until = shiftDay(from, days);
+      const start = zonedEpoch(timeZone, from);
+      const end = zonedEpoch(timeZone, until);
+
+      const nextcloud = await Nextcloud.open(config, account);
+      const calendars = await nextcloud.calendars();
+      const perCalendar = await Promise.all(
+        calendars.map(async (calendar) =>
+          (await nextcloud.events(calendar, start, end)).map((event) => {
+            const found = occurrence(event, timeZone);
+            return found && { ...found, calendar: calendar.name };
+          }),
+        ),
+      );
+      // The server matches a whole day in UTC; on the household's clock it
+      // can fall just outside the days asked for.
+      const events = perCalendar
+        .flat()
+        .filter((event) => event && (!event.allDay || (event.endDay > from && event.startDay < until)))
+        .sort((a, b) => a.sortKey - b.sortKey);
+
+      const period = days === 1 ? `on ${dayLabel(from)}` : `from ${dayLabel(from)} to ${dayLabel(shiftDay(until, -1))}`;
+      const shown = events.slice(0, MAX_EVENTS).map((event) => eventLine(event, timeZone));
+      if (events.length > MAX_EVENTS) shown.push(`… and ${events.length - MAX_EVENTS} more: ask for fewer days.`);
+      const body = [calendarList(calendars), "", ...(shown.length ? shown : ["No events."])].join("\n");
+      return textResult(
+        `${events.length} event(s) ${period}, times in ${timeZone}:\n${await wrapUntrusted(body, "Nextcloud calendars")}`,
+        { count: events.length, calendars: calendars.map((calendar) => calendar.name) },
+      );
+    },
+  };
+}
+
+function pickCalendar(calendars, wanted) {
+  const writable = calendars.filter((calendar) => calendar.writable);
+  const choices = writable.map((calendar) => `"${calendar.name}"`).join(", ") || "none";
+  if (!wanted) {
+    const calendar = writable.find((candidate) => candidate.isDefault) ?? writable[0];
+    if (!calendar) throw new Error("The person has no calendar they can add an event to.");
+    return calendar;
+  }
+  const key = folded(wanted);
+  const exact = calendars.filter((calendar) => folded(calendar.name) === key);
+  const matches = exact.length ? exact : calendars.filter((calendar) => folded(calendar.name).includes(key));
+  if (matches.length !== 1) {
+    throw new Error(`${matches.length ? "Several" : "No"} calendars match "${wanted}". The person can add events to: ${choices}.`);
+  }
+  if (!matches[0].writable) {
+    throw new Error(`The calendar "${matches[0].name}" is read-only for the person. They can add events to: ${choices}.`);
+  }
+  return matches[0];
+}
+
+function addEventTool({ config, account }) {
+  return {
+    name: "calendar_add_event",
+    label: "Add calendar event",
+    description:
+      "Add an event to one of the person's Nextcloud calendars, on the household's clock: their default calendar, or one they name, such as a family calendar shared with them. Everyone who shares that calendar sees it. An event sends no message: for that, set a reminder. Existing events are never changed or deleted.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: 'What it is, e.g. "Dentist".' },
+        start: { type: "string", description: '"YYYY-MM-DD HH:MM", or "YYYY-MM-DD" for an all-day event.' },
+        end: {
+          type: "string",
+          description:
+            '"YYYY-MM-DD HH:MM", or "HH:MM" the same day; for an all-day event, its last day. Default: one hour after the start, or a single day.',
+        },
+        location: { type: "string", description: "Where, if the person said." },
+        notes: { type: "string", description: "Details worth keeping, if any." },
+        calendar: {
+          type: "string",
+          description: "A calendar's name as calendar_events gives it. Default: the person's default calendar.",
+        },
+      },
+      required: ["title", "start"],
+      additionalProperties: false,
+    },
+    async execute(_id, params) {
+      const timeZone = config.timezone;
+      const title = String(params?.title ?? "").trim().slice(0, MAX_TITLE_CHARS);
+      if (!title) throw new Error("Give the event a title.");
+      const start = parseWhen(params?.start);
+      if (!start) throw new Error('Give "start" as "YYYY-MM-DD HH:MM", or "YYYY-MM-DD" for an all-day event.');
+      const end = eventEnd(start, params?.end, timeZone);
+
+      const nextcloud = await Nextcloud.open(config, account);
+      const calendar = pickCalendar(await nextcloud.calendars(), String(params?.calendar ?? "").trim());
+      const uid = randomUUID();
+      const location = String(params?.location ?? "").trim().slice(0, MAX_TITLE_CHARS);
+      const notes = String(params?.notes ?? "").trim().slice(0, MAX_NOTES_CHARS);
+      const url = await nextcloud.addEvent(calendar, uid, eventIcs({ uid, title, start, end, location, notes, timeZone }));
+
+      const added = start.time
+        ? { allDay: false, start: zonedEpoch(timeZone, start.day, start.time), end: zonedEpoch(timeZone, end.day, end.time) }
+        : { allDay: true, startDay: start.day, endDay: shiftDay(end.day, 1) };
+      const clock = start.time ? ` (${timeZone})` : "";
+      return textResult(`Added "${title}" to the calendar "${calendar.name}": ${when(added, timeZone)}${clock}.`, {
+        calendar: calendar.name,
+        url,
+      });
+    },
+  };
+}
+
 const TOOLS = {
   nextcloud_search: searchTool,
   nextcloud_list: listTool,
   nextcloud_fetch: fetchTool,
   nextcloud_save: saveTool,
+  calendar_events: eventsTool,
+  calendar_add_event: addEventTool,
 };
 
 export default {
   id: "nextcloud",
   name: "Nextcloud",
-  description: "Find, read and save files in the person's own Nextcloud, as that person.",
+  description: "Files and calendars in the person's own Nextcloud, as that person.",
   register(api) {
     for (const [name, build] of Object.entries(TOOLS)) {
       api.registerTool(

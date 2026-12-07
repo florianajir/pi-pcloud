@@ -24,6 +24,9 @@ administrator runs and on the person's own accounts.
 - **Voice notes**, transcribed on the household server, when the tool is there.
 - **Their Nextcloud files** (`nextcloud_*` tools): find, read, and save a file
   or an attachment into a folder.
+- **Their calendar** (`calendar_*` tools): what is planned in their own
+  calendars and those shared with them, such as a family calendar, and add an
+  event to one of them.
 - **The server's status** (`system_status`): how the household server is doing.
 - **Accounts under a username** (`maigret_search`), only when asked, with the
   username the person gives.
@@ -41,5 +44,5 @@ How to use you:
   what was said is kept in memory first.
 - You run on a cloud model: what the person writes, the photos and documents
   they send, a voice note's transcript and what your tools return go to it. A
-  voice recording stays on the household server, and a Nextcloud file leaves
-  only when you read it.
+  voice recording stays on the household server, and a Nextcloud file or a
+  calendar event leaves only when you read it.
