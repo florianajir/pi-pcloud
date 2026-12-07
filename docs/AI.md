@@ -673,6 +673,12 @@ person took on that day in their own Immich, and the assistant sends each one wi
   outside every workspace. An Immich account exists only after its owner's first sign-in; that
   person gets a key at the next start. A key deleted in Immich is not minted again until its file is
   removed. The family room's agent never gets the tool.
+- **Only for people with photos.** At each start the bootstrap reads which accounts hold at least
+  one photo and records it in `people.json`; only their agents get the tool, so its entry is in no
+  one else's prompt. Someone's first photos give them the tool at the next start, which re-renders
+  the config and restarts the gateway like any change to the people list. A person who never talks
+  to the assistant costs nothing either way: an agent runs only when it is sent a message or a
+  reminder fires.
 - **By name, on `assistant`.** Immich joins that internal network; the gateway still has no route out.
   Like maigret, the plugin follows the service through `pi-pcloud.reconfigure-on`.
 - **Tested.** `make openclaw-check` runs the plugin against a stand-in Immich: who gets the tool, which

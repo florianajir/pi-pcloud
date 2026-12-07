@@ -117,7 +117,7 @@ console.log(JSON.stringify(failures));
 """
 
 PEOPLE = [
-    {"id": "alice", "agent": "alice", "name": "Alice", "email": "alice@example.com", "admin": True},
+    {"id": "alice", "agent": "alice", "name": "Alice", "email": "alice@example.com", "admin": True, "photos": True},
     {"id": "bob.k", "agent": "bob-k", "name": "Bob"},
 ]
 # Before the first bootstrap nobody is listed and there is no family room,
@@ -711,7 +711,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 const plugin = await import(process.env.IMMICH);
 const config = { ...JSON.parse(process.env.IMMICH_CONFIG), keyDir: "/tmp/keys" };
 mkdirSync("/tmp/keys", { recursive: true });
-for (const agent of ["alice", "family"]) writeFileSync(`/tmp/keys/${agent}`, `key-of-${agent}\\n`);
+for (const agent of ["alice", "bob-k", "family"]) writeFileSync(`/tmp/keys/${agent}`, `key-of-${agent}\\n`);
 let factory;
 plugin.default.register({ pluginConfig: config, registerTool: (fn) => (factory = fn) });
 const offered = {};
@@ -763,7 +763,7 @@ console.log(JSON.stringify({
 }));
 """
 IMMICH_CASES = {
-    "only the agents of people with a key get the tool": lambda r: (
+    "only the agents of people with photos and a key get the tool": lambda r: (
         r["offered"] == {"alice": True, "bob-k": False, "family": False, "stranger": False}
     ),
     "favourites and ratings first, one per moment, no screenshot, that day only": lambda r: (

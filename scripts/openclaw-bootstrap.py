@@ -397,6 +397,7 @@ def sync_people():
         cached = json.loads(people_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         cached = None
+    mark_photo_owners(people, cached or [])
     if cached == people:
         return False
 
@@ -783,9 +784,38 @@ def immich_key_works(secret):
     return proc.returncode == 0 and proc.stdout.strip() == "200"
 
 
+IMMICH_PHOTO_OWNERS_SQL = """
+SELECT lower(email) FROM "user" u WHERE "deletedAt" IS NULL AND EXISTS (
+  SELECT 1 FROM asset a WHERE a."ownerId" = u.id AND a."deletedAt" IS NULL AND a.type = 'IMAGE'
+);
+"""
+
+
+def mark_photo_owners(people, cached):
+    """Who has at least one photo in Immich: only their agents get
+    immich_on_this_day, whose entry would otherwise sit in every prompt of
+    someone with nothing to send. Kept from the cache while Immich does not
+    answer, so a slow start does not restart the gateway twice."""
+    owners = None
+    if pilib.container_is_running(IMMICH):
+        proc = immich_sql(IMMICH_PHOTO_OWNERS_SQL)
+        if proc.returncode == 0:
+            owners = set(proc.stdout.split())
+        else:
+            log_warn(f"could not read who has photos in Immich: {proc.stderr.strip()[-200:]}")
+    before = {person["agent"]: person.get("photos", False) for person in cached}
+    for person in people:
+        if owners is None:
+            person["photos"] = before.get(person["agent"], False)
+        else:
+            person["photos"] = bool(person["email"]) and person["email"].lower() in owners
+
+
 def ensure_immich_api_keys(people):
     """One API key per person with an Immich account, limited to what the
     immich plugin reads, so it sees that person's photos and nobody else's.
+    Minted whether or not they have photos yet: the tool itself waits for the
+    first one (mark_photo_owners), and needs no new key then.
     An account only exists after its owner's first sign-in: until then that
     person is skipped, and gets one at the next start. Returns False when a
     key was minted but Immich refused it - the bump that changed how keys are

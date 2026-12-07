@@ -249,7 +249,8 @@ def system_status_plugin(people, family_room):
 
 
 def immich_plugin(people, timezone):
-    """immich_on_this_day for every person's agent that has an API key, never
+    """immich_on_this_day for the agents of people with photos in Immich, as
+    openclaw-bootstrap.py found at the last start, that have an API key; never
     the family room's: the photos are one person's own."""
     return {
         "enabled": True,
@@ -258,7 +259,7 @@ def immich_plugin(people, timezone):
             "baseUrl": "http://immich-server:2283",
             "keyDir": IMMICH_KEYS,
             "timezone": timezone,
-            "agents": [person["agent"] for person in people],
+            "agents": [person["agent"] for person in people if person.get("photos")],
         },
     }
 
