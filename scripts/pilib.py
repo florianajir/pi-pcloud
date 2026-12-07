@@ -301,6 +301,18 @@ def wait_for_health(name: str, max_retries: int = 120, interval: float = 2) -> b
     return False
 
 
+def postgres_sql(database: str, sql: str, **variables: str) -> subprocess.CompletedProcess:
+    """Run SQL as the superuser in the stack's Postgres, for the rare row a
+    service offers no API for. Values go in as psql variables (:'name'), never
+    spliced into the statement; the output is one row per line, unaligned."""
+    args = [arg for name, value in variables.items() for arg in ("-v", f"{name}={value}")]
+    return subprocess.run(
+        ["docker", "compose", "exec", "-T", "postgres", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1",
+         *args, "-U", "postgres", "-d", database],
+        input=sql, cwd=str(PROJECT_DIR), capture_output=True, text=True, check=False,
+    )  # fmt: skip
+
+
 def compose(*args: str, check: bool = False) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["docker", "compose", *args],

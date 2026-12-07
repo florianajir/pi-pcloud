@@ -50,6 +50,12 @@ export function yearsBefore(day, years) {
   return `${target}-${month}-${month === "02" && date === "29" && !leap(target) ? "28" : date}`;
 }
 
+function isDay(text) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const time = Date.parse(`${text}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().startsWith(text);
+}
+
 function shiftDays(day, days) {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
@@ -237,7 +243,7 @@ function onThisDayTool({ config, keyFile, workspaceDir }) {
     },
     async execute(_id, params) {
       const asked = String(params?.date ?? "").trim();
-      if (asked && !/^\d{4}-\d{2}-\d{2}$/.test(asked)) throw new Error("Give the date as YYYY-MM-DD.");
+      if (asked && !isDay(asked)) throw new Error(`"${asked}" is not a date: give it as YYYY-MM-DD.`);
       const days = asked ? [asked] : pastYears(config.timezone);
       const { day, taken, photos } = await bestOfDays({ config, keyFile, workspaceDir, days });
       if (photos.length === 0) {

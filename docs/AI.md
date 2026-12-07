@@ -655,7 +655,8 @@ they took on that day a year earlier — or, if they took none, two years earlie
 in their own conversation with the assistant, with a line for each:
 the time, who is in it, where, and which album. Nobody has to ask for it, and it costs no model call. A
 person can also ask for them, or for another day's, at any time. Both come from a plugin of this
-stack's own, `config/openclaw/plugins/immich`.
+stack's own, `config/openclaw/plugins/immich`, which stays loaded while Immich is off, listing nobody,
+so a morning job left behind stays silent.
 
 - **Which ones.** Up to four: favourites first, then by rating, then by how many named people are in
   it; one per ten minutes, so a burst sends its best shot only; screenshots left out. The day is the
@@ -1022,6 +1023,7 @@ One `.env` variable, `DEFAULT_LANGUAGE`, sets the language of everything in the 
 | Open WebUI's interface | `DEFAULT_LOCALE`, for users who have not picked a language themselves |
 | Which Piper voice reads answers aloud | matched against the voices baked into the image |
 | The new-chat suggestion tiles | written in that language by `scripts/open-webui-bootstrap.sh` |
+| The assistant's [morning photos](#photos-from-a-year-ago) | the caption's words (French, else English) and the date, by `config/openclaw/plugins/immich` |
 
 `fr-FR` and `en-US` are the two tags with voices shipped. Anything else still works — the interface has its own translations, and Piper picks the closest voice it has (`fr-BE` finds `fr_FR-siwis-medium`; `de-DE` warns in the log and uses English until you add a German voice to `VOICES` in `config/piper/Dockerfile`). To name a voice outright instead of matching the language, set `PIPER_DEFAULT_VOICE` on the service.
 

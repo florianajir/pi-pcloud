@@ -251,7 +251,9 @@ def system_status_plugin(people, family_room):
 def immich_plugin(people, timezone, locale):
     """immich_on_this_day for every person's agent that has an API key, and the
     hook that answers their morning job; never the family room's: the photos
-    are one person's own."""
+    are one person's own. With Immich off it lists nobody, and stays loaded:
+    the morning jobs outlive it, and its hook keeps them silent rather than
+    handing their marker to the model."""
     return {
         "enabled": True,
         # The hook reads the morning job's message to recognise it.
@@ -336,7 +338,7 @@ def render_config(
         "reminder-guard",
         *(["maigret"] if maigret else []),
         *(["system-status"] if system_tools else []),
-        *(["immich"] if immich else []),
+        "immich",
     ]
     entries, bindings = agents_for(people, server_name, family_room)
     agents = {
@@ -552,15 +554,15 @@ def render_config(
             # the Gemini thought signature out of every tool-call id, and every
             # tool loop fails on its second request. reminder-guard, ours as
             # well, keeps every reminder in its conversation or a family
-            # member's DM. maigret, system-status and immich, this stack's own
-            # too, only while the maigret, system-tools and immich-server
-            # services run.
+            # member's DM. maigret and system-status, this stack's own too, only
+            # while the maigret and system-tools services run; immich always,
+            # for anyone only while immich-server runs.
             "allow": ["matrix", "memory-core", "searxng", "document-extract", "skill-workshop", *household_plugins],
             "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
                 **({"maigret": maigret_plugin(people)} if maigret else {}),
                 **({"system-status": system_status_plugin(people, family_room)} if system_tools else {}),
-                **({"immich": immich_plugin(people, timezone, locale)} if immich else {}),
+                "immich": immich_plugin(people if immich else [], timezone, locale),
                 # By container name, on the internal `assistant` network.
                 "nextcloud": {
                     "enabled": True,

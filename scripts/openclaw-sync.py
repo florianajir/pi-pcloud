@@ -159,11 +159,7 @@ def drop_provisioning_token(owner):
         "DELETE FROM access_token WHERE name = :'token_name' "
         "AND uid = (SELECT id FROM \"user\" WHERE lower_name = lower(:'owner'));\n"
     )
-    proc = subprocess.run(
-        ["docker", "compose", "exec", "-T", "postgres", "psql", "-q", "-v", "ON_ERROR_STOP=1",
-         "-v", f"owner={owner}", "-v", f"token_name={PROVISIONING_TOKEN}", "-U", "postgres", "-d", "forgejo"],
-        input=sql, cwd=str(pilib.PROJECT_DIR), capture_output=True, text=True, check=False,
-    )  # fmt: skip
+    proc = pilib.postgres_sql("forgejo", sql, owner=owner, token_name=PROVISIONING_TOKEN)
     if proc.returncode != 0:
         log_warn(f"could not delete {owner}'s {PROVISIONING_TOKEN} token; revoke it in Forgejo's settings")
 

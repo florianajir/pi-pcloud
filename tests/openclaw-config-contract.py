@@ -890,6 +890,37 @@ def check_immich(image):
     return False
 
 
+_bootstrap_spec = importlib.util.spec_from_file_location(
+    "openclaw_bootstrap", ROOT / "scripts" / "openclaw-bootstrap.py"
+)
+bootstrap = importlib.util.module_from_spec(_bootstrap_spec)
+_bootstrap_spec.loader.exec_module(bootstrap)
+
+
+def check_morning_photos_command(image):
+    """True when every flag openclaw-bootstrap.py creates a morning job with is
+    one the pinned image's `automations add` takes: CI's boot has no Matrix
+    account, so it never creates one."""
+    command = bootstrap.morning_photos_command("alice", "@alice:chat.test.local", "UTC")
+    flags = [arg for arg in command if arg.startswith("--")]
+    result = subprocess.run(
+        ["docker", "run", "--rm", *docker_args(), image, *command[1:4], "--help"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    known = set(re.findall(r"(--[a-z][a-z-]*)", result.stdout))
+    missing = [flag for flag in flags if flag not in known]
+    if result.returncode == 0 and not missing:
+        print(f"PASS the morning photos' automations add ({len(flags)} flags)", flush=True)
+        return True
+    detail = f"exit {result.returncode}: {result.stderr.strip()[-300:]}" if result.returncode else ", ".join(missing)
+    lines = ["FAIL the morning photos' automations add", f"  {detail}"]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
 def main():
     image = pinned_image()
     ensure_image(image)
@@ -903,7 +934,7 @@ def main():
     tool_loop_passed = check_tool_loop(image)
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
     status_passed = check_system_status(image)
-    immich_passed = check_immich(image)
+    immich_passed = check_immich(image) and check_morning_photos_command(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
@@ -913,7 +944,7 @@ def main():
     if not status_passed:
         sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
     if not immich_passed:
-        sys.exit("openclaw-config-contract: immich_on_this_day reaches the wrong photos or picks the wrong ones")
+        sys.exit("openclaw-config-contract: the photos from past years would reach the wrong person, or no one")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 
