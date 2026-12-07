@@ -19,6 +19,7 @@
       "keyDir": { "type": "string" },
       "timezone": { "type": "string" },
       "locale": { "type": "string" },
+      "webUrl": { "type": "string" },
       "agents": { "type": "array", "items": { "type": "string" } }
     }
   }

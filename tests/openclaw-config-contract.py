@@ -838,6 +838,9 @@ IMMICH_CASES = {
         and "avec Bob" in r["morning"]["reply"]["text"]
         and "« Lyon trip »" in r["morning"]["reply"]["text"]
     ),
+    "a link to the rest of the day in Immich's timeline": lambda r: r["morning"]["reply"]["text"].endswith(
+        "Toute la journée dans Immich : https://immich.test.local/photos?at=burst-favourite"
+    ),
     "any other scheduled run goes to the model": lambda r: r["other"] is None,
     "a morning without photos, or without a key, sends nothing and costs no model call": lambda r: (
         r["quiet"]["handled"] is True
@@ -901,7 +904,7 @@ def check_morning_photos_command(image):
     """True when every flag openclaw-bootstrap.py creates a morning job with is
     one the pinned image's `automations add` takes: CI's boot has no Matrix
     account, so it never creates one."""
-    command = bootstrap.morning_photos_command("alice", "@alice:chat.test.local", "UTC")
+    command = bootstrap.morning_photos_command("alice", "!room:chat.test.local", "UTC")
     flags = [arg for arg in command if arg.startswith("--")]
     result = subprocess.run(
         ["docker", "run", "--rm", *docker_args(), image, *command[1:4], "--help"],

@@ -477,6 +477,11 @@ a `plan` call in the same turn.
 - **Tested.** `make openclaw-check` runs the guard's rules against its handler, and asks a local
   agent turn for a reminder for someone outside the family, which fails unless the guard refuses it.
   A local turn has no Gateway to save a job, so the rewrite itself is not exercised end to end there.
+- **To the right room.** OpenClaw sends a reminder addressed to a person to the first room the bot's
+  `m.direct` lists for them, and the [weekly check](#the-weekly-check)'s room is a direct room with the
+  bot too. The bootstrap therefore lists each person's conversation with the assistant first — the
+  encrypted room only they and the bot have joined; the weekly check's is never encrypted — at every
+  start and every morning (`openclaw-immich.timer`).
 - **At most hourly.** A recurring job fires at most once an hour — an interval of an hour or more, or
   a cron expression with one fixed minute — and nothing re-arms itself (`pacing`, `next_check`): a
   job planted by a search result cannot drain the free tier's daily requests. Nor does anything fire
@@ -650,7 +655,7 @@ the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconf
 
 ### Photos from a year ago
 
-Every morning at 8, each person who has an Immich account and has signed in to the chat gets the photos
+Every morning at 8, each person who has an Immich account and talks to the assistant gets the photos
 they took on that day a year earlier — or, if they took none, two years earlier, and so on up to ten —
 in their own conversation with the assistant, with a line for each:
 the time, who is in it, where, and which album. Nobody has to ask for it, and it costs no model call. A
@@ -666,7 +671,9 @@ so a morning job left behind stays silent.
   job per person, once, at 08:00 in `TIMEZONE`, whose message is a marker. The plugin's
   `before_agent_reply` hook answers that run itself, with the photos and a caption it writes from
   Immich's data, in `DEFAULT_LANGUAGE` (French or English words, the date in that locale); on a day
-  without photos in any of the ten years it answers with silence. A morning costs at most ten Immich
+  without photos in any of the ten years it answers with silence. The message ends with a link to
+  Immich's timeline at the first photo (`https://immich.<HOST_NAME>/photos?at=<id>`), among the rest
+  of that day; it opens where Immich does, on the LAN or the tailnet. A morning costs at most ten Immich
   searches and nothing else. The hook
   needs `hooks.allowConversationAccess` to read the run's message; it claims no other run.
 - **Each person moves or stops their own.** "Send my photos at 7 instead", "stop the morning photos":
@@ -685,10 +692,11 @@ so a morning job left behind stays silent.
   if Immich refuses it: the bump that changed how keys are stored. The secret goes to
   `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside every workspace. A key deleted in Immich
   is not minted again until its file is removed. The family room's agent never gets the tool.
-- **The next morning.** An Immich account and a Matrix account exist only after their owner's first
-  sign-in to each. `openclaw-immich.timer` runs that part of the bootstrap
-  (`scripts/openclaw-bootstrap.py --immich`) every day at 07:30, as does every start of the stack, so
-  someone who signed in yesterday gets their key, and their photos at 08:00.
+- **The next morning.** An Immich account exists only after its owner's first sign-in, and the job
+  goes to the person's conversation with the assistant — by its room ID, not their Matrix ID, so never
+  to the weekly check's room — which exists once they have written to it. `openclaw-immich.timer`
+  runs that part of the bootstrap (`scripts/openclaw-bootstrap.py --immich`) every day at 07:30, as
+  does every start of the stack, so someone who signed in or wrote yesterday gets their photos at 08:00.
 - **By name, on `assistant`.** Immich joins that internal network; the gateway still has no route out.
   Like maigret, the plugin follows the service through `pi-pcloud.reconfigure-on`.
 - **Tested.** `make openclaw-check` runs the plugin against a stand-in Immich: who gets the tool, which

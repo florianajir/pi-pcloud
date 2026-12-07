@@ -175,13 +175,20 @@ const WORDS = {
     header: (date, years) => `Your photos from ${date}, ${years === 1 ? "a year" : `${years} years`} ago`,
     with: "with",
     album: (name) => `“${name}”`,
+    more: (url) => `The whole day in Immich: ${url}`,
   },
   fr: {
     header: (date, years) => `Tes photos du ${date}, il y a ${years === 1 ? "un an" : `${years} ans`}`,
     with: "avec",
     album: (name) => `« ${name} »`,
+    more: (url) => `Toute la journée dans Immich : ${url}`,
   },
 };
+
+/** Immich's timeline, scrolled to this photo among the rest of its day (the web app's `at`). */
+function dayLink(config, photo) {
+  return config.webUrl ? `${config.webUrl}/photos?at=${encodeURIComponent(photo.id)}` : "";
+}
 
 /**
  * The best photos of the first of these days that has any, their previews
@@ -206,6 +213,7 @@ async function bestOfDays({ config, keyFile, workspaceDir, days }) {
     await mkdir(path.dirname(absolute), { recursive: true });
     await writeFile(absolute, buffer);
     photos.push({
+      id: asset.id,
       relative,
       absolute,
       time: String(asset.localDateTime).slice(11, 16),
@@ -267,6 +275,7 @@ function onThisDayTool({ config, keyFile, workspaceDir }) {
           "Send each one with the message tool and its filePath, captioned in one short line from these facts " +
             "only: who, where, which album or event. You have not seen the photos, so describe nothing else. " +
             "Open the first caption with the date.",
+          ...(dayLink(config, photos[0]) ? [`Then give this link to the whole day in Immich: ${dayLink(config, photos[0])}`] : []),
         ].join("\n"),
         { day, count: photos.length },
       );
@@ -291,9 +300,13 @@ export async function morningReply({ config, keyFile, workspaceDir }) {
     ].filter(Boolean);
     return `${index + 1}. ${facts.join(" · ")}`;
   });
+  const link = dayLink(config, photos[0]);
   return {
     handled: true,
-    reply: { text: [words.header(date, years), ...lines].join("\n"), mediaUrls: photos.map((photo) => photo.absolute) },
+    reply: {
+      text: [words.header(date, years), ...lines, ...(link ? [words.more(link)] : [])].join("\n"),
+      mediaUrls: photos.map((photo) => photo.absolute),
+    },
   };
 }
 

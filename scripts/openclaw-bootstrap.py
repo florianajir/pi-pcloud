@@ -25,8 +25,10 @@
    the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with.
 7. Its Immich side, when Immich runs: an API key per person, which the immich
    plugin (config/openclaw/plugins/immich) reads their photos with, and once
-   per person who can be written to, a morning job sending them their photos
-   of that day in an earlier year.
+   per person who talks to the assistant, a morning job sending them their
+   photos of that day in an earlier year.
+8. Each person's conversation with the assistant, first in the bot's
+   m.direct, which is where OpenClaw sends anything addressed to them.
 
 Its Forgejo side is scripts/openclaw-sync.py's, which runs whenever Forgejo
 starts or stops rather than when this does.
@@ -35,8 +37,9 @@ Restarts the gateway once if the account, the people, the family room or the
 memory indexes' scope changed, or if the config it runs is not the one last
 rendered. Idempotent: the next start redoes nothing that is already in place.
 
-`--immich` runs step 7 alone, for openclaw-immich.timer every morning: an
-Immich or Matrix account appears at its owner's first sign-in, not at a start.
+`--immich` runs steps 8 and 7 alone, for openclaw-immich.timer every morning:
+an Immich account or a conversation with the assistant appears when its owner
+signs in or writes, not at a start.
 """
 
 import hashlib
@@ -856,23 +859,25 @@ MORNING_PHOTOS_CRON = "0 8 * * *"
 MORNING_PHOTOS_MARKER = "[immich:on-this-day]"
 
 
-def morning_photos_command(agent, user_id, timezone):
+def morning_photos_command(agent, room_id, timezone):
     """The CLI call that creates one person's job, delivered to their own
-    conversation with the assistant. tests/openclaw-config-contract.py checks
-    every flag against the pinned image."""
+    conversation with the assistant by its room ID: by their Matrix ID it
+    would follow m.direct. tests/openclaw-config-contract.py checks every flag
+    against the pinned image."""
     return [
         "node", "openclaw.mjs", "automations", "add",
         "--agent", agent, "--name", MORNING_PHOTOS_NAME,
         "--cron", MORNING_PHOTOS_CRON, "--tz", timezone, "--exact",
         "--session", "isolated", "--message", MORNING_PHOTOS_MARKER, "--tools", "",
-        "--announce", "--channel", "matrix", "--to", user_id,
+        "--announce", "--channel", "matrix", "--to", f"room:{room_id}",
         "--declaration-key", f"pi-pcloud:morning-photos:{agent}", "--json",
     ]  # fmt: skip
 
 
-def ensure_morning_photos(people, server_name):
-    """A daily job for each person who has an Immich key and a Matrix account.
-    Returns False when one could not be created."""
+def ensure_morning_photos(people, server_name, rooms):
+    """A daily job for each person who has an Immich key and a conversation
+    with the assistant (rooms, from ensure_assistant_rooms). Returns False when
+    one could not be created."""
     key_dir = readable_key_dir()
     if key_dir is None:
         log_debug("the Immich key directory is not readable by this user; skipping the morning photos")
@@ -886,12 +891,10 @@ def ensure_morning_photos(people, server_name):
     ok = True
     created = False
     for person in people:
-        user_id = f"@{person['id']}:{server_name}"
-        if person["agent"] in given or not (key_dir / person["agent"]).exists():
+        room_id = rooms.get(f"@{person['id']}:{server_name}")
+        if person["agent"] in given or not room_id or not (key_dir / person["agent"]).exists():
             continue
-        if not matrix_account_exists(user_id):
-            continue
-        command = morning_photos_command(person["agent"], user_id, timezone)
+        command = morning_photos_command(person["agent"], room_id, timezone)
         proc = docker("exec", CONTAINER, *command, timeout=120)
         try:
             added = json.loads(proc.stdout) if proc.returncode == 0 else {}
@@ -911,7 +914,7 @@ def ensure_morning_photos(people, server_name):
     return ok
 
 
-def ensure_immich_side(people, server_name):
+def ensure_immich_side(people, server_name, rooms):
     """Step 7, at every start and every morning (--immich). Dies when it should
     have given someone their key or job and could not."""
     if not pilib.container_is_running(IMMICH):
@@ -920,11 +923,65 @@ def ensure_immich_side(people, server_name):
         log_warn(f"{IMMICH} is not healthy; the next run gives out the keys and morning photos")
         return
     keys_ok = ensure_immich_api_keys(people)
-    jobs_ok = ensure_morning_photos(people, server_name)
+    jobs_ok = ensure_morning_photos(people, server_name, rooms)
     if not keys_ok:
         die("could not give the assistant an Immich key; config/openclaw/plugins/immich has none to read photos with")
     if not jobs_ok:
         die("could not create someone's morning photos; the next run tries again")
+
+
+# --- 8. Each person's conversation with the assistant ---
+
+
+def assistant_rooms(token, bot_id, people, server_name, mapped):
+    """{Matrix ID: room ID} of each person's conversation with the assistant:
+    the encrypted room only they and the bot have joined. The weekly check's
+    room never qualifies, being unencrypted (a script cannot write into an
+    encrypted one). Of several, the one m.direct already lists first."""
+    wanted = {f"@{person['id']}:{server_name}" for person in people}
+    found = {}
+    status, joined = matrix_api(token, "GET", "/_matrix/client/v3/joined_rooms")
+    for room_id in joined.get("joined_rooms", []) if status == 200 else []:
+        room = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}"
+        status, members = matrix_api(token, "GET", f"{room}/joined_members")
+        others = set((members or {}).get("joined", {})) - {bot_id}
+        if status != 200 or len(others) != 1 or not others <= wanted:
+            continue
+        if matrix_api(token, "GET", f"{room}/state/m.room.encryption")[0] != 200:
+            continue
+        found.setdefault(others.pop(), []).append(room_id)
+    return {
+        user: next((room for room in mapped.get(user, []) if room in rooms), rooms[0]) for user, rooms in found.items()
+    }
+
+
+def ensure_assistant_rooms(server_name, people):
+    """Puts each person's conversation with the assistant first in the bot's
+    m.direct, and returns them. OpenClaw sends anything addressed to a person -
+    a reminder from someone else, the morning photos - to the first room listed
+    there, and the weekly check's room, also a direct room with the bot, could
+    be that one. Returns {} when the bot cannot sign in."""
+    bot_id = f"@{BOT_LOCALPART}:{server_name}"
+    token = matrix_login(bot_id, matrix_password(), "openclaw-bootstrap")
+    if not token:
+        log_warn("the bot could not sign in to check each person's conversation with the assistant")
+        return {}
+    try:
+        direct_path = f"/_matrix/client/v3/user/{quote(bot_id, safe='')}/account_data/m.direct"
+        status, direct = matrix_api(token, "GET", direct_path)
+        direct = direct if status == 200 and isinstance(direct, dict) else {}
+        rooms = assistant_rooms(token, bot_id, people, server_name, direct)
+        wanted = {**direct}
+        for user, room_id in rooms.items():
+            wanted[user] = [room_id, *(room for room in direct.get(user, []) if room != room_id)]
+        if wanted != direct:
+            if matrix_api(token, "PUT", direct_path, wanted)[0] == 200:
+                log(f"Listed {len(rooms)} people's conversation with the assistant first in the bot's m.direct")
+            else:
+                log_warn("could not update the bot's m.direct; a message to a person may reach another room")
+        return rooms
+    finally:
+        matrix_logout(token)
 
 
 def main():
@@ -963,16 +1020,20 @@ def main():
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.
         ensure_room_key_backup()
-    ensure_immich_side(read_people(), server_name)
+    rooms = ensure_assistant_rooms(server_name, read_people())
+    ensure_immich_side(read_people(), server_name, rooms)
 
 
 def immich_only():
-    """Step 7 on its own: keys and morning photos for whoever signed in to
-    Immich or the chat since the last run. Nothing here restarts the gateway."""
+    """Steps 8 and 7 on their own: conversations, keys and morning photos for
+    whoever signed in to Immich or wrote to the assistant since the last run.
+    Nothing here restarts the gateway."""
     if not pilib.container_is_running(CONTAINER):
         log_debug(f"{CONTAINER} is not running; nothing to do")
         return
-    ensure_immich_side(read_people(), f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}")
+    server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
+    rooms = ensure_assistant_rooms(server_name, read_people())
+    ensure_immich_side(read_people(), server_name, rooms)
 
 
 if __name__ == "__main__":

@@ -248,7 +248,7 @@ def system_status_plugin(people, family_room):
     }
 
 
-def immich_plugin(people, timezone, locale):
+def immich_plugin(people, timezone, locale, host_name):
     """immich_on_this_day for every person's agent that has an API key, and the
     hook that answers their morning job; never the family room's: the photos
     are one person's own. With Immich off it lists nobody, and stays loaded:
@@ -264,6 +264,8 @@ def immich_plugin(people, timezone, locale):
             "keyDir": IMMICH_KEYS,
             "timezone": timezone,
             "locale": locale,
+            # Where a person opens Immich, for the link to the rest of the day.
+            "webUrl": f"https://immich.{host_name}",
             "agents": [person["agent"] for person in people],
         },
     }
@@ -562,7 +564,7 @@ def render_config(
             "entries": {
                 **({"maigret": maigret_plugin(people)} if maigret else {}),
                 **({"system-status": system_status_plugin(people, family_room)} if system_tools else {}),
-                "immich": immich_plugin(people if immich else [], timezone, locale),
+                "immich": immich_plugin(people if immich else [], timezone, locale, host_name),
                 # By container name, on the internal `assistant` network.
                 "nextcloud": {
                     "enabled": True,
