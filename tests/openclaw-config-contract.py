@@ -726,7 +726,7 @@ def main():
     if not guard_passed:
         sys.exit("openclaw-config-contract: reminders could escape the family, or lose who set them")
     if not status_passed:
-        sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics, or refuses a call without one")
+        sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 
