@@ -94,7 +94,7 @@ function place(exif) {
 
 class Immich {
   constructor(baseUrl, key) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.baseUrl = baseUrl;
     this.key = key;
   }
 
