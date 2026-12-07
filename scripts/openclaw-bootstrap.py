@@ -821,7 +821,7 @@ def ensure_immich_api_keys(people):
             email=person["email"],
         )
         if proc.returncode != 0:
-            log_warn(f"could not mint {person['agent']}'s Immich key: psql exited {proc.returncode}")
+            log_warn(f"could not mint {person['agent']}'s Immich key: psql failed")
             return False
         key_id = proc.stdout.strip()
         if not key_id:
@@ -833,7 +833,7 @@ def ensure_immich_api_keys(people):
             if answer in (401, 403):
                 log_warn(f"Immich refused the key minted for {person['agent']}: has it changed how it stores keys?")
                 return False
-            log_warn(f"Immich did not answer the key minted for {person['agent']} ({answer}); the next run retries")
+            log_warn(f"Immich did not answer the key minted for {person['agent']}; the next run retries")
             continue
         pilib.write_file_atomic(key_file, secret)
         safe_chmod(0o600, key_file)
