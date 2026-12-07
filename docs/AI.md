@@ -473,7 +473,8 @@ a `plan` call in the same turn.
   A local turn has no Gateway to save a job, so the rewrite itself is not exercised end to end there.
 - **At most hourly.** A recurring job fires at most once an hour — an interval of an hour or more, or
   a cron expression with one fixed minute — and nothing re-arms itself (`pacing`, `next_check`): a
-  job planted by a search result cannot drain the free tier's daily requests.
+  job planted by a search result cannot drain the free tier's daily requests. Nor does anything fire
+  on demand: the guard refuses `run`, which no reminder needs and a model short of a shell reaches for.
 - **No triggers.** `cron.triggers.enabled: false` turns off script payloads, condition triggers,
   log streams and event sources, and the guard admits only agent-turn and system-event payloads, so
   no job runs a command. The heartbeat is an automation job only an interactive setup creates, which

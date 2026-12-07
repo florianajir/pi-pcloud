@@ -49,7 +49,9 @@ const DELIVERY_MODES = new Set(["announce", "none"]);
 const SESSION_TARGETS = new Set(["current", "isolated"]);
 const PAYLOAD_KINDS = new Set(["agentTurn", "systemEvent"]);
 const SCHEDULE_KINDS = new Set(["at", "every", "cron"]);
-const REFUSED_ACTIONS = new Set(["next_check"]);
+// run fires a job on demand: no reminder needs it, and a job made to run at
+// once is the model reaching for a command line it does not have.
+const REFUSED_ACTIONS = new Set(["next_check", "run"]);
 const HOUR_MS = 3_600_000;
 // The minute field of a cron expression, as one fixed minute.
 const FIXED_MINUTE = /^\d{1,2}$/;

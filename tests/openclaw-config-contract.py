@@ -509,6 +509,11 @@ GUARD_CASES = {
         {"action": "update", "jobId": "j", "job": {"payload": {"kind": "agentTurn", "message": "x"}}},
         lambda r: r.get("block") is True,
     ),
+    "a job cannot be run on demand": (
+        "alice",
+        {"action": "run", "jobId": "j", "runMode": "force"},
+        lambda r: r.get("block") is True,
+    ),
 }
 
 
