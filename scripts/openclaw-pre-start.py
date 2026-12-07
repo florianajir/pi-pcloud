@@ -476,6 +476,9 @@ def render_config(people, host_name, timezone, family_room, maigret=False, parak
                 "presence",
                 "agents_list",
                 "session_project",
+                # No speech provider is configured, so every call fails - and
+                # the model took it for transcription when sent a voice note.
+                "tts",
                 # Registered once the model takes images. Both fetch any http(s)
                 # URL they are given, and both declare `exclusiveMinimum`, which
                 # Gemini refuses with a 400 on every request. A photo or PDF

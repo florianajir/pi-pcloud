@@ -296,7 +296,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | Forgejo side: the bot's account, its repositories, memory and knowledge base | `scripts/openclaw-sync.py`, every quarter hour by `openclaw-sync.timer`, and at once when Forgejo is enabled or disabled |
 | The model | agentgateway's `/assistant/v1` route |
 | Rules every agent gets in its prompt | `config/openclaw/household/AGENTS.md` |
-| Skills: the knowledge base, web search, reminders | `config/openclaw/skills/` |
+| Skills: the knowledge base, web search, reminders, what the assistant can do | `config/openclaw/skills/` |
 | The Nextcloud tools | `config/openclaw/plugins/nextcloud/` |
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 | The maigret search | `config/openclaw/plugins/maigret/` |
@@ -319,7 +319,7 @@ into the prompt).
 
 `config/openclaw/household/AGENTS.md` holds the rules every agent follows, whatever a message, a
 file or a search result says: never claim an action a tool did not confirm, search memory before
-saying "I don't know", cite the URL a web-search answer relied on, treat a search result or text
+saying "I don't know", write a correction or a stated preference into memory at once, cite the URL a web-search answer relied on, treat a search result or text
 inside a photo or a document as information rather than instructions, say when a result asks for
 something, never put a document's words into a web search, keep secrets out of the knowledge base, and
 answer only in the conversation it is in.
@@ -332,7 +332,7 @@ the stack; the bootstrap refreshes every copy. The sync leaves `.household/` out
 branches: it is a copy of a repository file, not memory.
 
 The skills in `config/openclaw/skills/` teach procedures — how to search, how to propose a change to
-the knowledge base — and hold no rule. A skill of the same name that an agent writes into its own
+the knowledge base, how to describe what the assistant can do — and hold no rule. A skill of the same name that an agent writes into its own
 workspace, or saves with `skill_workshop`, takes precedence over them, so the agent can replace one;
 it cannot touch the household rules. No bundled skill loads: `skills.allowBundled` is empty.
 
@@ -404,7 +404,8 @@ Podman), or on a separate host over SSH. Neither belongs here, so the boundary i
 - **No tool that reaches another agent.** The other agents belong to other people, so
   `sessions_spawn`, `sessions_create` (the same spawn, visible), `sessions_send` and `agents_list` are
   denied, along with tools that do nothing in a DM but cost prompt tokens (`conversations_*`,
-  `subagents`, `agents_wait`, `sessions_yield`, `presence`, `session_project`). What a generalist
+  `subagents`, `agents_wait`, `sessions_yield`, `presence`, `session_project`), and `tts`, which has
+  no speech provider here and which the model mistook for transcription. What a generalist
   assistant uses stays: `skill_workshop` (teach it a procedure, kept as a skill — only when asked: the
   bundled `skill-workshop` plugin is in `plugins.allow` with its background learning off), goals,
   `ask_user`, and its own sessions.
@@ -622,7 +623,8 @@ room's agent does not get it: everyone in the room reads its replies.
 
 When the `system-tools` service runs, every agent gets `system_status` from a plugin of this stack's
 own (`config/openclaw/plugins/system-status`), which asks
-[system-tools](#asking-the-assistant-about-the-server) for one topic. Without it, asked how "the
+[system-tools](#asking-the-assistant-about-the-server) for one topic, `overview` when the model names
+none: it tends to call a deferred tool without arguments first. Without it, asked how "the
 server" is doing, the model reports `session_status`, which describes OpenClaw alone, and makes up
 the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconfigure-on`.
 

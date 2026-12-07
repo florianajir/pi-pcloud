@@ -2,7 +2,8 @@
  * system_status: the household server's status, from the stack's system-tools.
  * Diagnostic topics only for the admins' own agents, never the family room's,
  * whose replies the whole room reads. The topic is a plain string: Gemini
- * rejects some JSON-Schema keywords.
+ * rejects some JSON-Schema keywords. It is optional, because the model calls
+ * a deferred tool with no arguments first and spends a request on the refusal.
  */
 
 const ENVELOPE_MODULE = "/app/dist/run-external-content.runtime.js";
@@ -50,13 +51,12 @@ function statusTool({ url, topics }) {
     parameters: {
       type: "object",
       properties: {
-        topic: { type: "string", description: `One of: ${Object.keys(topics).join(", ")}. Use overview when unsure.` },
+        topic: { type: "string", description: `One of: ${Object.keys(topics).join(", ")}. overview when left out.` },
       },
-      required: ["topic"],
       additionalProperties: false,
     },
     async execute(_id, params) {
-      const topic = String(params?.topic ?? "").trim().toLowerCase();
+      const topic = String(params?.topic || "overview").trim().toLowerCase();
       if (!Object.hasOwn(topics, topic)) {
         throw new Error(`Unknown topic "${topic}". Use one of: ${Object.keys(topics).join(", ")}.`);
       }
