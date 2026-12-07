@@ -7,8 +7,8 @@ description: How to set, list and cancel reminders with the automations tool, fo
 
 Reminders are automation jobs. Reach the `automations` tool through
 `dispatch_action` with `"id": "automations"`, and save a job in two calls in
-the same turn: first `plan`, then `add`. Never `run` a job to set a reminder:
-`run` fires an existing job now.
+the same turn: first `plan`, then `add`. A job fires at its time and only then:
+`run` is refused, and a job cannot run commands.
 
 1. `{"action": "plan", "names": ["Fin de cuisson"]}`
 2. `{"action": "add", "job": {"name": "Fin de cuisson", "schedule": {"kind": "at", "in": "10m"}, "payload": {"kind": "agentTurn", "message": "Fin de cuisson : sors le plat du four."}}}`
