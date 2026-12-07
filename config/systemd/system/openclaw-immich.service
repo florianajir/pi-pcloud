@@ -1,0 +1,12 @@
+[Unit]
+Description=Mint the assistant's Immich keys and create the morning photos of whoever signed in since the last run
+After=docker.service pi-pcloud.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Skipped, not failed, unless both the assistant and Immich are on (see
+# nextcloud-cron.service).
+ExecCondition=/bin/sh __PROJECT_PATH__/scripts/run-if-enabled.sh openclaw
+ExecCondition=/bin/sh __PROJECT_PATH__/scripts/run-if-enabled.sh immich-server
+ExecStart=/usr/bin/python3 __PROJECT_PATH__/scripts/openclaw-bootstrap.py --immich

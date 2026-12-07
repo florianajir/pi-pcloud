@@ -684,9 +684,10 @@ stack's own, `config/openclaw/plugins/immich`.
   if Immich refuses it: the bump that changed how keys are stored. The secret goes to
   `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside every workspace. A key deleted in Immich
   is not minted again until its file is removed. The family room's agent never gets the tool.
-- **At the next start.** An Immich account and a Matrix account exist only after their owner's first
-  sign-in to each; the key and the morning job follow at the next start of the stack (a reboot or
-  `make update`).
+- **The next morning.** An Immich account and a Matrix account exist only after their owner's first
+  sign-in to each. `openclaw-immich.timer` runs that part of the bootstrap
+  (`scripts/openclaw-bootstrap.py --immich`) every day at 07:30, as does every start of the stack, so
+  someone who signed in yesterday gets their key, and their photos at 08:00.
 - **By name, on `assistant`.** Immich joins that internal network; the gateway still has no route out.
   Like maigret, the plugin follows the service through `pi-pcloud.reconfigure-on`.
 - **Tested.** `make openclaw-check` runs the plugin against a stand-in Immich: who gets the tool, which

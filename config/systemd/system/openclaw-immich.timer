@@ -1,0 +1,13 @@
+[Unit]
+Description=Give the assistant's photo tool and morning photos to whoever signed in since the last run
+
+[Timer]
+# Before the morning photos' 08:00, so someone who signed in yesterday gets
+# theirs today.
+OnCalendar=*-*-* 07:30:00
+# A day missed while the Pi was off is caught up at boot; the service is
+# ordered after pi-pcloud.service, so it waits for the stack.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

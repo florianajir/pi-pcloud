@@ -34,6 +34,9 @@ starts or stops rather than when this does.
 Restarts the gateway once if the account, the people, the family room or the
 memory indexes' scope changed, or if the config it runs is not the one last
 rendered. Idempotent: the next start redoes nothing that is already in place.
+
+`--immich` runs step 7 alone, for openclaw-immich.timer every morning: an
+Immich or Matrix account appears at its owner's first sign-in, not at a start.
 """
 
 import hashlib
@@ -923,5 +926,21 @@ def main():
         die("could not give the assistant an Immich key; config/openclaw/plugins/immich has none to read photos with")
 
 
+def immich_only():
+    """Step 7 on its own: keys and morning photos for whoever signed in to
+    Immich or the chat since the last run. Nothing here restarts the gateway."""
+    if not pilib.container_is_running(CONTAINER) or not pilib.container_is_running(IMMICH):
+        log_debug(f"{CONTAINER} or {IMMICH} is not running; nothing to do")
+        return
+    server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
+    immich_ok = ensure_immich_api_keys(read_people())
+    ensure_morning_photos(read_people(), server_name)
+    if not immich_ok:
+        die("could not give the assistant an Immich key; config/openclaw/plugins/immich has none to read photos with")
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--immich"]:
+        immich_only()
+    else:
+        main()
