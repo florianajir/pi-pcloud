@@ -116,7 +116,7 @@ none "every published port names a host address" PORT
 # events goes through socket-proxy; the rest are named with their reason.
 none "only the services listed in DOCKER_SOCKET mount the Docker socket" SOCKET
 
-# An IPv6 subnet on a shared network reaches gluetun, and the three containers
+# An IPv6 subnet on a shared network reaches gluetun, and the two containers
 # sharing its namespace would then leave the VPN tunnel.
 none "only the two single-member networks enable IPv6" NETWORK
 

@@ -99,7 +99,7 @@ prints the result under its own heading:
       open-webui                 334x in 4d  ·   295M held of 1.0G,   511M swapped
       kavita                     316x in 4d  ·   978M held of 1.0G,    39M swapped
       … and 3 more: dockhand, immich-machine-learning, llama-cpp
-  · 2.3G of ceiling never approached in over a day of uptime:
+  · 483M of ceiling never approached in over a day of uptime:
       agentgateway             peaked    29M of 512M  in 4d
 ```
 
