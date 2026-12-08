@@ -130,11 +130,11 @@ def main() -> None:
         changed.append(name)
     fix_ownership(secrets_dir)
 
-    # Before Nextcloud, which binds two of them: a bind source the daemon has to
-    # create comes out root-owned. Only what this run creates is chowned; the
-    # image's init chowns data, media and consume itself, and the backups are
-    # written by backrest.
-    for path in [data_dir / "paperless", *(data_dir / "paperless" / name for name in ("data", "media", "consume", "backups"))]:
+    # Every bind source of Paperless, Nextcloud and Backrest, which the daemon
+    # would otherwise create root-owned. Parents first, so each mkdir has one.
+    paperless_dir = data_dir / "paperless"
+    subdirs = ("data", "media", "media/documents", "media/documents/originals", "consume", "backups")
+    for path in [paperless_dir, *(paperless_dir / name for name in subdirs)]:
         if not path.exists():
             path.mkdir()
             fix_ownership(path)

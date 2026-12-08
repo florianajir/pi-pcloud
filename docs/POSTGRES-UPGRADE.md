@@ -10,7 +10,7 @@ It is a **dump and restore**, not `pg_upgrade`: the `ghcr.io/immich-app/postgres
 
 **Never start the stack on the new compose file before the migration has run.**
 
-The data directory moves with the major (see below), so a `make start` on the new checkout finds nothing at the new path and initialises an empty cluster, in which `config/postgres/init-databases.sh` creates all eight roles and all eight *empty* databases. Every service then connects successfully — to nothing: Nextcloud reports itself uninstalled, Immich re-runs its migrations, and both start writing. The old data is still intact, but you are now merging two divergent clusters instead of migrating one.
+The data directory moves with the major (see below), so a `make start` on the new checkout finds nothing at the new path and initialises an empty cluster, in which `config/postgres/init-databases.sh` creates all nine roles and all nine *empty* databases. Every service then connects successfully — to nothing: Nextcloud reports itself uninstalled, Immich re-runs its migrations, and both start writing. The old data is still intact, but you are now merging two divergent clusters instead of migrating one.
 
 Between checking out the new compose file and finishing `make pg-upgrade`, the only safe commands are the ones on this page. Not `make start`, not `make update`, not `make restart`, and not the `pi-pcloud` service starting on its own after a reboot — if the host reboots mid-procedure, run the migration before doing anything else.
 
@@ -39,7 +39,7 @@ A new major lands in a new directory beside the current one, and the old cluster
 
    `vchord.control` sets `superuser = true`, so the `immich` role — deliberately not a superuser — cannot install or update it. `scripts/postgres-bootstrap.sh` runs `ALTER EXTENSION ... UPDATE` as `postgres` on every boot, which makes vchord bumps *within* a major hands-off. Immich's own `pg_dumpall`-based backup is off in `config/immich/config.yaml` for the same reason; leave it off.
 
-3. **Bump the Backrest client in the same change.** `config/backrest/Dockerfile` pins `postgresqlNN-client`, and `scripts/db-backup.sh` dumps through it. A client older than the server refuses to dump at all, so an unbumped Backrest silently stops backing up all eight databases the night after the cutover.
+3. **Bump the Backrest client in the same change.** `config/backrest/Dockerfile` pins `postgresqlNN-client`, and `scripts/db-backup.sh` dumps through it. A client older than the server refuses to dump at all, so an unbumped Backrest silently stops backing up all nine databases the night after the cutover.
 
 4. **Check free space.** The script refuses to start without 3× the cluster size when the dumps (on `DATA_LOCATION`) and the new cluster share a filesystem, or 2× on each when `POSTGRES_DATA_LOCATION` puts them on different ones.
 
