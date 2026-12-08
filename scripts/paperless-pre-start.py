@@ -39,7 +39,6 @@ from pilib import (
     log_debug,
     log_warn,
     resolve_data_location_path,
-    safe_chmod,
     write_file_atomic,
 )
 
@@ -113,7 +112,8 @@ def main() -> None:
     data_dir = resolve_data_location_path()
     secrets_dir = data_dir / "paperless-secrets"
     secrets_dir.mkdir(parents=True, exist_ok=True)
-    safe_chmod(0o700, secrets_dir)
+    # Not safe_chmod: CodeQL reads this path as a secret and its warning logs it.
+    secrets_dir.chmod(0o700)
 
     changed = []
     for name, content in desired_values(data_dir, secrets_dir).items():
@@ -125,8 +125,8 @@ def main() -> None:
             continue
         if read_stripped(path) == content:
             continue
+        # mkstemp: created 0600.
         write_file_atomic(path, content)
-        safe_chmod(0o600, path)
         changed.append(name)
     fix_ownership(secrets_dir)
 
