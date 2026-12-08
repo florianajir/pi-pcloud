@@ -91,6 +91,21 @@ const written = [
   ]),
 ];
 
+// The plugin asks for named properties only, so that Nextcloud leaves inline
+// photos out of what it sends: a bump that ignores card:prop shows here.
+async function rawCards() {
+  const response = await fetch(book, {
+    method: "REPORT",
+    headers: { Authorization: authorization, Depth: "1", "Content-Type": "application/xml" },
+    body: `<?xml version="1.0"?>
+<card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">
+<d:prop><card:address-data content-type="application/vcard+json"><card:prop name="TEL"/></card:address-data></d:prop>
+</card:addressbook-query>`,
+  });
+  return response.status === 207 ? await response.text() : "";
+}
+const raw = await rawCards();
+
 const found = {
   trade: await search("plomb"),
   accents: await search("HELENE lefevre"),
@@ -99,6 +114,8 @@ const found = {
   national: await search("06 12 34 56 78"),
   international: await search("+33612345678"),
   partial: await search("67 89"),
+  leadingZero: await search("0612"),
+  postalCode: await search("69003"),
   everyWord: await search("martin lyon"),
   notEveryWord: await search("martin paris"),
   nobody: await search("zzz-nobody"),
@@ -119,6 +136,8 @@ const CASES = {
       "12 rue des Lilas, 69003 Lyon, France (work)",
       "note: Plombier, vient le mardi",
     ),
+  "Nextcloud sends only the properties asked for, never the photo": () =>
+    raw.includes("Jean Martin") && raw.includes("12 34 56 78") && !raw.includes(PHOTO) && !raw.includes("Plomberie"),
   "the photo never reaches the answer": () => has(found.trade, "Jean Martin") && !found.trade.text.includes(PHOTO),
   "accents and case aside": () => has(found.accents, "Hélène Lefèvre", "01-23-45-67-89 (home)", "birthday: 1980-05-12"),
   "a nickname and a group find the card": () =>
@@ -127,7 +146,9 @@ const CASES = {
     has(found.national, "Jean Martin") &&
     has(found.international, "Jean Martin") &&
     has(found.partial, "Hélène Lefèvre") &&
-    !found.partial.text.includes("Jean Martin"),
+    !found.partial.text.includes("Jean Martin") &&
+    has(found.leadingZero, "Jean Martin"),
+  "a number that is no phone's finds a postal code": () => has(found.postalCode, "Jean Martin"),
   "every word must match": () => has(found.everyWord, "Jean Martin") && has(found.notEveryWord, "0 contact(s)"),
   "no match says so, as untrusted content": () =>
     has(found.nobody, "0 contact(s)", "No contact matches.", "EXTERNAL_UNTRUSTED_CONTENT"),

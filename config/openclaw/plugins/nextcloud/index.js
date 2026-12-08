@@ -91,7 +91,7 @@ const ADDRESS_BOOKS_BODY = `<?xml version="1.0"?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:displayname/><d:resourcetype/></d:prop></d:propfind>`;
 // Every card as jCard, cut down to what the answer shows: Nextcloud keeps a
 // contact's photo inline, and it would weigh more than the rest of the book.
-const CARD_PROPERTIES = ["N", "NICKNAME", "ORG", "TITLE", "TEL", "EMAIL", "ADR", "BDAY", "NOTE", "CATEGORIES"];
+const CARD_PROPERTIES = ["FN", "N", "NICKNAME", "ORG", "TITLE", "TEL", "EMAIL", "ADR", "BDAY", "NOTE", "CATEGORIES"];
 const CARDS_QUERY = `<?xml version="1.0"?>
 <card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">
 <d:prop><card:address-data content-type="application/vcard+json">
@@ -100,6 +100,7 @@ ${CARD_PROPERTIES.map((name) => `<card:prop name="${name}"/>`).join("")}
 </card:addressbook-query>`;
 const UNLABELLED_TYPES = new Set(["pref", "voice", "internet", "x-internet"]);
 const MIN_NUMBER_DIGITS = 4;
+const MAX_COUNTRY_CODE_DIGITS = 3;
 const MAX_CONTACTS = 25;
 
 function accountFor(config, agentId) {
@@ -778,16 +779,19 @@ function parseCard(jcard) {
 const significantDigits = (text) => text.replace(/\D/g, "").replace(/^0+/, "");
 
 // A number is matched on its digits, without the leading zeros of a national
-// prefix, so "06 12 34 56 78" and "+33 6 12 34 56 78" find each other.
+// prefix, so "06 12 34 56 78" and "+33 6 12 34 56 78" find each other. A
+// number that is no phone's still finds a postal code or a note.
 function cardMatches(card, query) {
-  if (/^\+?[\d\s().\/-]+$/.test(query)) {
+  if (/^\+?[\d\s().\/-]+$/.test(query) && query.replace(/\D/g, "").length >= MIN_NUMBER_DIGITS) {
     const wanted = significantDigits(query);
-    if (wanted.length >= MIN_NUMBER_DIGITS) {
-      return card.phones.some(({ value }) => {
-        const digits = significantDigits(value);
-        return digits.includes(wanted) || (digits.length >= MIN_NUMBER_DIGITS && wanted.endsWith(digits));
-      });
-    }
+    const ownsNumber = card.phones.some(({ value }) => {
+      const digits = significantDigits(value);
+      return (
+        (wanted !== "" && digits.includes(wanted)) ||
+        (digits.length >= MIN_NUMBER_DIGITS && wanted.length - digits.length <= MAX_COUNTRY_CODE_DIGITS && wanted.endsWith(digits))
+      );
+    });
+    if (ownsNumber) return true;
   }
   const haystack = folded(
     [
