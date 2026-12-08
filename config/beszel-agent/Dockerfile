@@ -3,7 +3,7 @@
 # Kept in lockstep with the beszel hub tag in compose/compose-monitoring.yaml — bump both together.
 FROM henrygd/beszel-agent:0.21.2 AS upstream
 
-FROM alpine:3.24
+FROM alpine:3.25
 # Pinned to the major: alpine:3.24 above is the reproducibility boundary, and
 # an exact pin inside it only turns a patch bump into a failed build.
 RUN apk add --no-cache smartmontools=~7
