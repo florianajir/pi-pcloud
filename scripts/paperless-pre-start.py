@@ -120,7 +120,7 @@ def main() -> None:
         path = secrets_dir / name
         if content is None:
             if not read_stripped(path):
-                die(f"cannot render {path}: its source is missing or unreadable")
+                die(f"cannot render Paperless {name}: its source is missing or unreadable")
             log_warn(f"could not read the source of {name}; keeping the copy already rendered")
             continue
         if read_stripped(path) == content:
