@@ -212,11 +212,15 @@ networks:
     driver: bridge
     name: vault
     internal: true
-  # forge, rss and aiometadata: one service and its datastore. Each service
-  # reaches the internet over frontend.
+  # forge, rss, paperless and aiometadata: one service and its datastores.
+  # Each service reaches the internet over frontend.
   forge:
     driver: bridge
     name: forge
+    internal: true
+  paperless:
+    driver: bridge
+    name: paperless
     internal: true
   rss:
     driver: bridge

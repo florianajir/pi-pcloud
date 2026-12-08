@@ -33,9 +33,9 @@ set -eu
 # Files app starts refusing writes - visible, not silent.
 NEXTCLOUD_UID="${NEXTCLOUD_UID:-33}"
 
-# The roots behind the files_external mounts. download/ covers the books/ and
-# audiobooks/ mounts, which are subdirectories of it.
-MEDIA_DIRS="download comics manga"
+# The roots behind the writable files_external mounts. download/ covers the
+# books/ and audiobooks/ mounts, which are subdirectories of it.
+MEDIA_DIRS="download comics manga paperless/consume"
 
 main() {
     local data_location="" dir="" applied=0

@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Pre-start for Paperless-ngx: the four values it reads through PAPERLESS_*_FILE.
+
+  secret_key                   Django's signing key, generated once. Not derived
+                               from PASSWORD: all a new one costs is a sign-in.
+  db_password                  the paperless role's own password
+                               (OWN_PASSWORD_SERVICES), copied from the file
+                               postgres-pre-start.sh writes.
+  redis_url                    the shared valkey, which needs a password, on a
+                               database of its own: the Celery broker's keys
+                               carry no prefix.
+  socialaccount_providers.json django-allauth's provider list, which embeds the
+                               Authelia client secret.
+
+Each is a copy rather than the source file because the image's init keeps a
+trailing newline in the value, and the sources end with one. They live in a
+0700 directory only Paperless mounts. The image reads them once, at start, so a
+changed file restarts a running container.
+
+A pre-start hook (scripts/run-hooks.sh), after redis-pre-start.sh,
+authelia-pre-start.sh and postgres-pre-start.sh, which mint what it copies.
+Idempotent.
+"""
+
+import json
+import secrets
+import subprocess
+
+from pilib import (
+    container_is_running,
+    die,
+    fix_ownership,
+    get_env_value,
+    get_oidc_secret,
+    log,
+    log_debug,
+    log_warn,
+    resolve_data_location_path,
+    safe_chmod,
+    write_file_atomic,
+)
+
+CONTAINER = "pi-paperless"
+REDIS_DATABASE = 2
+# The callback path's middle segment: config/authelia/configuration.yml.template
+# registers https://docs.<HOST_NAME>/accounts/oidc/authelia/login/callback/.
+PROVIDER_ID = "authelia"
+
+
+def read_stripped(path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def providers_json(host_name: str, client_secret: str) -> str:
+    return json.dumps(
+        {
+            "openid_connect": {
+                "SCOPE": ["openid", "profile", "email", "groups"],
+                "OAUTH_PKCE_ENABLED": True,
+                "APPS": [
+                    {
+                        "provider_id": PROVIDER_ID,
+                        "name": "Authelia",
+                        "client_id": "paperless",
+                        "secret": client_secret,
+                        "settings": {
+                            "server_url": f"https://auth.{host_name}",
+                            "token_auth_method": "client_secret_basic",
+                        },
+                    }
+                ],
+            }
+        },
+        sort_keys=True,
+    )
+
+
+def desired_values(data_dir, secrets_dir) -> dict:
+    """Each file's content, or None when its source cannot be read: the file
+    already rendered is then kept, and a missing one is fatal."""
+    redis_password = read_stripped(data_dir / "redis" / "redis-password")
+    db_password = read_stripped(data_dir / "postgres-secrets" / "roles" / "paperless")
+    client_secret = get_oidc_secret("paperless")
+    host_name = get_env_value("HOST_NAME") or "pi.lan"
+    return {
+        "secret_key": read_stripped(secrets_dir / "secret_key") or secrets.token_hex(32),
+        "db_password": db_password or None,
+        # Hex, so nothing in it needs percent-encoding.
+        "redis_url": f"redis://:{redis_password}@redis:6379/{REDIS_DATABASE}" if redis_password else None,
+        "socialaccount_providers.json": providers_json(host_name, client_secret) if client_secret else None,
+    }
+
+
+def main() -> None:
+    data_dir = resolve_data_location_path()
+    secrets_dir = data_dir / "paperless-secrets"
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+    safe_chmod(0o700, secrets_dir)
+
+    changed = []
+    for name, content in desired_values(data_dir, secrets_dir).items():
+        path = secrets_dir / name
+        if content is None:
+            if not read_stripped(path):
+                die(f"cannot render {path}: its source is missing or unreadable")
+            log_warn(f"could not read the source of {name}; keeping the copy already rendered")
+            continue
+        if read_stripped(path) == content:
+            continue
+        write_file_atomic(path, content)
+        safe_chmod(0o600, path)
+        changed.append(name)
+    fix_ownership(secrets_dir)
+
+    # Before Nextcloud, which binds two of them: a bind source the daemon has to
+    # create comes out root-owned. Only what this run creates is chowned; the
+    # image's init chowns data, media and consume itself, and the backups are
+    # written by backrest.
+    for path in [data_dir / "paperless", *(data_dir / "paperless" / name for name in ("data", "media", "consume", "backups"))]:
+        if not path.exists():
+            path.mkdir()
+            fix_ownership(path)
+
+    if not changed:
+        log_debug("Paperless secrets already in place")
+        return
+    log(f"Rendered Paperless {', '.join(changed)}")
+    if container_is_running(CONTAINER):
+        if subprocess.run(["docker", "restart", CONTAINER], capture_output=True).returncode != 0:
+            die(f"could not restart {CONTAINER} to apply the new {', '.join(changed)}")
+        log(f"Restarted {CONTAINER} to apply them")
+
+
+if __name__ == "__main__":
+    main()

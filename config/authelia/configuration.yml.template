@@ -649,6 +649,33 @@ __OIDC_PRIVATE_KEY__
         # from the UserInfo response, which it parses as plain JSON.
         userinfo_signed_response_alg: none
 
+      - client_id: paperless
+        client_name: Paperless-ngx
+        client_secret: '{{ secret "/config/secrets/oidc_paperless_secret_hash" }}'
+        public: false
+        authorization_policy: one_factor
+        consent_mode: implicit
+        # django-allauth's /accounts/oidc/<provider_id>/login/callback/. The
+        # provider_id `authelia` is set by scripts/paperless-pre-start.py.
+        redirect_uris:
+          - 'https://docs.__HOST_NAME__/accounts/oidc/authelia/login/callback/'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        # `groups` is read: PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP makes
+        # an `admin` member a superuser, re-evaluated at every sign-in.
+        scopes:
+          - openid
+          - profile
+          - email
+          - groups
+        response_types:
+          - code
+        grant_types:
+          - authorization_code
+        token_endpoint_auth_method: client_secret_basic
+        # allauth reads the claims from the UserInfo response as plain JSON.
+        userinfo_signed_response_alg: none
+
       - client_id: tuwunel
         client_name: Chat
         client_secret: '{{ secret "/config/secrets/oidc_tuwunel_secret_hash" }}'

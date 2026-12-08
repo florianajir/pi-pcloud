@@ -1,6 +1,6 @@
 # PostgreSQL major upgrades
 
-Eight services share one PostgreSQL cluster: `immich`, `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo`. A major version bump therefore moves all eight at once, or none of them.
+Nine services share one PostgreSQL cluster: `immich`, `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo`, `paperless`. A major version bump therefore moves all nine at once, or none of them.
 
 It is a **dump and restore**, not `pg_upgrade`: the `ghcr.io/immich-app/postgres` image ships exactly one major's binaries, and `pg_upgrade` needs both. The restore also rebuilds the vchord indexes at the new extension version, which VectorChord asks for after any vchord change anyway.
 
@@ -70,7 +70,7 @@ docker exec pi-postgres psql -U postgres -Atc 'SHOW server_version;'
 make pg-upgrade to=$(grep -m1 'image: ghcr.io/immich-app/postgres:' compose/compose-core.yaml | awk '{print $2}')
 ```
 
-`make pg-upgrade` then, in order: pulls the target image, **stops only the Postgres-backed services** (plus Backrest, so no scheduled dump fires mid-window), dumps roles and all eight databases, counts every row in every table, stops Postgres, starts a throwaway container on the new data directory, restores into it, runs `ANALYZE` per database, **re-counts every table and compares the two lists whole**, and refuses to touch `compose/compose-core.yaml` if they differ at all. On a mismatch it stops with the old cluster untouched and the new one left in place for inspection.
+`make pg-upgrade` then, in order: pulls the target image, **stops only the Postgres-backed services** (plus Backrest, so no scheduled dump fires mid-window), dumps roles and all nine databases, counts every row in every table, stops Postgres, starts a throwaway container on the new data directory, restores into it, runs `ANALYZE` per database, **re-counts every table and compares the two lists whole**, and refuses to touch `compose/compose-core.yaml` if they differ at all. On a mismatch it stops with the old cluster untouched and the new one left in place for inspection.
 
 **The DNS/VPN path never stops.** Pi-hole, unbound, headscale and tailscale use no Postgres, so tailnet devices keep resolving and routing through the cutover. What the window costs: the stopped services are unreachable, and SSO logins fail while Authelia is down. The writers stop *before* the dump so nothing written in between goes missing from the new cluster.
 
@@ -135,7 +135,7 @@ Do these in order — each one exercises a different failure mode, and the first
 | 5 | **Vaultwarden** | Unlock the vault and open one entry | Its diesel migrations ran against restored data |
 | 6 | **Nextcloud** | `docker exec pi-nextcloud php occ status` then `docker exec pi-nextcloud php occ db:add-missing-indices` | `installed: true` and no missing indices; a `dbpassword` mismatch shows here first |
 | 7 | **Open WebUI** | Load a past conversation, not just the login page | SQLAlchemy reads restored history rather than an empty database |
-| 8 | Backups still work | Run the Backrest plan by hand and check all eight `db-backup.sh` hooks succeed | The client/server major mismatch from step 5 of the cutover |
+| 8 | Backups still work | Run the Backrest plan by hand and check all nine `db-backup.sh` hooks succeed | The client/server major mismatch from step 5 of the cutover |
 | 9 | Row counts | Already verified by the script; `--keep-dumps` leaves `counts.before`/`counts.after` for a second look | — |
 
 Only once all nine pass, delete the old cluster. It is the rollback and cannot be regenerated, so keep it until you are sure — it costs disk, not correctness:

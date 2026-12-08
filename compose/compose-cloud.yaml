@@ -93,6 +93,11 @@ services:
       - ${DATA_LOCATION:-./data}/manga:/mnt/library-manga
       - ${DATA_LOCATION:-./data}/download/books:/mnt/library-books
       - ${DATA_LOCATION:-./data}/download/audiobooks:/mnt/library-audiobooks
+      # Paperless owns its originals and renames them when a document's
+      # metadata changes, so Nextcloud only reads them. Its consumption
+      # directory is writable, through the same ACL as the libraries.
+      - ${DATA_LOCATION:-./data}/paperless/media/documents/originals:/mnt/paperless-documents:ro
+      - ${DATA_LOCATION:-./data}/paperless/consume:/mnt/paperless-inbox
       - ./config/nextcloud/custom.config.php:/var/www/html/config/custom.config.php:ro
       - ./config/nextcloud/security-headers.conf:/etc/apache2/conf-enabled/security-headers.conf:ro
       - ./config/nextcloud/zz-opcache-jit.ini:/usr/local/etc/php/conf.d/zz-opcache-jit.ini:ro
@@ -500,6 +505,84 @@ services:
     cpu_shares: *cpu-prio-batch
     # The headroom is for the `git gc` the built-in cron forks.
     mem_limit: 512m
+    oom_score_adj: *oom-score-deprioritize
+
+  # Scanned and household documents: OCR, then a full-text index. The webserver,
+  # consumer, task worker and scheduler all run in this one container.
+  paperless:
+    <<: *service-defaults
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
+    container_name: pi-paperless
+    profiles: ["paperless", "all"]
+    networks:
+      - frontend
+      - paperless
+    extra_hosts:
+      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
+    expose:
+      - 8000
+    environment:
+      - PAPERLESS_URL=https://docs.${HOST_NAME:-pi.lan}
+      - PAPERLESS_TIME_ZONE=${TIMEZONE:-Europe/Paris}
+      - PAPERLESS_OCR_LANGUAGE=${PAPERLESS_OCR_LANGUAGE:-fra+eng}
+      # Readable paths, because Nextcloud shows this tree as its read-only
+      # `Paperless` folder. The default names a file by its database id.
+      - PAPERLESS_FILENAME_FORMAT={{ created_year }}/{{ correspondent }}/{{ title }}
+      - PAPERLESS_DBHOST=postgres
+      - PAPERLESS_DBNAME=paperless
+      - PAPERLESS_DBUSER=paperless
+      # Every PAPERLESS_*_FILE is read by the image's init, so no secret is in
+      # docker inspect. Rendered without a trailing newline, which the init
+      # would keep in the value, by scripts/paperless-pre-start.py.
+      - PAPERLESS_DBPASS_FILE=/run/secrets/paperless/db_password
+      - PAPERLESS_REDIS_FILE=/run/secrets/paperless/redis_url
+      - PAPERLESS_SECRET_KEY_FILE=/run/secrets/paperless/secret_key
+      - PAPERLESS_APPS=allauth.socialaccount.providers.openid_connect
+      - PAPERLESS_SOCIALACCOUNT_PROVIDERS_FILE=/run/secrets/paperless/socialaccount_providers.json
+      - PAPERLESS_SOCIAL_AUTO_SIGNUP=true
+      - PAPERLESS_DISABLE_REGULAR_LOGIN=true
+      - PAPERLESS_REDIRECT_LOGIN_TO_SSO=true
+      # Re-read from the `groups` claim at every sign-in. Other accounts start
+      # with no permission: an admin grants them in Settings > Users & Groups.
+      - PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP=admin
+    volumes:
+      - ${DATA_LOCATION:-./data}/paperless/data:/usr/src/paperless/data
+      - ${DATA_LOCATION:-./data}/paperless/media:/usr/src/paperless/media
+      # Also Nextcloud's `Paperless inbox` folder: a file dropped there is
+      # imported, then removed.
+      - ${DATA_LOCATION:-./data}/paperless/consume:/usr/src/paperless/consume
+      - ${DATA_LOCATION:-./data}/paperless-secrets:/run/secrets/paperless:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-default
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "http://localhost:8000"]
+      start_period: 180s
+      start_interval: 10s
+    labels:
+      - "homepage.group=Storage"
+      - "homepage.name=Paperless-ngx"
+      - "homepage.icon=paperless-ngx.png"
+      - "homepage.href=https://docs.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Scanned documents, OCR and full-text search"
+      # No homepage.widget: it needs a local account, and every account here
+      # comes from OIDC.
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # No authelia@docker: Paperless runs OIDC itself, and its mobile apps
+      # call the API with a token. It sends X-Frame-Options: SAMEORIGIN.
+      - "traefik.http.routers.paperless.rule=Host(`docs.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.paperless.entrypoints=websecure"
+      - "traefik.http.routers.paperless.middlewares=lan@docker"
+      - "traefik.http.routers.paperless.tls=true"
+      - "traefik.http.services.paperless.loadbalancer.server.port=8000"
+    cpuset: "1-3"
+    cpu_shares: *cpu-prio-batch
+    # OCR peaks near 1 GiB on a three-page scan, against ~600 MiB idle.
+    mem_limit: 1536m
     oom_score_adj: *oom-score-deprioritize
 
   # The family chat: a Matrix homeserver for Element Web (below) and Element X.

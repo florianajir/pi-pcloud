@@ -253,6 +253,7 @@ services:
       - vault
       - rss
       - forge
+      - paperless
     healthcheck:
       <<: *healthcheck-fast
       test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres}"]
@@ -291,6 +292,7 @@ services:
       - nextcloud
       - auth
       - aiometadata
+      - paperless
     cpu_shares: *cpu-prio-critical
     # Well above maxmemory in config/redis/valkey.conf: the BGSAVE fork's
     # copy-on-write pages count too. maxmemory is one budget for every tenant,

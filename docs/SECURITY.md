@@ -98,6 +98,7 @@ The remaining clients have nowhere to put one, so signing out of them leaves the
 | **FreshRSS** | openid profile email | client_secret_basic | one_factor | PKCE (S256) required; the flow runs in Apache (`mod_auth_openidc`), not in FreshRSS. **No `groups` scope** — FreshRSS derives no roles from the token, so `one_factor` is the whole access decision |
 | **Trilium** | openid profile email | client_secret_basic | one_factor | PKCE (S256) required. **No `groups` scope** — it has no roles. `one_factor` is not the last gate: Trilium binds the first `sub` that enrolls and rejects every other one, so it is single-owner regardless of who else passes the policy |
 | **Forgejo** | openid profile email groups | client_secret_basic | one_factor | PKCE (S256) required. `groups` **is** read: the auth source is created with `--group-claim-name groups --admin-group admin`, and Forgejo re-evaluates administrator status from that claim on every sign-in, so promoting someone is an LLDAP change. Without the scope nobody is ever an admin, including the first account |
+| **Paperless-ngx** | openid profile email groups | client_secret_basic | one_factor | PKCE (S256) required. `groups` **is** read: `PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP=admin` makes an `admin` member a superuser and takes it back from anyone else, at every sign-in. Other accounts are created with no permission; an admin grants them in Paperless |
 | **Tuwunel** | openid profile email | client_secret_post | one_factor | PKCE (S256) required. One redirect URI serves both Element Web's SSO and Element X's next-gen auth. **No `groups` scope**: the server admin is whoever signs in first (`grant_admin_to_first_user`). The Matrix localpart is `preferred_username`, the LLDAP uid; `UNIQUE_ID_FALLBACKS=false` refuses a sign-in without one |
 | **Grafana** | openid profile email groups | client_secret_basic | **admin_only** | 2FA + `admin` group. PKCE (S256) required. `role_attribute_path` maps the `admin` group onto Grafana's Admin role and everyone else onto Viewer — a fail-safe behind two gates that already require it. Keep `client_secret_basic`: Grafana tries it first, so `post` would fail every first token exchange and raise a spurious "OIDC grant rejected" alert |
 | **Homepage** | openid profile email | client_secret_basic | one_factor | PKCE (S256) required. **No `groups` scope** — Homepage has no roles, so `one_factor` is the whole access decision. Keeps forward-auth *as well* — see the matrix below |
@@ -123,6 +124,7 @@ The remaining clients have nowhere to put one, so signing out of them leaves the
 | Audiobookshelf | ✓ | — | ✓ | LAN-only + OIDC only; local login disabled once the bootstrap holds an API key, so the shared `PASSWORD` is not a second way into everyone's listening history. No forward-auth: the mobile apps can't pass an interactive portal, and they have their own OIDC redirect URI |
 | FreshRSS | ✓ | — | ✓ | LAN-only + OIDC. Apache's `mod_auth_openidc` guards `/i/` (the whole web UI) and maps `preferred_username` onto a per-user FreshRSS account, auto-created on first sign-in — so Authelia's `one_factor` policy decides who has a reading list at all. `/api/greader.php` is deliberately outside that: feed-reader apps can't pass an interactive portal, and it checks the account's own API password. No forward-auth for the same reason |
 | Forgejo | ✓ | — | ✓ | LAN-only + OIDC. Accounts come from LLDAP only (`ALLOW_ONLY_EXTERNAL_REGISTRATION`), created on first sign-in. No forward-auth: `git clone`/`git push` over HTTPS and `/api/v1` send a personal access token over basic auth and can't pass an interactive portal — which is also why `ENABLE_BASIC_AUTHENTICATION` is left on. `REQUIRE_SIGNIN_VIEW=true` closes anonymous *browsing*, which would otherwise let anyone on the LAN or tailnet read every repository; the healthcheck endpoint (`/api/healthz`) is exempt from it. Git-over-SSH is off: it would need a published host port |
+| Paperless-ngx (`docs.`) | ✓ | — | ✓ | LAN-only + OIDC only: the login form is off (`PAPERLESS_DISABLE_REGULAR_LOGIN`) and no account has a local password. No forward-auth: its mobile apps call `/api` with a per-user token |
 | Tuwunel + Element (`chat.`) | ✓ | — | ✓ | LAN-only + OIDC. Element Web on `/`; the Matrix API on `/_matrix`, `/_tuwunel`, `/.well-known/matrix` and `/.well-known/openid-configuration`. No forward-auth: Element clients authenticate every API call with a Matrix access token. **Federation is off** and password registration is off — accounts come from LLDAP on the first SSO sign-in. Password *login* stays on for bot accounts, which `scripts/openclaw-bootstrap.py` registers through `/_synapse/admin/v1/register` with a shared HMAC secret in `${DATA_LOCATION}/tuwunel-secrets/`: that endpoint bypasses the closed registration, so Traefik routes no `/_synapse` path and the secret is worth an admin token. Element's `config.json` disables integration managers, the identity server, guests and account deactivation. Tuwunel runs with a read-only root filesystem and every capability dropped but `DAC_READ_SEARCH`. `element-frame` sends `SAMEORIGIN`, because `DENY` would break Element's own iframes |
 | OpenClaw (`@assistant`) | — | — | — | Not routed: no Traefik router, no published port; its gateway listens on loopback inside the container behind a token, Control UI and terminal off. Reached only as a Matrix account answering an exact allowlist of LLDAP accounts — in DMs, and when mentioned in the one family room the bootstrap creates. It holds no tool that executes, browses or fetches a URL, its config is mounted read-only, and both its networks (`ai`, `assistant`) are internal. Each person's agent reaches only that person's Nextcloud — their files, and the calendars and address books they own or that are shared with them — able to read and add files and events but never change, delete or replace one, and to read contacts only. When maigret runs, each person's agent can search a username the person gives it — which sends it to hundreds of sites ([Maigret](AI.md#maigret)). With the read-only Immich API key the bootstrap mints for each person, that person's agent searches their photos and reads those of a day — theirs and what a partner shares into their Immich timeline, never anyone else's — and the model gets links and facts, never a photo ([Photo search](AI.md#photo-search), [Photos from a year ago](AI.md#photos-from-a-year-ago)). See [Local AI](AI.md#the-family-assistant-openclaw) |
 | SearXNG | ✓ | — | — | LAN-only and nothing else: SearXNG has no accounts and keeps nothing per user — no stored credential, no query history. Open WebUI, OpenClaw and Homepage call it directly at `searxng:8080`, not through Traefik. `enable_metrics: true` keeps per-engine timings and the last error context of each (hostname only, never the query text); `/metrics` stays 404, since `open_metrics` (which would have to carry a password) is not set |
@@ -148,7 +150,7 @@ The remaining clients have nowhere to put one, so signing out of them leaves the
 | AIOStreams | partial | — | ✓ | Three routers: a LAN-only catch-all, a public addon half on `rate-limit-auth` and a public catalogue half on `rate-limit-burst`. Public paths are `/stremio/<uuid>/<encryptedPassword>/*` — that URL *is* the credential — minus every `/configure` page; `/api/v1/debrid/playback/*`, the link Stremio follows to play a stream (a 307 to the debrid CDN, its blob encrypted with `SECRET_KEY`); and the `/static/*` status clips. The rest of `/api/v1/*` stays LAN-only, so enabling the built-in proxy or usenet means revisiting the rule: their playback URLs are not matched. No forward-auth: Stremio fetches manifests programmatically, and the operator surface has Authelia through OIDC, deny-by-default by group, with `AIOSTREAMS_AUTH_REQUIRED=true`. `rate-limit-auth` caps the stream path, where each request fans out to a dozen addons and a debrid API from the host's WAN IP. Local login is **off** (`AIOSTREAMS_OIDC_ALLOW_LOCAL_LOGIN=false`) and the login page redirects straight to Authelia (`AIOSTREAMS_OIDC_AUTO_REDIRECT=true`); the `AIOSTREAMS_AUTH` account survives only as the HTTP Basic credential of the built-in proxy and usenet engine. Disabling OIDC does **not** bring the login form back: if Authelia is down, set `AIOSTREAMS_OIDC_ALLOW_LOCAL_LOGIN` to `true` in `compose/compose-media.yaml`, `up -d`, and open `/login?local=1`, which skips the redirect. The app and Jellyfin clients (`/jellyfin/`, matched only by the LAN-only catch-all) sign in with the configuration's UUID and password, outside SSO. `JELLYFIN_PIN_SIGN_IN=true` lets a household user other than the primary one sign in on a sign-in address with their PIN alone (6 to 12 digits). A share-alias address (`/jellyfin/u/<alias>`) or a person's own address (`/jellyfin/p/<code>`) carries no configuration credential, so there the PIN is the only secret, bounded by AIOStreams' Jellyfin login limiter: 10 attempts per 5 minutes per client IP (Traefik is inside the default `TRUSTED_IPS`, so its `X-Forwarded-For` is honoured) |
 | AIOMetadata | partial | — | ✓ | Same three-router split. The addon protocol (`/stremio/<uuid>/*`) is public on `rate-limit-auth`, capping the fan-out each catalog page triggers to TMDB, TVDB and MDBList; the artwork routes (`/poster*`, `/logo*`, `/background*`, `/missing_poster.png`) are public on `rate-limit-burst`, because a Stremio home screen requests over a thousand images. The artwork route is an image proxy anyone holding an addon URL can aim at the internet, hence a limit at all, and `POSTER_PROXY_ALLOW_PRIVATE=false` stops it being aimed *inward*. `/dashboard`, `/api/*` and every configure page stay LAN-only. Its own OIDC gates the operator surface (`AUTH_REQUIRE_SIGNIN=true`). `ADMIN_KEY` is the bypass when the provider is unreachable, and also signs the artwork-proxy URLs. Provider API keys go in `config/aiometadata/api-keys.env` as `BUILT_IN_*` — never the bare names, which `/api/config` serves to every visitor even with sign-in required |
 
-Services with their own account system (Immich, Kavita, Shelfmark, Audiobookshelf, FreshRSS, Trilium, Forgejo, Tuwunel) deliberately do **not** stack forward-auth on top of OIDC — their apps and clients cannot complete an interactive portal. Homepage, Headplane and Grafana stack both: they are only ever opened in a browser, which completes both hops. So does Vaultwarden's `/admin`, the one path of the vault no client opens.
+Services with their own account system (Immich, Kavita, Shelfmark, Audiobookshelf, FreshRSS, Trilium, Forgejo, Paperless-ngx, Tuwunel) deliberately do **not** stack forward-auth on top of OIDC — their apps and clients cannot complete an interactive portal. Homepage, Headplane and Grafana stack both: they are only ever opened in a browser, which completes both hops. So does Vaultwarden's `/admin`, the one path of the vault no client opens.
 
 ### Trilium's SSO has to be enrolled by hand, once
 
@@ -391,17 +393,19 @@ machine-to-machine, so `rotate-password.sh` leaves it alone; rotate it with
 ## The shared Redis is authenticated
 
 The one Valkey instance holds Authelia's **session store** (database 1) next to Immich's and
-Nextcloud's caches and AIOMetadata's sign-in sessions. Every container on the `auth`, `immich`,
-`nextcloud` and `aiometadata` segments can open `redis:6379`, and a peer that can reach an
+Nextcloud's caches, AIOMetadata's sign-in sessions and Paperless-ngx's task queue (database 2).
+Every container on the `auth`, `immich`, `nextcloud`, `aiometadata` and `paperless` segments can open
+`redis:6379`, and a peer that can reach an
 unauthenticated session store can read or forge an SSO session. So `requirepass` is set, on the
 `default` user: a per-service ACL user would protect nothing while `default` still answered without
 a password.
 
 The password is a generated secret, not `PASSWORD`: nothing here has to type it, and keeping it
 independent spares `rotate-password.sh` a multi-service restart. Rotate it with
-`make rotate-secret TARGET=redis-auth`, which restarts Valkey first and then recreates its four
-consumers (Authelia, Immich, Nextcloud, AIOMetadata) — by force, since a changed bind-mounted file
-leaves the service definition identical and a plain `up -d` would do nothing. A consumer left on the
+`make rotate-secret TARGET=redis-auth`, which restarts Valkey first, recreates Authelia, Immich,
+Nextcloud and AIOMetadata — by force, since a changed bind-mounted file leaves the service
+definition identical and a plain `up -d` would do nothing — and re-runs Paperless's pre-start hook,
+which restarts it on the new URL. A consumer left on the
 old password fails with `NOAUTH` on every call; for AIOMetadata that means SSO down with nothing in
 the logs pointing at the rotation.
 
@@ -412,6 +416,7 @@ the logs pointing at the rotation.
 | Immich | `REDIS_PASSWORD_FILE`, read by `server/bin/start.sh` as root before the server starts |
 | Nextcloud | `REDIS_HOST_PASSWORD_FILE`, read by `file_env` in the image entrypoint as root — and re-read per request by `config/redis.config.php`, so it points at the `0644` copy below |
 | AIOMetadata | `REDIS_URL`, with the password inlined, rendered by `scripts/aiometadata-pre-start.sh` into the `0600` gitignored `config/aiometadata/aiometadata.env`. The one consumer with no `_FILE` variant |
+| Paperless-ngx | `PAPERLESS_REDIS_FILE`, a whole URL rendered by `scripts/paperless-pre-start.py` into a `0600` file under `paperless-secrets/` |
 
 Every consumer but AIOMetadata reads it from a file, so `docker inspect` shows none of those holding
 it. AIOMetadata is the same environment-only exception as its OIDC client secret above.
@@ -449,17 +454,19 @@ upgrade, `rotate-password.sh` and a [dump restore](BACKUP.md#postgresql-dumps) n
 `init-databases.sh` drops it when the cluster is created, and `postgres-bootstrap.sh` on every boot
 as well, because the target cluster of a [major upgrade](POSTGRES-UPGRADE.md) starts with one.
 
-**The vault's, the portal's and the directory's roles have a password of their own.** The service
+**The vault's, the portal's, the directory's and the document archive's roles have a password of their own.** The service
 roles share `PASSWORD`, except those `OWN_PASSWORD_SERVICES` lists in `init-databases.sh`:
-`vaultwarden`, `authelia` and `lldap`, so that only their own service and Backrest, among the
-containers without the Docker socket, can open those databases — the vault, the portal's TOTP and
-WebAuthn secrets, and the directory's users, groups and password hashes.
+`vaultwarden`, `authelia`, `lldap` and `paperless`, so that only their own service and Backrest,
+among the containers without the Docker socket, can open those databases — the vault, the portal's
+TOTP and WebAuthn secrets, the directory's users, groups and password hashes, and the OCR'd text of
+every archived document.
 `scripts/postgres-pre-start.sh` generates each such password into
 `${DATA_LOCATION}/postgres-secrets/roles/` before the cluster starts, so the role is
 created with it: `0644` files in a `0755` directory that postgres mounts, because its init script
 reads them as uid 999, inside a `0700` one. Each service gets its own file and no other: Authelia
-has `roles/authelia` mounted alone, and Vaultwarden and LLDAP read theirs inside a URL their
-pre-start hook renders into `${DATA_LOCATION}/<service>-secrets/`. Backrest mounts
+has `roles/authelia` mounted alone, Vaultwarden and LLDAP read theirs inside a URL their
+pre-start hook renders into `${DATA_LOCATION}/<service>-secrets/`, and Paperless reads a copy
+rendered there by `paperless-pre-start.py`, without the trailing newline its image would keep. Backrest mounts
 the directory and reads each through `<SERVICE>_DB_PASSWORD_FILE`. None sits under
 `authelia-config/`: Authelia mounts it and shares the `auth` network with the cluster.
 `rotate-password.sh` leaves those roles alone:

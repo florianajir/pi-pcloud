@@ -560,6 +560,11 @@ services:
       - FORGEJO_DB_PASSWORD=${PASSWORD}
       - FORGEJO_SQL_BACKUP_DIR=/userdata/forgejo/backups
       - FORGEJO_SQL_BACKUP_KEEP=7
+      - PAPERLESS_DB_NAME=paperless
+      - PAPERLESS_DB_USER=paperless
+      - PAPERLESS_DB_PASSWORD_FILE=/userdata/postgres-roles/paperless
+      - PAPERLESS_SQL_BACKUP_DIR=/userdata/paperless/backups
+      - PAPERLESS_SQL_BACKUP_KEEP=7
       - RESTIC_PACK_SIZE=32
       - GOMEMLIMIT=1200MiB
       # The image entrypoint turns this and the env file's password into the
@@ -604,6 +609,10 @@ services:
       # Writable for db-backup.sh's pg_dump, like lldap's.
       - ${DATA_LOCATION:-./data}/freshrss/backups:/userdata/freshrss/backups
       - ${DATA_LOCATION:-./data}/forgejo/backups:/userdata/forgejo/backups
+      # The originals, their OCR'd archive copies and the consumption queue.
+      # Tags, notes and the text index's source come in through the dump.
+      - ${DATA_LOCATION:-./data}/paperless:/userdata/paperless:ro
+      - ${DATA_LOCATION:-./data}/paperless/backups:/userdata/paperless/backups
       - ${DATA_LOCATION:-./data}/authelia-config:/userdata/authelia-config
       # db-backup.sh dumps the roles with a password of their own with it, and a
       # restored cluster needs these files to match its roles.

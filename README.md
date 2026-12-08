@@ -51,7 +51,7 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 
 | Category | Services |
 |----------|----------|
-| **Cloud & storage** | Nextcloud, Immich, Vaultwarden, Forgejo, n8n, ntfy |
+| **Cloud & storage** | Nextcloud, Immich, Paperless-ngx, Vaultwarden, Forgejo, n8n, ntfy |
 | **Communication** | Matrix chat: Tuwunel (homeserver) + Element Web, with a family assistant (OpenClaw, on a cloud model) as `@assistant`, in DMs and a family room |
 | **Network & access** | Traefik, Authelia, LLDAP, Headscale + Headplane, Tailscale |
 | **DNS & filtering** | Pi-hole, Unbound |

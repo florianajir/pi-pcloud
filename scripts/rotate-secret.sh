@@ -584,6 +584,13 @@ rotate_redis_auth() {
             fail "aiometadata-pre-start.sh failed"
     fi
     recreate_enabled aiometadata || fail "could not recreate aiometadata"
+
+    # Paperless takes the whole URL from a file paperless-pre-start.py renders,
+    # and restarts the container itself when it changes.
+    if enabled_services | grep -qx paperless; then
+        run_script paperless-pre-start.py >/dev/null ||
+            fail "paperless-pre-start.py failed"
+    fi
 }
 
 rotate_vaultwarden() {
