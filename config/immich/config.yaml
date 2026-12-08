@@ -19,3 +19,11 @@ integrityChecks:
     cronExpression: "0 1 * * *"
   checksumFiles:
     cronExpression: "0 1 * * *"
+# Multilingual, so a search typed in French finds what Immich's English-only
+# default misses. Switching models empties the search index at Immich's next
+# start and queues nothing: queue Smart Search for missing assets in
+# Administration > Job Queues, and again once it ends, since the first jobs
+# fail while both ML workers download the model at once.
+machineLearning:
+  clip:
+    modelName: ViT-B-16-SigLIP2__webli

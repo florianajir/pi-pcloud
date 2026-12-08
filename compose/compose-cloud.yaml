@@ -248,7 +248,7 @@ services:
     container_name: pi-immich-machine-learning
     profiles: ["immich-machine-learning", "all"]
     labels:
-      - "pi-pcloud.description=Face and object recognition for Immich"
+      - "pi-pcloud.description=Face, text and smart search for Immich"
       - "pi-pcloud.companion-of=immich-server"
     image: ghcr.io/immich-app/immich-machine-learning:v3.4.2
     networks:
@@ -268,8 +268,11 @@ services:
       - immich_model_cache:/cache
     cpuset: "2-3"
     cpu_shares: *cpu-prio-idle
-    mem_limit: 2g
-    memswap_limit: 2560m
+    # A CLIP model's first load optimizes it for this CPU, once, into /cache:
+    # SigLIP2's text encoder is OOM-killed there under 2g and every search then
+    # fails. Under 3g one load passes; two at once can lose one, which a retry wins.
+    mem_limit: 3g
+    memswap_limit: 3584m
     oom_score_adj: *oom-score-deprioritize
 
   vaultwarden:
