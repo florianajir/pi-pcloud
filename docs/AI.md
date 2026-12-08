@@ -297,12 +297,12 @@ background features — the heartbeat, automation triggers and memory consolidat
 | The model | agentgateway's `/assistant/v1` route |
 | Rules every agent gets in its prompt | `config/openclaw/household/AGENTS.md` |
 | Skills: the knowledge base, web search, reminders, what the assistant can do | `config/openclaw/skills/` |
-| The Nextcloud tools | `config/openclaw/plugins/nextcloud/` |
+| The Nextcloud tools: files and calendars | `config/openclaw/plugins/nextcloud/` |
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 | The maigret search | `config/openclaw/plugins/maigret/` |
 | What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
 | The server's status | `config/openclaw/plugins/system-status/` |
-| The photos from a year ago | `config/openclaw/plugins/immich/` |
+| The photos from a year ago | `config/openclaw/plugins/immich/`, the keys from `scripts/immich-server-bootstrap.py`, the morning jobs from `scripts/openclaw-morning-photos-bootstrap.py` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -468,7 +468,9 @@ a `plan` call in the same turn.
   way to route a job is refused until reviewed.
 - **A reminder for someone else carries nothing of its creator's.** The guard rewrites it to run
   `isolated` with `toolsAllow: []`, so the run that writes to the recipient reads neither the
-  creator's conversation nor their memory or files, and to a prompt that names the creator. Only a
+  creator's conversation nor their memory or files, and to a prompt that names the creator. One
+  exception, accepted: a reminder whose text is the [morning photos](#photos-from-a-year-ago)' marker
+  sends the recipient the creator's photos of that day, which a person may ask for. Only a
   person's own agent can set one; the family room's reminders stay in the room. An update can change
   a job's name, schedule or enabled state, never its route or prompt, since the guard cannot see the
   stored job: the assistant removes the job and adds a new one. The recipient's agent does not see the
@@ -479,9 +481,9 @@ a `plan` call in the same turn.
   A local turn has no Gateway to save a job, so the rewrite itself is not exercised end to end there.
 - **To the right room.** OpenClaw sends a reminder addressed to a person to the first room the bot's
   `m.direct` lists for them, and the [weekly check](#the-weekly-check)'s room is a direct room with the
-  bot too. The bootstrap therefore lists each person's conversation with the assistant first — the
-  encrypted room only they and the bot have joined; the weekly check's is never encrypted — at every
-  start and every morning (`openclaw-immich.timer`).
+  bot too. `openclaw-bootstrap.py` therefore lists each person's conversation with the assistant first
+  at every start: the encrypted room only they and the bot have joined, which the weekly check's never
+  is.
 - **At most hourly.** A recurring job fires at most once an hour — an interval of an hour or more, or
   a cron expression with one fixed minute — and nothing re-arms itself (`pacing`, `next_check`): a
   job planted by a search result cannot drain the free tier's daily requests. Nor does anything fire
@@ -494,7 +496,9 @@ a `plan` call in the same turn.
   time as UTC. The guard therefore reads such a time in `TIMEZONE`, and turns a delay
   (`{"kind": "at", "in": "10m"}`, its own field) into a time from the gateway's clock. A cron
   expression without a time zone uses the container's `TZ`, which compose sets from `TIMEZONE`, and
-  so does `agents.defaults.userTimezone`. A missing `sessionTarget`, which OpenClaw requires,
+  so does `agents.defaults.userTimezone`. When the person names another zone, the model adds it as
+  `tz`: OpenClaw keeps it on a cron job, and the guard reads a one-shot time in it, refusing a zone
+  that does not exist. A missing `sessionTarget`, which OpenClaw requires,
   becomes `isolated`.
 - **Seeing them.** `docker exec pi-openclaw node openclaw.mjs automations list` lists every job with
   the delivery route it resolves to; a person asks the assistant for theirs, and to cancel one.
@@ -568,8 +572,9 @@ the recording leaves the house; the transcript goes to the model like any messag
 
 ### Nextcloud
 
-Each person's agent can find, read and save files in that person's own Nextcloud, through a plugin
-of this stack's own (`config/openclaw/plugins/nextcloud`) with four tools:
+Each person's agent can find, read and save files in that person's own Nextcloud, and read and add
+events in their calendars, through a plugin of this stack's own (`config/openclaw/plugins/nextcloud`)
+with six tools:
 
 | Tool | What it does |
 |------|--------------|
@@ -577,28 +582,43 @@ of this stack's own (`config/openclaw/plugins/nextcloud`) with four tools:
 | `nextcloud_list` | One folder's content |
 | `nextcloud_fetch` | A file's text (PDF, text files) or the image itself, wrapped as untrusted content like a web result, and a copy in the workspace that the message tool can send to the person |
 | `nextcloud_save` | A file from the workspace — an attachment as it arrived, or a note the agent wrote — into any folder, creating the missing ones. An existing file is never replaced: the new one gets a number (`Spec (2).pdf`). Nothing is ever deleted, moved or shared. Only a file inside the workspace can be saved, and no tool accepts a Nextcloud path containing `..` |
+| `calendar_events` | The events of a run of days, seven by default and at most 92, in every calendar the person sees: their own and those shared with them. Nextcloud expands recurring events into their occurrences. Also names the calendars, marking the default one and those the person cannot write to. A calendar that does not answer is named and the others still listed; a listing too long for one answer says how many events it leaves out |
+| `calendar_add_event` | One event, timed or all-day, in the person's default calendar or in another one they can write to, such as a family calendar shared with them. A read-only calendar is refused, and no event is ever changed or deleted |
 
 - **As that person, and only that person.** The bootstrap mints an app password per person with
   `occ user:auth-tokens:add`, named "Family assistant (OpenClaw)": it shows in their Nextcloud
   security settings, where they can revoke it. The plugin picks it by the calling agent's id, in its
-  code — never from what the model says — so one person's agent cannot reach another's files. The
-  passwords sit in `${DATA_LOCATION}/openclaw/secrets/nextcloud/`, mounted into the gateway outside every
-  workspace. A Nextcloud account only exists after its owner's first sign-in; until then that person's
-  agent simply has no Nextcloud tool, and gets one at the next start. The family room's agent has none.
+  code — never from what the model says — so one person's agent cannot reach another's files or
+  calendars. The passwords sit in `${DATA_LOCATION}/openclaw/secrets/nextcloud/`, mounted into the
+  gateway outside every workspace. A Nextcloud account only exists after its owner's first sign-in; until then that person's
+  agent simply has no Nextcloud tool, and gets one at the next start. The family room's agent has none,
+  so no calendar either.
+- **Calendars through CalDAV.** What a person sees in a shared calendar is what Nextcloud's sharing
+  gives them. Times are read and written on the stack's `TIMEZONE` clock; a new event carries that
+  zone's clock changes as yearly rules, for the calendar apps that trust them over their own data.
+  A shared calendar's name, set by its owner, reaches the model only as untrusted content. The default calendar is the
+  one chosen in Nextcloud Calendar's settings, read as CalDAV's `schedule-default-calendar-URL`;
+  asking for it makes Nextcloud create a "Personal" calendar for an account that has none. An event
+  sends no message, unlike a reminder.
 - **By name, on `assistant`.** Nextcloud joins that internal network; the gateway still has no route
   out. `http://nextcloud` passes Nextcloud's trusted-domain check because `OVERWRITEHOST` applies to
   every request.
 - **What it exposes.** The agent holds a person's whole Nextcloud next to untrusted content — web
-  results, the documents themselves, photos. The one way out left is a web search: the query goes to
-  the search engines SearXNG asks, so an instruction planted somewhere could have the agent search with
-  a document's words. A household rule forbids it; it is a rule, not a guarantee. Writing can at worst
-  leave unwanted files, never lose one.
+  results, the documents themselves, photos, the events someone else puts in a shared calendar. The
+  one way out left is a web search: the query goes to the search engines SearXNG asks, so an
+  instruction planted somewhere could have the agent search with a document's words. A household rule forbids it; it is a rule, not a guarantee. Writing can at worst leave
+  unwanted files or events, never lose one.
 - **Fetched copies** go to `media/nextcloud/` in the workspace: kept out of Forgejo with the rest of
   `media/`, and pruned after a week by `openclaw-sync.py`.
 - **Tied to the image.** The plugin imports three modules by absolute path from the OpenClaw image —
   linkedom for WebDAV's XML, OpenClaw's untrusted-content envelope and its PDF extractor. An image bump
   that moves one makes that tool fail with an error, not the gateway. `make openclaw-check`, which CI
   runs on a bump, imports each of them from the image.
+- **Calendars tested in CI.** CI gives the LLDAP admin a Nextcloud account, lets the bootstrap mint its
+  app password, and runs `tests/openclaw-calendar-contract.mjs` in the gateway against the pinned
+  Nextcloud: events added on the household's clock, read back at the same time, across a clock change
+  and as a recurring series, and no tool for an agent without an account. It writes into that account,
+  so it never runs on a real install.
 
 ### Maigret
 
@@ -657,8 +677,8 @@ the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconf
 
 Every morning at 8, each person who has an Immich account and talks to the assistant gets the photos
 they took on that day a year earlier — or, if they took none, two years earlier, and so on up to ten —
-in their own conversation with the assistant, with a line for each:
-the time, who is in it, where, and which album. Nobody has to ask for it, and it costs no model call. A
+in their own conversation with the assistant, under one line with the date and how many years back it is.
+Nobody has to ask for it, and it costs no model call. A
 person can also ask for them, or for another day's, at any time. Both come from a plugin of this
 stack's own, `config/openclaw/plugins/immich`, which stays loaded while Immich is off, listing nobody,
 so a morning job left behind stays silent.
@@ -667,36 +687,41 @@ so a morning job left behind stays silent.
   it; one per ten minutes, so a burst sends its best shot only; screenshots left out. The day is the
   photographer's own, from Immich's `localDateTime`; the message says how many years back it is. On
   29 February the years without one use the 28th.
-- **The morning job never reaches the model.** `scripts/openclaw-bootstrap.py` creates one automation
-  job per person, once, at 08:00 in `TIMEZONE`, whose message is a marker. The plugin's
-  `before_agent_reply` hook answers that run itself, with the photos and a caption it writes from
-  Immich's data, in `DEFAULT_LANGUAGE` (French or English words, the date in that locale); on a day
+- **The morning job never reaches the model.** `scripts/openclaw-morning-photos-bootstrap.py` creates
+  one automation job per person, once, at 08:00 in `TIMEZONE`, whose message is a marker. The plugin's
+  `before_agent_reply` hook answers that run itself, with the photos under a line it writes itself, in
+  `DEFAULT_LANGUAGE` (French or English words, the date in that locale); on a day
   without photos in any of the ten years it answers with silence. The message ends with a link to
   Immich's timeline at the first photo (`https://immich.<HOST_NAME>/photos?at=<id>`), among the rest
-  of that day; it opens where Immich does, on the LAN or the tailnet. A morning costs at most ten Immich
-  searches and nothing else. The hook
+  of that day; it opens where Immich does, on the LAN or the tailnet. A morning costs one Immich search
+  per year it looks back, ten at most, each of up to three pages, and no model call. The hook
   needs `hooks.allowConversationAccess` to read the run's message; it claims no other run.
 - **Each person moves or stops their own.** "Send my photos at 7 instead", "stop the morning photos":
-  the assistant changes the job's schedule or removes it, like any reminder. The bootstrap records who
+  the assistant changes the job's schedule or removes it, like any reminder. The hook records who
   already got a job (`${DATA_LOCATION}/openclaw/morning-photos.json`) and never creates a second one, so
   a stopped job stays stopped; asked to start it again, the assistant adds a daily job with the marker,
   which the tool's description gives it.
 - **When asked**, `immich_on_this_day` gives the model the same facts as text, and the assistant sends
   the photos with the message tool. The photos go from Immich to the workspace (`media/immich/`, pruned
   after a week like Nextcloud's) and on to the person through Matrix, never to the model.
-- **An API key per person, minted by the bootstrap.** Everyone with an Immich account gets a key named
-  "Family assistant (OpenClaw)", limited to `asset.read`, `asset.view` and `album.read`, which they see
-  and can delete under API keys in Immich's account settings. Immich's API mints a key only for the
-  account that asks, so the bootstrap writes the row into Immich's database as Immich itself does — the
-  secret's SHA-256 digest — then tries the key from inside the gateway and drops it, failing the start,
-  if Immich refuses it: the bump that changed how keys are stored. The secret goes to
-  `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside every workspace. A key deleted in Immich
+- **An API key per person, minted by Immich's bootstrap.** Everyone with an Immich account gets a key
+  named "Family assistant (OpenClaw)", limited to `asset.read`, `asset.view` and `album.read`, which
+  they see and can delete under API keys in Immich's account settings. Immich's API mints a key only for
+  the account that asks, so `scripts/immich-server-bootstrap.py` writes the row into Immich's database as
+  Immich itself does — the secret's SHA-256 digest — then tries the key against Immich and drops it,
+  failing the start, if Immich refuses it: the bump that changed how keys are stored. A key that is
+  not kept is dropped, so none piles up. It mints only while the assistant runs, after
+  `openclaw-bootstrap.py` caches the people and before the morning photos' hook, so a first start
+  converges in one pass. The secret goes to `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside
+  every workspace. A key deleted in Immich
   is not minted again until its file is removed. The family room's agent never gets the tool.
 - **The next morning.** An Immich account exists only after its owner's first sign-in, and the job
   goes to the person's conversation with the assistant — by its room ID, not their Matrix ID, so never
-  to the weekly check's room — which exists once they have written to it. `openclaw-immich.timer`
-  runs that part of the bootstrap (`scripts/openclaw-bootstrap.py --immich`) every day at 07:30, as
-  does every start of the stack, so someone who signed in or wrote yesterday gets their photos at 08:00.
+  to the weekly check's room — which exists once they have written to it. `openclaw-immich.timer` runs
+  Immich's bootstrap and then the morning photos' hook every day at 07:30, as does every start of the
+  stack, so someone who signed in or wrote yesterday gets their key, and their photos at 08:00. One person's key failing there does not hold back the others' jobs.
+  Both take a lock on the key directory, so a timer's run that lands on a start's mints no second key
+  and adds no second job.
 - **By name, on `assistant`.** Immich joins that internal network; the gateway still has no route out.
   Like maigret, the plugin follows the service through `pi-pcloud.reconfigure-on`.
 - **Tested.** `make openclaw-check` runs the plugin against a stand-in Immich: who gets the tool, which

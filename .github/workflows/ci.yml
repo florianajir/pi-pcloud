@@ -411,8 +411,8 @@ jobs:
 
       # Immich creates an account at its owner's first SSO sign-in, which CI
       # never makes. Signing the LLDAP admin's email up as Immich's first user
-      # gives openclaw-bootstrap.py someone to mint the assistant's photo key
-      # for, and to try that key with, as on a real install.
+      # gives immich-server-bootstrap.py someone to mint the assistant's photo
+      # key for, and to try that key with, as on a real install.
       - name: Give the LLDAP admin an Immich account
         run: |
           set -euo pipefail
@@ -426,6 +426,14 @@ jobs:
               console.error(`admin-sign-up answered ${response.status}: ${await response.text()}`);
               process.exit(1);
             }'
+
+      # Nextcloud too creates an account at its owner's first SSO sign-in. One
+      # made by occ for the LLDAP admin's email gives openclaw-bootstrap.py
+      # someone to mint the assistant's app password for, which the calendar
+      # check below acts with. As the bootstrap runs occ: from root, which occ
+      # turns into config.php's owner.
+      - name: Give the LLDAP admin a Nextcloud account
+        run: docker compose exec -T nextcloud php occ user:add --generate-password "${EMAIL}"
 
       # The other half of the boot sequence. Blocking, unlike on a real boot: a
       # bootstrap that cannot finish is what this is here to catch, where on the
@@ -452,6 +460,17 @@ jobs:
         env:
           HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
+
+      # The assistant's calendar tools against this Nextcloud, through CalDAV
+      # as the nextcloud plugin uses it. It adds events to the account above,
+      # so it never runs on a real install. The runner's hooks are not root:
+      # the app password is handed to the gateway's uid here, as a boot on the
+      # Pi does.
+      - name: Check the assistant's calendar against Nextcloud
+        run: |
+          set -euo pipefail
+          sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/nextcloud
+          docker compose exec -T openclaw node --input-type=module < tests/openclaw-calendar-contract.mjs
 
       # The failing services first, and named in an annotation: the full dump
       # runs to thousands of lines, where one service's migrations bury the

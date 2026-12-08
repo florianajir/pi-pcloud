@@ -38,7 +38,9 @@ import os
 import secrets
 
 from pilib import (
+    OPENCLAW_UID,
     PROJECT_DIR,
+    assistant_people,
     die,
     fix_ownership,
     get_env_value,
@@ -54,9 +56,10 @@ from pilib import (
 STATE_DIR = "/home/node/.openclaw"
 BOT_LOCALPART = "assistant"
 # The image's `node` user.
-CONTAINER_UID = 1000
+CONTAINER_UID = OPENCLAW_UID
 # config/openclaw/plugins, and the Nextcloud app passwords and Immich API keys
-# openclaw-bootstrap.py mints for them, as compose/compose-ai.yaml mounts them.
+# openclaw-bootstrap.py and immich-server-bootstrap.py mint for them, as
+# compose/compose-ai.yaml mounts them.
 HOUSEHOLD_PLUGINS = "/opt/household-plugins"
 NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
@@ -127,17 +130,6 @@ def ensure_env_file():
         log(f"Wrote {ENV_FILE.name}")
     safe_chmod(0o600, ENV_FILE)
     fix_ownership(ENV_FILE)
-
-
-def read_people(data_dir):
-    path = data_dir / "people.json"
-    try:
-        people = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {path}: {exc}")
-    return sorted(people, key=lambda person: person["id"])
 
 
 def read_family_room(data_dir):
@@ -548,7 +540,8 @@ def render_config(
             # without it a PDF reaches the model as an unreadable attachment.
             # nextcloud is this stack's own (config/openclaw/plugins/nextcloud):
             # each person's agent finds, reads and saves files in that person's
-            # Nextcloud, with an app password picked by agent id in its code.
+            # Nextcloud and reads and adds events in their calendars, with an
+            # app password picked by agent id in its code.
             # skill-workshop provides skill_workshop, which keeps a procedure
             # the person teaches as a skill.
             # agentgateway is this stack's own too
@@ -571,6 +564,7 @@ def render_config(
                     "config": {
                         "baseUrl": "http://nextcloud",
                         "tokenDir": NEXTCLOUD_TOKENS,
+                        "timezone": timezone,
                         "accounts": {person["agent"]: person["email"] for person in people if person.get("email")},
                     },
                 },
@@ -624,7 +618,7 @@ def main():
 
     ensure_env_file()
 
-    people = read_people(data_dir)
+    people = assistant_people()
     config_file = data_dir / "openclaw.json"
     if config_file.is_dir():
         try:

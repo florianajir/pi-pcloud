@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Which room scripts/openclaw-bootstrap.py takes for each person's
-conversation with the assistant - where the morning photos go, and what it
-lists first in the bot's m.direct - against a stand-in Matrix server."""
+"""Which room pilib.assistant_rooms takes for each person's conversation
+with the assistant - where the morning photos go, and what
+openclaw-bootstrap.py lists first in the bot's m.direct - against a stand-in
+Matrix server."""
 
-import importlib.util
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-spec = importlib.util.spec_from_file_location("openclaw_bootstrap", ROOT / "scripts" / "openclaw-bootstrap.py")
-bootstrap = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bootstrap)
+import pilib  # noqa: E402
 
 SERVER = "chat.test.local"
 BOT = f"@assistant:{SERVER}"
@@ -46,9 +44,9 @@ def fake_matrix_api(_token, method, path, _body=None):
 
 
 def main():
-    bootstrap.matrix_api = fake_matrix_api
+    pilib.matrix_api = fake_matrix_api
     mapped = {ALICE: ["!alice-weekly"], BOB: ["!bob-weekly-gone", "!bob-dm"]}
-    rooms = bootstrap.assistant_rooms("token", BOT, PEOPLE, SERVER, mapped)
+    rooms = pilib.assistant_rooms("token", BOT, PEOPLE, SERVER, mapped)
     cases = {
         "the encrypted two-person room, never the weekly check's or a plain one": rooms.get(ALICE) == "!alice-dm",
         "of two, the one m.direct already lists": rooms.get(BOB) == "!bob-dm",

@@ -3,8 +3,8 @@
 the OpenAPI document the running image serves (`/api/spec.json`).
 
 config/openclaw/plugins/immich calls these operations, with these
-permissions, and reads these fields; scripts/openclaw-bootstrap.py mints its
-keys with these permissions. Immich deprecates
+permissions, and reads these fields; scripts/immich-server-bootstrap.py mints
+its keys with these permissions. Immich deprecates
 before it removes, so a deprecated one fails too: that is the bump to move the
 plugin on, while it still works.
 

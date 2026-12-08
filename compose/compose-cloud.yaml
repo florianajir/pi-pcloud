@@ -96,6 +96,7 @@ services:
       - ./config/nextcloud/custom.config.php:/var/www/html/config/custom.config.php:ro
       - ./config/nextcloud/security-headers.conf:/etc/apache2/conf-enabled/security-headers.conf:ro
       - ./config/nextcloud/zz-opcache-jit.ini:/usr/local/etc/php/conf.d/zz-opcache-jit.ini:ro
+      - ./config/nextcloud/hooks/pre-installation:/docker-entrypoint-hooks.d/pre-installation:ro
       - ./config/nextcloud/hooks/post-installation:/docker-entrypoint-hooks.d/post-installation:ro
       # The 0644 copy, not the 0600 original: redis.config.php keeps the
       # `_FILE` branch and re-reads it per request, so www-data needs it too.
@@ -658,7 +659,7 @@ services:
 
   n8n:
     <<: *service-defaults
-    image: n8nio/n8n:3.4.3
+    image: n8nio/n8n:3.4.4
     container_name: pi-n8n
     profiles: ["n8n", "n8n-runners", "all"]
     expose:
@@ -724,7 +725,7 @@ services:
 
   n8n-runners:
     <<: *service-defaults
-    image: n8nio/runners:3.4.3
+    image: n8nio/runners:3.4.4
     container_name: pi-n8n-runners
     profiles: ["n8n-runners", "all"]
     labels:
