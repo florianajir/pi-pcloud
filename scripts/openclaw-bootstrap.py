@@ -23,6 +23,8 @@
    scope changed.
 6. Its Nextcloud side, when Nextcloud runs: an app password per person, which
    the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with.
+7. Each person's conversation with the assistant, first in the bot's
+   m.direct, which is where OpenClaw sends anything addressed to them.
 
 Its Forgejo side is scripts/openclaw-sync.py's, which runs whenever Forgejo
 starts or stops rather than when this does. The morning photos are
@@ -45,11 +47,14 @@ from urllib.parse import quote
 
 import pilib
 from pilib import (
+    ASSISTANT_BOT_LOCALPART,
     OPENCLAW_UID,
     TUWUNEL,
     CurlError,
+    assistant_matrix_password,
     assistant_people,
     die,
+    ensure_assistant_rooms,
     fix_ownership,
     get_env_value,
     has_secret_file,
@@ -68,7 +73,6 @@ CONTAINER = "pi-openclaw"
 STATE_DIR = "/home/node/.openclaw"
 MATRIX_PLUGIN = "@openclaw/matrix"
 SEARXNG_PLUGIN = "@openclaw/searxng-plugin"
-BOT_LOCALPART = "assistant"
 LLDAP = "http://lldap:17170"
 # LLDAP's own groups for bind and password-manager accounts: a service, not a
 # person, and nobody the assistant should answer.
@@ -173,14 +177,6 @@ def data_dir():
     return resolve_data_location_path() / "openclaw"
 
 
-def matrix_password():
-    path = pilib.PROJECT_DIR / "config" / "openclaw" / "openclaw.env"
-    value = pilib.read_env_value_from_file(path, "OPENCLAW_MATRIX_PASSWORD")
-    if not value:
-        die(f"no OPENCLAW_MATRIX_PASSWORD in {path}; openclaw-pre-start.py has not run")
-    return value
-
-
 # --- 1. The plugins ---
 
 
@@ -259,7 +255,7 @@ def matrix_login_works(user_id, password):
 
 def ensure_bot_account(server_name, password):
     marker = data_dir() / "matrix-account"
-    user_id = f"@{BOT_LOCALPART}:{server_name}"
+    user_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
     if marker.is_file() and marker.read_text(encoding="utf-8").strip() == user_id:
         return False
 
@@ -274,12 +270,12 @@ def ensure_bot_account(server_name, password):
         nonce = pilib.docker_curl_json(f"{TUWUNEL}/_synapse/admin/v1/register")["nonce"]
         mac = hmac.new(
             shared_secret.encode(),
-            b"\x00".join([nonce.encode(), BOT_LOCALPART.encode(), password.encode(), REGISTER_AS_USER]),
+            b"\x00".join([nonce.encode(), ASSISTANT_BOT_LOCALPART.encode(), password.encode(), REGISTER_AS_USER]),
             hashlib.sha1,
         ).hexdigest()
         body = {
             "nonce": nonce,
-            "username": BOT_LOCALPART,
+            "username": ASSISTANT_BOT_LOCALPART,
             "displayname": "Assistant",
             "password": password,
             "admin": False,
@@ -513,7 +509,7 @@ def ensure_family_room(server_name, password, people):
     if state.get("room_id") and state.get("bot_demoted") and not pending:
         return False
 
-    bot_id = f"@{BOT_LOCALPART}:{server_name}"
+    bot_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
     token = matrix_login(bot_id, password, "openclaw-bootstrap")
     if not token:
         log_warn("the bot could not sign in to set up the family room; the next start retries")
@@ -737,7 +733,7 @@ def main():
         if not pilib.wait_for_health(CONTAINER):
             die(f"{CONTAINER} did not come back healthy after the plugin install")
     server_name = f"chat.{host_name}"
-    password = matrix_password()
+    password = assistant_matrix_password()
     restart = ensure_bot_account(server_name, password)
     restart = sync_people() or restart
     restart = ensure_family_room(server_name, password, assistant_people()) or restart
@@ -752,6 +748,7 @@ def main():
         restart = True
     ensure_household_rules()
     ensure_nextcloud_app_passwords(assistant_people())
+    ensure_assistant_rooms(server_name, assistant_people())
     if not restart:
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.

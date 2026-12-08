@@ -173,15 +173,18 @@ export const MORNING_MARKER = "[immich:on-this-day]";
 const WORDS = {
   en: {
     header: (date, years) => `Your photos from ${date}, ${years === 1 ? "a year" : `${years} years`} ago`,
-    with: "with",
-    album: (name) => `“${name}”`,
+    more: (url) => `The whole day in Immich: ${url}`,
   },
   fr: {
     header: (date, years) => `Tes photos du ${date}, il y a ${years === 1 ? "un an" : `${years} ans`}`,
-    with: "avec",
-    album: (name) => `« ${name} »`,
+    more: (url) => `Toute la journée dans Immich : ${url}`,
   },
 };
+
+/** Immich's timeline, scrolled to this photo among the rest of its day (the web app's `at`). */
+function dayLink(config, photo) {
+  return config.webUrl ? `${config.webUrl}/photos?at=${encodeURIComponent(photo.id)}` : "";
+}
 
 /**
  * The best photos of the first of these days that has any, their previews
@@ -206,6 +209,7 @@ async function bestOfDays({ config, keyFile, workspaceDir, days }) {
     await mkdir(path.dirname(absolute), { recursive: true });
     await writeFile(absolute, buffer);
     photos.push({
+      id: asset.id,
       relative,
       absolute,
       time: String(asset.localDateTime).slice(11, 16),
@@ -267,6 +271,7 @@ function onThisDayTool({ config, keyFile, workspaceDir }) {
           "Send each one with the message tool and its filePath, captioned in one short line from these facts " +
             "only: who, where, which album or event. You have not seen the photos, so describe nothing else. " +
             "Open the first caption with the date.",
+          ...(dayLink(config, photos[0]) ? [`Then give this link to the whole day in Immich: ${dayLink(config, photos[0])}`] : []),
         ].join("\n"),
         { day, count: photos.length },
       );
@@ -274,26 +279,20 @@ function onThisDayTool({ config, keyFile, workspaceDir }) {
   };
 }
 
-/** The morning message, written here rather than by the model: the date, then one line per photo. */
+/** The morning message, written here rather than by the model: the date, then a link to the rest of the day. */
 export async function morningReply({ config, keyFile, workspaceDir }) {
   const { day, years, photos } = await bestOfDays({ config, keyFile, workspaceDir, days: pastYears(config.timezone) });
   if (photos.length === 0) return { handled: true, reason: `immich: no photo on this day in ${MAX_YEARS_BACK} years` };
   const locale = config.locale || "en";
   const words = WORDS[locale.slice(0, 2).toLowerCase()] ?? WORDS.en;
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
-  const lines = photos.map((photo, index) => {
-    const facts = [
-      photo.time,
-      photo.people.length ? `${words.with} ${photo.people.join(", ")}` : "",
-      photo.place,
-      ...photo.albums.map(words.album),
-      photo.favourite ? "★" : "",
-    ].filter(Boolean);
-    return `${index + 1}. ${facts.join(" · ")}`;
-  });
+  const link = dayLink(config, photos[0]);
   return {
     handled: true,
-    reply: { text: [words.header(date, years), ...lines].join("\n"), mediaUrls: photos.map((photo) => photo.absolute) },
+    reply: {
+      text: [words.header(date, years), ...(link ? [words.more(link)] : [])].join("\n"),
+      mediaUrls: photos.map((photo) => photo.absolute),
+    },
   };
 }
 

@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Post-start for OpenClaw: each person's morning photos from a year ago.
 
-One automation job per person who has an Immich key and a Matrix account, at
-08:00 in TIMEZONE, delivered to their own conversation with the assistant. Its
-message is a marker that config/openclaw/plugins/immich's before_agent_reply
-hook answers with the photos, so the run never reaches the model.
+One automation job per person who has an Immich key and has written to the
+assistant, at 08:00 in TIMEZONE, delivered to that conversation by its room ID:
+by their Matrix ID it would follow the bot's m.direct, where the weekly check's
+room may come first. Its message is a marker that
+config/openclaw/plugins/immich's before_agent_reply hook answers with the
+photos, so the run never reaches the model.
 
 Created once: a person who moves or stops their job, through their assistant,
 keeps it that way, since the record of who already got one is what stops it
 coming back. After openclaw-bootstrap.py, which caches the people, and
 immich-server-bootstrap.py, which mints the keys, in scripts/run-hooks.sh; and
 every morning from openclaw-immich.timer, for whoever signed in to Immich or
-the chat since the last run. Idempotent.
+wrote to the assistant since the last run. Idempotent.
 """
 
 import json
@@ -23,13 +25,13 @@ from pilib import (
     assistant_secret_dir,
     die,
     directory_lock,
+    ensure_assistant_rooms,
     fix_ownership,
     get_env_value,
     has_secret_file,
     log,
     log_debug,
     log_warn,
-    matrix_account_exists,
     resolve_data_location_path,
 )
 
@@ -42,7 +44,7 @@ JOB_CRON = "0 8 * * *"
 JOB_MARKER = "[immich:on-this-day]"
 
 
-def morning_photos_command(agent, user_id, timezone):
+def morning_photos_command(agent, room_id, timezone):
     """The CLI call that creates one person's job. tests/openclaw-config-contract.py
     checks every flag against the pinned image."""
     return [
@@ -50,16 +52,16 @@ def morning_photos_command(agent, user_id, timezone):
         "--agent", agent, "--name", JOB_NAME,
         "--cron", JOB_CRON, "--tz", timezone, "--exact",
         "--session", "isolated", "--message", JOB_MARKER, "--tools", "",
-        "--announce", "--channel", "matrix", "--to", user_id,
+        "--announce", "--channel", "matrix", "--to", f"room:{room_id}",
         "--declaration-key", f"pi-pcloud:morning-photos:{agent}", "--json",
     ]  # fmt: skip
 
 
-def create_job(agent, user_id, timezone):
+def create_job(agent, room_id, timezone):
     """The job's id, or "" when it could not be created."""
     try:
         proc = subprocess.run(
-            ["docker", "exec", CONTAINER, *morning_photos_command(agent, user_id, timezone)],
+            ["docker", "exec", CONTAINER, *morning_photos_command(agent, room_id, timezone)],
             capture_output=True,
             text=True,
             timeout=120,
@@ -91,15 +93,17 @@ def ensure_morning_photos(people, key_dir):
         given = {}
     server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
     timezone = get_env_value("TIMEZONE") or "Europe/Paris"
+    waiting = [p for p in people if p["agent"] not in given and has_secret_file(key_dir / p["agent"])]
+    if not waiting:
+        return True
+    rooms = ensure_assistant_rooms(server_name, waiting)
     ok = True
     created = False
-    for person in people:
-        user_id = f"@{person['id']}:{server_name}"
-        if person["agent"] in given or not has_secret_file(key_dir / person["agent"]):
+    for person in waiting:
+        room_id = rooms.get(f"@{person['id']}:{server_name}")
+        if not room_id:
             continue
-        if not matrix_account_exists(user_id):
-            continue
-        job_id = create_job(person["agent"], user_id, timezone)
+        job_id = create_job(person["agent"], room_id, timezone)
         if not job_id:
             ok = False
             continue

@@ -857,13 +857,15 @@ IMMICH_CASES = {
     ),
     "ten years without photos, ten searches, then silence": lambda r: r["searchesEmpty"] == 10,
     "the morning hook answers scheduled runs only": lambda r: r["triggers"] == ["cron"],
-    "the morning job gets the photos and a caption in the stack's language, without the model": lambda r: (
+    "the morning job gets the photos under one line in the stack's language, without the model": lambda r: (
         r["morning"]["handled"] is True
         and len(r["morning"]["reply"]["mediaUrls"]) == 4
         and all(url.startswith("/tmp/ws-alice/media/immich/") for url in r["morning"]["reply"]["mediaUrls"])
         and r["morning"]["reply"]["text"].startswith("Tes photos du ")
-        and "avec Bob" in r["morning"]["reply"]["text"]
-        and "« Lyon trip »" in r["morning"]["reply"]["text"]
+        and len(r["morning"]["reply"]["text"].split("\n")) == 2
+    ),
+    "a link to the rest of the day in Immich's timeline": lambda r: r["morning"]["reply"]["text"].endswith(
+        "Toute la journée dans Immich : https://immich.test.local/photos?at=burst-favourite"
     ),
     "any other scheduled run goes to the model": lambda r: r["other"] is None,
     "a morning without photos, or without a key, sends nothing and costs no model call": lambda r: (
@@ -926,9 +928,9 @@ _morning_spec.loader.exec_module(morning_photos)
 
 def check_morning_photos_command(image):
     """True when every flag openclaw-morning-photos-bootstrap.py creates a job with is
-    one the pinned image's `automations add` takes: CI's boot has no Matrix
-    account, so it never creates one."""
-    command = morning_photos.morning_photos_command("alice", "@alice:chat.test.local", "UTC")
+    one the pinned image's `automations add` takes: CI's boot has no
+    conversation with the assistant, so it never creates one."""
+    command = morning_photos.morning_photos_command("alice", "!room:chat.test.local", "UTC")
     flags = [arg for arg in command if arg.startswith("--")]
     result = subprocess.run(
         ["docker", "run", "--rm", *docker_args(), image, *command[1:4], "--help"],

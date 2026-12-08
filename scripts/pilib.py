@@ -569,6 +569,69 @@ def assistant_people() -> list:
     return sorted(people, key=lambda person: person["id"])
 
 
+# The assistant's own Matrix account, which openclaw-bootstrap.py creates.
+ASSISTANT_BOT_LOCALPART = "assistant"
+
+
+def assistant_matrix_password() -> str:
+    path = PROJECT_DIR / "config" / "openclaw" / "openclaw.env"
+    value = read_env_value_from_file(path, "OPENCLAW_MATRIX_PASSWORD")
+    if not value:
+        die(f"no OPENCLAW_MATRIX_PASSWORD in {path}; openclaw-pre-start.py has not run")
+    return value
+
+
+def assistant_rooms(token: str, bot_id: str, people: list, server_name: str, mapped: dict) -> dict:
+    """{Matrix ID: room ID} of each person's conversation with the assistant:
+    the encrypted room only they and the bot have joined. The weekly check's
+    room never qualifies, being unencrypted (a script cannot write into an
+    encrypted one). Of several, the one m.direct already lists first."""
+    wanted = {f"@{person['id']}:{server_name}" for person in people}
+    found = {}
+    status, joined = matrix_api(token, "GET", "/_matrix/client/v3/joined_rooms")
+    for room_id in joined.get("joined_rooms", []) if status == 200 else []:
+        room = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}"
+        status, members = matrix_api(token, "GET", f"{room}/joined_members")
+        others = set((members or {}).get("joined", {})) - {bot_id}
+        if status != 200 or len(others) != 1 or not others <= wanted:
+            continue
+        if matrix_api(token, "GET", f"{room}/state/m.room.encryption")[0] != 200:
+            continue
+        found.setdefault(others.pop(), []).append(room_id)
+    return {
+        user: next((room for room in mapped.get(user, []) if room in rooms), rooms[0]) for user, rooms in found.items()
+    }
+
+
+def ensure_assistant_rooms(server_name: str, people: list) -> dict:
+    """Puts each person's conversation with the assistant first in the bot's
+    m.direct, and returns them as assistant_rooms does. OpenClaw sends anything
+    addressed to a person - a reminder from someone else - to the first room
+    listed there, and the weekly check's room, also a direct room with the bot,
+    could be that one. Returns {} when the bot cannot sign in."""
+    bot_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
+    token = matrix_login(bot_id, assistant_matrix_password(), "pi-pcloud-rooms")
+    if not token:
+        log_warn("the bot could not sign in to find each person's conversation with the assistant")
+        return {}
+    try:
+        direct_path = f"/_matrix/client/v3/user/{quote(bot_id, safe='')}/account_data/m.direct"
+        status, direct = matrix_api(token, "GET", direct_path)
+        direct = direct if status == 200 and isinstance(direct, dict) else {}
+        rooms = assistant_rooms(token, bot_id, people, server_name, direct)
+        wanted = {**direct}
+        for user, room_id in rooms.items():
+            wanted[user] = [room_id, *(room for room in direct.get(user, []) if room != room_id)]
+        if wanted != direct:
+            if matrix_api(token, "PUT", direct_path, wanted)[0] == 200:
+                log(f"Listed {len(rooms)} people's conversation with the assistant first in the bot's m.direct")
+            else:
+                log_warn("could not update the bot's m.direct; a message to a person may reach another room")
+        return rooms
+    finally:
+        matrix_logout(token)
+
+
 # --- OIDC ---
 
 
