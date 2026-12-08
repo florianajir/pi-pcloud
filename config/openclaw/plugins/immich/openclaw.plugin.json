@@ -1,14 +1,14 @@
 {
   "id": "immich",
   "name": "Immich",
-  "description": "The person's photos from a year ago, from their own Immich.",
+  "description": "Search the person's photos, and their photos from a year ago, in their own Immich.",
   "categories": ["tools"],
   "activation": {
     "onStartup": true
   },
   "enabledByDefault": false,
   "contracts": {
-    "tools": ["immich_on_this_day"]
+    "tools": ["immich_search", "immich_on_this_day"]
   },
   "configSchema": {
     "type": "object",

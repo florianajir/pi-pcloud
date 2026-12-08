@@ -17,19 +17,24 @@ import sys
 # (method, path): (API-key permission, query parameters)
 OPERATIONS = {
     ("post", "/search/metadata"): ("asset.read", []),
+    ("post", "/search/smart"): ("asset.read", []),
+    ("get", "/search/person"): ("person.read", ["name"]),
     ("get", "/albums"): ("album.read", ["assetId"]),
     ("get", "/assets/{id}/thumbnail"): ("asset.view", ["size"]),
 }
 FIELDS = {
     "MetadataSearchDto": ["filter", "withExif", "withPeople", "size", "cursor"],
-    "SearchFilter": ["takenAt", "type", "visibility"],
+    "SmartSearchDto": ["query", "filter", "withExif", "size"],
+    "SearchFilter": ["takenAt", "type", "visibility", "personIds"],
     "DateFilter": ["gte", "lt"],
+    "IdsFilter": ["all"],
     "EnumFilterAssetType": ["eq"],
     "EnumFilterAssetVisibility": ["eq"],
     "SearchResponseDto": ["assets"],
     "SearchAssetResponseDto": ["items", "nextCursor"],
     "AssetResponseDto": [
         "id",
+        "type",
         "localDateTime",
         "isFavorite",
         "originalFileName",
@@ -38,12 +43,12 @@ FIELDS = {
         "people",
     ],
     "ExifResponseDto": ["city", "state", "country", "rating", "make"],
-    "PersonResponseDto": ["name", "isHidden"],
+    "PersonResponseDto": ["id", "name", "isHidden"],
     "AlbumResponseDto": ["albumName"],
 }
 ENUMS = {
     "AssetMediaSize": ["preview"],
-    "AssetTypeEnum": ["IMAGE"],
+    "AssetTypeEnum": ["IMAGE", "VIDEO"],
     "AssetVisibility": ["timeline"],
 }
 

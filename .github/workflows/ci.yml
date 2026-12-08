@@ -463,24 +463,28 @@ jobs:
 
       # The bootstrap skips a person Immich has no account for and exits 0, so
       # an Immich release that stores emails differently would mint no key
-      # with the build green. One key after two passes: minted, kept, not twice.
+      # with the build green. One key after two passes: minted, kept, not twice,
+      # and with exactly the permissions the plugin's calls need.
       - name: Check the assistant's Immich key was minted
         run: |
           set -euo pipefail
           key_name="$(sed -n 's/^KEY_NAME = "\(.*\)"$/\1/p' scripts/immich-server-bootstrap.py)"
-          if [ -z "$key_name" ]; then
-            echo "::error::no KEY_NAME = \"...\" line in scripts/immich-server-bootstrap.py"
+          permissions="$(sed -n 's/^PERMISSIONS = "\(.*\)"$/\1/p' scripts/immich-server-bootstrap.py)"
+          if [ -z "$key_name" ] || [ -z "$permissions" ]; then
+            echo "::error::no KEY_NAME or PERMISSIONS = \"...\" line in scripts/immich-server-bootstrap.py"
             exit 1
           fi
           keys="$(docker compose exec -T postgres psql -q -At -v ON_ERROR_STOP=1 -U postgres -d immich \
-            -v key_name="$key_name" -v email="${EMAIL}" <<'SQL'
-          SELECT count(*) FROM api_key JOIN "user" ON "user".id = api_key."userId"
+            -v key_name="$key_name" -v permissions="$permissions" -v email="${EMAIL}" <<'SQL'
+          SELECT count(*) FILTER (WHERE api_key.permissions = string_to_array(:'permissions', ',')::varchar[]),
+                 count(*)
+          FROM api_key JOIN "user" ON "user".id = api_key."userId"
           WHERE api_key.name = :'key_name' AND lower("user".email) = lower(:'email')
             AND "user"."deletedAt" IS NULL;
           SQL
           )"
-          if [ "$keys" != 1 ]; then
-            echo "::error::the LLDAP admin has ${keys:-no} \"$key_name\" key(s) in Immich, not one"
+          if [ "$keys" != "1|1" ]; then
+            echo "::error::the LLDAP admin's \"$key_name\" keys in Immich (with $permissions|in all): ${keys:-none}, not one"
             exit 1
           fi
 

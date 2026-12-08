@@ -50,6 +50,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.parse
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -739,16 +740,19 @@ const plugin = await import(process.env.IMMICH);
 const config = { ...JSON.parse(process.env.IMMICH_CONFIG), keyDir: "/tmp/keys", locale: "fr-FR" };
 mkdirSync("/tmp/keys", { recursive: true });
 for (const agent of ["alice", "family"]) writeFileSync(`/tmp/keys/${agent}`, `key-of-${agent}\\n`);
-let factory;
+const factories = {};
 const hooks = {};
 plugin.default.register({
   pluginConfig: config,
-  registerTool: (fn) => (factory = fn),
+  registerTool: (fn, { names }) => (factories[names[0]] = fn),
   on: (name, handler, options) => (hooks[name] = { handler, options }),
 });
+const factory = factories.immich_on_this_day;
 const offered = {};
+const offeredSearch = {};
 for (const agent of ["alice", "bob-k", "family", "stranger"]) {
   offered[agent] = Boolean(factory({ agentId: agent, workspaceDir: `/tmp/ws-${agent}` }));
+  offeredSearch[agent] = Boolean(factories.immich_search({ agentId: agent, workspaceDir: `/tmp/ws-${agent}` }));
 }
 // The photos of whichever day is asked for: the search window opens the day before it.
 const shots = (day, before) => [
@@ -771,7 +775,29 @@ const shots = (day, before) => [
   { id: "night", localDateTime: `${day}T20:00:00.000Z` },
   { id: "late", localDateTime: `${day}T21:00:00.000Z` },
 ];
-const seen = { keys: new Set(), searches: [] };
+const seen = { keys: new Set(), searches: [], smart: [] };
+// As Immich answers: by trigram similarity, so "Marie" finds a lone "Maria".
+const PEOPLE = {
+  "léa": [
+    { id: "p-lea", name: "Léa" },
+    { id: "p-lea-m", name: "Léa Martin" },
+    { id: "p-hidden", name: "Léa H", isHidden: true },
+  ],
+  "lea martin": [{ id: "p-lea-m", name: "Léa Martin" }],
+  marie: [{ id: "p-maria", name: "Maria" }],
+  tom: [{ id: "p-tom-1", name: "Tom" }, { id: "p-tom-2", name: "Tom" }],
+  jo: [{ id: "p-josh", name: "Josh" }, { id: "p-jo-anne", name: "Jo-Anne" }],
+};
+const FOUND = [
+  {
+    id: "s1",
+    type: "IMAGE",
+    localDateTime: "2024-07-14T18:32:00.000Z",
+    isFavorite: true,
+    exifInfo: { city: "Biarritz", country: "France" },
+  },
+  { id: "s2", type: "VIDEO", localDateTime: "2024-08-01T10:05:00.000Z", exifInfo: {} },
+];
 let empty = false;
 let onlyYear = null;
 globalThis.fetch = async (url, init = {}) => {
@@ -785,6 +811,14 @@ globalThis.fetch = async (url, init = {}) => {
     const none = empty || (onlyYear && !day.startsWith(onlyYear));
     return Response.json({ assets: { items: none ? [] : shots(day, before), nextCursor: null } });
   }
+  if (pathname === "/api/search/person") {
+    return Response.json(PEOPLE[searchParams.get("name").toLowerCase()] ?? []);
+  }
+  if (pathname === "/api/search/smart") {
+    const body = JSON.parse(init.body);
+    seen.smart.push(body);
+    return Response.json({ assets: { items: body.query === "nothing" ? [] : FOUND } });
+  }
   if (pathname === "/api/albums") {
     return Response.json(searchParams.get("assetId") === "rated" ? [{ albumName: "Lyon trip" }] : []);
   }
@@ -793,6 +827,36 @@ globalThis.fetch = async (url, init = {}) => {
 };
 const day = "2025-06-14";
 const result = await factory({ agentId: "alice", workspaceDir: "/tmp/ws-alice" }).execute("probe", { date: day });
+const searchTool = factories.immich_search({ agentId: "alice", workspaceDir: "/tmp/ws-alice" });
+const search = async (params) => {
+  try {
+    const answer = await searchTool.execute("probe", params);
+    return {
+      text: answer.content.map((item) => item.text ?? "").join("\\n"),
+      onlyText: answer.content.every((item) => item.type === "text"),
+    };
+  } catch (error) {
+    return { error: error.message };
+  }
+};
+const found = await search({ query: "la plage", from: "2024-06-01", to: "2024-09-30", people: ["léa"] });
+const foundBody = seen.smart[0];
+const asString = await search({ query: "Noël", people: "Léa, lea martin" });
+const asStringBody = seen.smart[1];
+const smartBefore = seen.smart.length;
+const unknown = await search({ query: "la plage", people: ["Zoé"] });
+const ambiguous = await search({ query: "la plage", people: ["Jo"] });
+const duplicated = await search({ query: "la plage", people: ["Tom"] });
+const lookalike = await search({ query: "la plage", people: ["Marie"] });
+const searchedForNames = seen.smart.length - smartBefore;
+await search({ query: "la plage", people: ["Léa", "léa"] });
+const namedTwiceBody = seen.smart.at(-1);
+const nothing = await search({ query: "nothing" });
+const refused = [
+  await search({}),
+  await search({ query: "x", from: "2024-13-01" }),
+  await search({ query: "x", from: "2024-09-01", to: "2024-06-01" }),
+];
 const text = result.content.map((item) => item.text ?? "").join("\\n");
 const morningHook = hooks.before_agent_reply;
 const cron = (agent) => ({ trigger: "cron", agentId: agent, workspaceDir: `/tmp/ws-${agent}` });
@@ -814,6 +878,18 @@ const quiet = await morningHook.handler(body, cron("alice"));
 const searchesEmpty = seen.searches.length - emptyBefore;
 console.log(JSON.stringify({
   offered,
+  offeredSearch,
+  found,
+  foundBody,
+  asStringBody,
+  unknown,
+  ambiguous,
+  duplicated,
+  lookalike,
+  searchedForNames,
+  namedTwiceBody,
+  nothing,
+  refused,
   picked: [...text.matchAll(/filePath "media\\/immich\\/[^/]+\\/([^.]+)\\./g)].map((match) => match[1]),
   text,
   onlyText: result.content.every((item) => item.type === "text"),
@@ -868,6 +944,51 @@ IMMICH_CASES = {
         "Toute la journée dans Immich : https://immich.test.local/photos?at=burst-favourite"
     ),
     "any other scheduled run goes to the model": lambda r: r["other"] is None,
+    "only the agents of people with a key get the search": lambda r: (
+        r["offeredSearch"] == {"alice": True, "bob-k": False, "family": False, "stranger": False}
+    ),
+    "the search asks for the timeline only, in that period, with every person named": lambda r: (
+        r["foundBody"]
+        == {
+            "query": "la plage",
+            "filter": {
+                "visibility": {"eq": "timeline"},
+                "takenAt": {"gte": "2024-06-01T00:00:00.000Z", "lt": "2024-10-01T00:00:00.000Z"},
+                "personIds": {"all": ["p-lea"]},
+            },
+            "withExif": True,
+            "size": 10,
+        }
+    ),
+    "an exact name wins over those it starts, accents and case aside; a list may come as text": lambda r: (
+        r["asStringBody"]["filter"] == {"visibility": {"eq": "timeline"}, "personIds": {"all": ["p-lea", "p-lea-m"]}}
+    ),
+    "links, when and where, never the photos": lambda r: (
+        r["found"]["onlyText"]
+        and "2024-07-14 18:32 - Biarritz, France - a favourite - https://immich.test.local/photos/s1"
+        in r["found"]["text"]
+        and "2024-08-01 10:05 - a video - https://immich.test.local/photos/s2" in r["found"]["text"]
+    ),
+    "a link to the same search in Immich's web app": lambda r: (
+        "The whole search in Immich: https://immich.test.local/search?query=" in r["found"]["text"]
+        and urllib.parse.quote('"personIds":["p-lea"]', safe="") in r["found"]["text"]
+        and urllib.parse.quote('"takenAfter":"2024-06-01T00:00:00.000Z"', safe="") in r["found"]["text"]
+        and urllib.parse.quote('"takenBefore":"2024-09-30T23:59:59.999Z"', safe="") in r["found"]["text"]
+    ),
+    "an unknown, ambiguous, duplicated or merely similar name is said, and nothing searched": lambda r: (
+        r["searchedForNames"] == 0
+        and 'no one named "Zoé"' in r["unknown"]["text"]
+        and 'no one named "Marie"' in r["lookalike"]["text"]
+        and "Josh, Jo-Anne" in r["ambiguous"]["text"]
+        and 'Immich has 2 people named "Tom"' in r["duplicated"]["text"]
+    ),
+    "a person named twice is asked for once": lambda r: (
+        r["namedTwiceBody"]["filter"]["personIds"] == {"all": ["p-lea"]}
+    ),
+    "nothing found says so": lambda r: r["nothing"]["text"].startswith('No photo found for "nothing"'),
+    "no query, a bad date or dates the wrong way round are refused": lambda r: all(
+        "error" in answer for answer in r["refused"]
+    ),
     "a morning without photos, or without a key, sends nothing and costs no model call": lambda r: (
         r["quiet"]["handled"] is True
         and "reply" not in r["quiet"]
@@ -878,7 +999,8 @@ IMMICH_CASES = {
 
 
 def check_immich(image):
-    """True when immich_on_this_day reaches only its person's photos and picks the best of the day."""
+    """True when the Immich tools reach only their person's photos: the best of a
+    day, and a search that gives links, never the photos."""
     people, family_room, _ = FIXTURES["household with a family room"]
     config = pre_start.render_config(people, "test.local", "UTC", family_room, immich=True)
     env = {
@@ -909,9 +1031,9 @@ def check_immich(image):
     else:
         failed = [rule for rule, ok in IMMICH_CASES.items() if not holds(ok, answers)]
     if not failed:
-        print(f"PASS immich_on_this_day ({len(IMMICH_CASES)} cases)", flush=True)
+        print(f"PASS immich tools ({len(IMMICH_CASES)} cases)", flush=True)
         return True
-    lines = ["FAIL immich_on_this_day", *(f"  {line}" for line in failed)]
+    lines = ["FAIL immich tools", *(f"  {line}" for line in failed)]
     if answers:
         lines.append(f"  answers: {json.dumps(answers)[:600]}")
     print("\n".join(lines), flush=True)
