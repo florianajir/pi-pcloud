@@ -468,11 +468,15 @@ jobs:
         run: |
           set -euo pipefail
           key_name="$(sed -n 's/^KEY_NAME = "\(.*\)"$/\1/p' scripts/immich-server-bootstrap.py)"
-          test -n "$key_name"
+          if [ -z "$key_name" ]; then
+            echo "::error::no KEY_NAME = \"...\" line in scripts/immich-server-bootstrap.py"
+            exit 1
+          fi
           keys="$(docker compose exec -T postgres psql -q -At -v ON_ERROR_STOP=1 -U postgres -d immich \
             -v key_name="$key_name" -v email="${EMAIL}" <<'SQL'
           SELECT count(*) FROM api_key JOIN "user" ON "user".id = api_key."userId"
-          WHERE api_key.name = :'key_name' AND lower("user".email) = lower(:'email');
+          WHERE api_key.name = :'key_name' AND lower("user".email) = lower(:'email')
+            AND "user"."deletedAt" IS NULL;
           SQL
           )"
           if [ "$keys" != 1 ]; then
