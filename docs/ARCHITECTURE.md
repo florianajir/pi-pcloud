@@ -68,7 +68,7 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Tailscale** | The Pi's own VPN node; advertises the LAN and an exit node | your devices |
 | **Nextcloud** | Files, sharing, collaboration | users |
 | **Immich** | Photo and video library with ML tagging | users |
-| **immich-machine-learning** | Immich's ML worker: face and object tagging, CLIP search | Immich only |
+| **immich-machine-learning** | Immich's ML worker: face and object tagging, and multilingual CLIP search (`ViT-B-16-SigLIP2__webli`, set in `config/immich/config.yaml`) | Immich only |
 | **Vaultwarden** | Bitwarden-compatible password manager | Bitwarden clients |
 | **n8n** | Workflow automation | users |
 | **n8n-runners** | Isolated task runner that executes n8n Code nodes | n8n only |
