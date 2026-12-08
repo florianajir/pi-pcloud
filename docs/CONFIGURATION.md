@@ -35,11 +35,10 @@ make restart
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DEFAULT_LANGUAGE` | `en-US` | Stack-wide language (BCP 47) — Open WebUI interface, Piper voice, suggestion tiles, the assistant's morning photos. See [Local AI](AI.md#language) |
+| `DEFAULT_LANGUAGE` | `en-US` | Stack-wide language (BCP 47) — Open WebUI interface, Piper voice, suggestion tiles, the assistant's morning photos, Paperless-ngx's OCR. See [Local AI](AI.md#language) |
 | `DATA_LOCATION` | `./data` | Where persistent data lives — point it at your SSD |
 | `NEXTCLOUD_DEFAULT_PHONE_REGION` | `FR` | ISO country code Nextcloud assumes for phone numbers without a prefix |
 | `NEXTCLOUD_MAINTENANCE_WINDOW_START` | `2` | UTC hour at which Nextcloud runs its heavy background jobs |
-| `PAPERLESS_OCR_LANGUAGE` | `fra+eng` | Tesseract languages Paperless-ngx OCRs documents in, joined with `+`. The image ships `eng`, `deu`, `fra`, `ita` and `spa` |
 | `COMPOSE_PROFILES` | `all` | Which optional services run — see [below](#choosing-which-services-run) |
 
 ### Host swap

@@ -409,9 +409,11 @@ The same hook adds two mounts for Paperless-ngx, for the `admin` group like the 
 | `Paperless inbox` | `paperless/consume` | read-write, through the same uid 33 ACL as the libraries |
 
 Paperless owns its originals: it renames and moves one when its title, correspondent or
-date changes, so Nextcloud only reads them. A file dropped at the top of `Paperless
-inbox` is imported, OCR'd, then deleted from there and shows up under `Paperless`;
-subfolders are not read. Both mounts exist even when the `paperless` profile is off, and
+date changes, so Nextcloud only reads them. A file dropped in `Paperless inbox` is
+imported, OCR'd, then deleted from there and shows up under `Paperless`. Subfolders are
+read too, left behind empty, and each folder name becomes a tag: Paperless keeps a file's name but not its
+path, and files its originals as `<year>/<correspondent>/<title>`. A folder tree copied
+rather than moved into the inbox therefore stays as it was in Nextcloud. Both mounts exist even when the `paperless` profile is off, and
 stay empty.
 
 The bind mounts are read-write, but Nextcloud's PHP runs as uid 33 while the tree
@@ -425,6 +427,10 @@ inherit. Two tempting alternatives do not work:
 - **`chmod -R g+w`.** qBittorrent, Kapowarr and Shelfmark all run with umask 022, so
   every directory they create afterwards comes back `0755` and Nextcloud loses access to
   exactly the new downloads. A default ACL is inherited whatever the umask.
+
+The same ACL grants the tree's owner (uid 1000) access to what Nextcloud creates, since a
+folder made in the Files app is uid 33's in mode `0755`. Without it, Paperless could not
+delete a file it imported from a subfolder of its inbox.
 
 The trade-off is deliberate: `Downloads` is writable too, and qBittorrent seeds from
 there, so deleting a file in Nextcloud can break the torrent still serving it. Kapowarr's

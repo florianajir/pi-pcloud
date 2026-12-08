@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-start for Paperless-ngx: the four values it reads through PAPERLESS_*_FILE.
+"""Pre-start for Paperless-ngx: the five values it reads through PAPERLESS_*_FILE.
 
   secret_key                   Django's signing key, generated once. Not derived
                                from PASSWORD: all a new one costs is a sign-in.
@@ -11,6 +11,9 @@
                                carry no prefix.
   socialaccount_providers.json django-allauth's provider list, which embeds the
                                Authelia client secret.
+  ocr_language                 the Tesseract languages, from DEFAULT_LANGUAGE
+                               plus English. Not a secret: a file because Compose
+                               cannot turn fr-FR into fra.
 
 Each is a copy rather than the source file because the image's init keeps a
 trailing newline in the value, and the sources end with one. They live in a
@@ -45,6 +48,8 @@ REDIS_DATABASE = 2
 # The callback path's middle segment: config/authelia/configuration.yml.template
 # registers https://docs.<HOST_NAME>/accounts/oidc/authelia/login/callback/.
 PROVIDER_ID = "authelia"
+# DEFAULT_LANGUAGE's primary subtag -> the Tesseract model the image ships for it.
+TESSERACT_LANGUAGES = {"en": "eng", "fr": "fra", "de": "deu", "it": "ita", "es": "spa"}
 
 
 def read_stripped(path) -> str:
@@ -78,6 +83,15 @@ def providers_json(host_name: str, client_secret: str) -> str:
     )
 
 
+def ocr_language(default_language: str) -> str:
+    primary = default_language.replace("_", "-").split("-")[0].lower()
+    model = TESSERACT_LANGUAGES.get(primary or "en")
+    if model is None:
+        log_warn(f"no Tesseract model shipped for DEFAULT_LANGUAGE={default_language}; Paperless OCRs in English only")
+        return "eng"
+    return "eng" if model == "eng" else f"{model}+eng"
+
+
 def desired_values(data_dir, secrets_dir) -> dict:
     """Each file's content, or None when its source cannot be read: the file
     already rendered is then kept, and a missing one is fatal."""
@@ -91,6 +105,7 @@ def desired_values(data_dir, secrets_dir) -> dict:
         # Hex, so nothing in it needs percent-encoding.
         "redis_url": f"redis://:{redis_password}@redis:6379/{REDIS_DATABASE}" if redis_password else None,
         "socialaccount_providers.json": providers_json(host_name, client_secret) if client_secret else None,
+        "ocr_language": ocr_language(get_env_value("DEFAULT_LANGUAGE")),
     }
 
 

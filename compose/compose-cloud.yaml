@@ -524,7 +524,6 @@ services:
     environment:
       - PAPERLESS_URL=https://docs.${HOST_NAME:-pi.lan}
       - PAPERLESS_TIME_ZONE=${TIMEZONE:-Europe/Paris}
-      - PAPERLESS_OCR_LANGUAGE=${PAPERLESS_OCR_LANGUAGE:-fra+eng}
       # Readable paths, because Nextcloud shows this tree as its read-only
       # `Paperless` folder. The default names a file by its database id.
       - PAPERLESS_FILENAME_FORMAT={{ created_year }}/{{ correspondent }}/{{ title }}
@@ -537,6 +536,11 @@ services:
       - PAPERLESS_DBPASS_FILE=/run/secrets/paperless/db_password
       - PAPERLESS_REDIS_FILE=/run/secrets/paperless/redis_url
       - PAPERLESS_SECRET_KEY_FILE=/run/secrets/paperless/secret_key
+      - PAPERLESS_OCR_LANGUAGE_FILE=/run/secrets/paperless/ocr_language
+      # A folder tree dropped in the inbox is read whole. Paperless keeps only
+      # the file name, so each folder name becomes a tag instead of a path.
+      - PAPERLESS_CONSUMER_RECURSIVE=true
+      - PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS=true
       - PAPERLESS_APPS=allauth.socialaccount.providers.openid_connect
       - PAPERLESS_SOCIALACCOUNT_PROVIDERS_FILE=/run/secrets/paperless/socialaccount_providers.json
       - PAPERLESS_SOCIAL_AUTO_SIGNUP=true
