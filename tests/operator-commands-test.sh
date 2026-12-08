@@ -168,7 +168,7 @@ run COMPOSE_PROFILES=system-tools sh "$APP/scripts/doctor.sh"
 contains "doctor asks system-tools for the anomalies" "$calls" "docker compose exec -T system-tools"
 lacks "  and reports no skip" "$out" "skipped"
 
-run COMPOSE_PROFILES=stremio sh "$APP/scripts/doctor.sh"
+run COMPOSE_PROFILES=kavita sh "$APP/scripts/doctor.sh"
 contains "a disabled system-tools skips the diagnostic" "$out" "skipped: system-tools is disabled"
 lacks "  without calling into it" "$calls" "system-tools"
 contains "  and the memory ceilings still follow" "$calls" "ram-usage report"

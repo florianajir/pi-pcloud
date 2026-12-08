@@ -53,7 +53,7 @@ PG_ROLE_ALIAS = {"immich-server": "immich"}
 
 # Networks allowed an IPv6 subnet, and the reason each one is safe to have.
 # Everything else stays IPv4-only: an IPv6 address on a shared segment reaches
-# gluetun, whose network namespace qbittorrent, stremio and kapowarr share, and
+# gluetun, whose network namespace qbittorrent and kapowarr share, and
 # their traffic would then leave outside the VPN tunnel on the residential
 # address. Named here rather than skipped by a rule, because the file reads as
 # an ordinary subnet either way.
@@ -334,6 +334,22 @@ def layout_drift(repo_dir):
                 messages.append(f"compose/{name} is missing {key}, which compose.yaml defines")
             elif copy[key] != body:
                 messages.append(f"compose/{name}'s {key} no longer matches compose.yaml's")
+
+    # services.sh writes a full selection as "all" and changed-services.sh maps
+    # files against the `all` render, so a profile list without it is a service
+    # neither can see. Read from the files: the `all` render cannot show it.
+    # Flow style only, since services.sh's compose_rows reads the list off the
+    # `profiles:` line itself.
+    for name in sorted(present):
+        text = Path(repo_dir, "compose", name).read_text()
+        for match in re.finditer(r"^[ \t]+profiles:(.*)$", text, re.M):
+            flow = re.fullmatch(r"[ \t]*\[([^\]]*)\][ \t]*(#.*)?", match.group(1))
+            if flow is None:
+                messages.append(f"compose/{name} has a profiles list that is not on one line: {match.group(0).strip()}")
+                continue
+            profiles = [item.strip().strip("\"'") for item in flow.group(1).split(",")]
+            if "all" not in profiles:
+                messages.append(f"compose/{name} has a profiles list without \"all\": {match.group(0).strip()}")
     return messages
 
 
@@ -637,9 +653,9 @@ def recreate_mapping_gaps(repo_dir, services):
     gap is reported here instead of being paid on the host, once per update,
     forever.
 
-    The render this is handed is `all,stremio-lan`, i.e. every declared service.
-    Should a profile ever hide one from CI again, its config directory shows up
-    below - a visible failure rather than a silent hole.
+    The render this is handed is `all`, i.e. every declared service. Should a
+    profile ever hide one from CI, its config directory shows up below - a
+    visible failure rather than a silent hole.
     """
     lists = recreate_exceptions(repo_dir)
     if lists is None:

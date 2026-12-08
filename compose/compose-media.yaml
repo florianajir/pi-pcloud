@@ -1,5 +1,5 @@
-# Downloads behind the VPN, Stremio and its addons, and the reading and
-# listening libraries.
+# Downloads behind the VPN, the Stremio addons, and the reading and listening
+# libraries.
 #
 # Included by compose.yaml, which declares the networks and volumes and holds
 # the canonical x- anchors these are copies of (tests/compose-invariants.py
@@ -42,38 +42,12 @@ x-healthcheck-fast: &healthcheck-fast
   retries: 3
   start_period: 10s
 
-# Stremio runs in one of two mutually exclusive modes, stremio or stremio-lan.
-# `network_mode` and `networks` cannot coexist and a merge key cannot remove a
-# key, so each mode is a thin service over this shared body.
-x-stremio-common: &stremio-common
-  <<: *service-defaults
-  image: stremio/server:v4.23.0
-  environment:
-    - NO_CORS=1
-    - TZ=${TIMEZONE:-Europe/Paris}
-    # The image installs jellyfin-ffmpeg but leaves these empty, off PATH:
-    # without them the server cannot remux at all.
-    - FFMPEG_BIN=/usr/lib/jellyfin-ffmpeg/ffmpeg
-    - FFPROBE_BIN=/usr/lib/jellyfin-ffmpeg/ffprobe
-    # Must be empty: only its truthiness is read, so "0" still disables casting.
-    # At the image's default, /casting answers 404.
-    - CASTING_DISABLED=
-  volumes:
-    - stremio_data:/root/.stremio-server
-  healthcheck:
-    <<: *healthcheck-default
-    test: ["CMD", "curl", "-f", "http://localhost:11470/"]
-    start_period: 30s
-  cpu_shares: *cpu-prio-normal
-  mem_limit: 1024m
-  oom_score_adj: *oom-score-deprioritize
-
 services:
   gluetun:
     <<: *service-defaults
     image: qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
     container_name: pi-gluetun
-    profiles: ["gluetun", "qbittorrent", "stremio", "kapowarr", "all"]
+    profiles: ["gluetun", "qbittorrent", "kapowarr", "all"]
     cap_add:
       - NET_ADMIN
     devices:
@@ -86,8 +60,6 @@ services:
           - gluetun.docker
     expose:
       - 8080
-      - 11470
-      - 12470
       - 5656
       - 8000
       - 8888
@@ -128,25 +100,6 @@ services:
       - "traefik.http.routers.kapowarr.tls=true"
       - "traefik.http.routers.kapowarr.service=kapowarr"
       - "traefik.http.services.kapowarr.loadbalancer.server.port=5656"
-      - "traefik.http.routers.stremio-root.rule=Host(`stremio.${HOST_NAME:-pi.lan}`) && Path(`/`)"
-      - "traefik.http.routers.stremio-root.entrypoints=websecure"
-      - "traefik.http.routers.stremio-root.middlewares=frame-deny@docker,lan@docker,stremio-webui-redirect@docker"
-      - "traefik.http.routers.stremio-root.priority=30"
-      - "traefik.http.routers.stremio-root.tls=true"
-      - "traefik.http.routers.stremio-root.service=noop@internal"
-      # No authelia: a cast receiver fetches the stream itself, and
-      # stremio.<HOST_NAME> has no Authelia rule, so forward-auth would deny
-      # everyone.
-      - "traefik.http.routers.stremio.rule=Host(`stremio.${HOST_NAME:-pi.lan}`)"
-      - "traefik.http.routers.stremio.entrypoints=websecure"
-      - "traefik.http.routers.stremio.middlewares=frame-deny@docker,lan@docker"
-      - "traefik.http.routers.stremio.priority=10"
-      - "traefik.http.routers.stremio.tls=true"
-      - "traefik.http.routers.stremio.service=stremio"
-      - "traefik.http.services.stremio.loadbalancer.server.port=11470"
-      - "traefik.http.middlewares.stremio-webui-redirect.redirectregex.regex=^https?://([^/]+)/?$"
-      - "traefik.http.middlewares.stremio-webui-redirect.redirectregex.replacement=https://app.strem.io/shell-v4.4/?streamingServer=https%3A%2F%2F$${1}"
-      - "traefik.http.middlewares.stremio-webui-redirect.redirectregex.permanent=false"
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
@@ -203,72 +156,6 @@ services:
     # cache: page cache, not heap.
     mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize
-
-  stremio:
-    <<: *stremio-common
-    container_name: pi-stremio
-    profiles: ["stremio", "all"]
-    network_mode: "service:gluetun"
-    depends_on:
-      gluetun:
-        condition: service_healthy
-    labels:
-      # Routed by gluetun's labels: sharing its namespace leaves this container
-      # with no address of its own for Traefik's docker provider to target.
-      - "traefik.enable=false"
-      - "homepage.group=Video"
-      - "homepage.name=Stremio"
-      - "homepage.icon=stremio.png"
-      - "homepage.href=https://stremio.${HOST_NAME:-pi.lan}"
-      - "homepage.description=Movie and TV streaming (VPN protected)"
-
-  # The casting variant of `stremio`, never both (the conflicts-with label
-  # below). SSDP/mDNS discovery crosses neither a Docker bridge nor gluetun's
-  # firewall, so this one gets a LAN address - off the VPN: torrent pieces
-  # Stremio fetches itself leave on the residential IP.
-  stremio-lan:
-    <<: *stremio-common
-    container_name: pi-stremio-lan
-    profiles: ["stremio-lan"]
-    networks:
-      frontend: {}
-      lan:
-        ipv4_address: ${STREMIO_IP:-192.168.1.251}
-    # A macvlan child cannot reach its parent host, so reach Traefik on frontend
-    # rather than at the public records' HOST_LAN_IP (EHOSTUNREACH).
-    extra_hosts:
-      - "stremio.${HOST_NAME:-pi.lan}:172.30.11.250"
-      - "aiostreams.${HOST_NAME:-pi.lan}:172.30.11.250"
-    labels:
-      - "homepage.group=Video"
-      - "homepage.name=Stremio"
-      - "homepage.icon=stremio.png"
-      - "homepage.href=https://stremio.${HOST_NAME:-pi.lan}"
-      - "homepage.description=Movie and TV streaming (LAN, casting)"
-      - "pi-pcloud.conflicts-with=stremio"
-      - "traefik.enable=true"
-      - "traefik.docker.network=frontend"
-      # Same host rules as gluetun's routers but higher priority, so that if
-      # gluetun is up for qbittorrent its now-dead stremio routers lose.
-      - "traefik.http.routers.stremio-lan-root.rule=Host(`stremio.${HOST_NAME:-pi.lan}`) && Path(`/`)"
-      - "traefik.http.routers.stremio-lan-root.entrypoints=websecure"
-      - "traefik.http.routers.stremio-lan-root.middlewares=frame-deny@docker,lan@docker,stremio-lan-webui-redirect@docker"
-      - "traefik.http.routers.stremio-lan-root.priority=80"
-      - "traefik.http.routers.stremio-lan-root.tls=true"
-      - "traefik.http.routers.stremio-lan-root.service=noop@internal"
-      # No authelia, same reason as the gluetun-hosted router.
-      - "traefik.http.routers.stremio-lan.rule=Host(`stremio.${HOST_NAME:-pi.lan}`)"
-      - "traefik.http.routers.stremio-lan.entrypoints=websecure"
-      - "traefik.http.routers.stremio-lan.middlewares=frame-deny@docker,lan@docker"
-      - "traefik.http.routers.stremio-lan.priority=60"
-      - "traefik.http.routers.stremio-lan.tls=true"
-      - "traefik.http.routers.stremio-lan.service=stremio-lan"
-      - "traefik.http.services.stremio-lan.loadbalancer.server.port=11470"
-      # Its own copy: the gluetun-hosted middleware is gone when gluetun is not
-      # selected.
-      - "traefik.http.middlewares.stremio-lan-webui-redirect.redirectregex.regex=^https?://([^/]+)/?$"
-      - "traefik.http.middlewares.stremio-lan-webui-redirect.redirectregex.replacement=https://app.strem.io/shell-v4.4/?streamingServer=https%3A%2F%2F$${1}"
-      - "traefik.http.middlewares.stremio-lan-webui-redirect.redirectregex.permanent=false"
 
   # Two Stremio addons: AIOStreams resolves streams, AIOMetadata catalogs and
   # metadata. On frontend rather than in gluetun's namespace: with a debrid
@@ -378,7 +265,6 @@ services:
       - aiostreams_data:/app/data
     labels:
       - "homepage.group=Video"
-      - "pi-pcloud.companion-of=stremio"
       - "homepage.name=AIOStreams"
       - "homepage.href=https://aiostreams.${HOST_NAME:-pi.lan}"
       - "homepage.description=Stream aggregator and filtering for Stremio"
@@ -501,7 +387,7 @@ services:
       - aiometadata_data:/app/addon/data
     labels:
       - "homepage.group=Video"
-      - "pi-pcloud.companion-of=stremio"
+      - "pi-pcloud.companion-of=aiostreams"
       - "homepage.name=AIOMetadata"
       - "homepage.href=https://aiometadata.${HOST_NAME:-pi.lan}"
       - "homepage.description=Catalogs and metadata addon for Stremio"
@@ -594,7 +480,7 @@ services:
       - stremthru_data:/app/data
     labels:
       - "homepage.group=Video"
-      - "pi-pcloud.companion-of=stremio"
+      - "pi-pcloud.companion-of=aiostreams"
       - "homepage.name=StremThru"
       - "homepage.href=https://stremthru.${HOST_NAME:-pi.lan}/stremio/sidekick/"
       - "homepage.description=Reorder and edit the Stremio addon collection"

@@ -546,7 +546,7 @@ resolve_compose_profiles() {
 
     if grep -qE '^COMPOSE_PROFILES=' "$ENV_FILE" 2>/dev/null; then
         # Compose, systemd and run-if-enabled.sh all strip quotes and CR;
-        # get_env_value reads verbatim. Left in, `"stremio"` would match no
+        # get_env_value reads verbatim. Left in, `"kavita"` would match no
         # profile while --remove-orphans deleted the optional containers.
         COMPOSE_PROFILES="$(get_env_value_clean COMPOSE_PROFILES)"
     else

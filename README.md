@@ -55,7 +55,7 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 | **Communication** | Matrix chat: Tuwunel (homeserver) + Element Web, with a family assistant (OpenClaw, on a cloud model) as `@assistant`, in DMs and a family room |
 | **Network & access** | Traefik, Authelia, LLDAP, Headscale + Headplane, Tailscale |
 | **DNS & filtering** | Pi-hole, Unbound |
-| **Download & media** | qBittorrent, Prowlarr, Kapowarr, Shelfmark, Kavita, Audiobookshelf, FreshRSS, Stremio, AIOStreams + AIOMetadata, StremThru, Gluetun |
+| **Download & media** | qBittorrent, Prowlarr, Kapowarr, Shelfmark, Kavita, Audiobookshelf, FreshRSS, AIOStreams + AIOMetadata, StremThru, Gluetun |
 | **Notes & knowledge** | Trilium, changedetection.io |
 | **Search** | SearXNG, Maigret (username search) |
 | **AI** | Open WebUI, Agentgateway, llama.cpp, Piper (TTS), Parakeet (STT), system-tools |
@@ -106,7 +106,7 @@ Open WebUI's chat, speech-to-text and text-to-speech run on the Pi and send noth
 
 pi-pcloud is one person's home setup, published. It targets a Raspberry Pi 5 on Raspberry Pi OS; other hardware may work but is not tested. There are no versioned installs: the installer clones `main`, `make update` follows it, and the monthly [releases](https://github.com/florianajir/pi-pcloud/releases) are dated changelogs to read before updating.
 
-The download services (qBittorrent, Prowlarr, Kapowarr, Shelfmark, Stremio and its add-ons) are general-purpose tools, and Prowlarr starts with no indexer. Which sources you add, and what you download, is your responsibility under the law where you live.
+The download services (qBittorrent, Prowlarr, Kapowarr, Shelfmark and the Stremio add-ons) are general-purpose tools, and Prowlarr starts with no indexer. Which sources you add, and what you download, is your responsibility under the law where you live.
 
 ## Everyday use
 

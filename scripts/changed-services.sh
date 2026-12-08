@@ -135,9 +135,9 @@ SCRIPT_ALIASES='db-backup.sh:backrest sqlite-backup.sh:backrest'
 #     are gitignored, so the only thing a pull ever shows is the *-pre-start.sh
 #     that writes them - and an alias keyed on config/ never sees it.
 #
-#   - a shared network namespace. qbittorrent, stremio and kapowarr run with
+#   - a shared network namespace. qbittorrent and kapowarr run with
 #     network_mode: service:gluetun, which docker resolves to the container id
-#     at create time: recreating gluetun alone leaves all three running,
+#     at create time: recreating gluetun alone leaves both running,
 #     healthy-looking and with no network at all.
 #
 #   - a client that does not reconnect. Authelia, Immich and Nextcloud rebuild
@@ -150,7 +150,7 @@ n8n:n8n-runners
 headscale:headplane
 homepage:system-tools
 redis:aiometadata
-gluetun:qbittorrent,stremio,kapowarr'
+gluetun:qbittorrent,kapowarr'
 
 # --- helpers ----------------------------------------------------------------
 
@@ -236,14 +236,7 @@ resolve_compose_profiles
 # stderr dropped: compose warns once per unset variable, and `make update` calls
 # this before check-env has necessarily been satisfied. An actual failure still
 # surfaces, as the empty list the guard below refuses.
-#
-# `all,stremio-lan`, not `all`: stremio-lan's only profile is its own name, so
-# `all` renders 45 of the 46 services and script_owner would then read
-# stremio-lan-pre-start.sh as *stremio's* - a service the one host that runs
-# stremio-lan has disabled, so the change would be dropped in silence. Same
-# string tests/compose-invariants.py renders with, so the convention CI checks
-# is the convention this resolves.
-KNOWN="$(COMPOSE_PROFILES=all,stremio-lan compose config --services 2>/dev/null | tr '\n' ' ')"
+KNOWN="$(COMPOSE_PROFILES=all compose config --services 2>/dev/null | tr '\n' ' ')"
 ENABLED="$(compose config --services 2>/dev/null | tr '\n' ' ')"
 
 [ -n "$KNOWN" ] || die "docker compose config --services listed nothing"

@@ -229,35 +229,6 @@ out="$(run "")"
 contains "core hooks still run when empty"    "$out" "HOOK ntfy-pre-start.sh"
 lacks    "empty selects no optional service"  "$out" "HOOK kavita-oidc-bootstrap.sh"
 
-# --- stremio / stremio-lan are exclusive ------------------------------------
-#
-# One server in two networking modes, sharing a data volume and the same Traefik
-# host rules. Refused before anything starts rather than left to fight at runtime.
-
-run_rc stremio,stremio-lan
-ok       "both stremio modes are refused"     "$rc" 1
-contains "and the reason is named"            "$out" "stremio-lan"
-
-run_rc stremio
-ok       "stremio alone is fine"              "$rc" 0
-
-run_rc stremio-lan
-ok       "stremio-lan alone is fine"          "$rc" 0
-
-# "all" does not carry stremio-lan, so the catch-all must not trip the guard.
-run_rc all
-ok       "all is not treated as both"         "$rc" 0
-
-# It does carry stremio, though: adding stremio-lan to it is the same conflict
-# spelled differently, and the obvious way someone would reach for casting.
-run_rc all,stremio-lan
-ok       "all plus stremio-lan is refused"    "$rc" 1
-contains "and the reason is named"            "$out" "stremio-lan"
-
-# Exact entries only: the substring must not make stremio-lan match stremio.
-run_rc stremio-lan,aiostreams
-ok       "no substring match on the guard"    "$rc" 0
-
 # --- ordering and the compose call ------------------------------------------
 
 # --remove-orphans is the script's own, so both callers get the same start.

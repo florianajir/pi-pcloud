@@ -56,25 +56,6 @@ resolve_compose_profiles
 # noise, reporting none at all is the silence this whole report exists to end.
 SELECTED_SERVICES="$(compose config --services 2>/dev/null | tr '\n' ' ')"
 
-# `stremio` and `stremio-lan` are one server in two networking modes, sharing a
-# single data volume and the same Traefik host rules. Compose cannot express
-# mutual exclusion, so refuse the combination before anything starts. The pair
-# is spelled out here rather than read from compose/compose-media.yaml's
-# pi-pcloud.conflicts-with label (which is what services.sh and the picker use),
-# so the boot path stays a plain string check.
-profiles_have() {
-    case ",$(printf '%s' "${COMPOSE_PROFILES:-}" | tr -d ' \r')," in
-        *",$1,"*) return 0 ;;
-    esac
-    return 1
-}
-
-# "all" covers stremio and deliberately not stremio-lan, so `all,stremio-lan`
-# is the same conflict spelled differently and must not slip through.
-if profiles_have stremio-lan && { profiles_have stremio || profiles_have all; }; then
-    die "COMPOSE_PROFILES lists both stremio and stremio-lan: same server, two networking modes, one data volume - keep only one"
-fi
-
 # `up -d` refuses when a network or volume *definition* changed: compose can
 # only apply that by removing the object, which needs the stack down. Without
 # the fallback an update aborts here, images pulled and host files applied.

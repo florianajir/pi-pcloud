@@ -4,7 +4,7 @@ Everything is a `make` target run from the project directory. `make install` als
 
 ```bash
 pi-pcloud status             # same as `make status`
-pi-pcloud enable stremio     # same as `make enable stremio`
+pi-pcloud enable kavita      # same as `make enable kavita`
 pi-pcloud                    # the command list
 ```
 
@@ -71,7 +71,7 @@ It runs `scripts/update.sh`. In order: `git pull`, validate `.env` against the r
 
 **It usually does not restart the stack.** The apply step is `scripts/stack-up.sh` — also `pi-pcloud.service`'s `ExecStart`, so an update re-runs exactly what boot runs: the pre-start hooks that render configuration, `docker compose up -d --remove-orphans`, then the bootstraps. `up -d` recreates only the containers whose image or spec changed; the rest are never touched.
 
-**A changed config file recreates the services that read it.** `up -d` does not compare the *contents* of bind-mounted files, so `scripts/changed-services.sh` names the services a pull affects from the paths alone — `config/<service>/` and `scripts/<service>-*.sh` name their owner, and the few files read under another name (Backrest's `db-backup.sh` and `sqlite-backup.sh` hooks, `config/immich`) are mapped in that script's `SCRIPT_ALIASES` and `CONFIG_DIR_ALIASES`. `make update` recreates those with `up -d --no-deps --force-recreate`, then waits up to 180 s and warns about any that are not healthy. A container that reads another service's file or network namespace is listed in that script's `ALSO_RECREATE` and recreated along with it — qBittorrent, Stremio and Kapowarr with gluetun, for instance. A config you edit by hand is not seen: run `make restart`.
+**A changed config file recreates the services that read it.** `up -d` does not compare the *contents* of bind-mounted files, so `scripts/changed-services.sh` names the services a pull affects from the paths alone — `config/<service>/` and `scripts/<service>-*.sh` name their owner, and the few files read under another name (Backrest's `db-backup.sh` and `sqlite-backup.sh` hooks, `config/immich`) are mapped in that script's `SCRIPT_ALIASES` and `CONFIG_DIR_ALIASES`. `make update` recreates those with `up -d --no-deps --force-recreate`, then waits up to 180 s and warns about any that are not healthy. A container that reads another service's file or network namespace is listed in that script's `ALSO_RECREATE` and recreated along with it — qBittorrent and Kapowarr with gluetun, for instance. A config you edit by hand is not seen: run `make restart`.
 
 These cases take the whole stack down:
 
@@ -105,7 +105,7 @@ make restart
 ```bash
 make services            # what is enabled right now?
 make config              # interactive checklist
-make enable stremio      # auto-starts gluetun too, runs init hooks
+make enable qbittorrent  # auto-starts gluetun too, runs init hooks
 make disable n8n
 ```
 

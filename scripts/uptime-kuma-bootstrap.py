@@ -164,8 +164,6 @@ GROUPS = [
         "resend": 0,
         "containers": [
             "pi-qbittorrent",
-            "pi-stremio",
-            "pi-stremio-lan",
             "pi-aiostreams",
             "pi-aiometadata",
             "pi-stremthru",

@@ -2,7 +2,7 @@
 # The stack's command line, reachable from anywhere.
 #
 #   pi-pcloud config
-#   pi-pcloud enable stremio
+#   pi-pcloud enable kavita
 #   pi-pcloud start | stop | status | logs | doctor | services | ...
 #
 # A dispatcher, not a second implementation: the Makefile stays the single

@@ -55,7 +55,7 @@ container dockhand                  143   192   192   85   45   93   0 $((4 * DA
 container pihole                     85   192   192   14    3   31   0 $((4 * DAY))
 # Room it has never used, and a day of uptime to prove it.
 container agentgateway               20    29   640    3    5    0   0 $((4 * DAY))
-container stremio-lan                93   113  1024   43   20    0   0 $((4 * DAY))
+container audiobookshelf             93   113  1024   43   20    0   0 $((4 * DAY))
 # Same shape, ten minutes old: too young to conclude anything from.
 container freshrss                   94   100   512   11    0    0   0 600
 # No mem_limit at all, so there is no ceiling to be under or over.
@@ -69,7 +69,7 @@ cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 [ "${1:-}" = ps ] || exit 1
 for svc in llama-cpp flaresolverr kavita grafana open-webui dockhand pihole \
-           agentgateway stremio-lan freshrss traefik lldap ghost; do
+           agentgateway audiobookshelf freshrss traefik lldap ghost; do
     printf '%s %s\n' "$svc" "$(printf '%s' "$svc" | md5sum | cut -c1-32)"
 done
 STUB
@@ -124,7 +124,7 @@ contains "  with what the reclaim cost"        "$out" "295M held of 1.0G,   511M
 contains "  and the tail collapsed into a count" "$out" "… and 2 more: llama-cpp, pihole"
 
 contains "unused ceiling is reported too"      "$out" "of ceiling never approached"
-contains "  biggest first"                     "$out" "stremio-lan              peaked   113M of 1.0G"
+contains "  biggest first"                     "$out" "audiobookshelf           peaked   113M of 1.0G"
 contains "  including the one with no peak file" "$out" "lldap                    peaked    15M of 128M"
 lacks "  but never a container too young to judge" "$out" "freshrss"
 lacks "  nor one with no ceiling to be under"      "$out" "traefik"

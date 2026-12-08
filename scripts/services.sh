@@ -7,7 +7,7 @@
 # value means core-only, matching what docker compose does with it.
 # Enabled-ness is computed with `docker compose config --services` under the
 # current selection, which is authoritative and handles coupled profiles
-# (e.g. stremio auto-enabling gluetun) for free.
+# (e.g. qbittorrent auto-enabling gluetun) for free.
 #
 # Subcommands:
 #   list               List optional services and whether each is enabled
@@ -66,96 +66,9 @@ in_lines() {
     printf '%s\n' "$1" | grep -qx "$2"
 }
 
-# 0 if the comma-separated selection lists <name> exactly. \r is stripped along
-# with spaces, as in stack-up.sh: a .env edited from Windows over Samba ends its
-# COMPOSE_PROFILES line with one, and the guards below have to see through it.
-selection_has() {
-    case ",$(printf '%s' "$1" | tr -d ' \r')," in
-        *",$2,"*) return 0 ;;
-    esac
-    return 1
-}
-
-# The profiles the catch-all "all" stands for, one per line: every profile named
-# alongside "all" in a `profiles:` list. Read straight out of compose/*.yaml (no
-# docker call, and no pipeline that could swallow its failure), because a
-# profile deliberately left out of "all" — stremio-lan — must never be
-# treated as covered by it.
-profiles_covered_by_all() {
-    awk '
-        /^[ \t]+profiles:/ {
-            list = $0
-            sub(/^[^[]*\[/, "", list)
-            sub(/\].*$/, "", list)
-            gsub(/["\t ]/, "", list)
-            if (list ~ /(^|,)all(,|$)/) {
-                n = split(list, part, ",")
-                for (i = 1; i <= n; i++)
-                    if (part[i] != "" && part[i] != "all") print part[i]
-            }
-        }
-    ' "$PROJECT_DIR"/compose/*.yaml | sort -u
-}
-
-# 0 if the selection would actually run <name>: listed by name, or covered by
-# the catch-all "all". Not the same as selection_has: "all,stremio-lan" lists
-# stremio nowhere yet runs it.
-selection_runs() {
-    selection_has "$1" "$2" && return 0
-    selection_has "$1" all || return 1
-    in_lines "$(profiles_covered_by_all)" "$2"
-}
-
-# The members of a newline-separated profile list that "all" covers.
-covered_by_all() {
-    _covered="$(profiles_covered_by_all)"
-    printf '%s\n' "$1" | while read -r _profile; do
-        if in_lines "$_covered" "$_profile"; then printf '%s\n' "$_profile"; fi
-    done
-}
-
 # "all" written out as the explicit list it stands for, from <known-profiles>.
-# Expanding to *every* known profile instead would pull in the ones deliberately
-# outside "all" (stremio-lan) and produce a selection that contradicts itself.
 explicit_all() {
-    covered_by_all "$1" | paste -sd, -
-}
-
-# The profiles <name> can never run alongside, space-separated (empty for the
-# services that conflict with nothing, which is nearly all of them).
-conflicts_of() {
-    config_rows | awk -F: -v svc="$1" '$1 == svc { print $5 }'
-}
-
-# "<a> <b>" per line: two profiles that must never be selected together, from
-# the pi-pcloud.conflicts-with labels in compose/*.yaml. Each pair once, ordered,
-# since config_rows reports the relation on both sides.
-exclusive_pairs() {
-    config_rows | awk -F: '
-        $5 != "" {
-            n = split($5, other, " ")
-            for (i = 1; i <= n; i++) if ($1 < other[i]) print $1, other[i]
-        }'
-}
-
-# Refuse a selection that would run both halves of a mutually exclusive pair.
-# Checked wherever a value is produced, not in stack-up.sh alone, so a bad pick
-# never reaches .env and leaves the stack unable to start (see
-# docs/CONFIGURATION.md).
-check_exclusive() {
-    _selection="$1"
-    _rc=0
-    while read -r _a _b; do
-        [ -n "$_a" ] || continue
-        selection_runs "$_selection" "$_a" || continue
-        selection_runs "$_selection" "$_b" || continue
-        echo "❌ $_a and $_b cannot both run: one server in two networking modes," >&2
-        echo "   sharing a data volume and the same Traefik host rules. Keep one." >&2
-        _rc=1
-    done <<EOF
-$(exclusive_pairs)
-EOF
-    return "$_rc"
+    printf '%s\n' "$1" | paste -sd, -
 }
 
 # Shared with rollback_profiles below, so restoring a value cannot drift from
@@ -170,7 +83,6 @@ put_profiles_line() {
 
 # Rewrite (or append) the COMPOSE_PROFILES line. Dry mode prints instead.
 write_profiles() {
-    check_exclusive "$1" || return 1
     if is_dry_run; then
         echo "DRY-RUN: would write to $ENV_FILE: COMPOSE_PROFILES=$1"
         return 0
@@ -311,9 +223,8 @@ report_failed_hooks() {
 
 # Same, for the pre-start hooks: a failure there stops the start, exactly as it
 # does in stack-up.sh's blocking list. They exist to refuse a half-written
-# configuration (stremio-lan-pre-start.sh checks STREMIO_IP against the LAN
-# subnet), so continuing past one only trades their message for a cryptic one
-# out of `docker compose up`.
+# configuration, so continuing past one only trades their message for a cryptic
+# one out of `docker compose up`.
 run_pre_start_hook() {
     _hook="$PROJECT_DIR/scripts/$1"
     [ -f "$_hook" ] || return 0
@@ -460,7 +371,7 @@ reconfigure_dependents() {
     _changed=" $1 "
     for _dep in $(compose_rows | awk -F'|' -v changed="$_changed" '
         {
-            n = split($11, on, " ")
+            n = split($10, on, " ")
             for (i = 1; i <= n; i++)
                 if (index(changed, " " on[i] " ")) { print $4; break }
         }'); do
@@ -496,18 +407,13 @@ validate_service() {
 # One record per service in compose/*.yaml, pipe-separated, in the order the
 # files are read:
 #   <section>|<root>|<child>|<name>|<companion-of>|<needs>|<description>|
-#   <conflicts-with>|<ram-mib>|<optional>|<reconfigure-on>
+#   <ram-mib>|<optional>|<reconfigure-on>
 # config_rows below turns the optional ones into the picker's rows;
 # always_on_ram_mib sums the rest. Everything comes out of compose/*.yaml, so
 # neither can drift from the stack:
 #   homepage.group=            the section the service is listed under
 #   pi-pcloud.companion-of=    the service it is pointless without, which is
 #                              what the picker draws it indented beneath
-#   pi-pcloud.conflicts-with=  a service it can never run alongside (stremio /
-#                              stremio-lan: one server, two networking modes,
-#                              one data volume). Stated once, reported on both
-#                              sides, space-separated if there is ever more
-#                              than one
 #   pi-pcloud.reconfigure-on=  services whose enabling or disabling changes
 #                              what this one's hooks write (openclaw renders
 #                              maigret's tool only while maigret runs), so they
@@ -527,7 +433,7 @@ validate_service() {
 #                              service and summed into the picker's header
 # The companion and the profile list are different relations on purpose:
 # qbittorrent needs gluetun but is a service in its own right, listed under
-# Download, while aiostreams only makes sense under stremio. Both propagate when a
+# Download, while aiometadata only makes sense under aiostreams. Both propagate when a
 # box is toggled; only companion-of nests. A service with no section label
 # borrows its companion, else "Other".
 compose_rows() {
@@ -546,22 +452,9 @@ compose_rows() {
         /^[A-Za-z0-9_-]+:/ {
             if (in_services) collect()
             in_services = 0
-            # A top-level x- block can hold a mem_limit that services pick up
-            # through a merge key (x-stremio-common is the only one today, and
-            # it is where both stremio modes get their ceiling), so the anchors
-            # are read on the way past.
-            anchor = ""
-            if ($0 ~ /&[A-Za-z0-9_-]+/) {
-                anchor = $0
-                sub(/^[^&]*&/, "", anchor)
-                sub(/[^A-Za-z0-9_-].*$/, "", anchor)
-            }
             next
         }
-        !in_services {
-            if (anchor != "" && $0 ~ /^[ \t]+mem_limit:/) anchor_mem[anchor] = mib($0)
-            next
-        }
+        !in_services { next }
         /^  [A-Za-z0-9_-]+:[ \t]*$/ {
             collect()
             svc = $0
@@ -570,13 +463,6 @@ compose_rows() {
         }
         /^[ \t]+profiles:/ { profiles = $0; next }
         /^[ \t]+mem_limit:/ { mem = mib($0); next }
-        /^[ \t]+<<:[ \t]*\*/ {
-            merge = $0
-            sub(/^[^*]*\*/, "", merge)
-            sub(/[^A-Za-z0-9_-].*$/, "", merge)
-            merged = merged " " merge
-            next
-        }
         /homepage\.group=/ {
             group = $0
             sub(/.*homepage\.group=/, "", group)
@@ -596,12 +482,6 @@ compose_rows() {
             sub(/"[ \t]*$/, "", companion)
             next
         }
-        /pi-pcloud\.conflicts-with=/ {
-            conflict = $0
-            sub(/.*pi-pcloud\.conflicts-with=/, "", conflict)
-            sub(/"[ \t]*$/, "", conflict)
-            next
-        }
         /pi-pcloud\.reconfigure-on=/ {
             reconfigure = $0
             sub(/.*pi-pcloud\.reconfigure-on=/, "", reconfigure)
@@ -616,15 +496,6 @@ compose_rows() {
                     if (part[j] != "" && part[j] != "all" && part[j] != name[i])
                         needs[part[j]] = needs[part[j]] " " name[i]
             }
-            # One label states the pair; both sides carry it from here, so
-            # nothing downstream has to know which of the two declared it.
-            for (i = 1; i <= n; i++) {
-                cnt = split(confl[i], part, " ")
-                for (j = 1; j <= cnt; j++) {
-                    excl[name[i]] = excl[name[i]] " " part[j]
-                    excl[part[j]] = excl[part[j]] " " name[i]
-                }
-            }
             for (i = 1; i <= n; i++) {
                 g = grp[i]
                 if (g == "" && comp[i] != "")
@@ -637,22 +508,14 @@ compose_rows() {
                 root = comp[i] != "" ? comp[i] : name[i]
                 child = comp[i] != "" ? 1 : 0
                 sub(/^ /, "", needs[name[i]])
-                sub(/^ /, "", excl[name[i]])
                 # A sidecar carries no dashboard description of its own; saying
                 # what it runs with beats an empty column.
                 text = info[i] != "" ? info[i] : (comp[i] != "" ? "runs with " comp[i] : "")
-                printf "%s|%s|%d|%s|%s|%s|%s|%s|%d|%d|%s\n", section[name[i]], root, child, name[i], comp[i], needs[name[i]], text, excl[name[i]], ram[i], optional[i], reconf[i]
+                printf "%s|%s|%d|%s|%s|%s|%s|%d|%d|%s\n", section[name[i]], root, child, name[i], comp[i], needs[name[i]], text, ram[i], optional[i], reconf[i]
             }
         }
-        function collect(   i, cnt, part) {
+        function collect() {
             if (svc != "") {
-                # Own ceiling first, then whatever a merge key brought in: a
-                # service overriding the anchor keeps its own number.
-                if (mem == 0) {
-                    cnt = split(merged, part, " ")
-                    for (i = 1; i <= cnt; i++)
-                        if (part[i] in anchor_mem) mem = anchor_mem[part[i]]
-                }
                 n++
                 name[n] = svc
                 grp[n] = group
@@ -665,11 +528,10 @@ compose_rows() {
                 gsub(/["\t ]/, "", p)
                 prof[n] = p
                 optional[n] = profiles != "" ? 1 : 0
-                confl[n] = conflict
                 reconf[n] = reconfigure
             }
-            svc = ""; profiles = ""; group = ""; companion = ""; desc = ""; conflict = ""; reconfigure = ""
-            mem = 0; merged = ""
+            svc = ""; profiles = ""; group = ""; companion = ""; desc = ""; reconfigure = ""
+            mem = 0
         }
     ' "$PROJECT_DIR"/compose/*.yaml
 }
@@ -683,7 +545,7 @@ observed_mib() {
 }
 
 # One row per optional service, as
-# "<service>:<section>:<companion-of>:<needs>:<conflicts-with>:<ram-mib>:<held-mib>:<peak-mib>:<description>"
+# "<service>:<section>:<companion-of>:<needs>:<ram-mib>:<held-mib>:<peak-mib>:<description>"
 # (description last, so a colon inside it survives), ordered by section.
 # Sorting goes through sort(1) because mawk has no asort. Fields are
 # colon-separated, not tab-separated: `read` folds runs of IFS whitespace, which
@@ -694,7 +556,7 @@ observed_mib() {
 config_rows() {
     _observed="$(observed_mib)"
     compose_rows \
-        | awk -F'|' '$10 == 1' \
+        | awk -F'|' '$9 == 1' \
         | sort -t'|' -k1,1 -k2,2 -k3,3n -k4,4 \
         | awk -F'|' -v observed="$_observed" '
             BEGIN {
@@ -706,8 +568,8 @@ config_rows() {
                     }
             }
             {
-                printf "%s:%s:%s:%s:%s:%s:%d:%d:%s\n",
-                    $4, ($3 == 0 ? $1 : ""), $5, $6, $8, $9, held[$4], peak[$4], $7
+                printf "%s:%s:%s:%s:%s:%d:%d:%s\n",
+                    $4, ($3 == 0 ? $1 : ""), $5, $6, $8, held[$4], peak[$4], $7
             }'
 }
 
@@ -715,7 +577,7 @@ config_rows() {
 # it is told: Traefik, Authelia, Postgres, Pi-hole and the rest. Counted into
 # every total, since they are what the optional ones are picked on top of.
 always_on_ram_mib() {
-    compose_rows | awk -F'|' '$10 == 0 { total += $9 } END { print total + 0 }'
+    compose_rows | awk -F'|' '$9 == 0 { total += $8 } END { print total + 0 }'
 }
 
 # The measured side of it: what those same always-on services were last
@@ -723,7 +585,7 @@ always_on_ram_mib() {
 # both floors or its two header lines count different populations - ceilings for
 # the whole stack against measurements for the optional half of it.
 always_on_observed_mib() {
-    _core="$(compose_rows | awk -F'|' '$10 == 0 { print $4 }')"
+    _core="$(compose_rows | awk -F'|' '$9 == 0 { print $4 }')"
     observed_mib | awk -v core="$_core" '
         BEGIN { n = split(core, part, "\n"); for (i = 1; i <= n; i++) on[part[i]] = 1 }
         $1 in on { held += $2; peak += $3 }
@@ -784,7 +646,7 @@ RAM_FREE_WARN_PCT=15
 ram_note() {
     _picked_ram="$(config_rows | awk -F: -v list="$1" '
         BEGIN { n = split(list, part, "\n"); for (i = 1; i <= n; i++) on[part[i]] = 1 }
-        $1 in on { total += $6 }
+        $1 in on { total += $5 }
         END { print total + 0 }')"
     # LC_ALL=C: awk formats %.1f through the locale, and a fr_FR host would
     # print "2,3x" where the picker beside it prints "2.3x".
@@ -864,8 +726,8 @@ change_note() {
             for (i = 1; i <= n; i++) if (part[i] != "") sign[part[i]] = "-"
         }
         $1 in sign {
-            printf "   %s %-24s %6s ceiling · %s\n", sign[$1], $1, human($6),
-                ($7 > 0 ? human($7) " measured here" : "never run on this host")
+            printf "   %s %-24s %6s ceiling · %s\n", sign[$1], $1, human($5),
+                ($6 > 0 ? human($6) " measured here" : "never run on this host")
         }'
 }
 
@@ -884,7 +746,7 @@ pick_profiles() {
     command -v python3 >/dev/null 2>&1 || return 2
 
     # The picker only chooses: it reads
-    # "service:section:parent:needs:conflicts:ram:held:peak:state:description"
+    # "service:section:parent:needs:ram:held:peak:state:description"
     # rows and writes back the services that stay ticked. Files, not a pipe,
     # because it takes over the terminal (see scripts/services-picker.py). The
     # always-on ceilings go with them, since the picker lists none of those
@@ -892,7 +754,7 @@ pick_profiles() {
     _rows="$(mktemp)"
     _picked="$(mktemp)"
     _known="$(known_profiles)"
-    while IFS=: read -r _svc _section _parent _needs _conflicts _ram _held _peak _desc; do
+    while IFS=: read -r _svc _section _parent _needs _ram _held _peak _desc; do
         [ -n "$_svc" ] || continue
         in_lines "$_known" "$_svc" || continue
         if in_lines "$_enabled" "$_svc"; then
@@ -900,8 +762,8 @@ pick_profiles() {
         else
             _state=off
         fi
-        printf '%s:%s:%s:%s:%s:%s:%s:%s:%s:%s\n' \
-            "$_svc" "$_section" "$_parent" "$_needs" "$_conflicts" "$_ram" \
+        printf '%s:%s:%s:%s:%s:%s:%s:%s:%s\n' \
+            "$_svc" "$_section" "$_parent" "$_needs" "$_ram" \
             "$_held" "$_peak" "$_state" "$_desc" >>"$_rows"
     done <<EOF
 $(config_rows)
@@ -923,11 +785,7 @@ EOF
 
     # Everything ticked is written as "all", so a service added by a later
     # update is enabled too instead of silently missing from an explicit list.
-    # Compared against the profiles "all" actually covers, not every declared
-    # one: a profile deliberately outside it (stremio-lan) must stay explicit,
-    # otherwise ticking it would collapse to "all" and silently not run it.
-    _known_in_all="$(covered_by_all "$_known")"
-    if [ "$(printf '%s\n' "$_selection" | grep -v '^$' | sort)" = "$_known_in_all" ]; then
+    if [ "$(printf '%s\n' "$_selection" | grep -v '^$' | sort)" = "$_known" ]; then
         echo all
     else
         printf '%s\n' "$_selection" | grep -v '^$' | paste -sd, - || true
@@ -979,13 +837,6 @@ cmd_enable() {
         echo "ℹ️  No COMPOSE_PROFILES line in .env (= everything enabled): writing the explicit list first"
         current="$(explicit_all "$known")"
     fi
-    # A profile "all" does not cover (stremio-lan) is not already enabled by it,
-    # and cannot be added to the literal "all" either: write out the list it
-    # stands for, so the addition is expressible at all.
-    if [ "$current" = "all" ] && ! selection_runs all "$svc"; then
-        echo "ℹ️  COMPOSE_PROFILES=all does not cover $svc: writing the explicit list first"
-        current="$(explicit_all "$known")"
-    fi
     if [ "$current" = "all" ]; then
         echo "ℹ️  COMPOSE_PROFILES=all: every service is already enabled"
         new="all"
@@ -995,16 +846,6 @@ cmd_enable() {
             *",$svc,"*) new="$current"; echo "ℹ️  $svc already in COMPOSE_PROFILES" ;;
             *) new="$current,$svc" ;;
         esac
-        # Before the hooks and the container, not after: enabling one half of a
-        # mutually exclusive pair has to stop here, with the counterpart named.
-        if ! check_exclusive "$new"; then
-            for other in $(conflicts_of "$svc"); do
-                if selection_runs "$current" "$other"; then
-                    echo "   Run 'make disable s=$other' first, then enable $svc." >&2
-                fi
-            done
-            exit 1
-        fi
         arm_profiles_rollback
         write_profiles "$new"
     fi
@@ -1090,10 +931,6 @@ cmd_disable() {
 cmd_pick() {
     require_env_file
     _value="$(pick_profiles "$(current_enabled)")" || return "$?"
-    # install.sh writes what comes back straight to .env, so the exclusivity
-    # rule is enforced here too and not only in write_profiles. Status 3, since
-    # 1 and 2 already mean "cancelled" and "no picker here".
-    check_exclusive "$_value" || return 3
     printf '%s\n' "$_value"
 }
 
@@ -1124,12 +961,6 @@ cmd_config() {
             ;;
     esac
     [ -n "$new_profiles" ] || echo "⚠️  Nothing selected: COMPOSE_PROFILES will be empty — only core services will run"
-    # The picker unticks conflicting boxes itself; this is the backstop, and it
-    # has to say that the picks were dropped rather than let set -e end the run.
-    if ! check_exclusive "$new_profiles"; then
-        echo "   Nothing was changed." >&2
-        return 1
-    fi
     arm_profiles_rollback
     write_profiles "$new_profiles"
 

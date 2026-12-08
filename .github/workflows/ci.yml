@@ -72,11 +72,6 @@ jobs:
           # Validate with every per-service profile enabled too, so optional
           # services' definitions are checked even though they carry profiles.
           COMPOSE_PROFILES=all docker compose -f compose.yaml config >/dev/null
-          # stremio-lan is deliberately outside "all" (it is the alternative to
-          # stremio, never both), so the run above never renders it: without
-          # this second one, a typo in its block would only fail for the user
-          # who enables the profile.
-          COMPOSE_PROFILES=stremio-lan docker compose -f compose.yaml config >/dev/null
           docker compose -f compose.yaml -f compose.test.yaml config >/dev/null
 
   tests:
@@ -232,7 +227,7 @@ jobs:
       - name: Select the services CI can start
         run: |
           set -euo pipefail
-          profiles="$(DATA_LOCATION=/tmp/pi-pcloud-ci-data COMPOSE_PROFILES=all,stremio-lan,ci-excluded \
+          profiles="$(DATA_LOCATION=/tmp/pi-pcloud-ci-data COMPOSE_PROFILES=all,ci-excluded \
             docker compose --env-file /dev/null config --format json \
             | python3 tests/ci-profiles.py)"
           echo "COMPOSE_PROFILES=${profiles}" >> "$GITHUB_ENV"
