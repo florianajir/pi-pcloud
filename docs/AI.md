@@ -729,8 +729,9 @@ so a morning job left behind stays silent.
   in the stack's language, silent on an empty day. `make smoke`, which CI runs on every Immich bump,
   checks the running image's `/api/spec.json` for every operation, permission and field the plugin
   uses, and fails on one Immich has deprecated. CI's boot gives the LLDAP admin an Immich account
-  before the bootstraps run, so the key's minting and first use run there on every pull request; the
-  morning job needs a Matrix account, which CI has none of.
+  before the bootstraps run, so the key's minting and first use run there on every pull request, and
+  the build fails unless that account holds exactly one key after both passes; the morning job needs a
+  Matrix account, which CI has none of.
 
 ### The weekly check
 

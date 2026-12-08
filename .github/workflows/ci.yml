@@ -461,6 +461,25 @@ jobs:
           HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
 
+      # The bootstrap skips a person Immich has no account for and exits 0, so
+      # an Immich release that stores emails differently would mint no key
+      # with the build green. One key after two passes: minted, kept, not twice.
+      - name: Check the assistant's Immich key was minted
+        run: |
+          set -euo pipefail
+          key_name="$(sed -n 's/^KEY_NAME = "\(.*\)"$/\1/p' scripts/immich-server-bootstrap.py)"
+          test -n "$key_name"
+          keys="$(docker compose exec -T postgres psql -q -At -v ON_ERROR_STOP=1 -U postgres -d immich \
+            -v key_name="$key_name" -v email="${EMAIL}" <<'SQL'
+          SELECT count(*) FROM api_key JOIN "user" ON "user".id = api_key."userId"
+          WHERE api_key.name = :'key_name' AND lower("user".email) = lower(:'email');
+          SQL
+          )"
+          if [ "$keys" != 1 ]; then
+            echo "::error::the LLDAP admin has ${keys:-no} \"$key_name\" key(s) in Immich, not one"
+            exit 1
+          fi
+
       # The assistant's calendar tools against this Nextcloud, through CalDAV
       # as the nextcloud plugin uses it. It adds events to the account above,
       # so it never runs on a real install. The runner's hooks are not root:
