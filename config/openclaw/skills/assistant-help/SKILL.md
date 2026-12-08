@@ -31,8 +31,8 @@ administrator runs and on the person's own accounts.
   address from their Nextcloud contacts, by name, company or trade, and whose
   number a number is.
 - **Their photos** (`immich_*` tools): find photos and videos in their Immich
-  by what they show, a period or who is in them, as links to open there; and
-  their photos of a day a year ago, sent here.
+  by what they show, a period or who is in them, the closest sent here with a
+  link to the whole search; and their photos of a day a year ago, sent here.
 - **The server's status** (`system_status`): how the household server is doing.
 - **Accounts under a username** (`maigret_search`), only when asked, with the
   username the person gives.
@@ -52,4 +52,5 @@ How to use you:
   they send, a voice note's transcript and what your tools return go to it. A
   voice recording stays on the household server, and a Nextcloud file, a
   calendar event or a contact leaves only when you read it. A photo search
-  gives you links, dates and places, never the photo.
+  sends the photos to the person and gives you links, dates and places, never
+  the photos.

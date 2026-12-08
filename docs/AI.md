@@ -686,11 +686,17 @@ the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconf
 any language ("la plage l'été dernier", "Léa au ski"), through Immich's smart search: the CLIP model
 runs on the Pi, and is the multilingual `ViT-B-16-SigLIP2__webli` set in `config/immich/config.yaml`.
 
-- **Links, not photos.** It returns the ten closest, best first. Each comes with its date and place,
-  whether it is a video or a favourite, and a link to it in Immich (`https://immich.<HOST_NAME>/photos/<id>`).
-  A last link opens the same search in Immich's web app. No image reaches the model, and the tool
-  tells it so. The links open where Immich does, on the LAN or the tailnet, behind the person's own
-  sign-in.
+- **The photos go to the person, not the model.** The tool sends up to four of the closest itself,
+  as Immich's previews under one line in the stack's language that repeats what was asked, with a
+  link that opens the same search in Immich's web app. That reply ends the turn without another
+  model call. Videos stay links, since their preview is a still, and a photo whose preview Immich
+  has not made yet is skipped. The model gets the ten
+  closest as text: each one's date and place, whether it is a video or a favourite, and its link
+  (`https://immich.<HOST_NAME>/photos/<id>`), so it can answer a follow-up. No image reaches it.
+  The links open where Immich does, on the LAN or the tailnet, behind the person's own sign-in.
+- **Always in the model's tool list**, unlike the other plugin tools, which Tool Search defers:
+  OpenClaw hands a call made through its dispatcher back to the model, photos unsent. That costs
+  about 900 characters of schema on every request of an agent that has it.
 - **A period and people.** `from` and `to` bound when the photos were taken, in UTC, so a photo near
   midnight can land a day off. `people` names people Immich recognised, who must all be in the
   photo, matched as Immich names them, accents and case aside. Immich looks names up by similarity,
@@ -698,13 +704,15 @@ runs on the Pi, and is the multilingual `ViT-B-16-SigLIP2__webli` set in `config
   that is only similar ("Marie" for "Maria"), several names that start the same, or two people with
   the same name are said back rather than guessed. Only the timeline is searched: archived, hidden
   and locked photos stay out, and photos a partner shares into the person's timeline come in.
-- **Closest, not certain.** Smart search ranks every photo and has no "no match", so the tool says
-  these are the closest and tells the model to describe nothing it was not given.
+- **Closest, not certain.** Smart search ranks every photo and has no "no match", so the tool tells
+  the model these are the closest and to describe nothing it was not given. When nothing is found,
+  or a name needs asking about, the model answers instead.
 - **The same key** as the photos from a year ago, below, which also carries `person.read` to look
   names up.
-- **Tested** without the model, which CI does not download. `make openclaw-check` runs the tool
-  against a stand-in Immich: who gets it, the request it sends, the names it resolves, and that it
-  returns links and never a photo. `make smoke` checks the running image's API document for the
+- **Tested** without the CLIP model, which CI does not download. `make openclaw-check` runs the tool
+  against a stand-in Immich: who gets it, the request it sends, the names it resolves, the photos it
+  sends and the text the model gets; then an agent turn calls it and must end with the photos sent
+  and no second model request. `make smoke` checks the running image's API document for the
   search operations and fields, and CI checks that the key carries exactly the bootstrap's
   permissions.
 

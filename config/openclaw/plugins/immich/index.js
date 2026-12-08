@@ -7,7 +7,8 @@
  *
  * Each agent uses its person's own API key, picked by agent id, never by
  * anything the model says; no key file, no tool. The model gets text only:
- * the photos go to the person, never to the cloud model.
+ * the photos go to the person, never to the cloud model, and a search's are
+ * sent by the tool itself, with a caption written here.
  */
 
 import { existsSync } from "node:fs";
@@ -194,12 +195,56 @@ const WORDS = {
   en: {
     header: (date, years) => `Your photos from ${date}, ${years === 1 ? "a year" : `${years} years`} ago`,
     more: (url) => `The whole day in Immich: ${url}`,
+    found: (query) => `Your photos closest to "${query}"`,
+    with: (names) => ` with ${names}`,
+    period: {
+      both: (from, to) => ` from ${from} to ${to}`,
+      from: (day) => ` since ${day}`,
+      to: (day) => ` until ${day}`,
+    },
+    search: (url) => `The whole search in Immich: ${url}`,
   },
   fr: {
     header: (date, years) => `Tes photos du ${date}, il y a ${years === 1 ? "un an" : `${years} ans`}`,
     more: (url) => `Toute la journée dans Immich : ${url}`,
+    found: (query) => `Tes photos les plus proches de « ${query} »`,
+    with: (names) => ` avec ${names}`,
+    period: {
+      both: (from, to) => ` du ${from} au ${to}`,
+      from: (day) => ` depuis le ${day}`,
+      to: (day) => ` jusqu'au ${day}`,
+    },
+    search: (url) => `Toute la recherche dans Immich : ${url}`,
   },
 };
+
+function wordsFor(config) {
+  return WORDS[(config.locale || "en").slice(0, 2).toLowerCase()] ?? WORDS.en;
+}
+
+/** The line over a search's photos: what was asked, with whom and when, in the stack's language. */
+function searchCaption(config, query, { from, to, people }) {
+  const locale = config.locale || "en";
+  const words = wordsFor(config);
+  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" });
+  const day = (text) => dates.format(new Date(`${text}T12:00:00Z`));
+  const names = new Intl.ListFormat(locale, { type: "conjunction" }).format(people);
+  let period = "";
+  if (from && to) period = words.period.both(day(from), day(to));
+  else if (from) period = words.period.from(day(from));
+  else if (to) period = words.period.to(day(to));
+  return `${words.found(query)}${people.length ? words.with(names) : ""}${period}`;
+}
+
+/** An asset's preview, written under the workspace's media/ for the channel to send. */
+async function savePreview(immich, workspaceDir, folder, assetId) {
+  const { buffer, extension } = await immich.preview(assetId);
+  const relative = path.posix.join(FETCH_DIR, folder, `${assetId}${extension}`);
+  const absolute = path.join(workspaceDir, relative);
+  await mkdir(path.dirname(absolute), { recursive: true });
+  await writeFile(absolute, buffer);
+  return { relative, absolute };
+}
 
 /** Immich's timeline, scrolled to this photo among the rest of its day (the web app's `at`). */
 function dayLink(config, photo) {
@@ -223,11 +268,7 @@ async function bestOfDays({ config, keyFile, workspaceDir, days }) {
   const taken = all.filter((asset) => String(asset.localDateTime ?? "").startsWith(day)).length;
   const photos = [];
   for (const asset of best) {
-    const { buffer, extension } = await immich.preview(asset.id);
-    const relative = path.posix.join(FETCH_DIR, day, `${asset.id}${extension}`);
-    const absolute = path.join(workspaceDir, relative);
-    await mkdir(path.dirname(absolute), { recursive: true });
-    await writeFile(absolute, buffer);
+    const { relative, absolute } = await savePreview(immich, workspaceDir, day, asset.id);
     photos.push({
       id: asset.id,
       relative,
@@ -351,15 +392,20 @@ function searchLink(config, query, takenAt, ids) {
   return `${config.webUrl}/search?query=${encodeURIComponent(JSON.stringify(search))}`;
 }
 
-function searchTool({ config, keyFile }) {
+function searchTool({ config, keyFile, workspaceDir }) {
   return {
     name: "immich_search",
     label: "Immich: search photos",
     description:
       "Find the person's photos and videos in their own Immich by what they show, described in any language " +
       '("la plage au coucher du soleil", "un gâteau d\'anniversaire"), optionally between two dates and with people ' +
-      `Immich recognised, by name. Gives the ${MAX_FOUND} closest as links to open in Immich, with when and where, ` +
-      "and a link to the whole search: never the photos themselves, which you do not see.",
+      `Immich recognised, by name. Sends the person the ${MAX_PHOTOS} closest itself, with a link to the whole ` +
+      `search, and gives you when and where for the ${MAX_FOUND} closest: never the photos, which you do not see.`,
+    // The reply is the photos and a caption written here: no model step after it.
+    canDeliverSourceReply: true,
+    // OpenClaw delivers a tool's reply only from a direct call (its docs/plugins/tool-plugins.md):
+    // through Tool Search's dispatcher the reply goes back to the model, photos unsent.
+    catalogMode: "direct-only",
     parameters: {
       type: "object",
       properties: {
@@ -413,16 +459,43 @@ function searchTool({ config, keyFile }) {
         return `${index + 1}. ${facts.join(" - ")}`;
       });
       const all = searchLink(config, query, takenAt, ids);
-      return textResult(
+      // A video's preview is a still: videos stay links.
+      const photos = found.filter((asset) => asset.type !== "VIDEO").slice(0, MAX_PHOTOS);
+      const sent = [];
+      let failure;
+      for (const asset of photos) {
+        try {
+          // One folder a day, which openclaw-sync.py prunes after a week like the days' own.
+          const { absolute } = await savePreview(immich, workspaceDir, `search-${today(config.timezone)}`, asset.id);
+          sent.push({ rank: found.indexOf(asset) + 1, absolute });
+        } catch (error) {
+          // A preview Immich has not made yet costs that photo, not the search.
+          failure ??= error;
+        }
+      }
+      if (photos.length && sent.length === 0) throw failure;
+      const result = textResult(
         [
           `The ${found.length} photos closest to ${asked}, best first:`,
           ...lines,
           ...(all ? [`The whole search in Immich: ${all}`] : []),
-          "These are the closest matches, not sure ones, and you have not seen them: give the person the links " +
-            "and the when and where, and describe nothing else.",
+          sent.length
+            ? `Sent to the person as photos: ${sent.map((photo) => photo.rank).join(", ")}, with the link to the ` +
+              "whole search. These are the closest matches, not sure ones, and you have not seen them: describe " +
+              "nothing beyond these facts."
+            : "These are the closest matches, not sure ones, and you have not seen them: give the person the " +
+              "links and the when and where, and describe nothing else.",
         ].join("\n"),
         { count: found.length },
       );
+      if (sent.length) {
+        const caption = searchCaption(config, query, { from, to, people: wanted });
+        result.details.sourceReply = {
+          text: [caption, ...(all ? [wordsFor(config).search(all)] : [])].join("\n"),
+          mediaUrls: sent.map((photo) => photo.absolute),
+        };
+      }
+      return result;
     },
   };
 }
@@ -432,7 +505,7 @@ export async function morningReply({ config, keyFile, workspaceDir }) {
   const { day, years, photos } = await bestOfDays({ config, keyFile, workspaceDir, days: pastYears(config.timezone) });
   if (photos.length === 0) return { handled: true, reason: `immich: no photo on this day in ${MAX_YEARS_BACK} years` };
   const locale = config.locale || "en";
-  const words = WORDS[locale.slice(0, 2).toLowerCase()] ?? WORDS.en;
+  const words = wordsFor(config);
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
   const link = dayLink(config, photos[0]);
   return {
@@ -452,7 +525,8 @@ export default {
     api.registerTool(
       (ctx) => {
         const keyFile = keyFileFor(api.pluginConfig, ctx?.agentId);
-        return keyFile ? searchTool({ config: api.pluginConfig, keyFile }) : null;
+        if (!keyFile || !ctx?.workspaceDir) return null;
+        return searchTool({ config: api.pluginConfig, keyFile, workspaceDir: ctx.workspaceDir });
       },
       { names: ["immich_search"] },
     );
