@@ -22,16 +22,16 @@ trap 'rm -rf "$WORK"' EXIT
 # shellcheck source=tests/testlib.sh
 . "$(dirname "$0")/testlib.sh"
 
-# The compose render, stubbed: `all,stremio-lan` is the ownership list (every
-# declared service), anything else is the enablement one. They differ on
-# purpose, and the way a real host differs - stremio and stremio-lan are the
-# same server in two networking modes, so a host runs exactly one of them, and
-# freshrss stands for a service the operator turned off.
+# The compose render, stubbed: `all` is the ownership list (every declared
+# service), anything else is the enablement one. They differ on purpose, the
+# way a real host differs: freshrss stands for a service the operator turned
+# off.
 ALL_SERVICES='traefik kavita ntfy backrest uptime-kuma immich-server
-immich-machine-learning gluetun qbittorrent kapowarr stremio stremio-lan
+immich-machine-learning gluetun qbittorrent kapowarr beszel beszel-agent
 postgres freshrss'
 ENABLED_SERVICES='traefik kavita ntfy backrest uptime-kuma immich-server
-immich-machine-learning gluetun qbittorrent kapowarr stremio-lan postgres'
+immich-machine-learning gluetun qbittorrent kapowarr beszel beszel-agent
+postgres'
 export ALL_SERVICES ENABLED_SERVICES
 
 mkdir -p "$WORK/scripts" "$WORK/bin"
@@ -41,7 +41,7 @@ cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 if [ "$1" = compose ] && [ "$2" = config ] && [ "$3" = --services ]; then
     case "${COMPOSE_PROFILES:-}" in
-        all,stremio-lan) printf '%s\n' $ALL_SERVICES ;;
+        all) printf '%s\n' $ALL_SERVICES ;;
         *) printf '%s\n' $ENABLED_SERVICES ;;
     esac
     exit 0
@@ -52,7 +52,7 @@ chmod +x "$WORK/bin/docker"
 PATH="$WORK/bin:$PATH"
 export PATH
 
-# Not `all,stremio-lan`, or the stub could not tell the two questions apart.
+# Not `all`, or the stub could not tell the two questions apart.
 printf 'COMPOSE_PROFILES=kavita,ntfy\n' >"$WORK/.env"
 
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
@@ -95,11 +95,9 @@ answer "so does a script prefix"                   "kavita" scripts/kavita-pre-s
 answer "and both together name it once"            "kavita" \
     config/kavita/settings.json scripts/kavita-pre-start.sh
 
-# The longest prefix wins, and it is resolved against every *declared* service:
-# with the enabled list instead, stremio-lan-pre-start.sh would read as
-# stremio's on the one host that runs stremio-lan, and be dropped in silence.
-answer "the longest service name owns a script"    "stremio-lan" \
-    scripts/stremio-lan-pre-start.sh
+# The longest prefix wins: beszel-agent-*.sh is not beszel's.
+answer "the longest service name owns a script"    "beszel-agent" \
+    scripts/beszel-agent-pre-start.sh
 
 # --- the couplings -----------------------------------------------------------
 
@@ -108,9 +106,8 @@ answer "the longest service name owns a script"    "stremio-lan" \
 answer "an env_file drags its readers along" "backrest ntfy uptime-kuma" \
     config/ntfy/ntfy.env
 
-# qbittorrent, stremio and kapowarr run in gluetun's network namespace, which
-# docker resolves to a container id at create time. stremio is declared and not
-# enabled here, so it is filtered out rather than passed to compose.
+# qbittorrent and kapowarr run in gluetun's network namespace, which docker
+# resolves to a container id at create time.
 answer "a shared namespace does too" "gluetun kapowarr qbittorrent" \
     config/gluetun/gluetun.env
 

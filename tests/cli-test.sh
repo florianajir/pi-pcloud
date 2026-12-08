@@ -50,10 +50,10 @@ ok "logs passes through"      "$(cli logs)"     "MAKE --no-print-directory -C $R
 
 # Arguments reach make untouched: the Makefile takes them positionally, so
 # there is no s=<service> translation left in the wrapper to get wrong.
-ok "enable takes a service"   "$(cli enable stremio)" \
-    "MAKE --no-print-directory -C $REPO_DIR enable stremio"
-ok "disable takes a service"  "$(cli disable stremio)" \
-    "MAKE --no-print-directory -C $REPO_DIR disable stremio"
+ok "enable takes a service"   "$(cli enable kavita)" \
+    "MAKE --no-print-directory -C $REPO_DIR enable kavita"
+ok "disable takes a service"  "$(cli disable kavita)" \
+    "MAKE --no-print-directory -C $REPO_DIR disable kavita"
 ok "enable without a service still forwards" "$(cli enable)" \
     "MAKE --no-print-directory -C $REPO_DIR enable"
 ok "headscale-register takes a key" "$(cli headscale-register abc123)" \
@@ -75,7 +75,7 @@ case "$(cli --list-commands | tr '\n' ' ')" in
     *) ok "commands come from the Makefile" "$(cli --list-commands | tr '\n' ' ')" yes ;;
 esac
 case "$(cli --list-services | tr '\n' ' ')" in
-    *stremio*) ok "services come from compose.yaml" yes yes ;;
+    *kavita*) ok "services come from compose.yaml" yes yes ;;
     *) ok "services come from compose.yaml" "$(cli --list-services | tr '\n' ' ')" yes ;;
 esac
 
@@ -95,10 +95,10 @@ esac
 
 # A second argument has no rule, and make would only say so after the first
 # goal's recipe ran. -n prints recipes and runs none.
-out="$("$REAL_MAKE" -n -s -C "$REPO_DIR" enable stremio extra 2>&1 || true)"
+out="$("$REAL_MAKE" -n -s -C "$REPO_DIR" enable kavita extra 2>&1 || true)"
 case "$out" in
-    *"enable takes one argument, got: stremio extra"*) ok "a second argument is refused" yes yes ;;
-    *) ok "a second argument is refused" "$out" "enable takes one argument, got: stremio extra" ;;
+    *"enable takes one argument, got: kavita extra"*) ok "a second argument is refused" yes yes ;;
+    *) ok "a second argument is refused" "$out" "enable takes one argument, got: kavita extra" ;;
 esac
 lacks_recipe="$(printf '%s\n' "$out" | grep -c 'services.sh' || true)"
 ok "  before any recipe runs" "$lacks_recipe" 0

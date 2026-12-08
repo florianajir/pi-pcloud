@@ -75,7 +75,7 @@ jobs:
           #
           # Piped straight into jq: `docker compose config` inlines the contents
           # of every env_file, so only image names are ever read out of it.
-          DATA_LOCATION=/nonexistent COMPOSE_PROFILES=all,stremio-lan,ci-excluded \
+          DATA_LOCATION=/nonexistent COMPOSE_PROFILES=all,ci-excluded \
             docker compose --env-file /dev/null -f compose.yaml config --format json \
             | jq -r '.services | to_entries
                      | map(select(.value.build == null) | .value.image)

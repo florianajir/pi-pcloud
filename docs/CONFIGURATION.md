@@ -76,7 +76,6 @@ Defaults suit a `192.168.1.0/24` LAN. The installer auto-detects all of these ex
 | `HOST_LAN_SUBNET` | `192.168.1.0/24` | Your home network CIDR |
 | `HOST_LAN_GATEWAY` | `192.168.1.1` | Your router's IP |
 | `PIHOLE_IP` | `192.168.1.250` | Pi-hole's own LAN address — in the subnet, outside the DHCP range |
-| `STREMIO_IP` | `192.168.1.251` | Only for the `stremio-lan` profile — Stremio's own LAN address, so it can discover cast renderers. Same constraints as `PIHOLE_IP`. The installer derives it from the detected subnet on a `/24`; on any other subnet it warns and you set it by hand. If it falls outside `HOST_LAN_SUBNET`, `stremio-lan-pre-start.sh` refuses the start and names the fix |
 | `PIHOLE_DNS_UPSTREAMS` | `172.30.53.53#5335;1.1.1.1;9.9.9.9` | Semicolon-separated. dnsmasq load-balances across all of them rather than treating the first as primary, so the public resolvers do see a share of normal traffic — leave only the Unbound entry to stop that. See [Networking](NETWORKING.md#the-dns-pipeline) |
 | `ALLOW_IP_RANGES` | `127.0.0.1/32,192.168.1.0/24,100.64.0.0/10,172.30.0.0/16,::1/128,fd7a:115c:a1e0::/48` | Comma-separated CIDRs allowed to reach the services, both families |
 | `HOST_LAN_SUBNET6` | *(empty)* | Appended to `ALLOW_IP_RANGES`: the IPv6 prefix your ISP delegates to the LAN. No fixed default is possible, so `pi-pcloud-wan-allowlist.timer` reads it off `HOST_LAN_PARENT` and keeps it current — leave it to the timer. Empty means no IPv6 client is allowlisted. See [Networking](NETWORKING.md#ipv6) |
@@ -158,7 +157,7 @@ Which services read these, and which need setting up in their own UI: [Email & N
 
 ### Download VPN (Gluetun)
 
-qBittorrent, Kapowarr and Stremio run inside Gluetun's network namespace, so all their traffic exits through the VPN tunnel. Gluetun's credentials live in **their own file**, not `.env`:
+qBittorrent and Kapowarr run inside Gluetun's network namespace, so all their traffic exits through the VPN tunnel. Gluetun's credentials live in **their own file**, not `.env`:
 
 ```bash
 cp config/gluetun/gluetun.env.dist config/gluetun/gluetun.env
@@ -230,29 +229,19 @@ Every optional service in `compose/*.yaml` carries a [Compose profile](https://d
 
 ```env
 COMPOSE_PROFILES=all                                          # everything (the default)
-COMPOSE_PROFILES=immich-server,nextcloud,stremio,llama-cpp    # a selection
+COMPOSE_PROFILES=immich-server,nextcloud,aiostreams,llama-cpp # a selection
 COMPOSE_PROFILES=                                             # core services only
 ```
 
 **Core services always run** (they carry no profile): `traefik`, `socket-proxy`, `authelia`, `lldap`, `postgres`, `redis`, `pihole`, `unbound`, `headscale`, `tailscale`, `ntfy`, `backrest`, `ddns-updater`, `homepage`. Pi-hole and Unbound stay core because subdomain resolution depends on the Pi-hole wildcard record; Headscale and Tailscale stay core because they provide remote access to everything else.
 
-**Optional services:** `beszel`, `beszel-agent`, `uptime-kuma`, `dockhand`, `n8n`, `n8n-runners`, `headplane`, `immich-server`, `immich-machine-learning`, `nextcloud`, `gluetun`, `qbittorrent`, `stremio`, `stremio-lan`, `aiostreams`, `aiometadata`, `stremthru`, `prowlarr`, `kapowarr`, `kavita`, `shelfmark`, `audiobookshelf`, `freshrss`, `searxng`, `maigret`, `trilium`, `changedetection`, `forgejo`, `paperless`, `tuwunel`, `element`, `vaultwarden`, `llama-cpp`, `piper`, `parakeet`, `system-tools`, `open-webui`, `agentgateway`, `openclaw`, `prometheus`, `grafana`.
-
-`stremio` and `stremio-lan` are the same server in two networking modes and are **mutually exclusive** — they share one data volume and the same Traefik host rules. `stremio` is the default (VPN); pick `stremio-lan` only to cast to a DLNA/UPnP renderer, and read the trade-off in [Networking → Casting](NETWORKING.md#casting-to-a-dlna-renderer) first. `stremio-lan` is not part of `all`.
-
-`make config` unticks one box when you tick the other, `make enable` refuses and names the service to disable first, and `stack-up.sh` refuses an `.env` that lists both. Switching modes is therefore two steps:
-
-```bash
-make disable stremio
-make enable stremio-lan
-```
+**Optional services:** `beszel`, `beszel-agent`, `uptime-kuma`, `dockhand`, `n8n`, `n8n-runners`, `headplane`, `immich-server`, `immich-machine-learning`, `nextcloud`, `gluetun`, `qbittorrent`, `aiostreams`, `aiometadata`, `stremthru`, `prowlarr`, `kapowarr`, `kavita`, `shelfmark`, `audiobookshelf`, `freshrss`, `searxng`, `maigret`, `trilium`, `changedetection`, `forgejo`, `paperless`, `tuwunel`, `element`, `vaultwarden`, `llama-cpp`, `piper`, `parakeet`, `system-tools`, `open-webui`, `agentgateway`, `openclaw`, `prometheus`, `grafana`.
 
 **Some services pull in their dependencies** — the dependency carries the dependent's profile too, so enabling one starts both:
 
 | Enabling | Also starts |
 |----------|-------------|
-| `qbittorrent`, `stremio` or `kapowarr` | `gluetun` (their VPN network namespace) |
-| `stremio-lan` | nothing — it is deliberately off the VPN |
+| `qbittorrent` or `kapowarr` | `gluetun` (their VPN network namespace) |
 | `n8n-runners` | `n8n` |
 | `beszel-agent` | `beszel` |
 | `open-webui` | `agentgateway` (it reaches the models through the gateway, not `llama-cpp` directly) and `searxng` (its web search) |
@@ -269,8 +258,8 @@ on a hosted engine.
 ```bash
 make config              # interactive checklist — the comfortable path
 make services            # list each optional service and whether it is enabled
-make enable stremio      # add to COMPOSE_PROFILES and start it (plus dependencies)
-make disable stremio     # remove from COMPOSE_PROFILES and stop it
+make enable kavita       # add to COMPOSE_PROFILES and start it (plus dependencies)
+make disable kavita      # remove from COMPOSE_PROFILES and stop it
 ```
 
 `make config` opens a terminal picker; on confirm it rewrites `COMPOSE_PROFILES` and starts or stops whatever changed. Services are listed under the section they belong to, and one that is pointless on its own is indented under its parent:
@@ -284,11 +273,11 @@ measured here 8.6G held, 22.6G at their peaks · 5 never run here
  [x] prowlarr              173M/512M  Torrent search aggregator
  [x] qbittorrent            72M/512M  Torrent client (VPN protected)
 ── Video ─────────────────────────────────────────────────────────────────
- [x] stremio                    1.0G  Movie and TV streaming (VPN protected)
- [x]   aiostreams          190M/768M  Stream aggregator and filtering for Stremio
+ [x] aiostreams          190M/768M  Stream aggregator and filtering for Stremio
+ [x]   aiometadata              512M  Catalogs and metadata addon for Stremio
 ```
 
-Ticking propagates transitively along both relations — the dependencies in the table above and the companion indent — so the screen always shows a set the stack can run: unticking `gluetun` unticks `qbittorrent`, `kapowarr`, `stremio` and, through `stremio`, `aiostreams`. The footer names whatever moved.
+Ticking propagates transitively along both relations — the dependencies in the table above and the companion indent — so the screen always shows a set the stack can run: unticking `gluetun` unticks `qbittorrent` and `kapowarr`, and unticking `aiostreams` unticks its companions `aiometadata` and `stremthru`. The footer names whatever moved.
 
 **The pair beside each service is what it holds here over what it may take.** The right-hand number is its `mem_limit` from `compose/*.yaml`; the left-hand one is what `scripts/ram-usage.sh` last measured it holding on *this* host, missing for a service the host has never run. The third header line totals the ceilings of the ticked services plus the always-on ones the screen does not list; the fourth totals the measured side and counts the services it has no reading for.
 

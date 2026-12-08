@@ -172,7 +172,7 @@ IPv6 address. That is the design: nothing else has one, so nothing else is reach
 whatever the router's firewall says.
 
 **Why one address rather than a dual-stack `frontend`.** A v6 subnet on `frontend` would hand a
-global-egress address to `gluetun`, whose namespace `qbittorrent`, `stremio` and `kapowarr` share —
+global-egress address to `gluetun`, whose namespace `qbittorrent` and `kapowarr` share —
 their traffic would leave outside the tunnel, on the residential address, and nothing here blocks
 that (`FIREWALL_OUTBOUND_SUBNETS` is unset). Two smaller regressions follow it: healthchecks that
 dial `localhost` can start resolving `::1` against a v4-only listener, and `internalapi-allow` and
@@ -269,35 +269,6 @@ that as wrong — its healthcheck compares each record against a resolver, which
 Off-LAN clients then pay a connection timeout against a dead address on every visit.
 `HOST_LAN_SUBNET6` emptying itself on the 15-minute timer is the signal to watch for.
 
-## Casting to a DLNA renderer
-
-Stremio can drive a UPnP/DLNA renderer itself, but only from the physical LAN: it finds
-receivers by SSDP/mDNS **multicast**, which does not leave a Docker bridge, and which
-gluetun's firewall rejects outright (`EPERM` on `239.255.255.250`). The default `stremio`
-profile therefore never lists a device. The `stremio-lan` profile trades the VPN for a
-macvlan address (`STREMIO_IP`) and discovers renderers normally.
-
-Three things that mode needs, none of them obvious:
-
-- **`FFMPEG_BIN` / `FFPROBE_BIN`.** The upstream image installs jellyfin-ffmpeg under
-  `/usr/lib/jellyfin-ffmpeg/`, which is not on `PATH`, and ships both variables empty. Without
-  them the server finds no binary and cannot remux anything — for casting or otherwise. Set in
-  both profiles, since it is a plain defect.
-- **`CASTING_DISABLED=`.** The image sets it to `1`, and `/casting` answers 404 to every client.
-  Only its truthiness is read, so `0` would still disable it: it must be empty.
-- **`extra_hosts` pointing `stremio.<HOST_NAME>` and `aiostreams.<HOST_NAME>` at Traefik's frontend
-  address.** A macvlan child cannot reach its parent host, so any public record aimed at
-  `HOST_LAN_IP` is unusable from inside — upstream fetches fail with `EHOSTUNREACH`.
-
-**The trade-off:** that address is off the VPN. With a debrid addon the server barely fetches
-anything itself, but with plain torrent sources the pieces it pulls leave on the residential IP.
-
-**A known limit.** `/casting/transcode.mp4` is a live ffmpeg pipe: chunked, no `Content-Length`,
-`Accept-Ranges: none`. Renderers that require a seekable resource of known length refuse it and
-stop with `ERROR_OCCURRED`, whatever the container or MIME type. Casting here works with renderers
-that accept a non-seekable stream; for the others the answer is a media server that serves files,
-not this.
-
 ## DNS inside containers
 
 Containers use Docker's embedded resolver (`127.0.0.11`), which forwards to the host's configuration. Five services pin public resolvers instead (`dns: [1.1.1.1, 1.0.0.1]`); container names still resolve, because Docker keeps `127.0.0.11` and forwards only external names:
@@ -331,7 +302,7 @@ Since Pi-hole resolves `*.<HOST_NAME>` to the Pi, every service works from the V
 | `docker_api` | internal | socket-proxy, Traefik, Homepage, Uptime Kuma | The Docker API, read-only, for the containers that only list containers and follow events — see [Security → The Docker socket](SECURITY.md#the-docker-socket) |
 | `vaultwarden_web` | `172.30.14.0/24` (Traefik `.250`) | Traefik, Vaultwarden | The vault has no east-west consumer at all. Traefik's address is static here because Vaultwarden's `extra_hosts` names it by number, so the OIDC discovery call resolves |
 | `egress_unbound`, `egress_immich`, `egress_ddns` | `172.31.240-242.0/24`; `egress_ddns` also `fd00:31:242::/64` | one container each | Outbound-only internet access, one network per container so that, for example, Immich's model downloader cannot reach Unbound. Pinned outside `172.30.0.0/16` on purpose: these have unrestricted egress and no peer, and an address inside `ALLOW_IP_RANGES` would be a hairpin route to every LAN-only service; the IPv6 numbering keeps that asymmetry. `egress_ddns` has IPv6 because ddns-updater has to observe its own public v6 address to publish an AAAA |
-| `lan` | macvlan on `HOST_LAN_PARENT` | Pi-hole, Stremio (`stremio-lan` profile only) | Direct LAN presence — DNS, and SSDP/mDNS cast discovery |
+| `lan` | macvlan on `HOST_LAN_PARENT` | Pi-hole | Direct LAN presence for DNS |
 | `n8n_runners` | bridge | n8n, n8n-runners | Task-runner traffic |
 | `ingress6` | `172.30.15.0/24` + `fd00:30:15::/64` (Traefik `.250` / `::250`) | Traefik only | The IPv6 ingress, and the stack's only IPv6 address — so the IPv6 DNAT can only ever target it, Docker programming those rules per address family. Which network serves the *v4* publishes is an unpinned tie-break, which is why the `/24` is pinned inside `172.30.0.0/16` too. See [IPv6](#ipv6) |
 

@@ -100,7 +100,6 @@ prints the result under its own heading:
       kavita                     316x in 4d  ·   978M held of 1.0G,    39M swapped
       … and 3 more: dockhand, immich-machine-learning, llama-cpp
   · 2.3G of ceiling never approached in over a day of uptime:
-      stremio-lan              peaked   113M of 1.0G  in 4d
       agentgateway             peaked    29M of 512M  in 4d
 ```
 
@@ -154,7 +153,7 @@ The group decides the check interval, the retry budget and the ntfy priority:
 | **Internet** | internet, ddns-updater, gluetun, DNS resolution, VPN public IP | 60 s | 4 (high) | the group only |
 | **External Chain** | route checks, TLS certificate | 120 s | 4 (high) | each monitor |
 | **Personal Data** | immich, immich-ml, nextcloud, vaultwarden, kavita, audiobookshelf, freshrss, trilium, forgejo, paperless, tuwunel, element, changedetection, backrest, backup freshness | 120 s | 3 | each monitor |
-| **Media & Downloads** | qbittorrent, stremio, stremio-lan, aiostreams, aiometadata, stremthru, prowlarr, kapowarr, shelfmark, route qbittorrent | 300 s | 2 (low) | the group only |
+| **Media & Downloads** | qbittorrent, aiostreams, aiometadata, stremthru, prowlarr, kapowarr, shelfmark, route qbittorrent | 300 s | 2 (low) | the group only |
 | **Tools & Observability** | homepage, beszel, beszel-agent, dockhand, prometheus, grafana, maigret | 300 s | 2 (low) | the group only |
 | **Automation & AI** | n8n, n8n-runners, open-webui, llama-cpp, piper, parakeet, searxng, agentgateway, openclaw | 300 s | 2 (low) | the group only |
 

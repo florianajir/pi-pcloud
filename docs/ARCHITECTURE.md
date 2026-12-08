@@ -19,7 +19,7 @@ flowchart LR
 
     subgraph Apps["Routed services"]
       A1["nextcloud · immich · vaultwarden\nn8n · ntfy · kavita"]
-      A2["qbittorrent · prowlarr · kapowarr\nstremio (via gluetun)"]
+      A2["qbittorrent · prowlarr · kapowarr\n(via gluetun)"]
       A3["open-webui · agentgateway\nbeszel · uptime-kuma · grafana\nhomepage · dockhand · backrest"]
       Authelia[authelia]
     end
@@ -75,7 +75,7 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **n8n-runners** | Isolated task runner that executes n8n Code nodes | n8n only |
 | **ntfy** | Push notifications | the other services |
 | **Kavita** | Comics, manga and ebook reader | users, and OPDS clients |
-| **Gluetun** | VPN gateway; owns the network namespace for qBittorrent, Kapowarr and Stremio | those three |
+| **Gluetun** | VPN gateway; owns the network namespace for qBittorrent and Kapowarr | those two |
 | **qBittorrent** | Torrent client, all traffic through Gluetun | users |
 | **Prowlarr** | Indexer manager | users |
 | **Kapowarr** | Comics and manga manager; feeds the Kavita libraries | users |
@@ -89,11 +89,9 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Tuwunel** | Matrix homeserver for the family chat, on an embedded RocksDB — no Postgres, no Redis. Federation off: nobody outside this server can join a room or send to one. Accounts come from LLDAP through Authelia on the first sign-in, and the first one becomes the server admin. Also the OAuth server Element X signs in through (next-gen auth), which it brokers to Authelia | Element Web and Element X, over `chat.<HOST_NAME>/_matrix` |
 | **Element Web** | Browser client for Tuwunel, served from `chat.<HOST_NAME>`. Static files and a `config.json` rendered by `scripts/element-pre-start.sh`: integration managers, identity server, guests and account deactivation off | users, in a browser |
 | **changedetection.io** | Watches web pages and notifies on what changed; keeps its own compressed snapshot history and publishes an RSS feed of the diffs | users, and the ntfy `watches` topic |
-| **Stremio** | Streaming server | users |
 | **AIOStreams** | Stremio super-addon: fans a title out to upstream addons and the debrid service, then filters and ranks the results (its "SEL" expressions). Streams only — it serves no catalogue. `scripts/aiostreams-pre-start.sh` points its built-in Prowlarr scraper at the stack's own Prowlarr, so whatever indexers you add there reach Stremio's result lists, including ones no public addon covers | users, through Stremio |
 | **AIOMetadata** | The other half: catalogs and metadata for Stremio (TMDB/TVDB/MAL/MDBList), with its own artwork proxy and disk cache. Installed alongside AIOStreams, not inside it | users, through Stremio |
 | **StremThru** | Two features only. **SideKick** edits the Stremio addon collection — reorder, enable or disable part of an addon — which Stremio's own UI cannot do, and which is what puts AIOMetadata in front of Cinemeta. **Torz** is a stream source for AIOStreams, contributing the DebridMediaManager hashlists and the torrent database shared between StremThru instances — neither of which AIOStreams' other scrapers nor the stack's Prowlarr indexes. Every other feature is off: `STREMTHRU_FEATURE` is an allowlist | the owner in a browser, and AIOStreams server-side |
-| **stremio-lan** | The same Stremio server on a LAN macvlan address instead of the VPN, for DLNA casting — mutually exclusive with `stremio` | users, LAN renderers |
 | **Open WebUI** | Local AI chat frontend — see [Local AI](AI.md) | users |
 | **Agentgateway** | LLM and MCP gateway in front of llama.cpp: one OpenAI-compatible endpoint, one MCP endpoint, virtual keys and token rate limits | Open WebUI, and any API or MCP client |
 | **OpenClaw** | The family assistant, `@assistant` in the Matrix chat: one agent per LLDAP account plus a shared agent in a family room, thinking through agentgateway's `/assistant/v1` route. No tool that executes, browses or fetches, and no network that leads out; it searches through SearXNG, works in each person's own Nextcloud files, calendars and contacts, reads the server's status from system-tools, finds a person's photos in Immich and sends them their photos of a year ago — see [Local AI](AI.md#the-family-assistant-openclaw) | family members, in an encrypted DM or the family room |
@@ -119,7 +117,7 @@ flowchart TB
     subgraph frontend["frontend — 172.30.11.0/24, IPv4 only"]
         Traefik["traefik (.250)"]
         Services["every routed service"]
-        Gluetun["gluetun + qbittorrent,\nkapowarr, stremio\n(shared namespace)"]
+        Gluetun["gluetun + qbittorrent,\nkapowarr\n(shared namespace)"]
     end
     subgraph auth["auth — internal"]
         AutheliaB[authelia] --- LLDAP[lldap]

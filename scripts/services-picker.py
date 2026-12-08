@@ -4,7 +4,7 @@
 Usage: services-picker.py <rows-file> <out-file> [ceilings] [held] [peak]
 
 The rows file holds one service per line, as
-"service:section:companion-of:needs:conflicts-with:ram-mib:held-mib:peak-mib:state:description",
+"service:section:companion-of:needs:ram-mib:held-mib:peak-mib:state:description",
 as produced by scripts/services.sh (which owns everything else: reading
 compose/*.yaml, writing .env, running the per-service hooks). This script only
 lets the user choose, then writes the services that stay ticked to the out
@@ -24,14 +24,13 @@ goes away altogether only when the rows carry no figures either.
 Files rather than stdio: curses owns the terminal, so a captured stdout would
 either swallow the UI or the result.
 
-Three relations reach us, and they are deliberately different. `companion-of` is
-"pointless on its own" -- aiostreams only makes sense with stremio, n8n-runners with
-n8n -- and is drawn as an indented row. `needs` is "cannot run without", which
-crosses sections: qbittorrent is a download service listed under Download, but
-it runs inside gluetun's network namespace. `conflicts-with` is the opposite:
-stremio and stremio-lan are one server in two networking modes and cannot both
-run. Toggling propagates along all three, transitively, so the screen always
-shows a set the stack can actually run.
+Two relations reach us, and they are deliberately different. `companion-of` is
+"pointless on its own" -- aiometadata only makes sense with aiostreams,
+n8n-runners with n8n -- and is drawn as an indented row. `needs` is "cannot run
+without", which crosses sections: qbittorrent is a download service listed under
+Download, but it runs inside gluetun's network namespace. Toggling propagates
+along both, transitively, so the screen always shows a set the stack can
+actually run.
 """
 
 import curses
@@ -62,7 +61,8 @@ OVER_RATIO = 2.5
 # a share rather than a fixed size: 1 GB is a rounding error on 16 GB and a
 # quarter of a 4 GB Pi. Graded on the peak once there is one - the ceiling grades
 # what the stack allows, the peak what this host has actually been asked to find,
-# and llama-cpp is heavy by both while stremio-lan is only heavy by the first.
+# and llama-cpp is heavy by both while a service idling far below a generous
+# ceiling is heavy only by the first.
 HEAVY_RATIO = 0.25
 NOTABLE_RATIO = 0.10
 
@@ -75,10 +75,10 @@ def read_rows(path):
             line = line.rstrip("\n")
             if not line:
                 continue
-            fields = line.split(":", 9)
-            if len(fields) != 10:
+            fields = line.split(":", 8)
+            if len(fields) != 9:
                 sys.exit(f"services-picker: malformed row {line!r}")
-            (service, section, parent, needs, excludes, ram, held, peak, state,
+            (service, section, parent, needs, ram, held, peak, state,
              description) = fields
             rows.append({
                 "service": service,
@@ -86,9 +86,6 @@ def read_rows(path):
                 "parent": parent,
                 # Everything this service cannot run without, companion included.
                 "needs": [n for n in ([parent] if parent else []) + needs.split() if n],
-                # Everything it can never run alongside. Stated on both sides by
-                # services.sh, so this side never has to look for the other.
-                "excludes": excludes.split(),
                 # mem_limit in MiB, 0 for a service declaring none (which
                 # tests/compose-invariants.py refuses, so: never, in practice).
                 "ram": int(ram) if ram.isdigit() else 0,
@@ -120,29 +117,13 @@ def index_of(rows, service):
     return None
 
 
-def need_met(rows, service):
-    """True if a needed service is ticked, or something standing in for it is.
-
-    A conflicts-with pair is one service in two modes, so whatever needs one
-    mode is served by the other: aiostreams is a stremio addon and runs against
-    stremio or stremio-lan indifferently (compose/compose-media.yaml gives stremio-lan its own
-    extra_hosts entry for exactly that). Without this, aiostreams' companion-of
-    would make it a hard dependant of the VPN mode alone, and the picker would
-    be the one place unable to express a setup the rest of the stack supports.
-    """
-    index = index_of(rows, service)
-    if index is None:
-        return True
-    for candidate in [service] + rows[index]["excludes"]:
-        target = index_of(rows, candidate)
-        if target is not None and rows[target]["on"]:
-            return True
-    return False
-
-
 def satisfied(rows, row):
-    """True if everything this service cannot run without is covered."""
-    return all(need_met(rows, service) for service in row["needs"])
+    """True if everything this service cannot run without is ticked."""
+    for service in row["needs"]:
+        target = index_of(rows, service)
+        if target is not None and not rows[target]["on"]:
+            return False
+    return True
 
 
 def turn_off(rows, index, moved):
@@ -164,77 +145,36 @@ def turn_on(rows, index, moved):
     pending = [index]
     while pending:
         for service in rows[pending.pop()]["needs"]:
-            if need_met(rows, service):
-                continue
             target = index_of(rows, service)
-            if target is not None:
+            if target is not None and not rows[target]["on"]:
                 rows[target]["on"] = True
                 moved.append(service)
                 pending.append(target)
-
-
-def drop_conflicts(rows, ticked, moved):
-    """Untick whatever the just-ticked services can never run alongside.
-
-    The newest choice wins: ticking stremio-lan is how you switch to it, so it
-    is the already-ticked stremio that goes, along with anything needing it.
-    """
-    for service in ticked:
-        index = index_of(rows, service)
-        # A row a previous pass already dropped no longer gets to drop anything:
-        # otherwise the two halves of a pair would cancel each other out.
-        if index is None or not rows[index]["on"]:
-            continue
-        for other in rows[index]["excludes"]:
-            target = index_of(rows, other)
-            if target is not None and rows[target]["on"]:
-                moved.append(other)
-                turn_off(rows, target, moved)
 
 
 def toggle(rows, index):
     """Flip one box and carry along whatever cannot run beside it.
 
     Ticking pulls in everything the service needs; unticking drops everything
-    that needs it. Both walk the graph, so aiostreams pulls in stremio and gluetun,
-    and dropping gluetun drops stremio and aiostreams with it. Ticking also drops
-    the services it conflicts with, since the stack refuses to start with both.
+    that needs it. Both walk the graph, so n8n-runners pulls in n8n, and
+    dropping gluetun drops qbittorrent and kapowarr with it.
     """
-    on = not rows[index]["on"]
-    added = []
-    removed = []
-    if on:
-        turn_on(rows, index, added)
-        drop_conflicts(rows, [rows[index]["service"], *added], removed)
-        # Whatever the conflict took back down was not really added.
-        added = [service for service in added if rows[index_of(rows, service)]["on"]]
+    moved = []
+    if rows[index]["on"]:
+        turn_off(rows, index, moved)
+        verb = "also unticked"
     else:
-        turn_off(rows, index, removed)
-    parts = []
-    if added:
-        parts.append(f"also ticked: {' '.join(sorted(set(added)))}")
-    if removed:
-        verb = "unticked (conflict)" if on else "also unticked"
-        parts.append(f"{verb}: {' '.join(sorted(set(removed)))}")
-    return " · ".join(parts)
+        turn_on(rows, index, moved)
+        verb = "also ticked"
+    if not moved:
+        return ""
+    return f"{verb}: {' '.join(sorted(set(moved)))}"
 
 
 def set_all(rows, on):
-    """Tick or untick every box, minus the pairs that cannot run together.
-
-    Ticking literally everything would select both networking modes of a
-    service that has a single data volume, which the stack refuses to start;
-    the first of each conflicting pair in display order keeps its box.
-    """
+    """Tick or untick every box."""
     for row in rows:
         row["on"] = on
-    if not on:
-        return ""
-    skipped = []
-    drop_conflicts(rows, [row["service"] for row in rows], skipped)
-    if not skipped:
-        return ""
-    return f"left unticked (conflict): {' '.join(sorted(set(skipped)))}"
 
 
 def name_column(rows):
@@ -323,9 +263,9 @@ def row_key(row, ram):
     """Which figure a row is graded on: the peak once this host has one.
 
     The ceiling grades what the stack allows, the peak what the machine has
-    actually been asked to find - and they disagree in both directions.
-    stremio-lan is allowed 1 GB and has never held more than 113 MB, while
-    llama-cpp is allowed 6 GB and has taken every byte of it.
+    actually been asked to find - and they disagree in both directions: a
+    service can sit far below a generous ceiling, while llama-cpp is allowed
+    6 GB and has taken every byte of it.
     """
     return ram_key(row["peak"] or row["ram"], ram)
 
@@ -481,9 +421,11 @@ def run(screen, rows, base, base_held, base_peak):
         elif key == ord(" "):
             message = toggle(rows, lines[cursor][1])
         elif key == ord("a"):
-            message = set_all(rows, True)
+            set_all(rows, True)
+            message = ""
         elif key == ord("n"):
-            message = set_all(rows, False)
+            set_all(rows, False)
+            message = ""
         elif key == curses.KEY_RESIZE:
             offset = 0
 

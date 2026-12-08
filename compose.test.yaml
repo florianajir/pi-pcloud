@@ -35,10 +35,6 @@ services:
     # Depends on gluetun which is excluded from CI.
     profiles: [ci-excluded]
 
-  stremio:
-    # Depends on gluetun which is excluded from CI.
-    profiles: [ci-excluded]
-
   ddns-updater:
     # Requires a real Cloudflare zone and token, and is not merely degraded
     # without them: the image's own HEALTHCHECK fails until a record has been
@@ -191,20 +187,6 @@ services:
       lan:
         # Must be within the CI bridge subnet defined below (192.168.88.0/24).
         ipv4_address: "192.168.88.250"
-
-  # --- stremio-lan: the other tenant of the LAN segment ---
-  # Same fix as Pi-hole above: ${STREMIO_IP:-192.168.1.251} is outside the CI
-  # bridge, and `up` fails with "Invalid address ... does not belong to any of
-  # this network's subnets".
-  #
-  # Pinned here rather than through the workflow's .env, because
-  # HOST_LAN_SUBNET also feeds this network's ipam config in compose.yaml and
-  # would leave the merged network declaring 192.168.88.0/24 twice.
-  stremio-lan:
-    networks:
-      frontend: {}
-      lan:
-        ipv4_address: "192.168.88.251"
 
 # macvlan needs a real physical parent interface and promiscuous mode, neither of
 # which a GitHub Actions VM runner has.

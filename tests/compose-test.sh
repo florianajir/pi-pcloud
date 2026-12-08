@@ -13,10 +13,7 @@ REPO_DIR="$(dirname "$TESTS_DIR")"
 # shellcheck source=tests/testlib.sh
 . "$(dirname "$0")/testlib.sh"
 
-# stremio-lan is deliberately outside "all" - it is the alternative to stremio,
-# never both - so it has to be named, or its block would go unchecked until
-# someone enabled the profile.
-PROFILES="all,stremio-lan"
+PROFILES="all"
 
 if ! command -v docker >/dev/null 2>&1; then
     printf 'compose-test.sh: docker is required to render compose.yaml\n' >&2
@@ -131,7 +128,7 @@ none "the rendered stack is the expected size" FLOOR
 # are file-scoped and `include:` parses each file on its own. Nothing in the
 # render can show a copy that drifted - both spellings produce the same
 # container - so this one reads the files instead.
-none "every compose/*.yaml is included and its anchors match compose.yaml" LAYOUT
+none "every compose/*.yaml is included, its anchors match compose.yaml, and every profiles list names all" LAYOUT
 
 # Dependabot is what keeps every upstream image pin current, and the way it
 # stops is silent: it matches basenames against one regex and reads one
@@ -251,6 +248,23 @@ if [ "$drift_hits" -gt 0 ]; then
 else
     fail=$((fail + 1))
     printf 'FAIL a preamble copy that drifted from compose.yaml (the checker reported nothing)\n'
+fi
+
+# Same, for a profile list that leaves out the catch-all.
+outside="$(mktemp -d)"
+mkdir -p "$outside/compose" "$outside/config/postgres"
+cp "$REPO_DIR/compose.yaml" "$outside/compose.yaml"
+cp "$REPO_DIR"/compose/*.yaml "$outside/compose/"
+cp "$REPO_DIR/config/postgres/init-databases.sh" "$outside/config/postgres/"
+sed -i 's/profiles: \["kapowarr", "all"\]/profiles: ["kapowarr"]/' "$outside/compose/compose-media.yaml"
+outside_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$outside" | grep -c '^LAYOUT .*without "all"' || true)"
+rm -rf "$outside"
+if [ "$outside_hits" -gt 0 ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    printf 'FAIL a profiles list without "all" (the checker reported nothing)\n'
 fi
 
 # RECREATE reads the repository as well. The fixture is the real tree with one
@@ -426,7 +440,7 @@ ok "no value reaches a finding, only names" "$leaked" 0
 ci_errors="$(mktemp)"
 trap 'rm -f "$render_errors" "$ci_errors"' EXIT
 
-ci_profiles="$(DATA_LOCATION=/nonexistent/compose-test COMPOSE_PROFILES=all,stremio-lan,ci-excluded \
+ci_profiles="$(DATA_LOCATION=/nonexistent/compose-test COMPOSE_PROFILES=all,ci-excluded \
     docker compose --env-file /dev/null -f "$REPO_DIR/compose.yaml" -f "$REPO_DIR/compose.test.yaml" \
     config --format json 2>"$render_errors" \
     | python3 "$TESTS_DIR/ci-profiles.py" 2>"$ci_errors")" || true
@@ -444,14 +458,10 @@ profile_lines() { printf '%s' "$ci_profiles" | tr ',' '\n'; }
 
 ok "the computed list asks for the optional services" \
     "$(profile_lines | grep -cx 'nextcloud')" 1
-# stremio-lan sits outside the `all` catch-all, so the selector reaches it only
-# by naming the service. Asserted positively: it used to be excluded.
-ok "and for the one that only its own name selects" \
-    "$(profile_lines | grep -cx 'stremio-lan')" 1
 ok "and for the gateway that used to ride in on open-webui's profile" \
     "$(profile_lines | grep -cx 'agentgateway')" 1
 ok "and for none compose.test.yaml excludes" \
-    "$(profile_lines | grep -cxE 'gluetun|qbittorrent|stremio|llama-cpp|parakeet|piper|headplane')" 0
+    "$(profile_lines | grep -cxE 'gluetun|qbittorrent|llama-cpp|parakeet|piper|headplane')" 0
 ok "and never for the catch-all, which would re-enable them" \
     "$(profile_lines | grep -cx 'all')" 0
 

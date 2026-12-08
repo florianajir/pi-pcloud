@@ -6,7 +6,7 @@ name: Dependabot auto-merge
 # pulled a single image.
 #
 # Its reach stops at the profile selection. Everything compose.test.yaml marks
-# `ci-excluded` - gluetun, qbittorrent, kapowarr, stremio, tailscale, headplane,
+# `ci-excluded` - gluetun, qbittorrent, kapowarr, tailscale, headplane,
 # beszel-agent, ddns-updater, llama-cpp, piper, parakeet - is dropped by
 # tests/ci-profiles.py before `docker compose pull` runs, and Validate Compose
 # never contacts a registry. Image Architectures does resolve them, so the tag

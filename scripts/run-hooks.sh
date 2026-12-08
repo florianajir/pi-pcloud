@@ -92,7 +92,6 @@ nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh
 agentgateway,open-webui,openclaw:agentgateway-pre-start.sh
 openclaw:openclaw-pre-start.py
-stremio-lan:stremio-lan-pre-start.sh
 aiostreams:aiostreams-pre-start.sh
 aiometadata:aiometadata-pre-start.sh
 n8n:n8n-pre-start.sh

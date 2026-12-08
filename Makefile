@@ -11,7 +11,7 @@ COMPOSE      := docker compose
 SUDO         := $(if $(filter 0,$(shell id -u)),,sudo)
 
 # A second word on the command line is an argument, not a target: `make enable
-# stremio` reads better than `make enable s=stremio`, and the pi-pcloud command
+# kavita` reads better than `make enable s=kavita`, and the pi-pcloud command
 # can then pass its own arguments straight through. The stub rule keeps make
 # from trying to build that word as a goal; s=<service> still works.
 ifneq (,$(filter enable disable headscale-register,$(firstword $(MAKECMDGOALS))))

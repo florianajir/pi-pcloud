@@ -5,8 +5,8 @@
 # Everything runs against a throwaway copy of the repo's scripts and its real
 # compose.yaml, with DRY_RUN=1 and a stub `docker` on PATH, so no container and
 # no host change. The real compose.yaml on purpose: the rules under test are
-# read out of it (profile lists, the pi-pcloud.conflicts-with label), so a
-# fixture would let the two drift apart.
+# read out of it (profile lists, the pi-pcloud.* labels), so a fixture would let
+# the two drift apart.
 # Run with `make test`.
 set -eu
 
@@ -107,31 +107,19 @@ written() {
     printf '%s\n' "$out" | sed -n 's/^DRY-RUN: would write to .*: COMPOSE_PROFILES=//p' | tail -n1
 }
 
-# --- the exclusive pair is declared, not assumed -----------------------------
+# --- "all" is expanded to the explicit list ----------------------------------
 #
-# The whole rule hangs off one label; a rename in compose/compose-media.yaml would otherwise
-# turn every guard below into a no-op that still passes.
-
-ok "compose/compose-media.yaml declares the conflict" \
-    "$(grep -c 'pi-pcloud.conflicts-with=stremio' "$WORK/compose/compose-media.yaml")" 1
-
-# --- "all" is expanded to what it actually covers ----------------------------
-#
-# The bug this section exists to catch: expanding "all" to every declared
-# profile pulls in stremio-lan, which "all" deliberately excludes, and the
-# resulting selection is refused by the exclusivity guard — so every disable on
-# a default install used to abort before stopping anything.
+# A disable on a default install writes out what "all" stands for, minus the
+# service named.
 
 run_rc all disable kavita
 ok       "disable on all succeeds"            "$rc" 0
-lacks    "  without pulling in stremio-lan"   "$(written)" "stremio-lan"
-contains "  keeping the other mode"           ",$(written)," ",stremio,"
+contains "  keeping the others"               ",$(written)," ",aiostreams,"
 lacks    "  and dropping the named service"   ",$(written)," ",kavita,"
 contains "  then stopping the container"      "$out" "docker compose stop kavita"
 
 run_rc none enable kavita
 ok       "enable with no line succeeds"       "$rc" 0
-lacks    "  without pulling in stremio-lan"   "$(written)" "stremio-lan"
 contains "  and starts the service"           "$out" "docker compose up -d kavita"
 
 # Compose starts more than the service named - agentgateway carries open-webui's
@@ -265,37 +253,10 @@ lacks    "another service's change leaves the tools alone" "$out" "openclaw-boot
 run_rc openclaw enable parakeet
 contains "enable parakeet with the assistant on re-renders its config" "$out" "openclaw-pre-start.py"
 
-# --- the two networking modes stay exclusive ---------------------------------
-
-# "all" already runs stremio, so this must not silently start a second server
-# against the same volume — and must not write "all" back either.
-run_rc all enable stremio-lan
-ok       "enable stremio-lan on all refused"  "$rc" 1
-contains "  naming the way out"               "$out" "make disable s=stremio"
-lacks    "  starting nothing"                 "$out" "docker compose up"
-ok       "  writing nothing"                  "$(written)" ""
-
-# Symmetric: the label is declared on one side only, reported on both.
-run_rc stremio-lan enable stremio
-ok       "enable stremio on stremio-lan refused" "$rc" 1
-contains "  naming the way out"               "$out" "make disable s=stremio-lan"
-
-# Switching modes is disable-then-enable, and the second step has to work.
-run_rc beszel,qbittorrent enable stremio-lan
-ok       "enable stremio-lan once stremio is off" "$rc" 0
-contains "  writes it into the selection"     ",$(written)," ",stremio-lan,"
-contains "  and starts it"                    "$out" "docker compose up -d stremio-lan"
-
-# A hand-edited .env is still refused, by the same check, before anything runs.
-run_rc stremio,stremio-lan disable kavita
-ok       "a selection holding both is refused" "$rc" 1
-contains "  with the reason"                   "$out" "cannot both run"
-
 # --- list ------------------------------------------------------------------
 
 run_rc all list
-contains "all lists stremio as enabled"       "$out" "✅ stremio enabled"
-contains "  and stremio-lan as disabled"      "$out" "⛔ stremio-lan disabled"
+contains "all lists aiostreams as enabled"    "$out" "✅ aiostreams enabled"
 
 # --- the row the picker is handed -------------------------------------------
 
@@ -312,33 +273,26 @@ contains "  and stremio-lan as disabled"      "$out" "⛔ stremio-lan disabled"
 } >"$WORK/rows.sh"
 sh "$WORK/rows.sh" config_rows >"$WORK/rows.txt"
 
-# Column 5 is the conflict, and one label in compose.yaml puts it on both rows;
-# column 6 is the mem_limit ceiling in MiB.
-ok "config_rows reports the conflict on stremio" \
-    "$(grep -c '^stremio:Video::gluetun:stremio-lan:1024:' "$WORK/rows.txt")" 1
-ok "  and on stremio-lan"                     \
-    "$(grep -c '^stremio-lan:Video:::stremio:1024:' "$WORK/rows.txt")" 1
-ok "  and leaves every other row's empty"     \
-    "$(awk -F: '$5 != "" { print $1 }' "$WORK/rows.txt" | sort | tr '\n' ' ')" \
-    "stremio stremio-lan "
+# Column 3 is the companion a row nests under, column 4 what it cannot run
+# without; column 5 is the mem_limit ceiling in MiB.
+ok "config_rows nests a companion under its service" \
+    "$(grep -c '^aiometadata::aiostreams::' "$WORK/rows.txt")" 1
+ok "  and names what a service needs" \
+    "$(grep -c '^qbittorrent:Download::gluetun:' "$WORK/rows.txt")" 1
 
 # --- the memory ceilings -----------------------------------------------------
-#
-# Both stremio modes take theirs from the x-stremio-common anchor rather than
-# from a key of their own, so the two rows above are also what proves the merge
-# key is followed: a parser reading only the literal lines reports 0 for them.
 
 ok "every optional service carries a ceiling" \
-    "$(awk -F: '$6 !~ /^[0-9]+$/ || $6 == 0 { print $1 }' "$WORK/rows.txt" | tr '\n' ' ')" ""
+    "$(awk -F: '$5 !~ /^[0-9]+$/ || $5 == 0 { print $1 }' "$WORK/rows.txt" | tr '\n' ' ')" ""
 ok "  and so does every always-on one" \
-    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$10 == 0 && $9 == 0 { print $4 }' \
+    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$9 == 0 && $8 == 0 { print $4 }' \
         | tr '\n' ' ')" ""
 
 ok "a core service is read but kept off the list" \
-    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$4 == "postgres" { print $9, $10 }')" \
+    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$4 == "postgres" { print $8, $9 }')" \
     "1536 0"
 ok "  while an optional one is on it" \
-    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$4 == "kavita" { print $9, $10 }')" \
+    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$4 == "kavita" { print $8, $9 }')" \
     "1024 1"
 ok "  and postgres never reaches the picker" \
     "$(grep -c '^postgres:' "$WORK/rows.txt")" 0
@@ -351,7 +305,7 @@ ok "  and postgres never reaches the picker" \
 # the only box anyone needs a number for.
 
 ok "an unmeasured host reports zeroes, not blanks" \
-    "$(awk -F: '$7 !~ /^[0-9]+$/ || $8 !~ /^[0-9]+$/ { print $1 }' "$WORK/rows.txt" \
+    "$(awk -F: '$6 !~ /^[0-9]+$/ || $7 !~ /^[0-9]+$/ { print $1 }' "$WORK/rows.txt" \
         | tr '\n' ' ')" ""
 
 cat >"$WORK/.ram-observed" <<'OBS'
@@ -361,10 +315,10 @@ freshrss 94 213 1700000000
 OBS
 sh "$WORK/rows.sh" config_rows >"$WORK/rows-observed.txt"
 ok "a measured service carries what it held and its peak" \
-    "$(awk -F: '$1 == "kavita" { print $6, $7, $8 }' "$WORK/rows-observed.txt")" \
+    "$(awk -F: '$1 == "kavita" { print $5, $6, $7 }' "$WORK/rows-observed.txt")" \
     "1024 330 1024"
 ok "  and an unmeasured one still carries only its ceiling" \
-    "$(awk -F: '$1 == "kapowarr" { print $6, $7, $8 }' "$WORK/rows-observed.txt")" \
+    "$(awk -F: '$1 == "kapowarr" { print $5, $6, $7 }' "$WORK/rows-observed.txt")" \
     "512 0 0"
 
 # The picker draws two header lines over two different populations, so the
@@ -386,13 +340,13 @@ ok "the always-on total is a number" \
 ok "  larger than the largest core service alone" \
     "$([ "$base_ram" -gt 1536 ] && echo yes || echo "$base_ram")" yes
 ok "  and counting no optional service" \
-    "$([ "$base_ram" -lt "$(awk -F: '{ t += $6 } END { print t }' "$WORK/rows.txt")" ] \
+    "$([ "$base_ram" -lt "$(awk -F: '{ t += $5 } END { print t }' "$WORK/rows.txt")" ] \
         && echo yes || echo "$base_ram")" yes
 
-# --- the picker acts on that column -----------------------------------------
+# --- the picker acts on those columns ----------------------------------------
 #
-# Ticking one mode has to untick the other rather than hand back a selection
-# the stack refuses to start; "select all" likewise cannot tick both.
+# Ticking pulls in what a service needs, unticking drops what needs it, so the
+# picker never hands back a selection the stack cannot run.
 
 cat >"$WORK/picker-test.py" <<'PYCASE'
 import importlib.util
@@ -419,29 +373,22 @@ def ticked(rows):
     return ",".join(row["service"] for row in rows if row["on"])
 
 
-# Ticking one mode drops the other, and everything left without a mode at all.
-rows = load({"gluetun", "stremio", "aiometadata"})
-picker.toggle(rows, index(rows, "stremio-lan"))
-print("SWITCH:" + ticked(rows))
+# Ticking pulls in what the service cannot run without.
+rows = load({"aiostreams"})
+print("TICK:" + picker.toggle(rows, index(rows, "qbittorrent")) + "|" + ticked(rows))
 
-# aiometadata is a companion of stremio, but it runs against either mode: reaching it
-# from stremio-lan must not silently switch the user back to the VPN one.
-rows = load({"gluetun", "stremio-lan"})
-picker.toggle(rows, index(rows, "aiometadata"))
-print("COMPANION:" + ticked(rows))
+# Unticking drops its companion, and nothing else.
+rows = load({"gluetun", "aiostreams", "aiometadata"})
+print("DROP:" + picker.toggle(rows, index(rows, "aiostreams")) + "|" + ticked(rows))
 
-# Dropping the mode outright still drops what needed it.
-rows = load({"gluetun", "stremio", "aiometadata"})
-print("DROP:" + picker.toggle(rows, index(rows, "stremio")) + "|" + ticked(rows))
-
-rows = load({"gluetun", "stremio", "aiometadata"})
-print("MSG:" + picker.set_all(rows, True))
+rows = load({"aiostreams"})
+picker.set_all(rows, True)
 print("ALL:" + ticked(rows))
 
 # The header adds up what is ticked plus the always-on floor it is handed, and
-# says which of the three things that is on this host: gluetun, stremio and
+# says which of the three things that is on this host: gluetun, aiostreams and
 # aiometadata are 1792 MiB on top of a 1024 MiB floor.
-rows = load({"gluetun", "stremio", "aiometadata"})
+rows = load({"gluetun", "aiostreams", "aiometadata"})
 print("RAM:" + picker.ram_line(rows, {"base": 1024, "ram": 8192})[0])
 print("KEYS:" + ",".join(
     picker.ram_line(rows, {"base": 1024, "ram": size})[1] for size in (8192, 2048, 512)))
@@ -454,38 +401,36 @@ print("HEAVY:" + ",".join(
 # The measured half. The column carries what the service holds over what it may
 # take, the second header line totals the ticked set against the same always-on
 # floor the ceilings use, and the colour grades the peak once there is one.
-rows = load({"gluetun", "stremio", "aiometadata"})
+rows = load({"gluetun", "aiostreams", "aiometadata"})
 view = {"base": 1024, "base_held": 400, "base_peak": 700, "ram": 8192}
 print("CELLS:" + ",".join(picker.ram_cell(row) for row in rows))
 print("MEASURED:" + str(picker.measured_line(rows, view)))
 print("GRADE:" + ",".join(
-    str(picker.row_key(row, 4096)) for row in rows if row["service"] == "stremio"))
+    str(picker.row_key(row, 4096)) for row in rows if row["service"] == "aiostreams"))
 print("CEILING:" + str(picker.ram_key(1024, 4096)))
 print("UNMEASURED:" + str(picker.measured_line(load(set()),
     {"base": 1024, "base_held": 0, "base_peak": 0, "ram": 8192})))
 PYCASE
 
-# ram and peak disagree on purpose: stremio is allowed 1 GB of a 4 GB host - a
-# quarter, which is "untick this first" - but has never held more than 900 MB,
-# which is not. aiometadata has no measurement in this fixture at all.
+# ram and peak disagree on purpose: aiostreams is allowed 1 GB of a 4 GB host -
+# a quarter, which is "untick this first" - but has never held more than 900 MB,
+# which is not. aiometadata and qbittorrent have no measurement here at all.
 cat >"$WORK/picker-rows.txt" <<'ROWS'
-gluetun:Download::::256:64:96:on:VPN
-stremio:Video::gluetun:stremio-lan:1024:300:900:on:Streaming server
-aiometadata::stremio:::512:0:0:on:Addon
-stremio-lan:Video:::stremio:1024:0:0:off:Casting
+gluetun:Download:::256:64:96:on:VPN
+qbittorrent:Download::gluetun:512:0:0:off:Torrents
+aiostreams:Video:::1024:300:900:on:Streams
+aiometadata::aiostreams::512:0:0:on:Addon
 ROWS
 
 out="$(python3 "$WORK/picker-test.py" "$WORK/scripts/services-picker.py" "$WORK/picker-rows.txt" 2>&1 || true)"
-contains "ticking a mode unticks the other"   "$out" "SWITCH:gluetun,aiometadata,stremio-lan"
-contains "a companion follows either mode"    "$out" "COMPANION:gluetun,aiometadata,stremio-lan"
-contains "dropping the mode drops the rest"   "$out" "DROP:also unticked: aiometadata|gluetun"
-contains "select-all keeps the first mode"    "$out" "ALL:gluetun,stremio,aiometadata"
-contains "  and says which it left out"       "$out" "MSG:left unticked (conflict): stremio-lan"
+contains "ticking pulls in what it needs"     "$out" "TICK:also ticked: gluetun|gluetun,qbittorrent,aiostreams"
+contains "unticking drops its companion"      "$out" "DROP:also unticked: aiometadata|gluetun"
+contains "select-all ticks every box"         "$out" "ALL:gluetun,qbittorrent,aiostreams,aiometadata"
 contains "the header sums the ticked ceilings" "$out" "RAM:RAM ceilings 2.8G of 8.0G · 0.3x"
 contains "  and grades them against the host"  "$out" "KEYS:ok,warn,over"
 contains "  a heavy service is one on a share" "$out" "HEAVY:over,warn,None"
 contains "the column pairs held with the ceiling" "$out" \
-    "CELLS:64M/256M,300M/1.0G,512M,1.0G"
+    "CELLS:64M/256M,512M,300M/1.0G,512M"
 contains "the second header totals what was measured" "$out" \
     "MEASURED:measured here 764M held, 1.7G at their peaks · 1 never run here"
 contains "a row is graded on its peak once there is one" "$out" "GRADE:warn"
