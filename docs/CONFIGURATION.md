@@ -273,7 +273,7 @@ measured here 8.6G held, 22.6G at their peaks · 5 never run here
  [x] prowlarr              173M/512M  Torrent search aggregator
  [x] qbittorrent            72M/512M  Torrent client (VPN protected)
 ── Video ─────────────────────────────────────────────────────────────────
- [x] aiostreams          190M/768M  Stream aggregator and filtering for Stremio
+ [x] aiostreams            190M/768M  Stream aggregator and filtering for Stremio
  [x]   aiometadata              512M  Catalogs and metadata addon for Stremio
 ```
 

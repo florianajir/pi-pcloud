@@ -338,10 +338,16 @@ def layout_drift(repo_dir):
     # services.sh writes a full selection as "all" and changed-services.sh maps
     # files against the `all` render, so a profile list without it is a service
     # neither can see. Read from the files: the `all` render cannot show it.
+    # Flow style only, since services.sh's compose_rows reads the list off the
+    # `profiles:` line itself.
     for name in sorted(present):
         text = Path(repo_dir, "compose", name).read_text()
-        for match in re.finditer(r"^[ \t]+profiles:[ \t]*\[([^\]]*)\]", text, re.M):
-            profiles = [item.strip().strip("\"'") for item in match.group(1).split(",")]
+        for match in re.finditer(r"^[ \t]+profiles:(.*)$", text, re.M):
+            flow = re.fullmatch(r"[ \t]*\[([^\]]*)\][ \t]*(#.*)?", match.group(1))
+            if flow is None:
+                messages.append(f"compose/{name} has a profiles list that is not on one line: {match.group(0).strip()}")
+                continue
+            profiles = [item.strip().strip("\"'") for item in flow.group(1).split(",")]
             if "all" not in profiles:
                 messages.append(f"compose/{name} has a profiles list without \"all\": {match.group(0).strip()}")
     return messages

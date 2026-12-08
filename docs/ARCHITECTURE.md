@@ -19,7 +19,7 @@ flowchart LR
 
     subgraph Apps["Routed services"]
       A1["nextcloud · immich · vaultwarden\nn8n · ntfy · kavita"]
-      A2["qbittorrent · prowlarr · kapowarr\n(via gluetun)"]
+      A2["prowlarr\nqbittorrent · kapowarr (via gluetun)"]
       A3["open-webui · agentgateway\nbeszel · uptime-kuma · grafana\nhomepage · dockhand · backrest"]
       Authelia[authelia]
     end

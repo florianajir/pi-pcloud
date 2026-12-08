@@ -646,7 +646,7 @@ RAM_FREE_WARN_PCT=15
 ram_note() {
     _picked_ram="$(config_rows | awk -F: -v list="$1" '
         BEGIN { n = split(list, part, "\n"); for (i = 1; i <= n; i++) on[part[i]] = 1 }
-        $1 in on { total += $6 }
+        $1 in on { total += $5 }
         END { print total + 0 }')"
     # LC_ALL=C: awk formats %.1f through the locale, and a fr_FR host would
     # print "2,3x" where the picker beside it prints "2.3x".
@@ -726,8 +726,8 @@ change_note() {
             for (i = 1; i <= n; i++) if (part[i] != "") sign[part[i]] = "-"
         }
         $1 in sign {
-            printf "   %s %-24s %6s ceiling · %s\n", sign[$1], $1, human($6),
-                ($7 > 0 ? human($7) " measured here" : "never run on this host")
+            printf "   %s %-24s %6s ceiling · %s\n", sign[$1], $1, human($5),
+                ($6 > 0 ? human($6) " measured here" : "never run on this host")
         }'
 }
 

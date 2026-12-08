@@ -70,7 +70,7 @@ curl -6 -sk -o /dev/null -w 'v6=%{http_code}\n' --resolve "homepage.<HOST_NAME>:
 
 The reverse split — IPv6 timing out from **outside** while IPv4 works — is the router's IPv6 firewall, not the stack: publishing AAAA does not open inbound `443`.
 
-**A service returns a generic 404 from Traefik.** Its router is gone. For qBittorrent, Prowlarr and Kapowarr the usual cause is **gluetun being unhealthy** — they share its network namespace, so when it drops, all of their Traefik routes vanish at once rather than erroring individually. `docker compose ps gluetun` and `docker compose logs gluetun`.
+**A service returns a generic 404 from Traefik.** Its router is gone. For qBittorrent and Kapowarr the usual cause is **gluetun being unhealthy** — they share its network namespace, so when it drops, all of their Traefik routes vanish at once rather than erroring individually. `docker compose ps gluetun` and `docker compose logs gluetun`.
 
 **Nextcloud returns 502.** Its PHP workers are segfaulting, so Traefik has no live backend — `docker logs pi-nextcloud | grep 'Segmentation fault'` confirms it, and `docker restart pi-nextcloud` clears it. `config/nextcloud/zz-opcache-jit.ini` disables the tracing JIT to keep this from recurring, so check that it is still in effect (`docker exec pi-nextcloud php -i | grep '^opcache.jit =>'` should report `disable`); if it is, suspect APCu or the redis and imagick extensions instead.
 

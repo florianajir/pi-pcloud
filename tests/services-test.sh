@@ -121,6 +121,7 @@ contains "  then stopping the container"      "$out" "docker compose stop kavita
 run_rc none enable kavita
 ok       "enable with no line succeeds"       "$rc" 0
 contains "  and starts the service"           "$out" "docker compose up -d kavita"
+contains "  naming its mem_limit as the ceiling" "$out" "1.0G ceiling · never run on this host"
 
 # Compose starts more than the service named - agentgateway carries open-webui's
 # profile - and the dependency's own pre-start hook is what writes the keys its
@@ -452,6 +453,8 @@ run_rc all list
 second="$(printf '%s\n' "$out" | sed -n 's/^🧠 RAM ceilings \([0-9.]*[MG]\).*/\1/p')"
 ok "  and a smaller selection is a smaller total" \
     "$(printf '%s\n%s\n' "$first" "$second" | sort -h | head -n1)" "$first"
+ok "  counting the ticked services' ceilings" \
+    "$([ "$first" != "$second" ] && echo yes || echo "$first = $second")" yes
 
 # --- and give way to what the stack actually holds ---------------------------
 #
