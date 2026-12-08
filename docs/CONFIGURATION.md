@@ -266,15 +266,15 @@ make disable kavita      # remove from COMPOSE_PROFILES and stop it
 
 ```
 Choose which services run — applying starts and stops containers now
-36/37 enabled · Traefik, Authelia, Pi-hole, Headscale, Postgres … always run
-RAM ceilings 35.6G of 15.6G · 2.3x — overcommitted, as designed
-measured here 8.6G held, 22.6G at their peaks · 5 never run here
+32/39 enabled · Traefik, Authelia, Pi-hole, Headscale, Postgres … always run
+RAM ceilings 33.2G of 15.6G · 2.1x — overcommitted, as designed
+measured here 7.4G held, 25.3G at their peaks
 ── Download ──────────────────────────────────────────────────────────────
  [x] prowlarr              173M/512M  Torrent search aggregator
- [x] qbittorrent            72M/512M  Torrent client (VPN protected)
+ [x] qbittorrent            49M/512M  Torrent client (VPN protected)
 ── Video ─────────────────────────────────────────────────────────────────
- [x] aiostreams            190M/768M  Stream aggregator and filtering for Stremio
- [x]   aiometadata              512M  Catalogs and metadata addon for Stremio
+ [x] aiostreams            145M/768M  Stream aggregator and filtering for Stremio
+ [x]   aiometadata         215M/512M  Catalogs and metadata addon for Stremio
 ```
 
 Ticking propagates transitively along both relations — the dependencies in the table above and the companion indent — so the screen always shows a set the stack can run: unticking `gluetun` unticks `qbittorrent` and `kapowarr`, and unticking `aiostreams` unticks its companions `aiometadata` and `stremthru`. The footer names whatever moved.
