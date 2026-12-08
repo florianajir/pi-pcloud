@@ -1,6 +1,6 @@
 # PostgreSQL major upgrades
 
-Eight services share one PostgreSQL cluster: `immich`, `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo`. A major version bump therefore moves all eight at once, or none of them.
+Nine services share one PostgreSQL cluster: `immich`, `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo`, `paperless`. A major version bump therefore moves all nine at once, or none of them.
 
 It is a **dump and restore**, not `pg_upgrade`: the `ghcr.io/immich-app/postgres` image ships exactly one major's binaries, and `pg_upgrade` needs both. The restore also rebuilds the vchord indexes at the new extension version, which VectorChord asks for after any vchord change anyway.
 
@@ -10,7 +10,7 @@ It is a **dump and restore**, not `pg_upgrade`: the `ghcr.io/immich-app/postgres
 
 **Never start the stack on the new compose file before the migration has run.**
 
-The data directory moves with the major (see below), so a `make start` on the new checkout finds nothing at the new path and initialises an empty cluster, in which `config/postgres/init-databases.sh` creates all eight roles and all eight *empty* databases. Every service then connects successfully — to nothing: Nextcloud reports itself uninstalled, Immich re-runs its migrations, and both start writing. The old data is still intact, but you are now merging two divergent clusters instead of migrating one.
+The data directory moves with the major (see below), so a `make start` on the new checkout finds nothing at the new path and initialises an empty cluster, in which `config/postgres/init-databases.sh` creates all nine roles and all nine *empty* databases. Every service then connects successfully — to nothing: Nextcloud reports itself uninstalled, Immich re-runs its migrations, and both start writing. The old data is still intact, but you are now merging two divergent clusters instead of migrating one.
 
 Between checking out the new compose file and finishing `make pg-upgrade`, the only safe commands are the ones on this page. Not `make start`, not `make update`, not `make restart`, and not the `pi-pcloud` service starting on its own after a reboot — if the host reboots mid-procedure, run the migration before doing anything else.
 
@@ -39,7 +39,7 @@ A new major lands in a new directory beside the current one, and the old cluster
 
    `vchord.control` sets `superuser = true`, so the `immich` role — deliberately not a superuser — cannot install or update it. `scripts/postgres-bootstrap.sh` runs `ALTER EXTENSION ... UPDATE` as `postgres` on every boot, which makes vchord bumps *within* a major hands-off. Immich's own `pg_dumpall`-based backup is off in `config/immich/config.yaml` for the same reason; leave it off.
 
-3. **Bump the Backrest client in the same change.** `config/backrest/Dockerfile` pins `postgresqlNN-client`, and `scripts/db-backup.sh` dumps through it. A client older than the server refuses to dump at all, so an unbumped Backrest silently stops backing up all eight databases the night after the cutover.
+3. **Bump the Backrest client in the same change.** `config/backrest/Dockerfile` pins `postgresqlNN-client`, and `scripts/db-backup.sh` dumps through it. A client older than the server refuses to dump at all, so an unbumped Backrest silently stops backing up all nine databases the night after the cutover.
 
 4. **Check free space.** The script refuses to start without 3× the cluster size when the dumps (on `DATA_LOCATION`) and the new cluster share a filesystem, or 2× on each when `POSTGRES_DATA_LOCATION` puts them on different ones.
 
@@ -70,7 +70,7 @@ docker exec pi-postgres psql -U postgres -Atc 'SHOW server_version;'
 make pg-upgrade to=$(grep -m1 'image: ghcr.io/immich-app/postgres:' compose/compose-core.yaml | awk '{print $2}')
 ```
 
-`make pg-upgrade` then, in order: pulls the target image, **stops only the Postgres-backed services** (plus Backrest, so no scheduled dump fires mid-window), dumps roles and all eight databases, counts every row in every table, stops Postgres, starts a throwaway container on the new data directory, restores into it, runs `ANALYZE` per database, **re-counts every table and compares the two lists whole**, and refuses to touch `compose/compose-core.yaml` if they differ at all. On a mismatch it stops with the old cluster untouched and the new one left in place for inspection.
+`make pg-upgrade` then, in order: pulls the target image, **stops only the Postgres-backed services** (plus Backrest, so no scheduled dump fires mid-window), dumps roles and all nine databases, counts every row in every table, stops Postgres, starts a throwaway container on the new data directory, restores into it, runs `ANALYZE` per database, **re-counts every table and compares the two lists whole**, and refuses to touch `compose/compose-core.yaml` if they differ at all. On a mismatch it stops with the old cluster untouched and the new one left in place for inspection.
 
 **The DNS/VPN path never stops.** Pi-hole, unbound, headscale and tailscale use no Postgres, so tailnet devices keep resolving and routing through the cutover. What the window costs: the stopped services are unreachable, and SSO logins fail while Authelia is down. The writers stop *before* the dump so nothing written in between goes missing from the new cluster.
 
@@ -135,7 +135,7 @@ Do these in order — each one exercises a different failure mode, and the first
 | 5 | **Vaultwarden** | Unlock the vault and open one entry | Its diesel migrations ran against restored data |
 | 6 | **Nextcloud** | `docker exec pi-nextcloud php occ status` then `docker exec pi-nextcloud php occ db:add-missing-indices` | `installed: true` and no missing indices; a `dbpassword` mismatch shows here first |
 | 7 | **Open WebUI** | Load a past conversation, not just the login page | SQLAlchemy reads restored history rather than an empty database |
-| 8 | Backups still work | Run the Backrest plan by hand and check all eight `db-backup.sh` hooks succeed | The client/server major mismatch from step 5 of the cutover |
+| 8 | Backups still work | Run the Backrest plan by hand and check all nine `db-backup.sh` hooks succeed | The client/server major mismatch from step 5 of the cutover |
 | 9 | Row counts | Already verified by the script; `--keep-dumps` leaves `counts.before`/`counts.after` for a second look | — |
 
 Only once all nine pass, delete the old cluster. It is the rollback and cannot be regenerated, so keep it until you are sure — it costs disk, not correctness:

@@ -59,8 +59,8 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **socket-proxy** | Read-only filter in front of the Docker API: container lists, inspects and events, nothing else — see [Security](SECURITY.md#the-docker-socket) | Traefik, Homepage, Uptime Kuma |
 | **Authelia** | SSO portal, OIDC provider, forward-auth backend | all users |
 | **LLDAP** | The user and group directory — one source of truth | Authelia, Nextcloud, Dockhand |
-| **PostgreSQL** | Database for Nextcloud, Immich, Authelia, LLDAP, Vaultwarden, Open WebUI, FreshRSS, Forgejo | app containers |
-| **Redis (Valkey)** | Session store and cache, password-protected — see [Security](SECURITY.md#the-shared-redis-is-authenticated) | Authelia, Immich, Nextcloud, AIOMetadata |
+| **PostgreSQL** | Database for Nextcloud, Immich, Authelia, LLDAP, Vaultwarden, Open WebUI, FreshRSS, Forgejo, Paperless-ngx | app containers |
+| **Redis (Valkey)** | Session store and cache, password-protected — see [Security](SECURITY.md#the-shared-redis-is-authenticated) | Authelia, Immich, Nextcloud, AIOMetadata, Paperless-ngx |
 | **Pi-hole** | Ad blocking, local DNS for `*.<HOST_NAME>` | LAN and VPN clients |
 | **Unbound** | Recursive resolver — walks the delegation tree itself | Pi-hole only |
 | **Headscale** | Self-hosted Tailscale control plane | VPN clients, from anywhere |
@@ -68,6 +68,7 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Tailscale** | The Pi's own VPN node; advertises the LAN and an exit node | your devices |
 | **Nextcloud** | Files, sharing, collaboration | users |
 | **Immich** | Photo and video library with ML tagging | users |
+| **Paperless-ngx** | Document archive: OCRs what it imports (French and English by default), indexes the text for full-text search and files each original as `<year>/<correspondent>/<title>`. Webserver, consumer, task worker and scheduler in one container; Celery's broker on Redis database 2 | users, and its mobile apps through the API |
 | **immich-machine-learning** | Immich's ML worker: face recognition, text recognition (OCR) and multilingual CLIP search (`ViT-B-16-SigLIP2__webli`, set in `config/immich/config.yaml`) | Immich only |
 | **Vaultwarden** | Bitwarden-compatible password manager | Bitwarden clients |
 | **n8n** | Workflow automation | users |
@@ -165,7 +166,7 @@ Persistent state is split deliberately:
 | Where | What | Why |
 |-------|------|-----|
 | `${DATA_LOCATION}` (default `./data`) | `nextcloud`, `immich`, `authelia-config`, `lldap`, `vaultwarden`, `uptime-kuma`, `backrest`, `download`, `comics`, `manga`, `n8n`, `open-webui`, `agentgateway`, … | Anything you would miss, sized for media. Backrest mounts most of it read-only |
-| `${POSTGRES_DATA_LOCATION}` (defaults to `${DATA_LOCATION}`) | `postgres18` — the cluster shared by Immich, Nextcloud, Authelia, lldap, Open WebUI, Vaultwarden, FreshRSS and Forgejo | **Point this at solid-state storage.** ~1 GB, and the only thing here that suffers from sharing a spindle with media I/O. See below |
+| `${POSTGRES_DATA_LOCATION}` (defaults to `${DATA_LOCATION}`) | `postgres18` — the cluster shared by Immich, Nextcloud, Authelia, lldap, Open WebUI, Vaultwarden, FreshRSS, Forgejo and Paperless-ngx | **Point this at solid-state storage.** ~1 GB, and the only thing here that suffers from sharing a spindle with media I/O. See below |
 | Named Docker volumes | Pi-hole, Redis, Headscale, Beszel, ntfy, Kavita config, Tuwunel (database, media, backups), OpenClaw state, llama.cpp weights, Prometheus TSDB, Grafana, … | Smaller state, and the write-heavy or regenerable state that belongs on the fast root filesystem rather than in backups |
 
 `DATA_LOCATION` is usually the largest disk available, which on a Pi is usually an external USB one. That is the right home for originals and downloads and the wrong home for a database: a rotational disk serves random reads at tens of IOPS, and consumer USB-SATA bridges commonly acknowledge a flush before the data reaches the platter, which is a corrupt cluster after a power cut rather than a slow one. `POSTGRES_DATA_LOCATION` exists so the cluster can sit on the root NVMe while the media stays on the big disk. Postgres writes a few hundred MB a day there, so the flash wear it adds is immaterial.
@@ -398,6 +399,23 @@ mount is added to its list. It is idempotent and can be re-run by hand:
 docker exec -u www-data pi-nextcloud sh /docker-entrypoint-hooks.d/post-installation/20-external-storage.sh
 ```
 
+### Paperless documents in Nextcloud
+
+The same hook adds two mounts for Paperless-ngx, for the `admin` group like the others:
+
+| Mount | Path | Access |
+|-------|------|--------|
+| `Paperless` | `paperless/media/documents/originals` | read-only, in the bind and as a mount option |
+| `Paperless inbox` | `paperless/consume` | read-write, through the same uid 33 ACL as the libraries |
+
+Paperless owns its originals: it renames and moves one when its title, correspondent or
+date changes, so Nextcloud only reads them. A file dropped in `Paperless inbox` is
+imported, OCR'd, then deleted from there and shows up under `Paperless`. Subfolders are
+read too, left behind empty, and each folder name becomes a tag: Paperless keeps a file's name but not its
+path, and files its originals as `<year>/<correspondent>/<title>`. A folder tree copied
+rather than moved into the inbox therefore stays as it was in Nextcloud. Both mounts exist even when the `paperless` profile is off, and
+stay empty.
+
 The bind mounts are read-write, but Nextcloud's PHP runs as uid 33 while the tree
 belongs to uid/gid 1000 in mode 0755, so `scripts/nextcloud-pre-start.sh` grants uid 33
 write access with a POSIX ACL, including a *default* ACL that new files and directories
@@ -409,6 +427,10 @@ inherit. Two tempting alternatives do not work:
 - **`chmod -R g+w`.** qBittorrent, Kapowarr and Shelfmark all run with umask 022, so
   every directory they create afterwards comes back `0755` and Nextcloud loses access to
   exactly the new downloads. A default ACL is inherited whatever the umask.
+
+The same ACL grants the tree's owner (uid 1000) access to what Nextcloud creates, since a
+folder made in the Files app is uid 33's in mode `0755`. Without it, Paperless could not
+delete a file it imported from a subfolder of its inbox.
 
 The trade-off is deliberate: `Downloads` is writable too, and qBittorrent seeds from
 there, so deleting a file in Nextcloud can break the torrent still serving it. Kapowarr's

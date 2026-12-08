@@ -21,6 +21,9 @@
 # `rwX`, not `rwx`, for the access entry: capital X grants execute on
 # directories only, so files do not come out spuriously executable.
 #
+# uid 1000 gets the same entries back: a folder made in the Files app is uid
+# 33's in mode 0755, so Paperless could not delete what it imported from it.
+#
 # A pre-start hook (scripts/stack-up.sh). Idempotent, and cheap enough to run
 # every boot - the whole tree is a few hundred entries.
 
@@ -32,10 +35,12 @@ set -eu
 # Debian's 33. If a future image moves it, Nextcloud keeps read access and the
 # Files app starts refusing writes - visible, not silent.
 NEXTCLOUD_UID="${NEXTCLOUD_UID:-33}"
+# The uid every PUID here and Paperless's USERMAP_UID default to.
+SERVICES_UID=1000
 
-# The roots behind the files_external mounts. download/ covers the books/ and
-# audiobooks/ mounts, which are subdirectories of it.
-MEDIA_DIRS="download comics manga"
+# The roots behind the writable files_external mounts. download/ covers the
+# books/ and audiobooks/ mounts, which are subdirectories of it.
+MEDIA_DIRS="download comics manga paperless/consume"
 
 main() {
     local data_location="" dir="" applied=0
@@ -49,7 +54,7 @@ main() {
 
     for dir in $MEDIA_DIRS; do
         [ -d "$data_location/$dir" ] || continue
-        if setfacl -R -m "d:u:${NEXTCLOUD_UID}:rwx" -m "u:${NEXTCLOUD_UID}:rwX" "$data_location/$dir" 2>/dev/null; then
+        if setfacl -R -m "d:u:${NEXTCLOUD_UID}:rwx,u:${NEXTCLOUD_UID}:rwX,d:u:${SERVICES_UID}:rwx,u:${SERVICES_UID}:rwX" "$data_location/$dir" 2>/dev/null; then
             applied=$((applied + 1))
         else
             # Not fatal: a filesystem without ACL support, or a non-root run

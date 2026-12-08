@@ -17,12 +17,12 @@ sql_escape() {
 }
 
 # Role name and database name are identical for every service.
-SERVICES="immich nextcloud authelia lldap open-webui vaultwarden freshrss forgejo"
+SERVICES="immich nextcloud authelia lldap open-webui vaultwarden freshrss forgejo paperless"
 
 # Roles a container holding PASSWORD must not open, each with a password file
 # from scripts/postgres-pre-start.sh. Kept out of rotate-password.sh; on an
 # existing cluster, a role added here needs `make rotate-secret TARGET=postgres-roles`.
-OWN_PASSWORD_SERVICES="vaultwarden authelia lldap"
+OWN_PASSWORD_SERVICES="vaultwarden authelia lldap paperless"
 OWN_PASSWORD_DIR=/run/secrets/postgres
 
 role_password() {

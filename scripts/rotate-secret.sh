@@ -584,6 +584,13 @@ rotate_redis_auth() {
             fail "aiometadata-pre-start.sh failed"
     fi
     recreate_enabled aiometadata || fail "could not recreate aiometadata"
+
+    # Paperless takes the whole URL from a file paperless-pre-start.py renders,
+    # and restarts the container itself when it changes.
+    if enabled_services | grep -qx paperless; then
+        run_script paperless-pre-start.py >/dev/null ||
+            fail "paperless-pre-start.py failed"
+    fi
 }
 
 rotate_vaultwarden() {
@@ -664,9 +671,11 @@ rotate_postgres_roles() {
     done
 
     for _role in $_roles; do
-        [ -f "$SCRIPT_DIR/${_role}-pre-start.sh" ] || continue
         enabled_services | grep -qx "$_role" || continue
-        run_script "${_role}-pre-start.sh" >/dev/null || fail "${_role}-pre-start.sh failed"
+        for _hook in "${_role}-pre-start.sh" "${_role}-pre-start.py"; do
+            [ -f "$SCRIPT_DIR/$_hook" ] || continue
+            run_script "$_hook" >/dev/null || fail "$_hook failed"
+        done
     done
     # --force: the files changed, the service definitions did not.
     # shellcheck disable=SC2086  # deliberate word splitting into a service list

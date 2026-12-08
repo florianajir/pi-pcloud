@@ -1,7 +1,7 @@
 #!/bin/sh
-# Mount the qBittorrent downloads folder and the reading libraries as external
-# storage so any file (not just photos, unlike Immich) can get a public Nextcloud
-# share link. Restricted to the "admin" group.
+# Mount the qBittorrent downloads folder, the reading libraries and Paperless's
+# documents as external storage so any file (not just photos, unlike Immich) can
+# get a public Nextcloud share link. Restricted to the "admin" group.
 # This runs once, right after a fresh Nextcloud installation. It is idempotent, so
 # on an existing install it can be re-run by hand:
 #   docker exec -u www-data pi-nextcloud sh /docker-entrypoint-hooks.d/post-installation/20-external-storage.sh
@@ -16,13 +16,17 @@ set -u
 
 OCC="php /var/www/html/occ"
 MOUNT_GROUP="admin"
-# "<mount point>:<path inside this container>". The paths are read-only bind mounts
-# declared on the nextcloud service in compose/compose-cloud.yaml; keep the two lists in step.
+# "<mount point>:<path inside this container>[:readonly]". The paths are bind
+# mounts declared on the nextcloud service in compose/compose-cloud.yaml; keep the
+# two lists in step. `readonly` goes with a `:ro` bind, so the Files app offers no
+# edit that would fail.
 MOUNTS="Downloads:/mnt/qbittorrent-downloads
 Comics:/mnt/library-comics
 Manga:/mnt/library-manga
 Books:/mnt/library-books
-Audiobooks:/mnt/library-audiobooks"
+Audiobooks:/mnt/library-audiobooks
+Paperless:/mnt/paperless-documents:readonly
+Paperless inbox:/mnt/paperless-inbox"
 
 # Never fatal, and never aborts the remaining mounts: one missing bind mount must not
 # cost the others. Callers treat a non-zero return as "this mount was skipped".
@@ -60,6 +64,7 @@ existing_mount_id() {
 configure_mount() {
   local_name="$1"
   local_path="$2"
+  local_readonly="$3"
   CREATED=""
 
   [ -d "$local_path" ] || warn_and_skip "$local_path not mounted into this container" || return 1
@@ -95,8 +100,10 @@ configure_mount() {
   # per mount, as the web UI does.
   $OCC files_external:option "$MOUNT_ID" filesystem_check_changes 1 \
     || warn_and_skip "filesystem_check_changes failed for mount $MOUNT_ID" || return 1
+  $OCC files_external:option "$MOUNT_ID" readonly "$local_readonly" \
+    || warn_and_skip "readonly failed for mount $MOUNT_ID" || return 1
 
-  echo "External storage '$local_name' (id $MOUNT_ID) -> $local_path, group '$MOUNT_GROUP', sharing on, change detection on"
+  echo "External storage '$local_name' (id $MOUNT_ID) -> $local_path, group '$MOUNT_GROUP', sharing on, change detection on, read-only $local_readonly"
 }
 
 # IFS newline so a mount point may contain spaces; the path never does.
@@ -105,7 +112,10 @@ IFS='
 '
 for entry in $MOUNTS; do
   IFS="$OLD_IFS"
-  configure_mount "${entry%%:*}" "${entry#*:}" || true
+  path_and_flag="${entry#*:}"
+  readonly_flag=false
+  [ "${path_and_flag#*:}" = readonly ] && readonly_flag=true
+  configure_mount "${entry%%:*}" "${path_and_flag%%:*}" "$readonly_flag" || true
   IFS='
 '
 done

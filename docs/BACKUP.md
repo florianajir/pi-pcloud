@@ -14,8 +14,8 @@ under [The `.env` file, twice](#the-env-file-twice).
 | | `s3-backup` |
 |---|---|
 | **Runs** | Nightly at 04:00 |
-| **Backs up** | `/userdata/` — Immich, Nextcloud (data, config, themes), LLDAP, Vaultwarden, Uptime Kuma, Authelia config and secrets, the passwords of the Postgres roles that do not share `PASSWORD`, Beszel, Open WebUI, Headscale (node keys, ACLs), Headplane, n8n, ntfy ACLs, Kavita, Pi-hole, Traefik's ACME certificates, qBittorrent, Prowlarr, Kapowarr, Shelfmark, Audiobookshelf, FreshRSS, Trilium, changedetection.io (watch list, settings and history), Forgejo (bare repositories and LFS objects — a branch pushed only to this forge exists nowhere else), Agentgateway, AIOStreams, AIOMetadata, Tuwunel (uploads and the RocksDB backup described below), OpenClaw (workspaces, sessions and the Matrix crypto state its device needs to stay trusted) |
-| **Excludes** | Caches, previews, thumbnails and model caches; logs and their rotations; every SQLite `-wal`/`-shm`; Pi-hole's query log, list cache and `gravity.db`; Forgejo's indexes, queues, sessions and generated archives; Trilium's own rotating copies; OpenClaw's installed plugin, sync git directories and knowledge-base export — all regenerable, or replaced by a consistent copy (below). `/userdata/tuwunel-backups/**` is re-included after the `*.log` exclusion, because its RocksDB write-ahead logs carry that extension |
+| **Backs up** | `/userdata/` — Immich, Nextcloud (data, config, themes), LLDAP, Vaultwarden, Uptime Kuma, Authelia config and secrets, the passwords of the Postgres roles that do not share `PASSWORD`, Beszel, Open WebUI, Headscale (node keys, ACLs), Headplane, n8n, ntfy ACLs, Kavita, Pi-hole, Traefik's ACME certificates, qBittorrent, Prowlarr, Kapowarr, Shelfmark, Audiobookshelf, FreshRSS, Trilium, changedetection.io (watch list, settings and history), Paperless-ngx (originals, OCR'd archive copies and the consumption queue), Forgejo (bare repositories and LFS objects — a branch pushed only to this forge exists nowhere else), Agentgateway, AIOStreams, AIOMetadata, Tuwunel (uploads and the RocksDB backup described below), OpenClaw (workspaces, sessions and the Matrix crypto state its device needs to stay trusted) |
+| **Excludes** | Caches, previews, thumbnails and model caches; logs and their rotations; every SQLite `-wal`/`-shm`; Pi-hole's query log, list cache and `gravity.db`; Forgejo's indexes, queues, sessions and generated archives; Paperless-ngx's search index and thumbnails; Trilium's own rotating copies; OpenClaw's installed plugin, sync git directories and knowledge-base export — all regenerable, or replaced by a consistent copy (below). `/userdata/tuwunel-backups/**` is re-included after the `*.log` exclusion, because its RocksDB write-ahead logs carry that extension |
 | **Databases** | Dumped or copied by pre-snapshot hooks — see [Databases](#databases) |
 | **Retention** | 7 daily, 4 weekly, 4 monthly |
 | **Maintenance** | Prune Sundays at 03:00 (25% unused); monthly integrity check that also re-reads 5% of the pack data; stale locks released before every run |
@@ -47,13 +47,13 @@ restorable from the Beszel admin UI.
 
 `scripts/db-backup.sh` runs as a pre-snapshot hook and writes a plain-SQL `pg_dump` of
 each database — `nextcloud` and `vaultwarden` (fatal on error), `authelia`, `lldap`,
-`open-webui`, `immich`, `freshrss`, `forgejo` — as `<service>-sqlbkp_<timestamp>.bak`:
+`open-webui`, `immich`, `freshrss`, `forgejo`, `paperless` — as `<service>-sqlbkp_<timestamp>.bak`:
 
 | Database | Dumps under `DATA_LOCATION` |
 |----------|-----------------------------|
 | `nextcloud` | `nextcloud-config/backups/` (keeps `NEXTCLOUD_SQL_BACKUP_KEEP`) |
 | `authelia` | `authelia-config/backups/` |
-| `immich`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo` | `<name>/backups/` |
+| `immich`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo`, `paperless` | `<name>/backups/` |
 
 Seven are kept per database unless stated. They sit on the data disk as well as in the
 snapshot, so a lost root disk does not take them.
@@ -271,8 +271,8 @@ docker compose exec -T postgres psql -U postgres -d immich \
   < <DATA_LOCATION>/immich/backups/immich-sqlbkp_<timestamp>.bak
 ```
 
-Repeat for `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss` and
-`forgejo`, from the directories in [PostgreSQL dumps](#postgresql-dumps).
+Repeat for `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`,
+`forgejo` and `paperless`, from the directories in [PostgreSQL dumps](#postgresql-dumps).
 
 ### 6. Install
 

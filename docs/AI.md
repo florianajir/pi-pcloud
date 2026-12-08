@@ -1093,6 +1093,7 @@ One `.env` variable, `DEFAULT_LANGUAGE`, sets the language of everything in the 
 | Which Piper voice reads answers aloud | matched against the voices baked into the image |
 | The new-chat suggestion tiles | written in that language by `scripts/open-webui-bootstrap.sh` |
 | The assistant's [morning photos](#photos-from-a-year-ago) | the caption's words (French, else English) and the date, by `config/openclaw/plugins/immich` |
+| Paperless-ngx's OCR | that language plus English, by `scripts/paperless-pre-start.py`; the image ships models for English, French, German, Italian and Spanish only, and anything else OCRs in English |
 
 `fr-FR` and `en-US` are the two tags with voices shipped. Anything else still works — the interface has its own translations, and Piper picks the closest voice it has (`fr-BE` finds `fr_FR-siwis-medium`; `de-DE` warns in the log and uses English until you add a German voice to `VOICES` in `config/piper/Dockerfile`). To name a voice outright instead of matching the language, set `PIPER_DEFAULT_VOICE` on the service.
 

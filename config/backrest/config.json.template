@@ -65,6 +65,8 @@
         "/userdata/forgejo/gitea/repo-archive",
         "/userdata/forgejo/gitea/tmp",
         "/userdata/forgejo/gitea/log",
+        "/userdata/paperless/data/index",
+        "/userdata/paperless/media/documents/thumbnails",
         "/userdata/openclaw/npm",
         "/userdata/openclaw/sync",
         "/userdata/openclaw/knowledge",
@@ -176,6 +178,13 @@
           "onError": "ON_ERROR_IGNORE",
           "actionCommand": {
             "command": "/bin/sh /hooks/db-backup.sh forgejo"
+          }
+        },
+        {
+          "conditions": ["CONDITION_SNAPSHOT_START"],
+          "onError": "ON_ERROR_IGNORE",
+          "actionCommand": {
+            "command": "/bin/sh /hooks/db-backup.sh paperless"
           }
         },
         {

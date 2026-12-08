@@ -61,7 +61,9 @@ fi
 # homepage-pre-start.sh after it too: homepage mounts the OIDC client secret
 # that one generates. postgres-pre-start.sh before lldap-pre-start.sh and
 # vaultwarden-pre-start.sh, which build their connection strings from the role
-# passwords the former writes.
+# passwords the former writes, and before paperless-pre-start.py, which copies
+# one. paperless-pre-start.py before nextcloud-pre-start.sh: it creates the
+# directories Nextcloud binds and grants an ACL on.
 # No comments inside the list - it is word-split, so a '#' there is an entry,
 # not a comment.
 PRE_START_HOOKS='
@@ -85,6 +87,7 @@ kapowarr:kapowarr-pre-start.sh
 kavita:kavita-pre-start.sh
 shelfmark:shelfmark-pre-start.sh
 audiobookshelf:audiobookshelf-pre-start.sh
+paperless:paperless-pre-start.py
 nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh
 agentgateway,open-webui,openclaw:agentgateway-pre-start.sh
