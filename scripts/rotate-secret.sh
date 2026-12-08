@@ -664,9 +664,11 @@ rotate_postgres_roles() {
     done
 
     for _role in $_roles; do
-        [ -f "$SCRIPT_DIR/${_role}-pre-start.sh" ] || continue
         enabled_services | grep -qx "$_role" || continue
-        run_script "${_role}-pre-start.sh" >/dev/null || fail "${_role}-pre-start.sh failed"
+        for _hook in "${_role}-pre-start.sh" "${_role}-pre-start.py"; do
+            [ -f "$SCRIPT_DIR/$_hook" ] || continue
+            run_script "$_hook" >/dev/null || fail "$_hook failed"
+        done
     done
     # --force: the files changed, the service definitions did not.
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
