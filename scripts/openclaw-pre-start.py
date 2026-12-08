@@ -10,7 +10,7 @@ container no route out (compose.yaml, the `assistant` network). Its windows on
 the web are web_search through the stack's SearXNG, which returns snippets, not
 pages, and maigret_search, which sends a username to maigret's fixed list of
 sites and returns site names and links. system_status reads the host through
-system-tools, which takes a topic and nothing else, and immich_on_this_day reads
+system-tools, which takes a topic and nothing else, and the Immich tools read
 a person's own photos with an API key of theirs.
 
 One agent per person. The upstream trust model treats everyone allowed to DM a
@@ -241,7 +241,7 @@ def system_status_plugin(people, family_room):
 
 
 def immich_plugin(people, timezone, locale, host_name):
-    """immich_on_this_day for every person's agent that has an API key, and the
+    """immich_search and immich_on_this_day for every person's agent that has an API key, and the
     hook that answers their morning job; never the family room's: the photos
     are one person's own. With Immich off it lists nobody, and stays loaded:
     the morning jobs outlive it, and its hook keeps them silent rather than
@@ -256,7 +256,7 @@ def immich_plugin(people, timezone, locale, host_name):
             "keyDir": IMMICH_KEYS,
             "timezone": timezone,
             "locale": locale,
-            # Where a person opens Immich, for the link to the rest of the day.
+            # Where a person opens Immich, for the links the tools and the morning photos give.
             "webUrl": f"https://immich.{host_name}",
             "agents": [person["agent"] for person in people],
         },

@@ -302,7 +302,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | The maigret search | `config/openclaw/plugins/maigret/` |
 | What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
 | The server's status | `config/openclaw/plugins/system-status/` |
-| The photos from a year ago | `config/openclaw/plugins/immich/`, the keys from `scripts/immich-server-bootstrap.py`, the morning jobs from `scripts/openclaw-morning-photos-bootstrap.py` |
+| The photo search and the photos from a year ago | `config/openclaw/plugins/immich/`, the keys from `scripts/immich-server-bootstrap.py`, the morning jobs from `scripts/openclaw-morning-photos-bootstrap.py` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -680,6 +680,34 @@ the Pi's figures. Like maigret, it follows the service through `pi-pcloud.reconf
   unknown agent, which topics it offers and whether it refuses an admin one, and checks that the
   plugin sorts every topic `config/system-tools/app.py` serves.
 
+### Photo search
+
+`immich_search` finds a person's photos and videos in their own Immich by what they show, described in
+any language ("la plage l'été dernier", "Léa au ski"), through Immich's smart search: the CLIP model
+runs on the Pi, and is the multilingual `ViT-B-16-SigLIP2__webli` set in `config/immich/config.yaml`.
+
+- **Links, not photos.** It returns the ten closest, best first. Each comes with its date and place,
+  whether it is a video or a favourite, and a link to it in Immich (`https://immich.<HOST_NAME>/photos/<id>`).
+  A last link opens the same search in Immich's web app. No image reaches the model, and the tool
+  tells it so. The links open where Immich does, on the LAN or the tailnet, behind the person's own
+  sign-in.
+- **A period and people.** `from` and `to` bound when the photos were taken, in UTC, so a photo near
+  midnight can land a day off. `people` names people Immich recognised, who must all be in the
+  photo, matched as Immich names them, accents and case aside. Immich looks names up by similarity,
+  so the tool keeps only a name it is, or one with a word that starts with it: an unknown name, one
+  that is only similar ("Marie" for "Maria"), several names that start the same, or two people with
+  the same name are said back rather than guessed. Only the timeline is searched: archived, hidden
+  and locked photos stay out, and photos a partner shares into the person's timeline come in.
+- **Closest, not certain.** Smart search ranks every photo and has no "no match", so the tool says
+  these are the closest and tells the model to describe nothing it was not given.
+- **The same key** as the photos from a year ago, below, which also carries `person.read` to look
+  names up.
+- **Tested** without the model, which CI does not download. `make openclaw-check` runs the tool
+  against a stand-in Immich: who gets it, the request it sends, the names it resolves, and that it
+  returns links and never a photo. `make smoke` checks the running image's API document for the
+  search operations and fields, and CI checks that the key carries exactly the bootstrap's
+  permissions.
+
 ### Photos from a year ago
 
 Every morning at 8, each person who has an Immich account and talks to the assistant gets the photos
@@ -712,7 +740,7 @@ so a morning job left behind stays silent.
   the photos with the message tool. The photos go from Immich to the workspace (`media/immich/`, pruned
   after a week like Nextcloud's) and on to the person through Matrix, never to the model.
 - **An API key per person, minted by Immich's bootstrap.** Everyone with an Immich account gets a key
-  named "Family assistant (OpenClaw)", limited to `asset.read`, `asset.view` and `album.read`, which
+  named "Family assistant (OpenClaw)", limited to `asset.read`, `asset.view`, `album.read` and `person.read`, which
   they see and can delete under API keys in Immich's account settings. Immich's API mints a key only for
   the account that asks, so `scripts/immich-server-bootstrap.py` writes the row into Immich's database as
   Immich itself does — the secret's SHA-256 digest — then tries the key against Immich and drops it,
@@ -721,7 +749,7 @@ so a morning job left behind stays silent.
   `openclaw-bootstrap.py` caches the people and before the morning photos' hook, so a first start
   converges in one pass. The secret goes to `${DATA_LOCATION}/openclaw/secrets/immich/`, mounted outside
   every workspace. A key deleted in Immich
-  is not minted again until its file is removed. The family room's agent never gets the tool.
+  is not minted again until its file is removed. The family room's agent never gets either tool.
 - **The next morning.** An Immich account exists only after its owner's first sign-in, and the job
   goes to the person's conversation with the assistant — by its room ID, not their Matrix ID, so never
   to the weekly check's room — which exists once they have written to it. `openclaw-immich.timer` runs

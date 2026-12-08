@@ -1,8 +1,9 @@
 /**
- * A person's photos of this day a year ago, from their own Immich: the
- * immich_on_this_day tool when they ask, and their morning job, answered by
- * before_agent_reply with the photos and a caption written here, so it never
- * reaches the model and a day without photos costs nothing.
+ * A person's photos, from their own Immich: immich_search finds them by what
+ * they show, and immich_on_this_day gives the best of a day a year ago; their
+ * morning job is answered by before_agent_reply with the photos and a caption
+ * written here, so it never reaches the model and a day without photos costs
+ * nothing.
  *
  * Each agent uses its person's own API key, picked by agent id, never by
  * anything the model says; no key file, no tool. The model gets text only:
@@ -25,6 +26,8 @@ const MAX_YEARS_BACK = 10;
 // Shots this close together are one moment: only the best of them is sent.
 const BURST_MS = 10 * 60 * 1000;
 const SCREENSHOT = /screenshot|screen_shot|capture d.[ée]cran/i;
+const MAX_FOUND = 10;
+const MAX_NAMES_SHOWN = 5;
 const EXTENSIONS = { "image/jpeg": ".jpg", "image/webp": ".webp", "image/png": ".png" };
 
 function keyFileFor(config, agentId) {
@@ -98,6 +101,10 @@ export function pickBest(assets, day, limit = MAX_PHOTOS) {
   return picked.sort((a, b) => takenAt(a) - takenAt(b));
 }
 
+function fold(text) {
+  return String(text).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+}
+
 function place(exif) {
   const parts = [exif?.city || exif?.state, exif?.country].filter(Boolean);
   return [...new Set(parts)].join(", ");
@@ -122,7 +129,7 @@ class Immich {
     });
     if (response.status === 401) throw new Error("Immich refused the person's API key; it may have been deleted.");
     if (response.status === 403) {
-      throw new Error("Immich's API key lacks a permission: it needs asset.read, asset.view and album.read.");
+      throw new Error("Immich's API key lacks a permission: it needs asset.read, asset.view, album.read and person.read.");
     }
     if (!response.ok) throw new Error(`Immich answered ${response.status} for ${method} ${pathAndQuery.split("?")[0]}.`);
     return response;
@@ -153,6 +160,19 @@ class Immich {
       if (!cursor) break;
     }
     return assets;
+  }
+
+  async peopleNamed(name) {
+    const people = await (await this.request(`/search/person?name=${encodeURIComponent(name)}`)).json();
+    return (people ?? []).filter((person) => person.name && !person.isHidden);
+  }
+
+  async smartSearch(query, filter) {
+    const response = await this.request("/search/smart", {
+      method: "POST",
+      body: { query, filter, withExif: true, size: MAX_FOUND },
+    });
+    return (await response.json())?.assets?.items ?? [];
   }
 
   async albumsOf(assetId) {
@@ -279,6 +299,134 @@ function onThisDayTool({ config, keyFile, workspaceDir }) {
   };
 }
 
+function peopleNames(value) {
+  const list = Array.isArray(value) ? value : String(value ?? "").split(",");
+  return list.map((name) => String(name).trim()).filter(Boolean);
+}
+
+function startsAWordOf(fullName, start) {
+  return ` ${fold(fullName)}`.includes(` ${fold(start)}`);
+}
+
+/** Each name as one person Immich knows, or what to tell the person instead. */
+async function whoAre(immich, wanted) {
+  const ids = new Set();
+  for (const name of wanted) {
+    // Immich matches by trigram similarity: "Marie" also finds a lone "Maria".
+    const found = (await immich.peopleNamed(name)).filter((person) => startsAWordOf(person.name, name));
+    const exact = found.filter((person) => fold(person.name) === fold(name));
+    const candidates = exact.length ? exact : found;
+    if (candidates.length === 1) {
+      ids.add(candidates[0].id);
+      continue;
+    }
+    if (candidates.length === 0) {
+      return { problem: `Immich knows no one named "${name}". Ask the person how they are named in Immich, or search without them.` };
+    }
+    const shown = [...new Set(candidates.map((person) => person.name))].slice(0, MAX_NAMES_SHOWN);
+    return {
+      problem: exact.length
+        ? `Immich has ${exact.length} people named "${name}": they can be merged on Immich's People page. Search without them meanwhile.`
+        : `Several people in Immich match "${name}": ${shown.join(", ")}. Ask which one.`,
+    };
+  }
+  // Immich wants as many distinct people as ids: a person named twice would match no photo.
+  return { ids: [...ids] };
+}
+
+function photoLink(config, asset) {
+  return config.webUrl ? `${config.webUrl}/photos/${encodeURIComponent(asset.id)}` : "";
+}
+
+/** The same search in Immich's web app, which reads it from the URL. */
+function searchLink(config, query, takenAt, ids) {
+  if (!config.webUrl) return "";
+  const search = {
+    query,
+    ...(takenAt?.gte ? { takenAfter: takenAt.gte } : {}),
+    // The web app's takenBefore is inclusive: the last millisecond of the day, not the next midnight.
+    ...(takenAt?.lt ? { takenBefore: new Date(Date.parse(takenAt.lt) - 1).toISOString() } : {}),
+    ...(ids.length ? { personIds: ids } : {}),
+  };
+  return `${config.webUrl}/search?query=${encodeURIComponent(JSON.stringify(search))}`;
+}
+
+function searchTool({ config, keyFile }) {
+  return {
+    name: "immich_search",
+    label: "Immich: search photos",
+    description:
+      "Find the person's photos and videos in their own Immich by what they show, described in any language " +
+      '("la plage au coucher du soleil", "un gâteau d\'anniversaire"), optionally between two dates and with people ' +
+      `Immich recognised, by name. Gives the ${MAX_FOUND} closest as links to open in Immich, with when and where, ` +
+      "and a link to the whole search: never the photos themselves, which you do not see.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "What the photos show, in the person's words." },
+        from: { type: "string", description: "Taken on or after this day, YYYY-MM-DD. Left out: no lower bound." },
+        to: { type: "string", description: "Taken on or before this day, YYYY-MM-DD. Left out: no upper bound." },
+        people: {
+          type: "array",
+          items: { type: "string" },
+          description: "Names of people who must all be in the photos, as Immich names them. Left out: anyone.",
+        },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+    async execute(_id, params) {
+      const query = String(params?.query ?? "").trim();
+      if (!query) throw new Error('Say what the photos show, in the person\'s words: "la plage", "Noël chez mamie".');
+      const from = String(params?.from ?? "").trim();
+      const to = String(params?.to ?? "").trim();
+      for (const day of [from, to]) {
+        if (day && !isDay(day)) throw new Error(`"${day}" is not a date: give it as YYYY-MM-DD.`);
+      }
+      if (from && to && from > to) throw new Error(`${from} comes after ${to}: give the earlier day as from.`);
+      const immich = await Immich.open(config, keyFile);
+      const wanted = peopleNames(params?.people);
+      const { ids = [], problem } = await whoAre(immich, wanted);
+      if (problem) return textResult(problem, { count: 0 });
+      // takenAt is UTC: a photo near midnight may land a day off the one named.
+      const takenAt = from || to ? { ...(from ? { gte: shiftDays(from, 0) } : {}), ...(to ? { lt: shiftDays(to, 1) } : {}) } : null;
+      const filter = {
+        visibility: { eq: "timeline" },
+        ...(takenAt ? { takenAt } : {}),
+        ...(ids.length ? { personIds: { all: ids } } : {}),
+      };
+      const found = await immich.smartSearch(query, filter);
+      const scope = [
+        from && to ? `taken from ${from} to ${to}` : from ? `taken from ${from}` : to ? `taken until ${to}` : "",
+        wanted.length ? `with ${wanted.join(" and ")}` : "",
+      ].filter(Boolean);
+      const asked = `"${query}"${scope.length ? `, ${scope.join(", ")}` : ""}`;
+      if (found.length === 0) return textResult(`No photo found for ${asked}. Say so in one line.`, { count: 0 });
+      const lines = found.map((asset, index) => {
+        const facts = [
+          String(asset.localDateTime ?? "").slice(0, 16).replace("T", " "),
+          place(asset.exifInfo),
+          asset.type === "VIDEO" ? "a video" : "",
+          asset.isFavorite ? "a favourite" : "",
+          photoLink(config, asset),
+        ].filter(Boolean);
+        return `${index + 1}. ${facts.join(" - ")}`;
+      });
+      const all = searchLink(config, query, takenAt, ids);
+      return textResult(
+        [
+          `The ${found.length} photos closest to ${asked}, best first:`,
+          ...lines,
+          ...(all ? [`The whole search in Immich: ${all}`] : []),
+          "These are the closest matches, not sure ones, and you have not seen them: give the person the links " +
+            "and the when and where, and describe nothing else.",
+        ].join("\n"),
+        { count: found.length },
+      );
+    },
+  };
+}
+
 /** The morning message, written here rather than by the model: the date, then a link to the rest of the day. */
 export async function morningReply({ config, keyFile, workspaceDir }) {
   const { day, years, photos } = await bestOfDays({ config, keyFile, workspaceDir, days: pastYears(config.timezone) });
@@ -299,8 +447,15 @@ export async function morningReply({ config, keyFile, workspaceDir }) {
 export default {
   id: "immich",
   name: "Immich",
-  description: "The person's photos from a year ago, from their own Immich.",
+  description: "Search the person's photos, and their photos from a year ago, in their own Immich.",
   register(api) {
+    api.registerTool(
+      (ctx) => {
+        const keyFile = keyFileFor(api.pluginConfig, ctx?.agentId);
+        return keyFile ? searchTool({ config: api.pluginConfig, keyFile }) : null;
+      },
+      { names: ["immich_search"] },
+    );
     api.registerTool(
       (ctx) => {
         const keyFile = keyFileFor(api.pluginConfig, ctx?.agentId);
