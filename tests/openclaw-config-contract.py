@@ -25,7 +25,10 @@ every conversation. A second turn asks for a reminder for someone outside the
 family: config/openclaw/plugins/reminder-guard must refuse it, and a release
 that stops calling its hook would let any reminder land in any conversation.
 The guard's rules themselves - who may be reminded, and the isolated, toolless
-run that names its creator - are checked against its handler.
+run that names its creator - are checked against its handler. A third turn
+calls immich_search against tests/openclaw-fake-immich.mjs: the tool sends the
+photos itself, and a release that hands its reply back to the model instead
+would leave the person with links and no photos.
 
 The stack's own plugins (config/openclaw/plugins) also import modules from the
 image by absolute path. A release that moves or renames one breaks that tool at
@@ -75,6 +78,8 @@ DOCTOR_ENV = ["npm_config_offline=true"]
 DOCTOR_TIMEOUT = 600
 FAKE_UPSTREAM = ROOT / "tests" / "openclaw-fake-upstream.mjs"
 FAKE_UPSTREAM_PORT = 4000
+FAKE_IMMICH = ROOT / "tests" / "openclaw-fake-immich.mjs"
+FAKE_IMMICH_PORT = 4001
 TOOL_LOOP_DONE = "TOOL-LOOP-OK"
 TOOL_LOOP_TIMEOUT = 300
 
@@ -358,10 +363,11 @@ def owned_by_root(member):
     return member
 
 
-def tool_loop_failure(image, config, agent, calls=None, expected_result=""):
-    """None when one agent turn completes a tool loop against the stand-in for
-    agentgateway's Gemini route, else why it did not. The stand-in listens on
-    the loopback of the agent's own container, which still has no network.
+def agent_turn(image, config, agent, calls=None, expected_result="", before="", files=()):
+    """One agent turn against the stand-in for agentgateway's Gemini route, or
+    None when it gave no answer in time. The stand-in, and whatever `before`
+    starts from `files`, listen on the loopback of the agent's own container,
+    which still has no network.
 
     The plugins are copied in as root's, not mounted: OpenClaw refuses a
     plugin whose files belong to neither its own uid nor root, and a CI
@@ -379,22 +385,31 @@ def tool_loop_failure(image, config, agent, calls=None, expected_result=""):
         path.write_text(json.dumps(config, indent=2), encoding="utf-8")
         path.chmod(0o644)
         subprocess.run(
-            ["docker", "create", "--name", container, *args, image, "-c", f"{upstream} & {turn}"],
+            ["docker", "create", "--name", container, *args, image, "-c", f"{before}{upstream} & {turn}"],
             capture_output=True,
             check=True,
         )
         try:
-            copy_in_as_root(container, [*MOUNTS, (path, CONFIG_PATH), (FAKE_UPSTREAM, "/opt/fake-upstream.mjs")])
-            result = subprocess.run(
+            copy_in_as_root(
+                container, [*MOUNTS, (path, CONFIG_PATH), (FAKE_UPSTREAM, "/opt/fake-upstream.mjs"), *files]
+            )
+            return subprocess.run(
                 ["docker", "start", "--attach", container],
                 capture_output=True,
                 text=True,
                 timeout=TOOL_LOOP_TIMEOUT + 60,
             )
         except subprocess.TimeoutExpired:
-            return f"no answer within {(TOOL_LOOP_TIMEOUT + 60) // 60} min"
+            return None
         finally:
             subprocess.run(["docker", "rm", "-f", container], capture_output=True)
+
+
+def tool_loop_failure(image, config, agent, calls=None, expected_result=""):
+    """None when one agent turn completes a tool loop, else why it did not."""
+    result = agent_turn(image, config, agent, calls, expected_result)
+    if result is None:
+        return f"no answer within {(TOOL_LOOP_TIMEOUT + 60) // 60} min"
     if result.returncode == 0 and TOOL_LOOP_DONE in result.stdout:
         return None
     try:
@@ -797,6 +812,8 @@ const FOUND = [
     exifInfo: { city: "Biarritz", country: "France" },
   },
   { id: "s2", type: "VIDEO", localDateTime: "2024-08-01T10:05:00.000Z", exifInfo: {} },
+  // Its preview is not made yet.
+  { id: "s3", type: "IMAGE", localDateTime: "2024-08-02T09:00:00.000Z", exifInfo: {} },
 ];
 let empty = false;
 let onlyYear = null;
@@ -817,23 +834,27 @@ globalThis.fetch = async (url, init = {}) => {
   if (pathname === "/api/search/smart") {
     const body = JSON.parse(init.body);
     seen.smart.push(body);
-    return Response.json({ assets: { items: body.query === "nothing" ? [] : FOUND } });
+    const items = { nothing: [], videos: [FOUND[1]], unmade: [FOUND[2]] }[body.query] ?? FOUND;
+    return Response.json({ assets: { items } });
   }
   if (pathname === "/api/albums") {
     return Response.json(searchParams.get("assetId") === "rated" ? [{ albumName: "Lyon trip" }] : []);
   }
+  if (pathname === "/api/assets/s3/thumbnail") return new Response("", { status: 404 });
   if (pathname.endsWith("/thumbnail")) return new Response("jpeg", { headers: { "content-type": "image/jpeg" } });
   return new Response("", { status: 404 });
 };
 const day = "2025-06-14";
 const result = await factory({ agentId: "alice", workspaceDir: "/tmp/ws-alice" }).execute("probe", { date: day });
 const searchTool = factories.immich_search({ agentId: "alice", workspaceDir: "/tmp/ws-alice" });
+const replies = { canDeliverSourceReply: searchTool.canDeliverSourceReply, catalogMode: searchTool.catalogMode };
 const search = async (params) => {
   try {
     const answer = await searchTool.execute("probe", params);
     return {
       text: answer.content.map((item) => item.text ?? "").join("\\n"),
       onlyText: answer.content.every((item) => item.type === "text"),
+      reply: answer.details?.sourceReply ?? null,
     };
   } catch (error) {
     return { error: error.message };
@@ -852,6 +873,8 @@ const searchedForNames = seen.smart.length - smartBefore;
 await search({ query: "la plage", people: ["Léa", "léa"] });
 const namedTwiceBody = seen.smart.at(-1);
 const nothing = await search({ query: "nothing" });
+const videos = await search({ query: "videos" });
+const unmade = await search({ query: "unmade" });
 const refused = [
   await search({}),
   await search({ query: "x", from: "2024-13-01" }),
@@ -879,6 +902,7 @@ const searchesEmpty = seen.searches.length - emptyBefore;
 console.log(JSON.stringify({
   offered,
   offeredSearch,
+  replies,
   found,
   foundBody,
   asStringBody,
@@ -889,6 +913,8 @@ console.log(JSON.stringify({
   searchedForNames,
   namedTwiceBody,
   nothing,
+  videos,
+  unmade,
   refused,
   picked: [...text.matchAll(/filePath "media\\/immich\\/[^/]+\\/([^.]+)\\./g)].map((match) => match[1]),
   text,
@@ -963,7 +989,27 @@ IMMICH_CASES = {
     "an exact name wins over those it starts, accents and case aside; a list may come as text": lambda r: (
         r["asStringBody"]["filter"] == {"visibility": {"eq": "timeline"}, "personIds": {"all": ["p-lea", "p-lea-m"]}}
     ),
-    "links, when and where, never the photos": lambda r: (
+    "the search sends the closest photos itself, under what was asked in the stack's language, and a link": lambda r: (
+        r["replies"] == {"canDeliverSourceReply": True, "catalogMode": "direct-only"}
+        and [url.split("/")[-1] for url in r["found"]["reply"]["mediaUrls"]] == ["s1.jpg"]
+        and all(
+            re.fullmatch(r"/tmp/ws-alice/media/immich/search-\d{4}-\d{2}-\d{2}/s\d\.jpg", url)
+            for url in r["found"]["reply"]["mediaUrls"]
+        )
+        and r["found"]["reply"]["text"].split("\n")[0]
+        == "Tes photos les plus proches de « la plage » avec léa du 1 juin 2024 au 30 septembre 2024"
+        and "Toute la recherche dans Immich : https://immich.test.local/search?query=" in r["found"]["reply"]["text"]
+        and "Sent to the person as photos: 1, with the link" in r["found"]["text"]
+    ),
+    "a video stays a link, and a preview Immich has not made costs that photo, not the search": lambda r: (
+        r["videos"]["reply"] is None
+        and "give the person the links" in r["videos"]["text"]
+        and "Immich answered 404" in r["unmade"].get("error", "")
+    ),
+    "nothing found, or a name to ask about, goes back to the model": lambda r: all(
+        r[name]["reply"] is None for name in ("nothing", "unknown", "ambiguous", "duplicated", "lookalike")
+    ),
+    "the model gets links, when and where, never the photos": lambda r: (
         r["found"]["onlyText"]
         and "2024-07-14 18:32 - Biarritz, France - a favourite - https://immich.test.local/photos/s1"
         in r["found"]["text"]
@@ -1048,6 +1094,42 @@ morning_photos = importlib.util.module_from_spec(_morning_spec)
 _morning_spec.loader.exec_module(morning_photos)
 
 
+def check_search_reply(image):
+    """True when the model's call to immich_search ends the turn with the
+    photos sent: the tool is offered directly, since a call through Tool
+    Search's dispatcher hands its result back to the model instead."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    agent = people[0]["agent"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room, immich=True)
+    key_dir = "/tmp/immich-keys"
+    config["plugins"]["entries"]["immich"]["config"].update(
+        baseUrl=f"http://127.0.0.1:{FAKE_IMMICH_PORT}", keyDir=key_dir
+    )
+    before = (
+        f"mkdir -p {key_dir} && echo contract-key > {key_dir}/{agent}; "
+        f"node /opt/fake-immich.mjs {FAKE_IMMICH_PORT} & "
+    )
+    calls = [{"name": "immich_search", "arguments": {"query": "la plage"}}]
+    result = agent_turn(image, config, agent, calls, before=before, files=[(FAKE_IMMICH, "/opt/fake-immich.mjs")])
+    try:
+        payloads = json.loads(result.stdout[result.stdout.index("{") :]).get("payloads") or []
+    except (AttributeError, ValueError):
+        payloads = []
+    media = [url for payload in payloads for url in payload.get("mediaUrls") or []]
+    if len(media) == 3 and TOOL_LOOP_DONE not in result.stdout:
+        print("PASS immich_search sends its photos without another model step", flush=True)
+        return True
+    seen = result.stdout[-600:] if result else "no answer in time"
+    lines = [
+        "FAIL immich_search sends its photos without another model step",
+        f"  replies: {json.dumps(payloads)[:600] if payloads else seen}",
+        "  Check that the image still honours a tool's canDeliverSourceReply and catalogMode direct-only.",
+    ]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
 def check_morning_photos_command(image):
     """True when every flag openclaw-morning-photos-bootstrap.py creates a job with is
     one the pinned image's `automations add` takes: CI's boot has no
@@ -1085,7 +1167,7 @@ def main():
     tool_loop_passed = check_tool_loop(image)
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
     status_passed = check_system_status(image)
-    immich_passed = check_immich(image) and check_morning_photos_command(image)
+    immich_passed = check_immich(image) and check_search_reply(image) and check_morning_photos_command(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
@@ -1095,7 +1177,7 @@ def main():
     if not status_passed:
         sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
     if not immich_passed:
-        sys.exit("openclaw-config-contract: the photos from past years would reach the wrong person, or no one")
+        sys.exit("openclaw-config-contract: the person's photos would reach the wrong person, or no one")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 
