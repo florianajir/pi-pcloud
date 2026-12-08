@@ -1,13 +1,15 @@
 /**
  * The family assistant's window on each person's own Nextcloud: their files,
- * and through CalDAV their calendars and those shared with them.
+ * through CalDAV their calendars and through CardDAV their address books,
+ * their own and those shared with them.
  *
  * Every tool acts as the person whose agent calls it: the account and its app
  * password are picked from the calling agent's id, never from anything the
- * model says, so one person's agent cannot reach another's files or calendars.
- * The app passwords are minted by scripts/openclaw-bootstrap.py and read here
- * at call time, from a directory outside every workspace. Nothing is ever
- * deleted, moved, shared or overwritten: files and events are only added.
+ * model says, so one person's agent cannot reach another's files, calendars or
+ * contacts. The app passwords are minted by scripts/openclaw-bootstrap.py and
+ * read here at call time, from a directory outside every workspace. Nothing is
+ * ever deleted, moved, shared or overwritten: files and events are only added,
+ * contacts only read.
  *
  * Every parameter is a plain string: agentgateway hands tool schemas to Gemini
  * as they are, and Gemini rejects JSON-Schema keywords such as
@@ -85,6 +87,20 @@ const MAX_FIELD_SHOWN = 200;
 const MAX_NOTES_SHOWN = 300;
 const MAX_TITLE_CHARS = 200;
 const MAX_NOTES_CHARS = 2000;
+const ADDRESS_BOOKS_BODY = `<?xml version="1.0"?>
+<d:propfind xmlns:d="DAV:"><d:prop><d:displayname/><d:resourcetype/></d:prop></d:propfind>`;
+// Every card as jCard, cut down to what the answer shows: Nextcloud keeps a
+// contact's photo inline, and it would weigh more than the rest of the book.
+const CARD_PROPERTIES = ["N", "NICKNAME", "ORG", "TITLE", "TEL", "EMAIL", "ADR", "BDAY", "NOTE", "CATEGORIES"];
+const CARDS_QUERY = `<?xml version="1.0"?>
+<card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">
+<d:prop><card:address-data content-type="application/vcard+json">
+${CARD_PROPERTIES.map((name) => `<card:prop name="${name}"/>`).join("")}
+</card:address-data></d:prop>
+</card:addressbook-query>`;
+const UNLABELLED_TYPES = new Set(["pref", "voice", "internet", "x-internet"]);
+const MIN_NUMBER_DIGITS = 4;
+const MAX_CONTACTS = 25;
 
 function accountFor(config, agentId) {
   const user = config?.accounts?.[agentId];
@@ -276,6 +292,44 @@ class Nextcloud {
     });
     if (response.status !== 201) throw new Error(`Nextcloud answered ${response.status} adding the event.`);
     return url;
+  }
+
+  /** The address books the person sees: their own, those shared with them, and Nextcloud's generated ones. */
+  async addressBooks() {
+    const url = `${this.baseUrl}/remote.php/dav/addressbooks/users/${encodeURIComponent(this.user)}/`;
+    const response = await this.request("PROPFIND", url, {
+      headers: { Depth: "1", "Content-Type": "application/xml" },
+      body: ADDRESS_BOOKS_BODY,
+    });
+    if (response.status !== 207) throw new Error(`Nextcloud answered ${response.status} listing the address books.`);
+    const books = [];
+    for (const entry of byLocalName(await parseXml(await response.text()), "response")) {
+      const [type] = byLocalName(entry, "resourcetype");
+      if (!type || byLocalName(type, "addressbook").length === 0) continue;
+      const href = firstText(entry, "href");
+      books.push({
+        href: href.endsWith("/") ? href : `${href}/`,
+        name: firstText(entry, "displayname") || decodeURIComponent(href.replace(/\/+$/, "").split("/").pop() ?? ""),
+      });
+    }
+    return books;
+  }
+
+  async contacts(book) {
+    const response = await this.request("REPORT", new URL(book.href, this.baseUrl).href, {
+      headers: { Depth: "1", "Content-Type": "application/xml" },
+      body: CARDS_QUERY,
+    });
+    if (response.status !== 207) throw new Error(`Nextcloud answered ${response.status} reading the address book "${book.name}".`);
+    return byLocalName(await parseXml(await response.text()), "address-data")
+      .map((data) => {
+        try {
+          return parseCard(JSON.parse(data.textContent));
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
   }
 
   async search(query) {
@@ -512,19 +566,18 @@ function eventLine(event, timeZone) {
 
 // Within wrapUntrusted's cut, so the model is told what it does not see
 // rather than handed a listing that stops mid-way.
-function eventListing(head, events, timeZone) {
+function boundedListing(head, entries, { max, none, narrower }) {
   const lines = [...head];
   let size = lines.join("\n").length;
   let shown = 0;
-  for (const event of events) {
-    const line = eventLine(event, timeZone);
-    if (shown === MAX_EVENTS || size + line.length + 1 > MAX_TEXT_CHARS - 200) break;
-    lines.push(line);
-    size += line.length + 1;
+  for (const entry of entries) {
+    if (shown === max || size + entry.length + 1 > MAX_TEXT_CHARS - 200) break;
+    lines.push(entry);
+    size += entry.length + 1;
     shown += 1;
   }
-  if (events.length === 0) lines.push("No events.");
-  if (shown < events.length) lines.push(`… and ${events.length - shown} more: ask for fewer days.`);
+  if (entries.length === 0) lines.push(none);
+  if (shown < entries.length) lines.push(`… and ${entries.length - shown} more: ${narrower}.`);
   return { text: lines.join("\n"), shown };
 }
 
@@ -577,7 +630,11 @@ function eventsTool({ config, account }) {
       if (unread.length) {
         head.push(`Could not be read, try again later: ${unread.map((calendar) => clip(calendar.name, MAX_FIELD_SHOWN)).join("; ")}`);
       }
-      const listing = eventListing([...head, ""], events, timeZone);
+      const listing = boundedListing(
+        [...head, ""],
+        events.map((event) => eventLine(event, timeZone)),
+        { max: MAX_EVENTS, none: "No events.", narrower: "ask for fewer days" },
+      );
       const period = days === 1 ? `on ${dayLabel(from)}` : `from ${dayLabel(from)} to ${dayLabel(shiftDay(until, -1))}`;
       const count = listing.shown < events.length ? `${events.length} event(s), ${listing.shown} shown,` : `${events.length} event(s)`;
       return textResult(
@@ -670,6 +727,155 @@ function addEventTool({ config, account }) {
   };
 }
 
+// A jCard value (RFC 7095) is an array for a structured property (N, ADR,
+// ORG), and a multi-valued one (CATEGORIES) has several.
+function cardTexts(property) {
+  return property
+    .slice(3)
+    .flat(Infinity)
+    .map((value) => String(value ?? "").trim())
+    .filter(Boolean);
+}
+
+function cardTypes(params) {
+  const type = params?.type;
+  return (Array.isArray(type) ? type : String(type ?? "").split(","))
+    .map((value) => String(value).trim().toLowerCase())
+    .filter((value) => value && !UNLABELLED_TYPES.has(value));
+}
+
+function postalAddress(value) {
+  const part = (index) => [value?.[index] ?? ""].flat().join(" ").trim();
+  const [box, extended, street, locality, region, code, country] = [0, 1, 2, 3, 4, 5, 6].map(part);
+  return [box, extended, street, [code, locality].filter(Boolean).join(" "), region, country].filter(Boolean).join(", ");
+}
+
+function parseCard(jcard) {
+  if (!Array.isArray(jcard) || jcard[0] !== "vcard" || !Array.isArray(jcard[1])) return null;
+  const card = { name: "", names: [], nicknames: [], orgs: [], titles: [], phones: [], emails: [], addresses: [], birthday: "", notes: [], groups: [] };
+  for (const property of jcard[1]) {
+    if (!Array.isArray(property)) continue;
+    const [name, params] = property;
+    const texts = cardTexts(property);
+    if (texts.length === 0) continue;
+    const labelled = (value) => ({ value, types: cardTypes(params) });
+    if (name === "fn") card.name ||= texts.join(" ");
+    else if (name === "n") card.names.push(...texts);
+    else if (name === "nickname") card.nicknames.push(...texts);
+    else if (name === "org") card.orgs.push(texts.join(", "));
+    else if (name === "title") card.titles.push(...texts);
+    else if (name === "tel") card.phones.push(labelled(texts.join(" ").replace(/^tel:/i, "")));
+    else if (name === "email") card.emails.push(labelled(texts.join(" ").replace(/^mailto:/i, "")));
+    else if (name === "adr" && postalAddress(property[3])) card.addresses.push(labelled(postalAddress(property[3])));
+    else if (name === "bday") card.birthday ||= texts[0];
+    else if (name === "note") card.notes.push(...texts);
+    else if (name === "categories") card.groups.push(...texts);
+  }
+  card.name ||= card.orgs[0] || card.emails[0]?.value || "(no name)";
+  return card;
+}
+
+const significantDigits = (text) => text.replace(/\D/g, "").replace(/^0+/, "");
+
+// A number is matched on its digits, without the leading zeros of a national
+// prefix, so "06 12 34 56 78" and "+33 6 12 34 56 78" find each other.
+function cardMatches(card, query) {
+  if (/^\+?[\d\s().\/-]+$/.test(query)) {
+    const wanted = significantDigits(query);
+    if (wanted.length >= MIN_NUMBER_DIGITS) {
+      return card.phones.some(({ value }) => {
+        const digits = significantDigits(value);
+        return digits.includes(wanted) || (digits.length >= MIN_NUMBER_DIGITS && wanted.endsWith(digits));
+      });
+    }
+  }
+  const haystack = folded(
+    [
+      card.name,
+      ...card.names,
+      ...card.nicknames,
+      ...card.orgs,
+      ...card.titles,
+      ...card.emails.map(({ value }) => value),
+      ...card.addresses.map(({ value }) => value),
+      ...card.notes,
+      ...card.groups,
+    ].join("\n"),
+  );
+  return folded(query)
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word));
+}
+
+function contactText(card) {
+  const about = [...card.orgs, ...card.titles].join(", ");
+  const nicknames = card.nicknames.map((nickname) => `"${clip(nickname, MAX_FIELD_SHOWN)}"`).join(" ");
+  const head = [clip(card.name, MAX_FIELD_SHOWN), nicknames, about && `- ${clip(about, MAX_FIELD_SHOWN)}`].filter(Boolean);
+  const lines = [`- ${head.join(" ")} [${clip(card.book, MAX_FIELD_SHOWN)}]`];
+  const labelled = (items) =>
+    items
+      .map(({ value, types }) => clip(types.length ? `${value} (${types.join(", ")})` : value, MAX_FIELD_SHOWN))
+      .join("; ");
+  if (card.phones.length) lines.push(`  phone: ${labelled(card.phones)}`);
+  if (card.emails.length) lines.push(`  email: ${labelled(card.emails)}`);
+  if (card.addresses.length) lines.push(`  address: ${labelled(card.addresses)}`);
+  if (card.birthday) lines.push(`  birthday: ${clip(card.birthday, MAX_FIELD_SHOWN)}`);
+  if (card.groups.length) lines.push(`  groups: ${clip(card.groups.join(", "), MAX_FIELD_SHOWN)}`);
+  if (card.notes.length) lines.push(`  note: ${clip(card.notes.join(" ").replace(/\s+/g, " "), MAX_NOTES_SHOWN)}`);
+  return lines.join("\n");
+}
+
+function contactsTool({ config, account }) {
+  return {
+    name: "contacts_search",
+    label: "Contacts search",
+    description:
+      "Look someone up in the person's Nextcloud contacts - their own address books and those shared with them: phone numbers, emails, postal addresses, birthday, note. Search by name, company, trade or a word from the note (part of a word is enough: \"plomb\" finds plombier and plomberie), or by part of a phone number to find whose it is. Read-only.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: 'A name, a company, a trade or part of a phone number, e.g. "plomb" or "06 12 34".' },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+    async execute(_id, params) {
+      const query = String(params?.query ?? "").trim();
+      if (!query) throw new Error("Give a name, a company, a trade or part of a phone number to look for.");
+
+      const nextcloud = await Nextcloud.open(config, account);
+      const books = await nextcloud.addressBooks();
+      // One address book that does not answer - a share revoked meanwhile -
+      // must not hide the others.
+      const results = await Promise.allSettled(books.map((book) => nextcloud.contacts(book)));
+      const unread = books.filter((_, index) => results[index].status === "rejected");
+      if (books.length > 0 && unread.length === books.length) throw results[0].reason;
+      const found = results
+        .flatMap((result, index) =>
+          result.status === "fulfilled"
+            ? result.value.filter((card) => cardMatches(card, query)).map((card) => ({ ...card, book: books[index].name }))
+            : [],
+        )
+        .sort((a, b) => folded(a.name).localeCompare(folded(b.name)));
+
+      const head = unread.length
+        ? [`Could not be read, try again later: ${unread.map((book) => clip(book.name, MAX_FIELD_SHOWN)).join("; ")}`, ""]
+        : [];
+      const listing = boundedListing(head, found.map(contactText), {
+        max: MAX_CONTACTS,
+        none: "No contact matches.",
+        narrower: "narrow the search",
+      });
+      const count = listing.shown < found.length ? `${found.length} contact(s), ${listing.shown} shown,` : `${found.length} contact(s)`;
+      return textResult(
+        `${count} matching "${query}":\n${await wrapUntrusted(listing.text, "Nextcloud contacts")}`,
+        { count: found.length, addressBooks: books.length },
+      );
+    },
+  };
+}
+
 const TOOLS = {
   nextcloud_search: searchTool,
   nextcloud_list: listTool,
@@ -677,12 +883,13 @@ const TOOLS = {
   nextcloud_save: saveTool,
   calendar_events: eventsTool,
   calendar_add_event: addEventTool,
+  contacts_search: contactsTool,
 };
 
 export default {
   id: "nextcloud",
   name: "Nextcloud",
-  description: "Files and calendars in the person's own Nextcloud, as that person.",
+  description: "Files, calendars and contacts in the person's own Nextcloud, as that person.",
   register(api) {
     for (const [name, build] of Object.entries(TOOLS)) {
       api.registerTool(

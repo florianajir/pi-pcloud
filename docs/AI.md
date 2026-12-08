@@ -297,7 +297,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | The model | agentgateway's `/assistant/v1` route |
 | Rules every agent gets in its prompt | `config/openclaw/household/AGENTS.md` |
 | Skills: the knowledge base, web search, reminders, what the assistant can do | `config/openclaw/skills/` |
-| The Nextcloud tools: files and calendars | `config/openclaw/plugins/nextcloud/` |
+| The Nextcloud tools: files, calendars and contacts | `config/openclaw/plugins/nextcloud/` |
 | How tool calls are replayed to the model | `config/openclaw/plugins/agentgateway/` |
 | The maigret search | `config/openclaw/plugins/maigret/` |
 | What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
@@ -572,9 +572,9 @@ the recording leaves the house; the transcript goes to the model like any messag
 
 ### Nextcloud
 
-Each person's agent can find, read and save files in that person's own Nextcloud, and read and add
-events in their calendars, through a plugin of this stack's own (`config/openclaw/plugins/nextcloud`)
-with six tools:
+Each person's agent can find, read and save files in that person's own Nextcloud, read and add
+events in their calendars, and look someone up in their contacts, through a plugin of this stack's own
+(`config/openclaw/plugins/nextcloud`) with seven tools:
 
 | Tool | What it does |
 |------|--------------|
@@ -584,15 +584,16 @@ with six tools:
 | `nextcloud_save` | A file from the workspace — an attachment as it arrived, or a note the agent wrote — into any folder, creating the missing ones. An existing file is never replaced: the new one gets a number (`Spec (2).pdf`). Nothing is ever deleted, moved or shared. Only a file inside the workspace can be saved, and no tool accepts a Nextcloud path containing `..` |
 | `calendar_events` | The events of a run of days, seven by default and at most 92, in every calendar the person sees: their own and those shared with them. Nextcloud expands recurring events into their occurrences. Also names the calendars, marking the default one and those the person cannot write to. A calendar that does not answer is named and the others still listed; a listing too long for one answer says how many events it leaves out |
 | `calendar_add_event` | One event, timed or all-day, in the person's default calendar or in another one they can write to, such as a family calendar shared with them. A read-only calendar is refused, and no event is ever changed or deleted |
+| `contacts_search` | The contacts that hold every word asked for — in their name, nickname, company, job title, email, address, note or groups, accents and case aside — or, for a query made of digits, a phone number holding them, leading zeros aside, so `06 12…` and `+33 6 12…` find each other. Searches every address book the person sees: their own, those shared with them, and the two Nextcloud generates, "Accounts" and "Recently contacted". Shows names, phone numbers, emails, postal addresses, birthday, groups and note, at most 25 contacts; read-only |
 
 - **As that person, and only that person.** The bootstrap mints an app password per person with
   `occ user:auth-tokens:add`, named "Family assistant (OpenClaw)": it shows in their Nextcloud
   security settings, where they can revoke it. The plugin picks it by the calling agent's id, in its
-  code — never from what the model says — so one person's agent cannot reach another's files or
-  calendars. The passwords sit in `${DATA_LOCATION}/openclaw/secrets/nextcloud/`, mounted into the
+  code — never from what the model says — so one person's agent cannot reach another's files,
+  calendars or contacts. The passwords sit in `${DATA_LOCATION}/openclaw/secrets/nextcloud/`, mounted into the
   gateway outside every workspace. A Nextcloud account only exists after its owner's first sign-in; until then that person's
   agent simply has no Nextcloud tool, and gets one at the next start. The family room's agent has none,
-  so no calendar either.
+  so no calendar or contacts either.
 - **Calendars through CalDAV.** What a person sees in a shared calendar is what Nextcloud's sharing
   gives them. Times are read and written on the stack's `TIMEZONE` clock; a new event carries that
   zone's clock changes as yearly rules, for the calendar apps that trust them over their own data.
@@ -600,11 +601,15 @@ with six tools:
   one chosen in Nextcloud Calendar's settings, read as CalDAV's `schedule-default-calendar-URL`;
   asking for it makes Nextcloud create a "Personal" calendar for an account that has none. An event
   sends no message, unlike a reminder.
+- **Contacts through CardDAV.** One `addressbook-query` per address book returns every card as jCard,
+  cut down to the properties the answer shows — a contact's photo, stored inline, never leaves
+  Nextcloud — and the plugin matches them itself, which is what lets accents and a number's format
+  differ. The whole listing, address book names included, reaches the model as untrusted content.
 - **By name, on `assistant`.** Nextcloud joins that internal network; the gateway still has no route
   out. `http://nextcloud` passes Nextcloud's trusted-domain check because `OVERWRITEHOST` applies to
   every request.
 - **What it exposes.** The agent holds a person's whole Nextcloud next to untrusted content — web
-  results, the documents themselves, photos, the events someone else puts in a shared calendar. The
+  results, the documents themselves, photos, the events someone else puts in a shared calendar, a shared contact's note. The
   one way out left is a web search: the query goes to the search engines SearXNG asks, so an
   instruction planted somewhere could have the agent search with a document's words. A household rule forbids it; it is a rule, not a guarantee. Writing can at worst leave
   unwanted files or events, never lose one.
@@ -614,11 +619,13 @@ with six tools:
   linkedom for WebDAV's XML, OpenClaw's untrusted-content envelope and its PDF extractor. An image bump
   that moves one makes that tool fail with an error, not the gateway. `make openclaw-check`, which CI
   runs on a bump, imports each of them from the image.
-- **Calendars tested in CI.** CI gives the LLDAP admin a Nextcloud account, lets the bootstrap mint its
-  app password, and runs `tests/openclaw-calendar-contract.mjs` in the gateway against the pinned
-  Nextcloud: events added on the household's clock, read back at the same time, across a clock change
-  and as a recurring series, and no tool for an agent without an account. It writes into that account,
-  so it never runs on a real install.
+- **Calendars and contacts tested in CI.** CI gives the LLDAP admin a Nextcloud account, lets the
+  bootstrap mint its app password, and runs `tests/openclaw-calendar-contract.mjs` and
+  `tests/openclaw-contacts-contract.mjs` in the gateway against the pinned Nextcloud: events added on
+  the household's clock, read back at the same time, across a clock change and as a recurring series;
+  cards written as vCard 3 and 4, found by a word, a nickname or a number in another format, without
+  their photo; and no tool for an agent without an account. They write into that account, so they
+  never run on a real install.
 
 ### Maigret
 

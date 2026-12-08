@@ -1,14 +1,14 @@
 {
   "id": "nextcloud",
   "name": "Nextcloud",
-  "description": "Files and calendars in the person's own Nextcloud, as that person.",
+  "description": "Files, calendars and contacts in the person's own Nextcloud, as that person.",
   "categories": ["documents-files"],
   "activation": {
     "onStartup": true
   },
   "enabledByDefault": false,
   "contracts": {
-    "tools": ["nextcloud_search", "nextcloud_list", "nextcloud_fetch", "nextcloud_save", "calendar_events", "calendar_add_event"]
+    "tools": ["nextcloud_search", "nextcloud_list", "nextcloud_fetch", "nextcloud_save", "calendar_events", "calendar_add_event", "contacts_search"]
   },
   "configSchema": {
     "type": "object",
