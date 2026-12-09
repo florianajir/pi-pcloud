@@ -411,7 +411,9 @@ date changes, so Nextcloud only reads them. A file dropped in `Paperless inbox` 
 imported, OCR'd, then deleted from there and shows up under `Paperless`. Subfolders are
 read too, left behind empty, and each folder name becomes a tag: Paperless keeps a file's name but not its
 path, and files its originals as `<year>/<correspondent>/<title>`. A folder tree copied
-rather than moved into the inbox therefore stays as it was in Nextcloud. Both mounts exist even when the `paperless` profile is off, and
+rather than moved into the inbox therefore stays as it was in Nextcloud. Paperless rejects a
+file whose content it already holds (`PAPERLESS_CONSUMER_DELETE_DUPLICATES`): a duplicate dropped
+in the inbox is deleted from there without being imported again. Both mounts exist even when the `paperless` profile is off, and
 stay empty.
 
 The bind mounts are read-write, but Nextcloud's PHP runs as uid 33 while the tree
@@ -434,6 +436,71 @@ The trade-off is deliberate: `Downloads` is writable too, and qBittorrent seeds 
 there, so deleting a file in Nextcloud can break the torrent still serving it. Kapowarr's
 moves are copy-then-delete, so avoid reorganising `Comics`/`Manga` while it has a task
 running.
+
+### Google Drive folders into Paperless
+
+`config/n8n/google-drive-to-paperless.json` is an n8n workflow that imports the files dropped in
+chosen Google Drive folders into Paperless-ngx, from where they show up under Nextcloud's
+`Paperless` folder. It is a template: imported once, then edited in n8n, where the folder list and
+the schedule live. It needs `paperless`, `n8n` and `n8n-runners`, which runs its Code step.
+
+Each entry of its **Folders** node names a Drive folder by ID, the end of the folder's URL, with:
+
+- **`mode`** — `move` treats the folder as an inbox: a file goes to the Drive trash once Paperless
+  holds its content, imported now or earlier. `keep` leaves the file in Drive, and an edit to it
+  becomes a new version of the same document, which keeps its title, tags and correspondent.
+- **`backfill`** — `true` imports the files already in the folder; `false` leaves out those the
+  first poll finds there, which the workflow remembers in its static data.
+
+Every 15 minutes it lists each folder and reads from Paperless the checksum of every document
+version, plus the `Google Drive file ID` custom field it sets on what it imports. Drive reports the
+same SHA-256 for each file, so a file is downloaded only when Paperless lacks its content, and a poll
+with nothing new downloads nothing. The workflow waits for Paperless to finish each file before
+touching it in Drive. A file Paperless refuses for any reason but a duplicate (an unsupported type, a
+damaged PDF) stays in Drive and fails the execution, at every poll until someone removes it; a
+duplicate in a `keep` folder is skipped. Successful executions are not saved, so the polls do not
+fill n8n's database.
+
+Left out: subfolders, which do not become tags as in the inbox; Google Docs, Sheets and Slides,
+which have no checksum (download one as a PDF to import it); and files Drive has not checksummed
+yet, until the next poll. A document deleted in Paperless while its file stays in a `keep` folder
+comes back once Paperless empties its trash: remove the file from the folder too.
+
+**Setup, once:**
+
+1. **Google Cloud console.** Create a project, enable the Google Drive API, set the OAuth consent
+   screen to *External* with the scope `https://www.googleapis.com/auth/drive`, and create an OAuth
+   client of type *Web application* with the redirect URI
+   `https://n8n.<HOST_NAME>/rest/oauth2-credential/callback`. Then **Publish app**: in *Testing*,
+   Google expires the grant after seven days
+   ([publishing status](https://support.google.com/cloud/answer/15549945#publishing-status)).
+   Publishing may ask for a home page and a privacy policy URL, and sign-in then shows Google's
+   unverified-app warning, which you continue past. The full `drive` scope is needed because
+   `drive.file` only reaches files the app created or was handed
+   ([Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)).
+2. **Paperless.** Create a custom field named `Google Drive file ID`, of type *Text*. Copy the API
+   token of the account the imported documents should belong to, from its profile (*My Profile →
+   API Auth Token*); Paperless's permissions decide who else sees them. Regenerating that token
+   there breaks the account's other clients until they get the new one.
+3. **n8n credentials**, named exactly as here so the import links them:
+   `Google Drive` (*Google Drive OAuth2 API*: the client ID and secret, then **Sign in with
+   Google**, as in [n8n's guide](https://docs.n8n.io/integrations/builtin/credentials/google/oauth-single-service/))
+   and `Paperless API token` (*Header Auth*: name `Authorization`, value `Token <the token>`).
+4. **Import**, on the Pi, from the project directory. Each run adds a new copy and never overwrites
+   one:
+
+   ```bash
+   docker compose exec -T n8n n8n import:workflow --input=/dev/stdin < config/n8n/google-drive-to-paperless.json
+   ```
+
+5. **In n8n**, open *Google Drive to Paperless*, fill in **Folders**, and publish it.
+
+Once the app is published, the grant has no fixed lifetime. Google withdraws it when access is
+revoked from the Google account, or after six months without use, which happens only if the workflow
+stays unpublished that long
+([refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)).
+Executions then fail on Drive: open the `Google Drive` credential and click **Sign in with Google**
+again, from the LAN or the tailnet, since n8n's router is LAN-only.
 
 ### Feeds
 
