@@ -68,7 +68,7 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Tailscale** | The Pi's own VPN node; advertises the LAN and an exit node | your devices |
 | **Nextcloud** | Files, sharing, collaboration | users |
 | **Immich** | Photo and video library with ML tagging | users |
-| **Paperless-ngx** | Document archive: OCRs what it imports (French and English by default), indexes the text for full-text search and files each original as `<year>/<correspondent>/<title>`. Webserver, consumer, task worker and scheduler in one container; Celery's broker on Redis database 2 | users, and its mobile apps through the API |
+| **Paperless-ngx** | Document archive: OCRs what it imports (French and English by default), indexes the text for full-text search and files each original as `<year>/<correspondent>/<title>`. Webserver, consumer, task worker and scheduler in one container; Celery's broker on Redis database 2 | users, its mobile apps and the assistant's document search through the API |
 | **immich-machine-learning** | Immich's ML worker: face recognition, text recognition (OCR) and multilingual CLIP search (`ViT-B-16-SigLIP2__webli`, set in `config/immich/config.yaml`) | Immich only |
 | **Vaultwarden** | Bitwarden-compatible password manager | Bitwarden clients |
 | **n8n** | Workflow automation | users |

@@ -303,6 +303,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | What keeps reminders in their conversation or a family member's DM | `config/openclaw/plugins/reminder-guard/` |
 | The server's status | `config/openclaw/plugins/system-status/` |
 | The photo search and the photos from a year ago | `config/openclaw/plugins/immich/`, the keys from `scripts/immich-server-bootstrap.py`, the morning jobs from `scripts/openclaw-morning-photos-bootstrap.py` |
+| The document search | `config/openclaw/plugins/paperless/`, the tokens from `scripts/paperless-bootstrap.py`, every morning by `openclaw-paperless.timer` |
 
 The gateway reads its config only when it starts. compose mounts `openclaw.json` as a single file, and
 a re-render replaces that file, which such a mount never follows, so OpenClaw's own config reload never
@@ -418,7 +419,7 @@ Podman), or on a separate host over SSH. Neither belongs here, so the boundary i
 - **The bot's own account is not a tool.** The Matrix plugin's `profile` and `verification` actions are
   off: the bot's name and avatar are the family's, and only the bootstrap verifies its device.
 - **No route out.** The container sits on `ai` (agentgateway, SearXNG) and `assistant` (Tuwunel,
-  Forgejo, Nextcloud), both internal. A prompt injection has nowhere to send what it finds.
+  Forgejo, Nextcloud, Immich, Paperless-ngx), both internal. A prompt injection has nowhere to send what it finds.
 - **Replies stay in their conversation.** `tools.message.crossContext` defaults to letting the
   message tool post into *any* conversation of the same channel; both of its switches are off, so an
   agent cannot write into another person's DM, whatever it was told to.
@@ -775,6 +776,38 @@ so a morning job left behind stays silent.
   before the bootstraps run, so the key's minting and first use run there on every pull request, and
   the build fails unless that account holds exactly one key after both passes; the morning job needs a
   Matrix account, which CI has none of.
+
+### Document search
+
+When Paperless-ngx runs, `paperless_search` finds a person's archived documents by the words in them,
+scans included, through Paperless's full-text index ("la facture EDF de mars", "attestation assurance
+habitation"), and `paperless_document` reads one, so the assistant can answer with an amount or a date
+rather than only point at the document. Both are read-only, from a plugin of this stack's own,
+`config/openclaw/plugins/paperless`.
+
+- **The person's own token.** Each agent calls Paperless with its person's API token, so Paperless's
+  permissions decide what they see: everything for an `admin` member, who is a superuser there, and
+  for anyone else only what an administrator granted. No token, no tool; the family room's agent never
+  gets one, as the whole room reads its replies.
+- **Handed over, not minted by hand.** The accounts come from SSO and have no local password, so
+  Paperless's `POST /api/token/` cannot issue one. `scripts/paperless-bootstrap.py` runs Django REST
+  framework's `drf_create_token`, which returns the account's token and creates it when there is none.
+  It never replaces one, so an app the person signed in with keeps working, and a token they regenerate
+  in Paperless reaches the assistant on the next run. The token goes to
+  `${DATA_LOCATION}/openclaw/secrets/paperless/`, mounted outside every workspace.
+- **The next morning.** An account exists only after its owner's first sign-in to Paperless.
+  `openclaw-paperless.timer` runs the bootstrap every day at 07:30, as does every start of the stack.
+- **What the model gets.** The eight best matches, each with its title, date, correspondent, type,
+  tags, an excerpt of up to 300 characters around the words and a link to
+  `https://docs.<HOST_NAME>/documents/<id>/details`; a document read is cut at 20,000 characters.
+  Scanned and mailed text is anyone's, so it arrives inside OpenClaw's untrusted-content envelope.
+- **By name, on `assistant`.** Paperless joins that internal network and accepts the `paperless` host
+  name (`PAPERLESS_ALLOWED_HOSTS`); the plugin pins version 10 of its REST API.
+- **Tested.** `make openclaw-check` runs the plugin against a stubbed Paperless: who gets the tools,
+  whose token they send, and the text the model gets. CI's boot gives the LLDAP admin a Paperless
+  account before the bootstraps run, then uploads a document with the token handed over and finds it
+  by a word of its text and reads it back, through the gateway, so a Paperless release that changes
+  the API or `drf_create_token` fails the build.
 
 ### The weekly check
 

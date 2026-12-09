@@ -10,8 +10,9 @@ container no route out (compose.yaml, the `assistant` network). Its windows on
 the web are web_search through the stack's SearXNG, which returns snippets, not
 pages, and maigret_search, which sends a username to maigret's fixed list of
 sites and returns site names and links. system_status reads the host through
-system-tools, which takes a topic and nothing else, and the Immich tools read
-a person's own photos with an API key of theirs.
+system-tools, which takes a topic and nothing else, the Immich tools read
+a person's own photos with an API key of theirs, and the Paperless tools a
+person's documents with their own token.
 
 One agent per person. The upstream trust model treats everyone allowed to DM a
 gateway as able to steer it, and a shared agent injects the same MEMORY.md into
@@ -57,13 +58,14 @@ STATE_DIR = "/home/node/.openclaw"
 BOT_LOCALPART = "assistant"
 # The image's `node` user.
 CONTAINER_UID = OPENCLAW_UID
-# config/openclaw/plugins, and the Nextcloud app passwords and Immich API keys
-# openclaw-bootstrap.py and immich-server-bootstrap.py mint for them, as
-# compose/compose-ai.yaml mounts them.
+# config/openclaw/plugins, and the Nextcloud app passwords, Immich API keys and
+# Paperless tokens openclaw-bootstrap.py, immich-server-bootstrap.py and
+# paperless-bootstrap.py hand over, as compose/compose-ai.yaml mounts them.
 HOUSEHOLD_PLUGINS = "/opt/household-plugins"
 NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
-PER_PERSON_DIRS = ("nextcloud", "immich")
+PAPERLESS_TOKENS = "/run/paperless-tokens"
+PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
 # The family room's agent and the room openclaw-bootstrap.py created for it.
 FAMILY_AGENT = "family"
 FAMILY_ROOM_FILE = "family-room.json"
@@ -263,6 +265,23 @@ def immich_plugin(people, timezone, locale, host_name):
     }
 
 
+def paperless_plugin(people, host_name):
+    """paperless_search and paperless_document for every person's agent that has
+    a token, which carries their Paperless permissions; never the family room's,
+    whose replies the whole room reads."""
+    return {
+        "enabled": True,
+        "config": {
+            # By container name, on the internal `assistant` network.
+            "baseUrl": "http://paperless:8000",
+            "tokenDir": PAPERLESS_TOKENS,
+            # Where a person opens a document, for the links the tools give.
+            "webUrl": f"https://docs.{host_name}",
+            "agents": [person["agent"] for person in people],
+        },
+    }
+
+
 def reminder_guard_plugin(people, server_name, timezone):
     """Who may be reminded from someone else's conversation, the name the
     reminder says it comes from, and the time zone a time without an offset
@@ -323,6 +342,7 @@ def render_config(
     parakeet=False,
     system_tools=False,
     immich=False,
+    paperless=False,
     locale="en-US",
 ):
     server_name = f"chat.{host_name}"
@@ -333,6 +353,7 @@ def render_config(
         *(["maigret"] if maigret else []),
         *(["system-status"] if system_tools else []),
         "immich",
+        *(["paperless"] if paperless else []),
     ]
     entries, bindings = agents_for(people, server_name, family_room)
     agents = {
@@ -550,15 +571,16 @@ def render_config(
             # the Gemini thought signature out of every tool-call id, and every
             # tool loop fails on its second request. reminder-guard, ours as
             # well, keeps every reminder in its conversation or a family
-            # member's DM. maigret and system-status, this stack's own too, only
-            # while the maigret and system-tools services run; immich always,
-            # for anyone only while immich-server runs.
+            # member's DM. maigret, system-status and paperless, this stack's
+            # own too, only while their services run; immich always, for anyone
+            # only while immich-server runs.
             "allow": ["matrix", "memory-core", "searxng", "document-extract", "skill-workshop", *household_plugins],
             "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
                 **({"maigret": maigret_plugin(people)} if maigret else {}),
                 **({"system-status": system_status_plugin(people, family_room)} if system_tools else {}),
                 "immich": immich_plugin(people if immich else [], timezone, locale, host_name),
+                **({"paperless": paperless_plugin(people, host_name)} if paperless else {}),
                 # By container name, on the internal `assistant` network.
                 "nextcloud": {
                     "enabled": True,
@@ -636,6 +658,7 @@ def main():
         parakeet=service_enabled("parakeet"),
         system_tools=service_enabled("system-tools"),
         immich=service_enabled("immich-server"),
+        paperless=service_enabled("paperless"),
         locale=get_env_value("DEFAULT_LANGUAGE") or "en-US",
     )
     rendered = json.dumps(config, indent=2) + "\n"

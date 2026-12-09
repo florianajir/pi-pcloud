@@ -1,0 +1,11 @@
+[Unit]
+Description=Give the assistant's document search to each person who signed in to Paperless since the last run
+
+[Timer]
+OnCalendar=*-*-* 07:30:00
+# A day missed while the Pi was off is caught up at boot; the service is
+# ordered after pi-pcloud.service, so it waits for the stack.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

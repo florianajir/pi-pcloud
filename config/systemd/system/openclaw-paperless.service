@@ -1,0 +1,12 @@
+[Unit]
+Description=Give the assistant's document search the Paperless token of each person who signed in since the last run
+After=docker.service pi-pcloud.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Skipped, not failed, unless both the assistant and Paperless are on (see
+# nextcloud-cron.service).
+ExecCondition=/bin/sh __PROJECT_PATH__/scripts/run-if-enabled.sh openclaw
+ExecCondition=/bin/sh __PROJECT_PATH__/scripts/run-if-enabled.sh paperless
+ExecStart=/usr/bin/python3 __PROJECT_PATH__/scripts/paperless-bootstrap.py
