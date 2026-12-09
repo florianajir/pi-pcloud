@@ -44,10 +44,13 @@ async function wrapUntrusted(text, subject) {
   return buildSafeExternalPrompt({ content: text, source: "unknown", subject });
 }
 
-/** Paperless's search highlight, as plain text: its <b> marks and HTML entities out, on one line. */
+/**
+ * Paperless's search highlight, as plain text on one line. Tantivy escapes the text and adds
+ * only <b> marks, so those are the only tags to drop; the result goes to the model, never to HTML.
+ */
 export function plainExcerpt(highlights) {
   const text = String(highlights ?? "")
-    .replace(/<[^>]*>/g, "")
+    .replace(/<\/?b>/g, "")
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, name) => {
       if (name[0] !== "#") return ENTITIES[name.toLowerCase()] ?? entity;
       const code = name[1].toLowerCase() === "x" ? parseInt(name.slice(2), 16) : Number(name.slice(1));
