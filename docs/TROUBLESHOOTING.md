@@ -470,7 +470,7 @@ docker run --rm -v /path/to/backup:/bk alpine:3.24 sh -c \
 
 Then prune and `VACUUM` the recovered copy and swap it in — `chown 1000:1000`, and delete the stale `kuma.db-wal` / `kuma.db-shm` alongside the old file.
 
-## Local AI
+## AI
 
 **The model doesn't appear in the picker.** Either the weights aren't there or the connection was never seeded. Both are idempotent, so just re-run them:
 
@@ -479,7 +479,7 @@ sh scripts/llama-cpp-pre-start.sh     # re-checks and re-downloads the weights
 sh scripts/open-webui-bootstrap.sh    # re-seeds the connection, tools and suggestions
 ```
 
-On a **fresh install** the steps that write the model's workspace row are skipped until an admin account exists — so run the bootstrap once after your first SSO login. See [Local AI](AI.md#how-open-webui-is-wired).
+On a **fresh install** the steps that write the model's workspace row are skipped until an admin account exists — so run the bootstrap once after your first SSO login. See [AI](AI.md#how-open-webui-is-wired).
 
 **The model picker is empty.** Open WebUI reaches the models through agentgateway, so check that
 side first — `docker logs pi-agentgateway`, then ask the gateway from a container that shares the

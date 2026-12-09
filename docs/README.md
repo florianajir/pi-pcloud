@@ -24,7 +24,7 @@
 | **[Monitoring](MONITORING.md)** | Beszel, Uptime Kuma, Prometheus, ntfy topics and alerts |
 | **[Backups & restore](BACKUP.md)** | What a snapshot holds, the recovery kit, rebuilding on new hardware |
 | **[Email](EMAIL.md)** | SMTP setup and which service sends what |
-| **[Local AI](AI.md)** | The model, the gateway, the family assistant, speech in and out, the host-status tool |
+| **[AI](AI.md)** | The family assistant and its tools, the local model, the gateway, speech in and out, the host-status tool |
 | **[Postgres upgrades](POSTGRES-UPGRADE.md)** | Moving the shared cluster to a new major: the cutover, verification, rollback |
 
 ## When something breaks

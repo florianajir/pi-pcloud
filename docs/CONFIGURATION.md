@@ -35,7 +35,7 @@ make restart
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DEFAULT_LANGUAGE` | `en-US` | Stack-wide language (BCP 47) — Open WebUI interface, Piper voice, suggestion tiles, the assistant's morning photos, Paperless-ngx's OCR. See [Local AI](AI.md#language) |
+| `DEFAULT_LANGUAGE` | `en-US` | Stack-wide language (BCP 47) — Open WebUI interface, Piper voice, suggestion tiles, the assistant's morning photos, Paperless-ngx's OCR. See [AI](AI.md#language) |
 | `DATA_LOCATION` | `./data` | Where persistent data lives — point it at your SSD |
 | `NEXTCLOUD_DEFAULT_PHONE_REGION` | `FR` | ISO country code Nextcloud assumes for phone numbers without a prefix |
 | `NEXTCLOUD_MAINTENANCE_WINDOW_START` | `2` | UTC hour at which Nextcloud runs its heavy background jobs |
@@ -213,6 +213,18 @@ Set it and `scripts/shelfmark-settings-bootstrap.sh` enables Google Books and ma
 provider other than Open Library; each user can still choose another. Remove it and the
 next run switches the default back to Open Library. As with Hardcover, the key goes into
 `plugins/googlebooks.json`, never the environment, and a stored key is not cleared for you.
+
+### AI providers
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `GEMINI_API_KEY` | Gemini API key, from [Google AI Studio](https://aistudio.google.com/apikey). The model behind the [family assistant](AI.md#the-family-assistant-openclaw); see Google's [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits) | `AQ.…` |
+| `OPENROUTER_API_KEY` | OpenRouter API key, from [openrouter.ai/keys](https://openrouter.ai/keys). The assistant's paid fallback once the Gemini quotas are spent, and the gateway's `/openrouter/v1` route | `sk-or-…` |
+| `GROQ_API_KEY` | Groq API key, from [console.groq.com/keys](https://console.groq.com/keys). Only the gateway's `/groq/v1` route reads it | `gsk_…` |
+
+All three are optional and read by agentgateway alone. Without `GEMINI_API_KEY`, `openclaw` runs but
+answers every message with an error; without the others, their routes answer chat requests with 401. Open WebUI's local
+model needs none of them. See [the model behind `assistant`](AI.md#the-model-behind-assistant).
 
 ## Auto-generated secrets
 
