@@ -517,12 +517,17 @@ services:
     networks:
       - frontend
       - paperless
+      # The assistant's document search (config/openclaw/plugins/paperless).
+      - assistant
     extra_hosts:
       - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 8000
     environment:
       - PAPERLESS_URL=https://docs.${HOST_NAME:-pi.lan}
+      # With PAPERLESS_URL set, only its host and localhost are accepted; the
+      # assistant calls Paperless by its service name.
+      - PAPERLESS_ALLOWED_HOSTS=paperless
       - PAPERLESS_TIME_ZONE=${TIMEZONE:-Europe/Paris}
       # Readable paths, because Nextcloud shows this tree as its read-only
       # `Paperless` folder. The default names a file by its database id.

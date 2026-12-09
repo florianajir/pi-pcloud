@@ -430,6 +430,14 @@ jobs:
       - name: Give the LLDAP admin a Nextcloud account
         run: docker compose exec -T nextcloud php occ user:add --generate-password "${EMAIL}"
 
+      # Paperless too creates an account at its owner's first SSO sign-in, named
+      # after the LLDAP uid. One made by createsuperuser gives
+      # paperless-bootstrap.py someone to hand the assistant's token over for.
+      - name: Give the LLDAP admin a Paperless account
+        run: |
+          docker compose exec -T -w /usr/src/paperless/src paperless /command/with-contenv s6-setuidgid paperless \
+            python3 manage.py createsuperuser --noinput --username "$(sed -n 's/^ADMIN_USER=//p' .env)" --email "${EMAIL}"
+
       # The other half of the boot sequence. Blocking, unlike on a real boot: a
       # bootstrap that cannot finish is what this is here to catch, where on the
       # Pi it is a slow service that the next start picks up.
@@ -494,6 +502,17 @@ jobs:
           sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/nextcloud
           docker compose exec -T openclaw node --input-type=module < tests/openclaw-calendar-contract.mjs
           docker compose exec -T openclaw node --input-type=module < tests/openclaw-contacts-contract.mjs
+
+      # The document tools against this Paperless, with the token the bootstrap
+      # handed over: a document uploaded into the account above, found by a word
+      # of its text and read back. paperless-bootstrap.py skips a person with no
+      # account and exits 0, so this is also what fails a release that changes
+      # drf_create_token.
+      - name: Check the assistant's document search against Paperless
+        run: |
+          set -euo pipefail
+          sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/paperless
+          docker compose exec -T openclaw node --input-type=module < tests/openclaw-paperless-contract.mjs
 
       # The failing services first, and named in an annotation: the full dump
       # runs to thousands of lines, where one service's migrations bury the

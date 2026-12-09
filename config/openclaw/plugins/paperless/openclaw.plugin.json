@@ -1,0 +1,24 @@
+{
+  "id": "paperless",
+  "name": "Paperless",
+  "description": "Search and read the household's archived documents in Paperless-ngx, with the person's own token.",
+  "categories": ["tools"],
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "contracts": {
+    "tools": ["paperless_search", "paperless_document"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["baseUrl", "tokenDir", "agents"],
+    "properties": {
+      "baseUrl": { "type": "string" },
+      "tokenDir": { "type": "string" },
+      "webUrl": { "type": "string" },
+      "agents": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}

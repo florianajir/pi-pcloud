@@ -28,7 +28,9 @@ The guard's rules themselves - who may be reminded, and the isolated, toolless
 run that names its creator - are checked against its handler. A third turn
 calls immich_search against tests/openclaw-fake-immich.mjs: the tool sends the
 photos itself, and a release that hands its reply back to the model instead
-would leave the person with links and no photos.
+would leave the person with links and no photos. The Paperless tools run
+against a stubbed fetch: who gets them, whose token they send, and that a
+document's text reaches the model as untrusted content.
 
 The stack's own plugins (config/openclaw/plugins) also import modules from the
 image by absolute path. A release that moves or renames one breaks that tool at
@@ -134,7 +136,7 @@ FIXTURES = {
     "household with every optional service": (
         PEOPLE,
         "!family:chat.test.local",
-        {"maigret": True, "parakeet": True, "system_tools": True, "immich": True},
+        {"maigret": True, "parakeet": True, "system_tools": True, "immich": True, "paperless": True},
     ),
 }
 
@@ -1106,8 +1108,7 @@ def check_search_reply(image):
         baseUrl=f"http://127.0.0.1:{FAKE_IMMICH_PORT}", keyDir=key_dir
     )
     before = (
-        f"mkdir -p {key_dir} && echo contract-key > {key_dir}/{agent}; "
-        f"node /opt/fake-immich.mjs {FAKE_IMMICH_PORT} & "
+        f"mkdir -p {key_dir} && echo contract-key > {key_dir}/{agent}; node /opt/fake-immich.mjs {FAKE_IMMICH_PORT} & "
     )
     calls = [{"name": "immich_search", "arguments": {"query": "la plage"}}]
     result = agent_turn(image, config, agent, calls, before=before, files=[(FAKE_IMMICH, "/opt/fake-immich.mjs")])
@@ -1154,6 +1155,159 @@ def check_morning_photos_command(image):
     return False
 
 
+# The Paperless tools as each agent gets them, against a stubbed fetch that
+# answers as Paperless's REST API does.
+PAPERLESS_PROBE = """
+import { mkdirSync, writeFileSync } from "node:fs";
+const plugin = await import(process.env.PAPERLESS);
+const config = { ...JSON.parse(process.env.PAPERLESS_CONFIG), tokenDir: "/tmp/tokens" };
+mkdirSync("/tmp/tokens", { recursive: true });
+for (const agent of ["alice", "family"]) writeFileSync(`/tmp/tokens/${agent}`, `token-of-${agent}\\n`);
+const factories = {};
+plugin.default.register({ pluginConfig: config, registerTool: (fn, { names }) => (factories[names[0]] = fn) });
+const offered = {};
+for (const agent of ["alice", "bob-k", "family", "stranger"]) {
+  const ctx = { agentId: agent, workspaceDir: "/tmp/ws" };
+  offered[agent] = Object.keys(factories).filter((name) => factories[name](ctx));
+}
+const seen = { auth: new Set(), accept: new Set(), query: null };
+let namesForbidden = false;
+const LONG = "Montant TTC 84,20 EUR. ".repeat(2000);
+globalThis.fetch = async (url, init = {}) => {
+  seen.auth.add(init.headers?.authorization);
+  seen.accept.add(init.headers?.accept);
+  const { pathname, searchParams } = new URL(url);
+  if (pathname === "/api/documents/") {
+    seen.query = Object.fromEntries(searchParams);
+    return Response.json({
+      count: 12,
+      results: [
+        {
+          id: 7,
+          title: "Facture mars",
+          created: "2024-03-02",
+          correspondent: 3,
+          document_type: null,
+          tags: [1, 2],
+          __search_hit__: { score: 9.1, highlights: "Votre <b>facture</b> d&#x27;<b>EDF</b> &amp;\\n gaz" },
+        },
+      ],
+    });
+  }
+  if (namesForbidden && pathname !== "/api/documents/") return new Response("forbidden", { status: 403 });
+  if (pathname === "/api/tags/") {
+    return Response.json({ results: [{ id: 1, name: "Factures" }, { id: 2, name: "Logements" }] });
+  }
+  if (pathname === "/api/correspondents/") return Response.json({ results: [{ id: 3, name: "EDF" }] });
+  if (pathname === "/api/document_types/") return Response.json({ results: [] });
+  if (pathname === "/api/documents/7/") {
+    return Response.json({ id: 7, title: "Facture mars", created: "2024-03-02", page_count: 2, content: LONG });
+  }
+  return new Response("not found", { status: 404 });
+};
+const alice = { agentId: "alice", workspaceDir: "/tmp/ws" };
+const text = (result) => result.content.map((part) => part.text).join("\\n");
+const search = text(await factories.paperless_search(alice).execute("p", { query: "facture EDF" }));
+const read = await factories.paperless_document(alice).execute("p", { document: "7" });
+const missing = text(await factories.paperless_document(alice).execute("p", { document: "8" }));
+namesForbidden = true;
+const withoutNames = text(await factories.paperless_search(alice).execute("p", { query: "facture EDF" }));
+let refused = null;
+try {
+  await factories.paperless_document(alice).execute("p", { document: "../users" });
+} catch (error) {
+  refused = String(error.message);
+}
+console.log(JSON.stringify({
+  offered,
+  auth: [...seen.auth],
+  accept: [...seen.accept],
+  query: seen.query,
+  search,
+  read: text(read),
+  readCut: read.details.cut,
+  missing,
+  withoutNames,
+  refused,
+}));
+"""
+
+PAPERLESS_CASES = {
+    "only the agents of people with a token get the tools": lambda r: (
+        r["offered"] == {"alice": ["paperless_search", "paperless_document"], "bob-k": [], "family": [], "stranger": []}
+    ),
+    "the calling person's own token, and the API version the tools read": lambda r: (
+        r["auth"] == ["Token token-of-alice"] and r["accept"] == ["application/json; version=10"]
+    ),
+    "the full-text index, a few results": lambda r: (
+        r["query"]["query"] == "facture EDF" and int(r["query"]["page_size"]) <= 10
+    ),
+    "title, date, names for ids, a plain excerpt and a link, as untrusted content": lambda r: (
+        '"Facture mars" (document 7)' in r["search"]
+        and "EDF" in r["search"]
+        and "tags: Factures, Logements" in r["search"]
+        and "Votre facture d'EDF & gaz" in r["search"]
+        and "<b>" not in r["search"]
+        and "https://docs.test.local/documents/7/details" in r["search"]
+        and "EXTERNAL_UNTRUSTED_CONTENT" in r["search"]
+        and "of 12" in r["search"]
+    ),
+    "a long document is cut, and says so": lambda r: (
+        r["readCut"] is True and "Only its first" in r["read"] and "EXTERNAL_UNTRUSTED_CONTENT" in r["read"]
+    ),
+    "a document the person may not read is not there": lambda r: "no document 8" in r["missing"],
+    "a person who may view documents but not tags still gets the documents": lambda r: (
+        '"Facture mars" (document 7)' in r["withoutNames"] and "tags:" not in r["withoutNames"]
+    ),
+    "a number, nothing else, goes into the path": lambda r: (
+        bool(r["refused"]) and "not a document number" in r["refused"]
+    ),
+}
+
+
+def check_paperless(image):
+    """True when the Paperless tools reach Paperless only with their person's
+    token, and never for the family room."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room, paperless=True)
+    env = {
+        "PAPERLESS": f"{pre_start.HOUSEHOLD_PLUGINS}/paperless/index.js",
+        "PAPERLESS_CONFIG": json.dumps(config["plugins"]["entries"]["paperless"]["config"]),
+    }
+    result = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            *docker_args([f"{k}={v}" for k, v in env.items()]),
+            image,
+            "--input-type=module",
+            "-e",
+            PAPERLESS_PROBE,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    try:
+        answers = json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        answers = None
+    if answers is None:
+        failed = [f"the probe printed no answers (exit {result.returncode}): {result.stderr.strip()[-500:]}"]
+    else:
+        failed = [rule for rule, ok in PAPERLESS_CASES.items() if not holds(ok, answers)]
+    if not failed:
+        print(f"PASS paperless tools ({len(PAPERLESS_CASES)} cases)", flush=True)
+        return True
+    lines = ["FAIL paperless tools", *(f"  {line}" for line in failed)]
+    if answers:
+        lines.append(f"  answers: {json.dumps(answers)[:600]}")
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
 def main():
     image = pinned_image()
     ensure_image(image)
@@ -1168,6 +1322,7 @@ def main():
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
     status_passed = check_system_status(image)
     immich_passed = check_immich(image) and check_search_reply(image) and check_morning_photos_command(image)
+    paperless_passed = check_paperless(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
@@ -1178,6 +1333,8 @@ def main():
         sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
     if not immich_passed:
         sys.exit("openclaw-config-contract: the person's photos would reach the wrong person, or no one")
+    if not paperless_passed:
+        sys.exit("openclaw-config-contract: an agent could read documents with the wrong token, or none")
     if not imports_ok:
         sys.exit("openclaw-config-contract: a plugin imports what this image does not provide")
 
