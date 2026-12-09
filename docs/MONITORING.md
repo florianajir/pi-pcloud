@@ -72,7 +72,7 @@ cat /sys/fs/cgroup/system.slice/docker-$(docker inspect -f '{{.Id}}' pi-postgres
 
 `some avg10` is the share of the last ten seconds in which at least one task was
 stalled waiting on memory; `full` is where every task was. A steady non-zero
-`full` is the signal that no fill level can give you — see [Local AI → Reporting
+`full` is the signal that no fill level can give you — see [AI → Reporting
 versus judging](AI.md#reporting-versus-judging) for why swap being 100% full is
 not itself a fault on this box.
 

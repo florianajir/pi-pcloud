@@ -1,11 +1,18 @@
-# Local AI
+# AI
 
-Open WebUI at `https://ai.<HOST_NAME>` is a full chat assistant running entirely on the Pi's CPU: text, images and audio in, speech out, plus a tool that lets the model report the machine's own health.
+The stack runs two assistants, for two different jobs:
 
-The two hostnames say who they are for: `ai.` is the human UI, `llm.` is the gateway clients POST to.
-`chat.<HOST_NAME>` is not the AI's: it is the Matrix chat (Tuwunel + Element, see
-[Architecture](ARCHITECTURE.md#what-each-service-is-for)), where the assistant
-[below](#the-family-assistant-openclaw) is one more account.
+- **The family assistant**, `@assistant` in the Matrix chat at `chat.<HOST_NAME>` (Tuwunel + Element).
+  It works with each person's own services — Nextcloud, Immich, Paperless-ngx — and thinks on a cloud
+  model. See [below](#the-family-assistant-openclaw).
+- **Open WebUI** at `https://ai.<HOST_NAME>`, a chat with text, images and audio in, speech out, plus a
+  tool that lets the model report the machine's own health. Speech runs on the Pi; the answers come
+  from whichever model the gateway serves: [the local one](#the-model) by default, Groq's or
+  OpenRouter's once their keys are set and an admin offers them ([how](#how-open-webui-is-wired)).
+
+Agentgateway sits in front of every chat model the stack wires, so its config decides where an answer
+comes from; a connection an admin adds in Open WebUI itself bypasses it. `ai.` is the human UI, `llm.`
+is the gateway clients POST to.
 
 | Piece | Role | Network |
 |-------|------|---------|
@@ -288,6 +295,24 @@ bootstrap creates; encrypted rooms work, because the bot runs end-to-end encrypt
 is [OpenClaw](https://github.com/openclaw/openclaw). It sets the reminders people ask it for; its other
 background features — the heartbeat, automation triggers and memory consolidation — are switched
 **off**.
+
+| What it does | Tools | Needs |
+|--------------|-------|-------|
+| [Files, calendars and contacts](#nextcloud) in the person's Nextcloud | `nextcloud_*`, `calendar_*`, `contacts_search` | `nextcloud` |
+| [Photo search](#photo-search) and [photos from a year ago](#photos-from-a-year-ago) in the person's Immich | `immich_search`, `immich_on_this_day` | `immich-server` |
+| [Document search](#document-search) in Paperless-ngx | `paperless_search`, `paperless_document` | `paperless` |
+| [Reminders](#reminders), in the conversation or a family member's | `automations` | — |
+| [Web search](#web-search-and-prompt-injection) through SearXNG | `web_search` | — |
+| [The server's status](#the-servers-status) | `system_status` | `system-tools` |
+| [Photos and PDFs](#photos-and-documents) sent in the chat, [voice notes](#voice-notes) | — | `parakeet` for voice |
+| [Username search](#maigret) and [the weekly check](#the-weekly-check) | `maigret_search` | `maigret` |
+| [Memory and a knowledge base](#memory-and-knowledge-in-forgejo), versioned | memory search | `forgejo` for the versioning |
+
+An agent gets a service's tools once that service runs and, for Nextcloud, Immich and Paperless-ngx,
+its person has signed in there: at the next start of the stack, or the next morning for Immich and
+Paperless-ngx. The family room's agent gets none of theirs, nor maigret's. Asked "what
+can you do?", the assistant lists the tools it has in that conversation
+(`config/openclaw/skills/assistant-help`).
 
 | Piece | Where |
 |-------|-------|
