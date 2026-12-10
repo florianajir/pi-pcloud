@@ -515,6 +515,21 @@ stays unpublished that long
 Executions then fail on Drive: open the `Google Drive` credential and click **Sign in with Google**
 again, from the LAN or the tailnet, since n8n's router is LAN-only.
 
+**Another person's Drive.** n8n binds one credential to each node, so each person gets their own
+copy of the workflow, with their Paperless account and their Google sign-in on the same Google Cloud
+app. Their Paperless account, created without permissions at their first sign-in, needs view, add
+and change on *Document*, and view on *Custom Field* and *PaperlessTask*. Name their credentials
+with a suffix, `Google Drive (Alice)` signed in with their Google account and
+`Paperless API token (Alice)` with their token, then import a copy renamed to match:
+
+```bash
+jq --arg who Alice '.name += " (" + $who + ")" | (.nodes[].credentials | objects | .[]).name += " (" + $who + ")"' \
+  config/n8n/google-drive-to-paperless.json | docker compose exec -T n8n n8n import:workflow --input=/dev/stdin
+```
+
+Their documents then belong to their Paperless account and do not show in Nextcloud, whose
+`Paperless` folder is mounted for the `admin` group only.
+
 ### Feeds
 
 FreshRSS has no file library at all. Subscriptions, articles and per-account read state

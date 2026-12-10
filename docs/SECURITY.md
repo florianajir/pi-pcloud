@@ -390,11 +390,12 @@ machine-to-machine, so `rotate-password.sh` leaves it alone; rotate it with
 `make rotate-secret TARGET=n8n-runner`.
 
 The [Google Drive import](ARCHITECTURE.md#google-drive-folders-into-paperless) adds two
-credentials to n8n: a Google refresh token with the full `drive` scope, which reads and trashes any
-file in the account's Drive, and a Paperless API token, which acts as its account. Both sit in
-n8n's database, encrypted with the key n8n keeps in its `n8n_data` volume, so a copy of that
-volume or of its backup holds them. Revoke the first under the Google account's third-party
-connections, the second by regenerating the token in Paperless.
+credentials to n8n for each person whose Drive it imports: a Google refresh token with the full
+`drive` scope, which reads and trashes any file in that person's Drive, and a Paperless API token,
+which acts as their account. Both sit in n8n's database, encrypted with the key n8n keeps in its
+`n8n_data` volume, so a copy of that volume or of its backup holds them, and anyone who
+administers n8n can use them. Revoke the first under the Google account's third-party connections,
+the second by regenerating the token in Paperless.
 
 ## The shared Redis is authenticated
 
