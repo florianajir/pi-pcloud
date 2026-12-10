@@ -1,0 +1,1251 @@
+{
+  "name": "Google Drive to Paperless",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "f80eaf4b-e985-5963-be01-7ab5d54b39d5",
+      "name": "Every 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://paperless:8000/api/custom_fields/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "name__iexact",
+              "value": "Google Drive file ID"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json; version=10"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e645f4ed-3657-59d7-a5e8-3989e6baf392",
+      "name": "Find the Drive file ID field",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Paperless API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://paperless:8000/api/documents/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "id,custom_fields,versions"
+            },
+            {
+              "name": "ordering",
+              "value": "id"
+            },
+            {
+              "name": "page_size",
+              "value": "100"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json; version=10"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ $response.body.next }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.next }}"
+            }
+          }
+        }
+      },
+      "id": "6f5afaa2-2d87-55e1-a0da-5ca7f3893a22",
+      "name": "Paperless documents",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Paperless API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"folders\": [\n    {\n      \"name\": \"Scans\",\n      \"folderId\": \"PASTE-A-FOLDER-ID\",\n      \"mode\": \"move\",\n      \"backfill\": true\n    },\n    {\n      \"name\": \"Paperwork\",\n      \"folderId\": \"PASTE-A-FOLDER-ID\",\n      \"mode\": \"keep\",\n      \"backfill\": false\n    }\n  ]\n}\n",
+        "options": {}
+      },
+      "id": "fdfe8938-8145-5bfb-b6a8-0536d8a0f348",
+      "name": "Folders",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        660,
+        300
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "folders",
+        "options": {}
+      },
+      "id": "c897504b-f71e-52b2-8230-9c8833f9fac3",
+      "name": "One item per folder",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "",
+        "returnAll": true,
+        "filter": {
+          "folderId": {
+            "__rl": true,
+            "value": "={{ $json.folderId }}",
+            "mode": "id"
+          },
+          "whatToSearch": "files"
+        },
+        "options": {
+          "fields": [
+            "*"
+          ]
+        }
+      },
+      "id": "20735b23-5fe9-5503-94de-8fbf98a48f78",
+      "name": "List each folder",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1100,
+        300
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": null,
+          "name": "Google Drive"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// A file is downloaded only when Paperless lacks its content: every version\n// of every document carries the SHA-256 that Drive also reports.\nconst FIELD = 'Google Drive file ID';\nconst field = $('Find the Drive file ID field').first().json.results?.[0];\nif (!field) {\n  throw new Error(`Paperless has no custom field named \"${FIELD}\": create it, of type Text`);\n}\n\nconst folders = $('Folders').first().json.folders ?? [];\nfor (const folder of folders) {\n  if (typeof folder.folderId !== 'string' || !/^[\\w-]+$/.test(folder.folderId) || folder.folderId === 'PASTE-A-FOLDER-ID' || !['move', 'keep'].includes(folder.mode) || typeof folder.backfill !== 'boolean') {\n    throw new Error(`Folders: each entry needs a folderId (the end of the folder's URL, without ?usp=…), a mode (move or keep) and backfill (true or false), got ${JSON.stringify(folder)}`);\n  }\n}\n\nconst known = new Set();\nconst linked = new Map();\nfor (const page of $('Paperless documents').all()) {\n  for (const doc of page.json.results) {\n    for (const version of doc.versions) known.add(version.checksum);\n    const fileId = doc.custom_fields.find((value) => value.field === field.id)?.value;\n    if (fileId) linked.set(fileId, doc.id);\n  }\n}\n\n// Polls come every 15 minutes: past 10, a run starts no new file and leaves the\n// rest to the next poll, so the runs of a long backfill do not pile up.\nconst deadline = new Date(Date.now() + 10 * 60 * 1000).toISOString();\n\n// Without backfill, the files a folder holds the first time this runs are left\n// out for good. Static data is saved by production executions only.\nconst state = $getWorkflowStaticData('global');\nconst baselines = {};\nconst files = $input.all().map((item) => item.json).filter((file) => file.id);\nconst plan = [];\nfor (const folder of folders) {\n  const inFolder = files.filter((file) => file.parents?.includes(folder.folderId));\n  if (!folder.backfill) {\n    const ids = inFolder.map((file) => file.id);\n    const previous = state.baselines?.[folder.folderId] ?? ids;\n    baselines[folder.folderId] = ids.filter((id) => previous.includes(id));\n  }\n  const leftOut = new Set(baselines[folder.folderId] ?? []);\n  for (const file of inFolder) {\n    // Google Docs, Sheets, Slides and shortcuts have no checksum.\n    if (leftOut.has(file.id) || !file.sha256Checksum) continue;\n    const entry = { fileId: file.id, name: file.name, folder: folder.name ?? folder.folderId, mode: folder.mode, fieldId: field.id, deadline };\n    if (known.has(file.sha256Checksum)) {\n      if (folder.mode === 'move') plan.push({ ...entry, action: 'trash' });\n    } else if (folder.mode === 'keep' && linked.has(file.id)) {\n      plan.push({ ...entry, action: 'version', documentId: linked.get(file.id) });\n    } else {\n      plan.push({ ...entry, action: 'import' });\n    }\n  }\n}\nif (JSON.stringify(state.baselines ?? {}) !== JSON.stringify(baselines)) state.baselines = baselines;\nreturn plan.map((json) => ({ json }));\n"
+      },
+      "id": "c0546c27-62e9-5aac-b768-a2bccc379cc5",
+      "name": "Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "1b0ae262-6b90-5acc-aaff-f06af1a4708e",
+      "name": "One file at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4749a698-b935-513f-80c4-1cfe9e439549",
+              "leftValue": "={{ $now < DateTime.fromISO($json.deadline) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cb4249fe-a9df-53d9-89b9-8b258b120cdf",
+      "name": "Time left?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d9f5d4bc-c28f-5c8c-8917-90a7e568a1eb",
+              "leftValue": "={{ $json.action }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "trash"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9c77a167-de03-56e1-86e9-dd41b8344f28",
+      "name": "Already in Paperless?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.fileId }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "645583e8-4798-5f8c-ace0-0da4dbd72e2a",
+      "name": "Download",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2200,
+        500
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": null,
+          "name": "Google Drive"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "bc45479f-2dd3-5da2-8eaa-64999e83d6cb",
+              "leftValue": "={{ $json.action }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "version"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cc69d8ca-74fe-5aa7-ab5a-82df1cc43f70",
+      "name": "Edited?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://paperless:8000/api/documents/post_document/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json; version=10"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "document",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "custom_fields",
+              "value": "={{ JSON.stringify({ [$json.fieldId]: $json.fileId }) }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "task"
+            }
+          }
+        }
+      },
+      "id": "2e9380a3-1772-55ea-84e3-1ef247084562",
+      "name": "Upload",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        600
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Paperless API token"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://paperless:8000/api/documents/{{ $json.documentId }}/update_version/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json; version=10"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "document",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "task"
+            }
+          }
+        }
+      },
+      "id": "bfc35eda-3494-5ced-8ec7-9a6f35329152",
+      "name": "Upload a version",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        400
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Paperless API token"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e4830fa6-ceb4-5691-bae5-8680cdd25118",
+              "name": "taskId",
+              "value": "={{ $json.task }}",
+              "type": "string"
+            },
+            {
+              "id": "1f4b2500-78d0-5df0-9206-8bc22904a5a5",
+              "name": "postedAt",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f400c536-37a9-598b-b600-85914a704220",
+      "name": "Task",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2860,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://paperless:8000/api/tasks/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "task_id",
+              "value": "={{ $('Task').item.json.taskId }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json; version=10"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "526b02e4-680c-5ca6-a1c8-40e3240eadd4",
+      "name": "Task status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        500
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Paperless API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9480e67c-5a1f-5741-9ce5-8ec7f0973f49",
+              "leftValue": "={{ ['success', 'failure', 'revoked'].includes($json.results[0]?.status) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "6b602c20-de7f-5fdc-80b0-caab6ea1103e",
+              "leftValue": "={{ DateTime.fromISO($('Task').item.json.postedAt).plus({ minutes: 30 }) < $now }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "67231bd2-1d6a-5fa2-ba9c-90215e7f70e6",
+      "name": "Finished?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3300,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "907cee92-f740-5ab2-9c9c-64c5a5c05d88",
+      "name": "Wait 5 seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3300,
+        700
+      ],
+      "webhookId": "0a11626e-b2eb-5e9f-a35f-2834b8448b64"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "deb25bac-ace3-508b-a356-7543b9e472bf",
+                    "leftValue": "={{ $json.results[0]?.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "success"
+                  },
+                  {
+                    "id": "2b4ea42b-4400-5523-a98f-fc587f56045c",
+                    "leftValue": "={{ Boolean($json.results[0]?.result_data?.duplicate_in_trash) && $('One file at a time').item.json.mode === 'keep' }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "or"
+              },
+              "renameOutput": true,
+              "outputKey": "Yes"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "36e2f182-23ab-5951-947e-168261967c0d",
+                    "leftValue": "={{ Boolean($json.results[0]?.result_data?.duplicate_of) && !$json.results[0].result_data.duplicate_in_trash }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Duplicate"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "No"
+        }
+      },
+      "id": "6a3978d5-c1a4-5153-a2a1-faf897724ddf",
+      "name": "Paperless has it?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3520,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://paperless:8000/api/documents/{{ $json.results[0].result_data.duplicate_of }}/root/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json; version=10"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "eb3dd4c3-c505-5058-87c9-5db409b4d6c0",
+      "name": "Duplicated document",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3740,
+        560
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Paperless API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "bbbc8e40-29ac-5787-ac98-c47c9e393274",
+              "leftValue": "={{ $json.statusCode }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 200
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1080266b-be5d-5c93-b7b0-97b9ca7fae64",
+      "name": "Visible to this account?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3960,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "95bee5d9-bf8c-5907-b178-a719c5bea9bd",
+              "leftValue": "={{ $('One file at a time').item.json.mode }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "move"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1ab4ce0c-43de-5b00-bd79-f8c473b0dfc5",
+      "name": "Move folder?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4180,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "deleteFile",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $('One file at a time').item.json.fileId }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "242cbc2e-7ce3-554d-b072-8a7a6ecc091a",
+      "name": "Move to the Drive trash",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        4400,
+        300
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": null,
+          "name": "Google Drive"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a2d16f81-c8be-5c37-aea5-3811a9725896",
+              "name": "failed",
+              "value": "={{ true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "13fad70b-f5db-5dc8-b753-5b86584097f1",
+              "name": "file",
+              "value": "={{ $('One file at a time').item.json.folder + '/' + $('One file at a time').item.json.name }}",
+              "type": "string"
+            },
+            {
+              "id": "beb1c175-8df5-5d47-9e1a-fa9f06c40f30",
+              "name": "reason",
+              "value": "={{ $json.error ? ($json.error.message ?? 'Google Drive: ' + $json.error) : $json.statusCode === 403 ? 'its content is in a Paperless document this account cannot see: its owner can share it with this account' : $json.statusCode ? 'Paperless answered ' + $json.statusCode + ' about the document holding its content' : $json.results?.[0]?.result_data?.duplicate_in_trash ? 'its content is in the Paperless trash: restore the document, or delete it for good to import the file again' : $json.results?.[0]?.result_data?.error_message ?? 'Paperless had not finished after 30 minutes' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a229f40c-11b0-5c69-818a-1849b80755dd",
+      "name": "Rejected",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4180,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "25708163-c146-5889-96cd-ce23616ed2e3",
+              "leftValue": "={{ $json.failed === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c98160b5-690f-5519-89c7-3fbcc3d7e26c",
+      "name": "Failures",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'Left in Drive: ' + $input.all().map((item) => item.json.file + ' (' + item.json.reason + ')').join(', ') }}"
+      },
+      "id": "0bede625-fb99-5f4f-aef2-788d396ea0b2",
+      "name": "Fail the execution",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Google Drive to Paperless\nEdit **Folders**: one entry per Drive folder, its ID being the end of the folder's URL.\n\n- `move`: the file goes to the Drive trash once Paperless has it.\n- `keep`: the file stays; an edit becomes a new version of its document.\n- `backfill: false` leaves out the files the folder holds the first time it is polled.\n\nSetup and behaviour: docs/ARCHITECTURE.md, \"Google Drive folders into Paperless\", in the pi-pcloud repository.",
+        "height": 240,
+        "width": 420
+      },
+      "id": "101bd6f4-3f07-5e2c-8f49-0733f05e62b4",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        600,
+        20
+      ]
+    }
+  ],
+  "connections": {
+    "Every 15 minutes": {
+      "main": [
+        [
+          {
+            "node": "Find the Drive file ID field",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find the Drive file ID field": {
+      "main": [
+        [
+          {
+            "node": "Paperless documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paperless documents": {
+      "main": [
+        [
+          {
+            "node": "Folders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Folders": {
+      "main": [
+        [
+          {
+            "node": "One item per folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per folder": {
+      "main": [
+        [
+          {
+            "node": "List each folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List each folder": {
+      "main": [
+        [
+          {
+            "node": "Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan": {
+      "main": [
+        [
+          {
+            "node": "One file at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One file at a time": {
+      "main": [
+        [
+          {
+            "node": "Failures",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Time left?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failures": {
+      "main": [
+        [
+          {
+            "node": "Fail the execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already in Paperless?": {
+      "main": [
+        [
+          {
+            "node": "Move to the Drive trash",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Download",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download": {
+      "main": [
+        [
+          {
+            "node": "Edited?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edited?": {
+      "main": [
+        [
+          {
+            "node": "Upload a version",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload": {
+      "main": [
+        [
+          {
+            "node": "Task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload a version": {
+      "main": [
+        [
+          {
+            "node": "Task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Task": {
+      "main": [
+        [
+          {
+            "node": "Task status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Task status": {
+      "main": [
+        [
+          {
+            "node": "Finished?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finished?": {
+      "main": [
+        [
+          {
+            "node": "Paperless has it?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 5 seconds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 5 seconds": {
+      "main": [
+        [
+          {
+            "node": "Task status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paperless has it?": {
+      "main": [
+        [
+          {
+            "node": "Move folder?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Duplicated document",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move folder?": {
+      "main": [
+        [
+          {
+            "node": "Move to the Drive trash",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One file at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move to the Drive trash": {
+      "main": [
+        [
+          {
+            "node": "One file at a time",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rejected": {
+      "main": [
+        [
+          {
+            "node": "One file at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Time left?": {
+      "main": [
+        [
+          {
+            "node": "Already in Paperless?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "One file at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicated document": {
+      "main": [
+        [
+          {
+            "node": "Visible to this account?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Visible to this account?": {
+      "main": [
+        [
+          {
+            "node": "Move folder?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {}
+}
