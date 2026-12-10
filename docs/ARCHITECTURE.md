@@ -455,11 +455,18 @@ Each entry of its **Folders** node names a Drive folder by ID, the end of the fo
 Every 15 minutes it lists each folder and reads from Paperless the checksum of every document
 version, plus the `Google Drive file ID` custom field it sets on what it imports. Drive reports the
 same SHA-256 for each file, so a file is downloaded only when Paperless lacks its content, and a poll
-with nothing new downloads nothing. The workflow waits for Paperless to finish each file before
-touching it in Drive. A file Paperless refuses for any reason but a duplicate (an unsupported type, a
-damaged PDF) stays in Drive and fails the execution, at every poll until someone removes it; a
-duplicate in a `keep` folder is skipped. Successful executions are not saved, so the polls do not
-fill n8n's database.
+with nothing new downloads nothing. The exception is a `keep` file whose content Paperless holds out
+of the workflow's sight, in its trash or in a document the token's account cannot see: it is
+downloaded at every poll, then skipped as a duplicate. A run starts no file after 10 minutes and
+leaves the rest to the next poll, so the runs of a long backfill do not pile up. The workflow waits
+for Paperless to finish each file before touching it in Drive.
+
+A file stays in Drive and fails the execution, once the other files are done and at every poll
+until someone acts, when Paperless refuses it for any reason but a duplicate (an unsupported type, a
+damaged PDF), when Drive will not hand it over or trash it (a file in a shared folder that the
+account does not own), or when it sits in a `move` folder and its content in the Paperless trash:
+restore the document, or delete it for good to import the file again. A duplicate in a `keep`
+folder is skipped. Successful executions are not saved, so the polls do not fill n8n's database.
 
 Left out: subfolders, which do not become tags as in the inbox; Google Docs, Sheets and Slides,
 which have no checksum (download one as a PDF to import it); and files Drive has not checksummed

@@ -188,7 +188,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// A file is downloaded only when Paperless lacks its content: every version\n// of every document carries the SHA-256 that Drive also reports.\nconst FIELD = 'Google Drive file ID';\nconst field = $('Find the Drive file ID field').first().json.results?.[0];\nif (!field) {\n  throw new Error(`Paperless has no custom field named \"${FIELD}\": create it, of type Text`);\n}\n\nconst folders = $('Folders').first().json.folders ?? [];\nfor (const folder of folders) {\n  if (typeof folder.folderId !== 'string' || !['move', 'keep'].includes(folder.mode) || typeof folder.backfill !== 'boolean') {\n    throw new Error(`Folders: each entry needs a folderId, a mode (move or keep) and backfill (true or false), got ${JSON.stringify(folder)}`);\n  }\n}\n\nconst known = new Set();\nconst linked = new Map();\nfor (const page of $('Paperless documents').all()) {\n  for (const doc of page.json.results) {\n    for (const version of doc.versions) known.add(version.checksum);\n    const fileId = doc.custom_fields.find((value) => value.field === field.id)?.value;\n    if (fileId) linked.set(fileId, doc.id);\n  }\n}\n\n// Without backfill, the files a folder holds the first time this runs are left\n// out for good. Static data is saved by production executions only.\nconst state = $getWorkflowStaticData('global');\nconst baselines = {};\nconst files = $input.all().map((item) => item.json).filter((file) => file.id);\nconst plan = [];\nfor (const folder of folders) {\n  const inFolder = files.filter((file) => file.parents?.includes(folder.folderId));\n  if (!folder.backfill) {\n    const ids = inFolder.map((file) => file.id);\n    const previous = state.baselines?.[folder.folderId] ?? ids;\n    baselines[folder.folderId] = ids.filter((id) => previous.includes(id));\n  }\n  const leftOut = new Set(baselines[folder.folderId] ?? []);\n  for (const file of inFolder) {\n    // Google Docs, Sheets, Slides and shortcuts have no checksum.\n    if (leftOut.has(file.id) || !file.sha256Checksum) continue;\n    const entry = { fileId: file.id, name: file.name, folder: folder.name ?? folder.folderId, mode: folder.mode, fieldId: field.id };\n    if (known.has(file.sha256Checksum)) {\n      if (folder.mode === 'move') plan.push({ ...entry, action: 'trash' });\n    } else if (folder.mode === 'keep' && linked.has(file.id)) {\n      plan.push({ ...entry, action: 'version', documentId: linked.get(file.id) });\n    } else {\n      plan.push({ ...entry, action: 'import' });\n    }\n  }\n}\nif (JSON.stringify(state.baselines ?? {}) !== JSON.stringify(baselines)) state.baselines = baselines;\nreturn plan.map((json) => ({ json }));\n"
+        "jsCode": "// A file is downloaded only when Paperless lacks its content: every version\n// of every document carries the SHA-256 that Drive also reports.\nconst FIELD = 'Google Drive file ID';\nconst field = $('Find the Drive file ID field').first().json.results?.[0];\nif (!field) {\n  throw new Error(`Paperless has no custom field named \"${FIELD}\": create it, of type Text`);\n}\n\nconst folders = $('Folders').first().json.folders ?? [];\nfor (const folder of folders) {\n  if (typeof folder.folderId !== 'string' || !/^[\\w-]+$/.test(folder.folderId) || folder.folderId === 'PASTE-A-FOLDER-ID' || !['move', 'keep'].includes(folder.mode) || typeof folder.backfill !== 'boolean') {\n    throw new Error(`Folders: each entry needs a folderId (the end of the folder's URL, without ?usp=…), a mode (move or keep) and backfill (true or false), got ${JSON.stringify(folder)}`);\n  }\n}\n\nconst known = new Set();\nconst linked = new Map();\nfor (const page of $('Paperless documents').all()) {\n  for (const doc of page.json.results) {\n    for (const version of doc.versions) known.add(version.checksum);\n    const fileId = doc.custom_fields.find((value) => value.field === field.id)?.value;\n    if (fileId) linked.set(fileId, doc.id);\n  }\n}\n\n// Polls come every 15 minutes: past 10, a run starts no new file and leaves the\n// rest to the next poll, so the runs of a long backfill do not pile up.\nconst deadline = new Date(Date.now() + 10 * 60 * 1000).toISOString();\n\n// Without backfill, the files a folder holds the first time this runs are left\n// out for good. Static data is saved by production executions only.\nconst state = $getWorkflowStaticData('global');\nconst baselines = {};\nconst files = $input.all().map((item) => item.json).filter((file) => file.id);\nconst plan = [];\nfor (const folder of folders) {\n  const inFolder = files.filter((file) => file.parents?.includes(folder.folderId));\n  if (!folder.backfill) {\n    const ids = inFolder.map((file) => file.id);\n    const previous = state.baselines?.[folder.folderId] ?? ids;\n    baselines[folder.folderId] = ids.filter((id) => previous.includes(id));\n  }\n  const leftOut = new Set(baselines[folder.folderId] ?? []);\n  for (const file of inFolder) {\n    // Google Docs, Sheets, Slides and shortcuts have no checksum.\n    if (leftOut.has(file.id) || !file.sha256Checksum) continue;\n    const entry = { fileId: file.id, name: file.name, folder: folder.name ?? folder.folderId, mode: folder.mode, fieldId: field.id, deadline };\n    if (known.has(file.sha256Checksum)) {\n      if (folder.mode === 'move') plan.push({ ...entry, action: 'trash' });\n    } else if (folder.mode === 'keep' && linked.has(file.id)) {\n      plan.push({ ...entry, action: 'version', documentId: linked.get(file.id) });\n    } else {\n      plan.push({ ...entry, action: 'import' });\n    }\n  }\n}\nif (JSON.stringify(state.baselines ?? {}) !== JSON.stringify(baselines)) state.baselines = baselines;\nreturn plan.map((json) => ({ json }));\n"
       },
       "id": "c0546c27-62e9-5aac-b768-a2bccc379cc5",
       "name": "Plan",
@@ -223,6 +223,39 @@
           },
           "conditions": [
             {
+              "id": "4749a698-b935-513f-80c4-1cfe9e439549",
+              "leftValue": "={{ $now < DateTime.fromISO($json.deadline) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cb4249fe-a9df-53d9-89b9-8b258b120cdf",
+      "name": "Time left?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
               "id": "d9f5d4bc-c28f-5c8c-8917-90a7e568a1eb",
               "leftValue": "={{ $json.action }}",
               "operator": {
@@ -241,7 +274,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1760,
+        1980,
         400
       ]
     },
@@ -260,7 +293,7 @@
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
       "position": [
-        1980,
+        2200,
         500
       ],
       "credentials": {
@@ -268,7 +301,8 @@
           "id": null,
           "name": "Google Drive"
         }
-      }
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -299,7 +333,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2200,
+        2420,
         500
       ]
     },
@@ -347,7 +381,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2420,
+        2640,
         600
       ],
       "credentials": {
@@ -398,7 +432,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2420,
+        2640,
         400
       ],
       "credentials": {
@@ -434,7 +468,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        2640,
+        2860,
         500
       ]
     },
@@ -469,7 +503,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2860,
+        3080,
         500
       ],
       "credentials": {
@@ -517,7 +551,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3080,
+        3300,
         500
       ]
     },
@@ -531,7 +565,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        3080,
+        3300,
         700
       ],
       "webhookId": "0a11626e-b2eb-5e9f-a35f-2834b8448b64"
@@ -557,7 +591,7 @@
             },
             {
               "id": "f9001e99-4cca-5e67-91f8-0652880b38af",
-              "leftValue": "={{ Boolean($json.results[0]?.result_data?.duplicate_of) }}",
+              "leftValue": "={{ Boolean($json.results[0]?.result_data?.duplicate_of) && !($json.results[0].result_data.duplicate_in_trash && $('One file at a time').item.json.mode === 'move') }}",
               "operator": {
                 "type": "boolean",
                 "operation": "true",
@@ -574,7 +608,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3300,
+        3520,
         500
       ]
     },
@@ -607,7 +641,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3520,
+        3740,
         400
       ]
     },
@@ -626,7 +660,7 @@
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
       "position": [
-        3740,
+        3960,
         300
       ],
       "credentials": {
@@ -634,7 +668,8 @@
           "id": null,
           "name": "Google Drive"
         }
-      }
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -655,7 +690,7 @@
             {
               "id": "beb1c175-8df5-5d47-9e1a-fa9f06c40f30",
               "name": "reason",
-              "value": "={{ $json.results?.[0]?.result_data?.error_message ?? $json.error?.message ?? 'Paperless had not finished after 30 minutes' }}",
+              "value": "={{ $json.results?.[0]?.result_data?.duplicate_in_trash ? 'its content is in the Paperless trash: restore the document, or delete it for good to import the file again' : $json.results?.[0]?.result_data?.error_message ?? $json.error?.message ?? ($json.error && 'Google Drive: ' + $json.error) ?? 'Paperless had not finished after 30 minutes' }}",
               "type": "string"
             }
           ]
@@ -667,7 +702,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3520,
+        3740,
         700
       ]
     },
@@ -706,7 +741,7 @@
     },
     {
       "parameters": {
-        "errorMessage": "={{ 'Paperless did not import ' + $input.all().map((item) => item.json.file + ' (' + item.json.reason + ')').join(', ') }}"
+        "errorMessage": "={{ 'Left in Drive: ' + $input.all().map((item) => item.json.file + ' (' + item.json.reason + ')').join(', ') }}"
       },
       "id": "0bede625-fb99-5f4f-aef2-788d396ea0b2",
       "name": "Fail the execution",
@@ -822,7 +857,7 @@
         ],
         [
           {
-            "node": "Already in Paperless?",
+            "node": "Time left?",
             "type": "main",
             "index": 0
           }
@@ -863,6 +898,13 @@
         [
           {
             "node": "Edited?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
             "type": "main",
             "index": 0
           }
@@ -1018,11 +1060,36 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Rejected",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
     "Rejected": {
       "main": [
+        [
+          {
+            "node": "One file at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Time left?": {
+      "main": [
+        [
+          {
+            "node": "Already in Paperless?",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "One file at a time",
