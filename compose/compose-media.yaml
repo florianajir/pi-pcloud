@@ -163,7 +163,7 @@ services:
   # would change that, and mean moving it behind gluetun.
   aiostreams:
     <<: *service-defaults
-    image: ghcr.io/viren070/aiostreams:v2.38.1
+    image: ghcr.io/viren070/aiostreams:v2.39.0
     container_name: pi-aiostreams
     profiles: ["aiostreams", "all"]
     networks:
