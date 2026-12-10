@@ -490,8 +490,12 @@ a `plan` call in the same turn.
   `config/openclaw/plugins/reminder-guard` refuses any route but a person in the render's people list
   (by Matrix ID, account name, full name or a first name only one person has), and any job that would
   run as another agent or in another session. With no route, OpenClaw delivers into the conversation
-  that created the job. It checks the job's fields against an allowlist, so a release that adds a new
-  way to route a job is refused until reviewed.
+  that created the job. It checks the job's and the payload's fields against allowlists, so a release
+  that adds a new way to route a job is refused until reviewed. Refusing a malformed job there, rather
+  than letting OpenClaw reject it, also keeps the turn able to save it: OpenClaw spends the turn's
+  `plan` slot on an `add` it rejects itself. OpenClaw lists skills by name only, so the household rules
+  tell the agent to read the `reminders` skill before it uses the tool; without it, the model guesses
+  the job's shape.
 - **A reminder for someone else carries nothing of its creator's.** The guard rewrites it to run
   `isolated` with `toolsAllow: []`, so the run that writes to the recipient reads neither the
   creator's conversation nor their memory or files, and to a prompt that names the creator. One
@@ -519,7 +523,8 @@ a `plan` call in the same turn.
   no job runs a command. The heartbeat is an automation job only an interactive setup creates, which
   never runs here.
 - **Time.** OpenClaw reads a one-shot time without an offset as UTC, and the model labels local
-  time as UTC. The guard therefore reads such a time in `TIMEZONE`, and turns a delay
+  time as UTC. The guard therefore reads such a time in `TIMEZONE`, refuses one with a `Z` or an
+  offset, and turns a delay
   (`{"kind": "at", "in": "10m"}`, its own field) into a time from the gateway's clock. A cron
   expression without a time zone uses the container's `TZ`, which compose sets from `TIMEZONE`, and
   so does `agents.defaults.userTimezone`. When the person names another zone, the model adds it as

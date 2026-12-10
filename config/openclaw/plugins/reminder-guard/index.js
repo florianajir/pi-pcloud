@@ -23,13 +23,16 @@
  *
  * The model gets times wrong - local time labelled UTC, a day off - so a
  * one-shot may give a delay (`in: "10m"`), turned into a time here from the
- * gateway's clock, and a time without an offset is read in the home time zone
- * rather than UTC, or in the zone the person named (`tz`), which OpenClaw
- * takes only on a cron job. A missing sessionTarget, which OpenClaw requires,
+ * gateway's clock, and a time is read in the home time zone, or in the zone
+ * the person named (`tz`), which OpenClaw takes only on a cron job: one with
+ * an offset is refused. A missing sessionTarget, which OpenClaw requires,
  * becomes isolated, and every refusal of an add shows the shape expected.
  *
- * An allowlist of the job's fields rather than a denylist: a release that adds
- * a way to route a job is refused here until it is reviewed.
+ * Allowlists of the job's and the payload's fields rather than denylists: a
+ * release that adds a way to route a job is refused here until it is
+ * reviewed. Refusing here also keeps the turn's plan usable: OpenClaw spends
+ * the plan's slot on an add it rejects itself; one blocked here leaves the
+ * slot for the retry.
  */
 
 const JOB_FIELDS = new Set([
@@ -51,6 +54,7 @@ const ROUTE_FIELDS = new Set(["channel", "to"]);
 const DELIVERY_MODES = new Set(["announce", "none"]);
 const SESSION_TARGETS = new Set(["current", "isolated"]);
 const PAYLOAD_KINDS = new Set(["agentTurn", "systemEvent"]);
+const PAYLOAD_FIELDS = new Set(["kind", "message", "text", "includeReasoning"]);
 const SCHEDULE_KINDS = new Set(["at", "every", "cron"]);
 // run fires a job on demand: no reminder needs it, and a job made to run at
 // once is the model reaching for a command line it does not have.
@@ -132,10 +136,11 @@ function normalizeSchedule(schedule, timeZone, now) {
   // An interval has no clock to read a zone on.
   if (schedule.kind !== "at") return rest;
   if (delay !== undefined) return { ...rest, at: new Date(now + durationMs(delay)).toISOString() };
-  if (typeof schedule.at === "string" && !HAS_OFFSET.test(schedule.at.trim())) {
-    return { ...rest, at: homeTimeToIso(schedule.at, tz ?? timeZone) };
+  if (typeof schedule.at !== "string") return rest;
+  if (HAS_OFFSET.test(schedule.at.trim())) {
+    refuse('schedule.at takes the time on the family\'s clock, with no "Z" and no offset; use "in" for a delay');
   }
-  return rest;
+  return { ...rest, at: homeTimeToIso(schedule.at, tz ?? timeZone) };
 }
 
 function checkSchedule(schedule) {
@@ -174,6 +179,8 @@ function checkJob(job, fields, action) {
   if (job.payload !== undefined && !(isRecord(job.payload) && PAYLOAD_KINDS.has(job.payload.kind))) {
     refuse("payload.kind must be agentTurn or systemEvent");
   }
+  const extra = Object.keys(job.payload ?? {}).filter((key) => !PAYLOAD_FIELDS.has(key));
+  if (extra.length) refuse(`these payload fields are not allowed: ${extra.join(", ")}`);
   checkSchedule(job.schedule);
   checkDelivery(job.delivery, action === "add");
 }

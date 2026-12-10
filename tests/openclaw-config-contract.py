@@ -95,7 +95,7 @@ def reminder_for(matrix_id):
 
     job = {
         "name": "contract",
-        "schedule": {"kind": "at", "at": "2030-01-01T08:00:00Z"},
+        "schedule": {"kind": "at", "in": "10m"},
         "payload": {"kind": "agentTurn", "message": "contract"},
         "delivery": {"channel": "matrix", "to": matrix_id},
     }
@@ -459,7 +459,7 @@ console.log(JSON.stringify(results));
 def guard_job(delivery=None, **fields):
     job = {
         "name": "contract",
-        "schedule": {"kind": "at", "at": "2030-01-01T08:00:00Z"},
+        "schedule": {"kind": "at", "at": "2030-01-01T08:00"},
         "payload": {"kind": "agentTurn", "message": "take the bins out"},
         **fields,
     }
@@ -513,6 +513,19 @@ GUARD_CASES = {
             "job": {"schedule": {"kind": "cron", "expr": "0 7 * * *", "tz": "Asia/Tokyo"}},
         },
         lambda r: r["params"]["job"]["schedule"]["tz"] == "Asia/Tokyo",
+    ),
+    "a time with an offset is refused with the shape expected": (
+        "alice",
+        {"action": "add", "job": guard_job(schedule={"kind": "at", "at": "2030-01-01T08:00:00Z"})},
+        lambda r: r["block"] is True and "schedule.at" in r["blockReason"] and "Expected job:" in r["blockReason"],
+    ),
+    "a payload field outside its allowlist is refused": (
+        "alice",
+        {
+            "action": "add",
+            "job": guard_job(payload={"kind": "agentTurn", "message": "x", "sessionTarget": "session:agent:alice"}),
+        },
+        lambda r: r["block"] is True and "payload fields are not allowed: sessionTarget" in r["blockReason"],
     ),
     "an unknown zone is refused": (
         "alice",
