@@ -572,6 +572,122 @@
     },
     {
       "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "deb25bac-ace3-508b-a356-7543b9e472bf",
+                    "leftValue": "={{ $json.results[0]?.status }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "success"
+                  },
+                  {
+                    "id": "2b4ea42b-4400-5523-a98f-fc587f56045c",
+                    "leftValue": "={{ Boolean($json.results[0]?.result_data?.duplicate_in_trash) && $('One file at a time').item.json.mode === 'keep' }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "or"
+              },
+              "renameOutput": true,
+              "outputKey": "Yes"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "36e2f182-23ab-5951-947e-168261967c0d",
+                    "leftValue": "={{ Boolean($json.results[0]?.result_data?.duplicate_of) && !$json.results[0].result_data.duplicate_in_trash }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Duplicate"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "No"
+        }
+      },
+      "id": "6a3978d5-c1a4-5153-a2a1-faf897724ddf",
+      "name": "Paperless has it?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3520,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://paperless:8000/api/documents/{{ $json.results[0].result_data.duplicate_of }}/root/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json; version=10"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "eb3dd4c3-c505-5058-87c9-5db409b4d6c0",
+      "name": "Duplicated document",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3740,
+        560
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Paperless API token"
+        }
+      }
+    },
+    {
+      "parameters": {
         "conditions": {
           "options": {
             "caseSensitive": true,
@@ -581,35 +697,26 @@
           },
           "conditions": [
             {
-              "id": "deb25bac-ace3-508b-a356-7543b9e472bf",
-              "leftValue": "={{ $json.results[0]?.status }}",
+              "id": "bbbc8e40-29ac-5787-ac98-c47c9e393274",
+              "leftValue": "={{ $json.statusCode }}",
               "operator": {
-                "type": "string",
+                "type": "number",
                 "operation": "equals"
               },
-              "rightValue": "success"
-            },
-            {
-              "id": "f9001e99-4cca-5e67-91f8-0652880b38af",
-              "leftValue": "={{ Boolean($json.results[0]?.result_data?.duplicate_of) && !($json.results[0].result_data.duplicate_in_trash && $('One file at a time').item.json.mode === 'move') }}",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
+              "rightValue": 200
             }
           ],
-          "combinator": "or"
+          "combinator": "and"
         },
         "options": {}
       },
-      "id": "6a3978d5-c1a4-5153-a2a1-faf897724ddf",
-      "name": "Paperless has it?",
+      "id": "1080266b-be5d-5c93-b7b0-97b9ca7fae64",
+      "name": "Visible to this account?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3520,
-        500
+        3960,
+        560
       ]
     },
     {
@@ -641,7 +748,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        3740,
+        4180,
         400
       ]
     },
@@ -660,7 +767,7 @@
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
       "position": [
-        3960,
+        4400,
         300
       ],
       "credentials": {
@@ -690,7 +797,7 @@
             {
               "id": "beb1c175-8df5-5d47-9e1a-fa9f06c40f30",
               "name": "reason",
-              "value": "={{ $json.results?.[0]?.result_data?.duplicate_in_trash ? 'its content is in the Paperless trash: restore the document, or delete it for good to import the file again' : $json.results?.[0]?.result_data?.error_message ?? $json.error?.message ?? ($json.error && 'Google Drive: ' + $json.error) ?? 'Paperless had not finished after 30 minutes' }}",
+              "value": "={{ $json.error ? ($json.error.message ?? 'Google Drive: ' + $json.error) : $json.statusCode === 403 ? 'its content is in a Paperless document this account cannot see: its owner can share it with this account' : $json.statusCode ? 'Paperless answered ' + $json.statusCode + ' about the document holding its content' : $json.results?.[0]?.result_data?.duplicate_in_trash ? 'its content is in the Paperless trash: restore the document, or delete it for good to import the file again' : $json.results?.[0]?.result_data?.error_message ?? 'Paperless had not finished after 30 minutes' }}",
               "type": "string"
             }
           ]
@@ -702,8 +809,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3740,
-        700
+        4180,
+        720
       ]
     },
     {
@@ -1027,6 +1134,13 @@
         ],
         [
           {
+            "node": "Duplicated document",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "Rejected",
             "type": "main",
             "index": 0
@@ -1093,6 +1207,35 @@
         [
           {
             "node": "One file at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicated document": {
+      "main": [
+        [
+          {
+            "node": "Visible to this account?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Visible to this account?": {
+      "main": [
+        [
+          {
+            "node": "Move folder?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected",
             "type": "main",
             "index": 0
           }
