@@ -465,7 +465,7 @@ for Paperless to finish each file before touching it in Drive.
 A file stays in Drive and fails the execution, once the other files are done and at every poll
 until someone acts, when:
 
-- Paperless refuses it for any reason but a duplicate (an unsupported type, a damaged PDF);
+- Paperless refuses it for any reason but a duplicate (a damaged PDF, for instance);
 - Drive will not hand it over or trash it (a file in a shared folder that the account does not own);
 - its content is in a document of another account that the token's account cannot see: the owner
   can share that document, or a Paperless workflow can share every new document with a group;
@@ -474,10 +474,13 @@ until someone acts, when:
 
 Successful executions are not saved, so the polls do not fill n8n's database.
 
-Left out: subfolders, which do not become tags as in the inbox; Google Docs, Sheets and Slides,
-which have no checksum (download one as a PDF to import it); and files Drive has not checksummed
-yet, until the next poll. A document deleted in Paperless while its file stays in a `keep` folder
-comes back once Paperless empties its trash: remove the file from the folder too.
+Only PDFs, images (JPEG, PNG, TIFF, GIF, WebP, BMP, HEIC) and plain text or CSV files are
+imported: Paperless needs Tika and Gotenberg, which the stack does not run, to read e-mails and
+Office documents, and the list in the workflow's `Plan` node grows if they are added. Also left
+out: subfolders, which do not become tags as in the inbox; Google Docs, Sheets and Slides
+(download one as a PDF to import it); and files Drive has not checksummed yet, until the next poll.
+A document deleted in Paperless while its file stays in a `keep` folder comes back once Paperless
+empties its trash: remove the file from the folder too.
 
 **Setup, once:**
 
