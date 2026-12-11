@@ -464,6 +464,11 @@ jobs:
           HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
 
+      # After the bootstraps, which write the credentials some targets need.
+      - name: Check Prometheus scrapes every running target
+        timeout-minutes: 3
+        run: python3 tests/prometheus-targets.py
+
       # The bootstrap skips a person Immich has no account for and exits 0, so
       # an Immich release that stores emails differently would mint no key
       # with the build green. One key after two passes: minted, kept, not twice,
