@@ -841,6 +841,7 @@ const FOUND = [
 ];
 let empty = false;
 let onlyYear = null;
+let bare = false;
 globalThis.fetch = async (url, init = {}) => {
   seen.keys.add(init.headers?.["x-api-key"]);
   const { pathname, searchParams } = new URL(url);
@@ -850,7 +851,10 @@ globalThis.fetch = async (url, init = {}) => {
     const before = body.filter.takenAt.gte.slice(0, 10);
     const day = new Date(Date.parse(body.filter.takenAt.gte) + 86400000).toISOString().slice(0, 10);
     const none = empty || (onlyYear && !day.startsWith(onlyYear));
-    return Response.json({ assets: { items: none ? [] : shots(day, before), nextCursor: null } });
+    const items = none ? [] : shots(day, before);
+    // A day Immich placed nowhere and recognised no one in.
+    const shown = bare ? items.map(({ people, exifInfo, ...shot }) => shot) : items;
+    return Response.json({ assets: { items: shown, nextCursor: null } });
   }
   if (pathname === "/api/users/me") return Response.json({ id: ALICE, name: "Alice Martin" });
   if (pathname === "/api/search/person") {
@@ -920,6 +924,9 @@ const before = seen.searches.length;
 const back = await morningHook.handler(body, cron("alice"));
 const searchesBack = seen.searches.length - before;
 onlyYear = null;
+bare = true;
+const nowhere = await morningHook.handler(body, cron("alice"));
+bare = false;
 empty = true;
 const emptyBefore = seen.searches.length;
 const quiet = await morningHook.handler(body, cron("alice"));
@@ -950,6 +957,7 @@ console.log(JSON.stringify({
   leapDay: [plugin.yearsBefore("2028-02-29", 1), plugin.yearsBefore("2028-02-29", 4)],
   searchesBack,
   backText: back?.reply?.text ?? null,
+  nowhereText: nowhere?.reply?.text ?? null,
   triggers: morningHook.options?.eligibleTriggers,
   morning,
   other: other ?? null,
@@ -995,6 +1003,9 @@ IMMICH_CASES = {
     ),
     "where the day was spent and with whom, the person themself left out": lambda r: (
         r["morning"]["reply"]["text"].startswith("Il y a un an, tu étais à Paris et à Lyon avec Bob.\n")
+    ),
+    "a day with neither place nor company says only how far back": lambda r: (
+        (r["nowhereText"] or "").startswith("Tes photos d'il y a un an\n")
     ),
     "the day's date links to the rest of the day in Immich's timeline": lambda r: re.search(
         r"\n\[Voir les photos de la journée du [^\]]+\]\(https://immich\.test\.local/photos\?at=burst-favourite\)$",

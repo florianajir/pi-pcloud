@@ -763,7 +763,7 @@ so a morning job left behind stays silent.
 - **Where and with whom.** Up to three of each, the most photographed among all of that day's photos,
   in the order the day met them: the cities Immich's reverse geocoding gave, and the people named and
   not hidden in Immich. Immich links no account to its owner's face, so the person named like the
-  account, or by its first name, is taken to be them and left out. A day with neither gets
+  account, by its first name, or as the account plus a surname, is taken to be them and left out. A day with neither gets
   "Tes photos d'il y a un an".
 - **Which ones.** Up to four: favourites first, then by rating, then by how many named people are in
   it; one per ten minutes, so a burst sends its best shot only; screenshots left out. The day is the
@@ -776,7 +776,7 @@ so a morning job left behind stays silent.
   without photos in any of the ten years it answers with silence. The message is Markdown, which the
   Matrix channel sends as HTML, and ends with the date linked to Immich's timeline at the first photo
   (`https://immich.<HOST_NAME>/photos?at=<id>`), among the rest of that day; it opens where Immich
-  does, on the LAN or the tailnet. A morning costs one Immich search
+  does, on the LAN or the tailnet. A morning costs one call to learn whose key it is, one Immich search
   per year it looks back, ten at most, each of up to three pages, and no model call. The hook
   needs `hooks.allowConversationAccess` to read the run's message; it claims no other run.
 - **Each person moves or stops their own.** "Send my photos at 7 instead", "stop the morning photos":

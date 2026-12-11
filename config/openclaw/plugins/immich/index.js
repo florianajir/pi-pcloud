@@ -29,7 +29,6 @@ const BURST_MS = 10 * 60 * 1000;
 const SCREENSHOT = /screenshot|screen_shot|capture d.[ée]cran/i;
 const MAX_FOUND = 10;
 const MAX_NAMES_SHOWN = 5;
-// Where the morning's day was spent and with whom: the most photographed.
 const MAX_PLACES = 3;
 const MAX_COMPANIONS = 3;
 const EXTENSIONS = { "image/jpeg": ".jpg", "image/webp": ".webp", "image/png": ".png" };
@@ -125,10 +124,16 @@ function mostSeen(assets, valuesOf, limit) {
 }
 
 // Immich links no account to its owner's face: the person named as the
-// account, or by its first name, is taken to be them.
+// account, by its first name, or as the account plus a surname, is taken to be them.
 function isAccountOwner(personName, accountName) {
   const account = fold(accountName ?? "");
-  return account !== "" && [account, account.split(/\s+/)[0]].includes(fold(personName));
+  const person = fold(personName);
+  return account !== "" && ([account, account.split(/\s+/)[0]].includes(person) || person.split(/\s+/)[0] === account);
+}
+
+// Names and places come from Immich as typed: the reply is Markdown.
+function escapeMarkdown(text) {
+  return String(text).replace(/[\\`*_[\]<>]/g, "\\$&");
 }
 
 class Immich {
@@ -240,7 +245,9 @@ const WORDS = {
   fr: {
     morning: ({ years, places, people, list }) => {
       const span = years === 1 ? "un an" : `${years} ans`;
-      const where = places.length ? ` ${list(places.map((name) => `à ${name}`))}` : "";
+      // "à Le Havre" contracts to "au Havre", "à Les Herbiers" to "aux Herbiers".
+      const at = (name) => (/^Les? /.test(name) ? name.replace(/^Le /, "au ").replace(/^Les /, "aux ") : `à ${name}`);
+      const where = places.length ? ` ${list(places.map(at))}` : "";
       const who = people.length ? ` avec ${list(people)}` : "";
       return where || who ? `Il y a ${span}, tu étais${where}${who}.` : `Tes photos d'il y a ${span}`;
     },
@@ -568,11 +575,12 @@ export async function morningReply({ config, keyFile, workspaceDir }) {
   const list = (items) => new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
   const link = dayLink(config, photos[0]);
+  const line = words.morning({ years, places: places.map(escapeMarkdown), people: people.map(escapeMarkdown), list });
   return {
     handled: true,
     reply: {
       // Markdown, which the Matrix channel sends as HTML: the date is the link's text.
-      text: [words.morning({ years, places, people, list }), ...(link ? [`[${words.day(date)}](${link})`] : [])].join("\n"),
+      text: [line, ...(link ? [`[${words.day(date)}](${link})`] : [])].join("\n"),
       mediaUrls: photos.map((photo) => photo.absolute),
     },
   };
