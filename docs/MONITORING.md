@@ -269,7 +269,7 @@ Four dashboards in the `pi-pcloud` folder, linked to each other from their heade
 
 | Dashboard | Rows | Reads |
 |-----------|------|-------|
-| **Overview** | Health: days left on the TLS certificate, Headscale nodes, failed logins and 5xx answers lately, failed ntfy publications. Activity: n8n executions, Immich job queues, ntfy messages | `traefik`, `headscale`, `authelia`, `ntfy`, `n8n`, `immich-microservices` |
+| **Overview** | Health: days left on the TLS certificate, Headscale nodes, Uptime Kuma monitors down, failed logins and 5xx answers lately, failed ntfy publications. Availability: the monitors not up, the lowest 30-day availability, route response times. Activity: n8n executions, Immich job queues, ntfy messages | `traefik`, `headscale`, `uptime-kuma`, `authelia`, `ntfy`, `n8n`, `immich-microservices` |
 | **Traffic** | Requests, 4xx/5xx share and latency by router; bandwidth each way by router; errors by router; the Stremio add-ons' routers | `traefik` |
 | **AI** | LLM spend, tokens/s, time to first token and duration by model and caller; gateway requests by caller and status; llama.cpp throughput and queue | `agentgateway`, `llama-cpp` |
 | **Access** | Authelia attempts, bans, second factors by method, forward-auth decisions, refused OpenID Connect requests by endpoint | `authelia` |
@@ -297,6 +297,7 @@ Every target serves `/metrics` natively or does so behind a single flag. **No ex
 | `immich-api` | `immich-server:8081/metrics` | `IMMICH_TELEMETRY_INCLUDE=all` |
 | `immich-microservices` | `immich-server:8082/metrics` | the same variable — one container, two workers, two ports, so two jobs |
 | `ntfy` | `ntfy:9090/metrics` | `NTFY_METRICS_LISTEN_HTTP=:9090` |
+| `uptime-kuma` | `uptime-kuma:3001/metrics` | nothing: Kuma serves it by default, and its own login is disabled behind Authelia's forward-auth, so it needs no credential |
 | `prometheus`, `grafana` | themselves | on by default |
 
 Targets are **static**, not discovered. `docker_sd_configs` would mean mounting the Docker socket into the container, and a process whose job is to read counters has no business being able to inspect and control every container on the host. The cost is visible: a service you have not enabled shows as **DOWN** on Prometheus's targets page. That is expected, nothing alerts on it, and the dashboard panels simply show no data — availability is Uptime Kuma's job. A target whose service *is* running must answer, though: CI boots the stack and fails when one does not (`tests/prometheus-targets.py`), so an image bump that breaks a metrics endpoint cannot blank a panel unnoticed.
@@ -308,6 +309,8 @@ Three of those flags widen a surface, and it is worth being explicit about which
 - **n8n has no separate telemetry listener.** `/metrics` is served on the port Traefik routes and n8n does not gate it, so `n8n.<HOST_NAME>/metrics` is readable by anything past the `lan` allowlist. The contents are Node process counters and execution totals; every `N8N_METRICS_INCLUDE_*` option is deliberately left off, so no workflow or node *names* are in there.
 - **Traefik's `/metrics` sits on the same `:8080` as `api@internal`**, and the `internalapi-allow` middleware that restricts the latter to Homepage's address does **not** cover it — the metrics handler is an entrypoint-level handler, not a router. Anything on `frontend` can read router names and request counts. That port is never published to the LAN, and the payload is names and counters, not rules or credentials. `--metrics.prometheus.manualrouting=true` is the lever if that ever stops being acceptable: it removes the automatic handler and exposes a `prometheus@internal` service you route (and gate) yourself.
 - **ntfy uses `NTFY_METRICS_LISTEN_HTTP`, not `NTFY_ENABLE_METRICS`.** The second one adds `/metrics` to ntfy's *public* port; the first opens a separate listener and leaves `ntfy.<HOST_NAME>/metrics` answering the web app.
+
+- **Uptime Kuma's `/metrics` is on its routed port, with its own login off.** Through Traefik it sits behind the same `lan` allowlist and forward-auth as the UI; from `frontend` it is as open as the rest of `:3001` already is. It carries monitor names and URLs, never credentials.
 
 Everything else (`authelia`, `headscale`, `agentgateway`, `immich`) exports on a dedicated port that has no router in front of it.
 

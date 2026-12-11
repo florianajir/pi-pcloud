@@ -110,7 +110,7 @@
       ],
       "gridPos": {
         "h": 5,
-        "w": 5,
+        "w": 4,
         "x": 0,
         "y": 1
       }
@@ -163,13 +163,78 @@
       "gridPos": {
         "h": 5,
         "w": 4,
-        "x": 5,
+        "x": 4,
         "y": 1
       }
     },
     {
       "type": "stat",
       "id": 4,
+      "title": "Monitors down",
+      "description": "Uptime Kuma monitors whose last check failed, groups left out. Kuma has already pushed each one to the ntfy `monitoring` topic.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pi-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "count(monitor_status{monitor_type!=\"group\"} == 0)",
+          "instant": true
+        }
+      ],
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      }
+    },
+    {
+      "type": "stat",
+      "id": 5,
       "title": "Failed logins, last 24 h",
       "description": "Wrong passwords and failed second factors at Authelia. Each one was also pushed to the ntfy `security` topic; the Access dashboard has the detail.",
       "datasource": {
@@ -227,14 +292,14 @@
       ],
       "gridPos": {
         "h": 5,
-        "w": 5,
-        "x": 9,
+        "w": 4,
+        "x": 12,
         "y": 1
       }
     },
     {
       "type": "stat",
-      "id": 5,
+      "id": 6,
       "title": "Server errors, last hour",
       "description": "Requests Traefik answered 5xx, every router together: a backend up but broken, which Uptime Kuma's container monitors cannot see. The Traffic dashboard names the router.",
       "datasource": {
@@ -292,14 +357,14 @@
       ],
       "gridPos": {
         "h": 5,
-        "w": 5,
-        "x": 14,
+        "w": 4,
+        "x": 16,
         "y": 1
       }
     },
     {
       "type": "stat",
-      "id": 6,
+      "id": 7,
       "title": "Undelivered alerts, last 24 h",
       "description": "ntfy publications that failed. Every alert in the stack goes through ntfy, so anything above zero may be an alert that never reached a phone.",
       "datasource": {
@@ -357,15 +422,15 @@
       ],
       "gridPos": {
         "h": 5,
-        "w": 5,
-        "x": 19,
+        "w": 4,
+        "x": 20,
         "y": 1
       }
     },
     {
       "type": "row",
-      "id": 7,
-      "title": "Activity",
+      "id": 8,
+      "title": "Availability",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -376,8 +441,230 @@
       "panels": []
     },
     {
+      "type": "table",
+      "id": 9,
+      "title": "Monitors not up",
+      "description": "Every Uptime Kuma monitor whose last check is anything but up, from Kuma's own /metrics.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pi-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "cellOptions": {
+              "type": "color-text"
+            },
+            "align": "auto"
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "down",
+                  "color": "red",
+                  "index": 0
+                },
+                "2": {
+                  "text": "pending",
+                  "color": "orange",
+                  "index": 1
+                },
+                "3": {
+                  "text": "maintenance",
+                  "color": "blue",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "noValue": "every monitor is up"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "monitor_status{monitor_type!=\"group\"} != 1",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "monitor_id": true,
+              "monitor_url": true,
+              "monitor_hostname": true,
+              "monitor_port": true
+            },
+            "renameByName": {
+              "monitor_name": "Monitor",
+              "monitor_type": "Type",
+              "Value": "State"
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 7
+      }
+    },
+    {
+      "type": "bargauge",
+      "id": 10,
+      "title": "Lowest availability, last 30 days",
+      "description": "The ten monitors with the lowest share of successful checks over 30 days, as Kuma computes it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pi-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2,
+          "min": 0,
+          "color": {
+            "mode": "continuous-BlYlRd"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "sizing": "auto",
+        "minVizHeight": 10,
+        "maxVizHeight": 300
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "bottomk(10, monitor_uptime_ratio{window=\"30d\",monitor_type!=\"group\"})",
+          "legendFormat": "{{monitor_name}}",
+          "instant": true
+        }
+      ],
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 7
+      }
+    },
+    {
       "type": "timeseries",
-      "id": 8,
+      "id": 11,
+      "title": "Route response time",
+      "description": "Kuma's HTTPS checks through Traefik: the path a browser takes, TLS and forward-auth included.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pi-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "monitor_response_time{monitor_type=\"http\"}",
+          "legendFormat": "{{monitor_name}}"
+        }
+      ],
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 7
+      }
+    },
+    {
+      "type": "row",
+      "id": 12,
+      "title": "Activity",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 13,
       "title": "n8n workflow executions",
       "description": "Per graph interval. Workflow and node identity are deliberately absent: N8N_METRICS_INCLUDE_* are all left off, because /metrics is served on n8n's routed port and workflow names would then be readable by anything past the lan allowlist.",
       "interval": "5m",
@@ -430,12 +717,12 @@
         "h": 7,
         "w": 8,
         "x": 0,
-        "y": 7
+        "y": 15
       }
     },
     {
       "type": "timeseries",
-      "id": 9,
+      "id": 14,
       "title": "Immich job queues in flight",
       "description": "Immich puts the queue name in the metric *name*, not in a label (immich.queues.<queue>.active), so the series are matched by __name__ and the queue is recovered with label_replace. A queue that stays high for hours is the usual cause of the Pi feeling slow after an import.",
       "datasource": {
@@ -488,12 +775,12 @@
         "h": 7,
         "w": 8,
         "x": 8,
-        "y": 7
+        "y": 15
       }
     },
     {
       "type": "timeseries",
-      "id": 10,
+      "id": 15,
       "title": "ntfy messages published",
       "description": "Per graph interval, across all topics — ntfy counts publications without a topic label. Every alert in the stack lands here, so a flat line while something is visibly broken means the delivery channel itself is the fault.",
       "interval": "5m",
@@ -588,7 +875,7 @@
         "h": 7,
         "w": 8,
         "x": 16,
-        "y": 7
+        "y": 15
       }
     }
   ]
