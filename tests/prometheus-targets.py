@@ -11,15 +11,18 @@ disabled is down by design (docs/MONITORING.md).
 """
 
 import json
+import re
 import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
 
-# A little over two 30 s scrape intervals: a target that just got its
-# credentials has been scraped with them at least once by then.
-DEADLINE_SECONDS = 75
+# A target gets a little over two of its own scrape intervals: one that just
+# got its credentials has been scraped with them at least once by then. Per
+# target, since Nextcloud's is 2 minutes.
+DEADLINE_SLACK_SECONDS = 15
 POLL_SECONDS = 5
+DURATION_UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}
 
 
 def docker(*args):
@@ -49,16 +52,25 @@ def service_of(target):
     return "prometheus" if host == "localhost" else host
 
 
+def seconds(duration):
+    """A Prometheus duration such as `30s` or `2m`, in seconds."""
+    parts = re.findall(r"(\d+)(ms|s|m|h)", duration)
+    if not parts:
+        raise ValueError(f"unexpected scrape interval {duration!r}")
+    return sum(int(value) * DURATION_UNITS[unit] for value, unit in parts)
+
+
 def main():
     containers = stack_containers()
     if "prometheus" not in containers:
         print("prometheus is not running; nothing to check")
         return 0
-    deadline = time.monotonic() + DEADLINE_SECONDS
+    started = time.monotonic()
     while True:
         targets = [target for target in active_targets(containers["prometheus"]) if service_of(target) in containers]
         down = [target for target in targets if target["health"] != "up"]
-        if not down or time.monotonic() >= deadline:
+        waited = time.monotonic() - started
+        if all(waited >= 2 * seconds(target["scrapeInterval"]) + DEADLINE_SLACK_SECONDS for target in down):
             break
         time.sleep(POLL_SECONDS)
     for target in down:
