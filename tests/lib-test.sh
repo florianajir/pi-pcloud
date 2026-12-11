@@ -152,6 +152,37 @@ for candidate in "$FILE".bak.*; do
 done
 ok "no copy when nothing is dropped" "$copies" 0
 
+# --- derived entries ----------------------------------------------------------
+#
+# One secret, two readers that spell it differently (LiveKit and Tuwunel): the
+# derived entries must carry the very value of their source, or the two sides
+# sign and verify with different keys.
+
+DERIVED="$WORK/five/service.env"
+ensure_env_secrets "$DERIVED" API_SECRET 'SAME={API_SECRET}' 'PAIRS=svc: {API_SECRET}' KEY_NAME=svc >/dev/null 2>&1
+SOURCE="$(value_of "$DERIVED" API_SECRET)"
+
+ok "the source is minted"           "$(printf '%s' "$SOURCE" | wc -c)" 64
+ok "KEY={SOURCE} copies its value"  "$(value_of "$DERIVED" SAME)" "$SOURCE"
+ok "a template wraps it"            "$(value_of "$DERIVED" PAIRS)" "svc: $SOURCE"
+ok "a plain value is written as is" "$(value_of "$DERIVED" KEY_NAME)" svc
+
+# Rebuilt, never read back: a copy edited by hand cannot drift from its source.
+sed 's/^SAME=.*/SAME=stale/' "$DERIVED" > "$DERIVED.tmp" && mv "$DERIVED.tmp" "$DERIVED"
+ensure_env_secrets "$DERIVED" API_SECRET 'SAME={API_SECRET}' 'PAIRS=svc: {API_SECRET}' KEY_NAME=svc >/dev/null 2>&1
+ok "a derived key follows its source" "$(value_of "$DERIVED" SAME)" "$SOURCE"
+ok "and the source is kept"           "$(value_of "$DERIVED" API_SECRET)" "$SOURCE"
+ok "derived keys count as claimed"    "$(find "$WORK/five" -name 'service.env.bak.*' | wc -l)" 0
+
+rc=0
+ensure_env_secrets "$WORK/six.env" 'EARLY={LATE}' LATE >/dev/null 2>&1 || rc=$?
+ok "a source listed after is an error" "$rc" 1
+ok "and writes nothing"                "$([ -f "$WORK/six.env" ] && echo yes || echo no)" no
+
+rc=0
+ensure_env_secrets "$WORK/seven.env" REAL 'ODD={RE.L}' >/dev/null 2>&1 || rc=$?
+ok "a source that is no key name is an error" "$rc" 1
+
 # --- confirm_or_abort ----------------------------------------------------------
 
 # Usage: answer <input or "EOF"> - prints the status, then the output.
