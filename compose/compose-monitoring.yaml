@@ -446,7 +446,8 @@ services:
       # keys are stored hashed): paste one into the file
       # scripts/homepage-pre-start.sh creates empty.
       - HOMEPAGE_FILE_IMMICH_API_KEY=/app/config/secrets/immich_api_key
-      # The token of an account that can only count documents.
+      # The token of an account that can only count documents, from
+      # scripts/paperless-bootstrap.py.
       - HOMEPAGE_FILE_PAPERLESS_API_KEY=/app/config/secrets/paperless_api_key
       # Copied out of backrest's env file: that credential is not PASSWORD.
       - HOMEPAGE_FILE_BACKREST_PASSWORD=/app/config/secrets/backrest_password

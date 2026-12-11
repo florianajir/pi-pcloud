@@ -186,44 +186,6 @@ sync_audiobookshelf_key() {
     log_debug "Audiobookshelf API key ready for Homepage widget"
 }
 
-# --- Paperless-ngx: the token of an account that can only count documents ---
-# Every real account comes from OIDC. This one has no password and a single
-# permission, view_global_statistics, with which /api/statistics/ counts every
-# document while the account can open none (src/documents/permissions.py).
-# manage.py takes ten seconds on a Pi, so only when the stored token fails.
-PAPERLESS_STATS_USER="dashboards"
-PAPERLESS_STATS_SETUP="
-from django.contrib.auth.models import Permission, User
-from rest_framework.authtoken.models import Token
-user = User.objects.filter(username='$PAPERLESS_STATS_USER').first() or User.objects.create_user('$PAPERLESS_STATS_USER')
-user.user_permissions.set([Permission.objects.get(content_type__app_label='paperless', codename='view_global_statistics')])
-print(Token.objects.get_or_create(user=user)[0].key)
-"
-
-sync_paperless_key() {
-    file="$SECRETS_DIR/paperless_api_key"
-    container_is_running "pi-paperless" || return 0
-
-    key="$(tr -d '\r\n' < "$file")"
-    if [ -n "$key" ] && docker_curl -o /dev/null -H "Authorization: Token $key" \
-        "http://pi-paperless:8000/api/statistics/" >/dev/null 2>&1; then
-        log_debug "Paperless-ngx token already in place for the Homepage widget"
-        return 0
-    fi
-
-    key="$(docker exec -w /usr/src/paperless/src pi-paperless /command/with-contenv \
-        s6-setuidgid paperless python3 manage.py shell -c "$PAPERLESS_STATS_SETUP" 2>/dev/null | tail -n1)"
-    # Matched, not just non-empty: the shell prints a banner on stdout, even
-    # when the setup raised.
-    if ! printf '%s' "$key" | grep -qxE '[0-9a-f]{40}'; then
-        log_warn "could not set up Paperless-ngx's '$PAPERLESS_STATS_USER' account; skipping its widget key"
-        return 0
-    fi
-
-    write_secret "$file" "$key"
-    log "Paperless-ngx token ready for the Homepage widget ('$PAPERLESS_STATS_USER' account)"
-}
-
 # --- changedetection.io: copy out the token its datastore generated ---
 # Nothing mints this one. The widget's /api/v1/watch call obeys
 # `api_access_token` even though no password is set on the instance.
@@ -275,7 +237,6 @@ main() {
     sync_headscale || true
     sync_kavita_key || true
     sync_audiobookshelf_key || true
-    sync_paperless_key || true
     sync_changedetection_key || true
     sync_backrest_password || true
 

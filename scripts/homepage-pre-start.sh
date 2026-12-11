@@ -23,9 +23,9 @@ WIDGET_SECRETS_DIR="$PROJECT_DIR/config/homepage/secrets"
 # Homepage opens all of them on each render, so a missing one is an ENOENT
 # thrown out of the dashboard page, and Grafana and system-tools bind-mount
 # some. scripts/homepage-widgets-bootstrap.sh fills them once their service
-# runs, except Immich's: its keys are stored hashed and no script holds an
-# Immich admin login, so paste one in (Immich > Account Settings > API Keys,
-# "server.statistics"). tests/compose-invariants.py fails if this list and
+# runs, Paperless's scripts/paperless-bootstrap.py, and Immich's nothing: its
+# keys are stored hashed and no script holds an Immich admin login, so paste
+# one in (Immich > Account Settings > API Keys, "server.statistics"). tests/compose-invariants.py fails if this list and
 # those variables drift.
 WIDGET_SECRET_FILES='prowlarr_api_key kavita_api_key audiobookshelf_api_key
 headscale_api_key headscale_node_id immich_api_key paperless_api_key
