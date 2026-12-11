@@ -174,6 +174,12 @@ ok "a derived key follows its source" "$(value_of "$DERIVED" SAME)" "$SOURCE"
 ok "and the source is kept"           "$(value_of "$DERIVED" API_SECRET)" "$SOURCE"
 ok "derived keys count as claimed"    "$(find "$WORK/five" -name 'service.env.bak.*' | wc -l)" 0
 
+# Split around the placeholder itself, not around the first brace of either kind.
+BRACES="$WORK/five/braces.env"
+ensure_env_secrets "$BRACES" API_SECRET 'ODD=a}b {API_SECRET} c' >/dev/null 2>&1
+ok "a brace before the placeholder stays literal" \
+    "$(value_of "$BRACES" ODD)" "a}b $(value_of "$BRACES" API_SECRET) c"
+
 rc=0
 ensure_env_secrets "$WORK/six.env" 'EARLY={LATE}' LATE >/dev/null 2>&1 || rc=$?
 ok "a source listed after is an error" "$rc" 1

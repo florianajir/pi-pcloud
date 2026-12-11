@@ -449,13 +449,13 @@ ensure_env_secrets() {
                         _source="${_source%%\}*}"
                         case "$_source" in
                             '' | *[!A-Za-z0-9_]*) _value="" ;;
-                            *) _value="$(printf '%s' "$_body" | grep "^$_source=" | cut -d= -f2-)" ;;
+                            *) _value="$(printf '%s' "$_body" | grep "^$_source=" | tail -n1 | cut -d= -f2-)" ;;
                         esac
                         [ -n "$_value" ] || {
                             log_error "$_key: {$_source} names no key listed before it"
                             return 1
                         }
-                        _value="${_template%%\{*}$_value${_template#*\}}"
+                        _value="${_template%%"{$_source}"*}$_value${_template#*"{$_source}"}"
                         ;;
                 esac
                 ;;
