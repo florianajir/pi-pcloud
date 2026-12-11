@@ -785,6 +785,7 @@ for (const agent of ["alice", "bob-k", "family", "stranger"]) {
   offeredSearch[agent] = Boolean(factories.immich_search({ agentId: agent, workspaceDir: `/tmp/ws-${agent}` }));
 }
 // The photos of whichever day is asked for: the search window opens the day before it.
+const ALICE = "u-alice";
 const shots = (day, before) => [
   {
     id: "burst-plain",
@@ -804,7 +805,15 @@ const shots = (day, before) => [
   { id: "evening", localDateTime: `${day}T18:00:00.000Z` },
   { id: "night", localDateTime: `${day}T20:00:00.000Z` },
   { id: "late", localDateTime: `${day}T21:00:00.000Z` },
-];
+].map((shot) => ({ ownerId: ALICE, ...shot })).concat({
+  // A partner's, shared into Alice's timeline: the search returns it too.
+  id: "partner",
+  ownerId: "u-partner",
+  localDateTime: `${day}T11:00:00.000Z`,
+  isFavorite: true,
+  people: [{ name: "Zoé" }],
+  exifInfo: { city: "Marseille" },
+});
 const seen = { keys: new Set(), searches: [], smart: [] };
 // As Immich answers: by trigram similarity, so "Marie" finds a lone "Maria".
 const PEOPLE = {
@@ -843,6 +852,7 @@ globalThis.fetch = async (url, init = {}) => {
     const none = empty || (onlyYear && !day.startsWith(onlyYear));
     return Response.json({ assets: { items: none ? [] : shots(day, before), nextCursor: null } });
   }
+  if (pathname === "/api/users/me") return Response.json({ id: ALICE, name: "Alice Martin" });
   if (pathname === "/api/search/person") {
     return Response.json(PEOPLE[searchParams.get("name").toLowerCase()] ?? []);
   }
@@ -970,19 +980,25 @@ IMMICH_CASES = {
         r["leapDay"] == ["2027-02-28", "2024-02-29"]
     ),
     "a year without photos looks a year further back, and says how far": lambda r: (
-        r["searchesBack"] == 3 and "il y a 3 ans" in (r["backText"] or "")
+        r["searchesBack"] == 3 and (r["backText"] or "").startswith("Il y a 3 ans, ")
     ),
     "ten years without photos, ten searches, then silence": lambda r: r["searchesEmpty"] == 10,
     "the morning hook answers scheduled runs only": lambda r: r["triggers"] == ["cron"],
+    "only the person's own photos, not those a partner shares into their timeline": lambda r: (
+        "partner" not in r["picked"] and "Zoé" not in r["text"] and "Marseille" not in r["morning"]["reply"]["text"]
+    ),
     "the morning job gets the photos under one line in the stack's language, without the model": lambda r: (
         r["morning"]["handled"] is True
         and len(r["morning"]["reply"]["mediaUrls"]) == 4
         and all(url.startswith("/tmp/ws-alice/media/immich/") for url in r["morning"]["reply"]["mediaUrls"])
-        and r["morning"]["reply"]["text"].startswith("Tes photos du ")
         and len(r["morning"]["reply"]["text"].split("\n")) == 2
     ),
-    "a link to the rest of the day in Immich's timeline": lambda r: r["morning"]["reply"]["text"].endswith(
-        "Toute la journée dans Immich : https://immich.test.local/photos?at=burst-favourite"
+    "where the day was spent and with whom, the person themself left out": lambda r: (
+        r["morning"]["reply"]["text"].startswith("Il y a un an, tu étais à Paris et à Lyon avec Bob.\n")
+    ),
+    "the day's date links to the rest of the day in Immich's timeline": lambda r: re.search(
+        r"\n\[Voir les photos de la journée du [^\]]+\]\(https://immich\.test\.local/photos\?at=burst-favourite\)$",
+        r["morning"]["reply"]["text"],
     ),
     "any other scheduled run goes to the model": lambda r: r["other"] is None,
     "only the agents of people with a key get the search": lambda r: (

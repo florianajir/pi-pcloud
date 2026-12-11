@@ -21,6 +21,7 @@ OPERATIONS = {
     ("get", "/search/person"): ("person.read", ["name"]),
     ("get", "/albums"): ("album.read", ["assetId"]),
     ("get", "/assets/{id}/thumbnail"): ("asset.view", ["size"]),
+    ("get", "/users/me"): ("user.read", []),
 }
 FIELDS = {
     "MetadataSearchDto": ["filter", "withExif", "withPeople", "size", "cursor"],
@@ -34,6 +35,7 @@ FIELDS = {
     "SearchAssetResponseDto": ["items", "nextCursor"],
     "AssetResponseDto": [
         "id",
+        "ownerId",
         "type",
         "localDateTime",
         "isFavorite",
@@ -45,6 +47,7 @@ FIELDS = {
     "ExifResponseDto": ["city", "state", "country", "rating", "make"],
     "PersonResponseDto": ["id", "name", "isHidden"],
     "AlbumResponseDto": ["albumName"],
+    "UserAdminResponseDto": ["id", "name"],
 }
 ENUMS = {
     "AssetMediaSize": ["preview"],

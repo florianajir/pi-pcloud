@@ -29,6 +29,9 @@ const BURST_MS = 10 * 60 * 1000;
 const SCREENSHOT = /screenshot|screen_shot|capture d.[ée]cran/i;
 const MAX_FOUND = 10;
 const MAX_NAMES_SHOWN = 5;
+// Where the morning's day was spent and with whom: the most photographed.
+const MAX_PLACES = 3;
+const MAX_COMPANIONS = 3;
 const EXTENSIONS = { "image/jpeg": ".jpg", "image/webp": ".webp", "image/png": ".png" };
 
 function keyFileFor(config, agentId) {
@@ -111,6 +114,23 @@ function place(exif) {
   return [...new Set(parts)].join(", ");
 }
 
+/** The values these photos show most often, at most `limit`, in the order the day first met them. */
+function mostSeen(assets, valuesOf, limit) {
+  const counts = new Map();
+  for (const asset of [...assets].sort((a, b) => takenAt(a) - takenAt(b))) {
+    for (const value of new Set(valuesOf(asset).filter(Boolean))) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  const top = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a)).slice(0, limit);
+  return [...counts.keys()].filter((value) => top.includes(value));
+}
+
+// Immich links no account to its owner's face: the person named as the
+// account, or by its first name, is taken to be them.
+function isAccountOwner(personName, accountName) {
+  const account = fold(accountName ?? "");
+  return account !== "" && [account, account.split(/\s+/)[0]].includes(fold(personName));
+}
+
 class Immich {
   constructor(baseUrl, key) {
     this.baseUrl = baseUrl;
@@ -130,10 +150,18 @@ class Immich {
     });
     if (response.status === 401) throw new Error("Immich refused the person's API key; it may have been deleted.");
     if (response.status === 403) {
-      throw new Error("Immich's API key lacks a permission: it needs asset.read, asset.view, album.read and person.read.");
+      throw new Error(
+        "Immich's API key lacks a permission: it needs asset.read, asset.view, album.read, person.read and user.read.",
+      );
     }
     if (!response.ok) throw new Error(`Immich answered ${response.status} for ${method} ${pathAndQuery.split("?")[0]}.`);
     return response;
+  }
+
+  async me() {
+    const user = await (await this.request("/users/me")).json();
+    if (!user?.id) throw new Error("Immich did not say whose API key this is.");
+    return user;
   }
 
   async photosAround(day) {
@@ -193,8 +221,13 @@ class Immich {
 export const MORNING_MARKER = "[immich:on-this-day]";
 const WORDS = {
   en: {
-    header: (date, years) => `Your photos from ${date}, ${years === 1 ? "a year" : `${years} years`} ago`,
-    more: (url) => `The whole day in Immich: ${url}`,
+    morning: ({ years, places, people, list }) => {
+      const span = years === 1 ? "a year" : `${years} years`;
+      const where = places.length ? ` in ${list(places)}` : "";
+      const who = people.length ? ` with ${list(people)}` : "";
+      return where || who ? `${years === 1 ? "A year" : span} ago, you were${where}${who}.` : `Your photos from ${span} ago`;
+    },
+    day: (date) => `See the photos from ${date}`,
     found: (query) => `Your photos closest to "${query}"`,
     with: (names) => ` with ${names}`,
     period: {
@@ -205,8 +238,13 @@ const WORDS = {
     search: (url) => `The whole search in Immich: ${url}`,
   },
   fr: {
-    header: (date, years) => `Tes photos du ${date}, il y a ${years === 1 ? "un an" : `${years} ans`}`,
-    more: (url) => `Toute la journée dans Immich : ${url}`,
+    morning: ({ years, places, people, list }) => {
+      const span = years === 1 ? "un an" : `${years} ans`;
+      const where = places.length ? ` ${list(places.map((name) => `à ${name}`))}` : "";
+      const who = people.length ? ` avec ${list(people)}` : "";
+      return where || who ? `Il y a ${span}, tu étais${where}${who}.` : `Tes photos d'il y a ${span}`;
+    },
+    day: (date) => `Voir les photos de la journée du ${date}`,
     found: (query) => `Tes photos les plus proches de « ${query} »`,
     with: (names) => ` avec ${names}`,
     period: {
@@ -257,15 +295,17 @@ function dayLink(config, photo) {
  */
 async function bestOfDays({ config, keyFile, workspaceDir, days }) {
   const immich = await Immich.open(config, keyFile);
+  // The search also returns what partners share into the timeline: only the person's own photos count.
+  const me = await immich.me();
   let day = days[0];
-  let all = [];
+  let taken = [];
   let best = [];
   for (day of days) {
-    all = await immich.photosAround(day);
-    best = pickBest(all, day);
+    const around = await immich.photosAround(day);
+    taken = around.filter((asset) => asset.ownerId === me.id && String(asset.localDateTime ?? "").startsWith(day));
+    best = pickBest(taken, day);
     if (best.length) break;
   }
-  const taken = all.filter((asset) => String(asset.localDateTime ?? "").startsWith(day)).length;
   const photos = [];
   for (const asset of best) {
     const { relative, absolute } = await savePreview(immich, workspaceDir, day, asset.id);
@@ -280,7 +320,18 @@ async function bestOfDays({ config, keyFile, workspaceDir, days }) {
       favourite: Boolean(asset.isFavorite),
     });
   }
-  return { day, years: days.indexOf(day) + 1, taken, photos };
+  return {
+    day,
+    years: days.indexOf(day) + 1,
+    taken: taken.length,
+    photos,
+    places: mostSeen(taken, (asset) => [asset.exifInfo?.city], MAX_PLACES),
+    people: mostSeen(
+      taken,
+      (asset) => namedPeople(asset).filter((name) => !isAccountOwner(name, me.name)),
+      MAX_COMPANIONS,
+    ),
+  };
 }
 
 /** This day one year back, then two, up to MAX_YEARS_BACK. */
@@ -500,18 +551,28 @@ function searchTool({ config, keyFile, workspaceDir }) {
   };
 }
 
-/** The morning message, written here rather than by the model: the date, then a link to the rest of the day. */
+/**
+ * The morning message, written here rather than by the model: where the day
+ * was spent and with whom, then its date as a link to the rest of the day.
+ */
 export async function morningReply({ config, keyFile, workspaceDir }) {
-  const { day, years, photos } = await bestOfDays({ config, keyFile, workspaceDir, days: pastYears(config.timezone) });
+  const { day, years, photos, places, people } = await bestOfDays({
+    config,
+    keyFile,
+    workspaceDir,
+    days: pastYears(config.timezone),
+  });
   if (photos.length === 0) return { handled: true, reason: `immich: no photo on this day in ${MAX_YEARS_BACK} years` };
   const locale = config.locale || "en";
   const words = wordsFor(config);
+  const list = (items) => new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
   const link = dayLink(config, photos[0]);
   return {
     handled: true,
     reply: {
-      text: [words.header(date, years), ...(link ? [words.more(link)] : [])].join("\n"),
+      // Markdown, which the Matrix channel sends as HTML: the date is the link's text.
+      text: [words.morning({ years, places, people, list }), ...(link ? [`[${words.day(date)}](${link})`] : [])].join("\n"),
       mediaUrls: photos.map((photo) => photo.absolute),
     },
   };

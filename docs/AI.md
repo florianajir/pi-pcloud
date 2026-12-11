@@ -751,12 +751,20 @@ runs on the Pi, and is the multilingual `ViT-B-16-SigLIP2__webli` set in `config
 
 Every morning at 8, each person who has an Immich account and talks to the assistant gets the photos
 they took on that day a year earlier — or, if they took none, two years earlier, and so on up to ten —
-in their own conversation with the assistant, under one line with the date and how many years back it is.
+in their own conversation with the assistant, under a line saying how many years back it is, where they
+were and with whom ("Il y a un an, tu étais à Paris avec Léa."), then the day's date as a link to the rest of it.
 Nobody has to ask for it, and it costs no model call. A
 person can also ask for them, or for another day's, at any time. Both come from a plugin of this
 stack's own, `config/openclaw/plugins/immich`, which stays loaded while Immich is off, listing nobody,
 so a morning job left behind stays silent.
 
+- **Their own only.** Photos a partner shares into the person's timeline stay out, unlike the search's:
+  the plugin keeps those whose owner is the key's account (`/users/me`).
+- **Where and with whom.** Up to three of each, the most photographed among all of that day's photos,
+  in the order the day met them: the cities Immich's reverse geocoding gave, and the people named and
+  not hidden in Immich. Immich links no account to its owner's face, so the person named like the
+  account, or by its first name, is taken to be them and left out. A day with neither gets
+  "Tes photos d'il y a un an".
 - **Which ones.** Up to four: favourites first, then by rating, then by how many named people are in
   it; one per ten minutes, so a burst sends its best shot only; screenshots left out. The day is the
   photographer's own, from Immich's `localDateTime`; the message says how many years back it is. On
@@ -765,9 +773,10 @@ so a morning job left behind stays silent.
   one automation job per person, once, at 08:00 in `TIMEZONE`, whose message is a marker. The plugin's
   `before_agent_reply` hook answers that run itself, with the photos under a line it writes itself, in
   `DEFAULT_LANGUAGE` (French or English words, the date in that locale); on a day
-  without photos in any of the ten years it answers with silence. The message ends with a link to
-  Immich's timeline at the first photo (`https://immich.<HOST_NAME>/photos?at=<id>`), among the rest
-  of that day; it opens where Immich does, on the LAN or the tailnet. A morning costs one Immich search
+  without photos in any of the ten years it answers with silence. The message is Markdown, which the
+  Matrix channel sends as HTML, and ends with the date linked to Immich's timeline at the first photo
+  (`https://immich.<HOST_NAME>/photos?at=<id>`), among the rest of that day; it opens where Immich
+  does, on the LAN or the tailnet. A morning costs one Immich search
   per year it looks back, ten at most, each of up to three pages, and no model call. The hook
   needs `hooks.allowConversationAccess` to read the run's message; it claims no other run.
 - **Each person moves or stops their own.** "Send my photos at 7 instead", "stop the morning photos":
@@ -779,7 +788,8 @@ so a morning job left behind stays silent.
   the photos with the message tool. The photos go from Immich to the workspace (`media/immich/`, pruned
   after a week like Nextcloud's) and on to the person through Matrix, never to the model.
 - **An API key per person, minted by Immich's bootstrap.** Everyone with an Immich account gets a key
-  named "Family assistant (OpenClaw)", limited to `asset.read`, `asset.view`, `album.read` and `person.read`, which
+  named "Family assistant (OpenClaw)", limited to `asset.read`, `asset.view`, `album.read`, `person.read` and
+  `user.read` (whose photos are the person's own), which
   they see and can delete under API keys in Immich's account settings. Immich's API mints a key only for
   the account that asks, so `scripts/immich-server-bootstrap.py` writes the row into Immich's database as
   Immich itself does — the secret's SHA-256 digest — then tries the key against Immich and drops it,
