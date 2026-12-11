@@ -179,6 +179,10 @@ services:
       # `repo` and `io` are the expensive halves:
       # IMMICH_TELEMETRY_EXCLUDE=repo,io if the TSDB size cap starts biting.
       IMMICH_TELEMETRY_INCLUDE: all
+      # Unset, it defaults to `::`, which v3.4.2 also hands the metrics
+      # exporter as its base URL host: every scrape is a 400. Drop it with the
+      # release carrying immich-app/immich#33480.
+      IMMICH_HOST: 0.0.0.0
       CPU_CORES: 3
       TZ: ${TIMEZONE:-Europe/Paris}
     networks:

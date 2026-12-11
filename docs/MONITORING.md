@@ -299,7 +299,7 @@ Every target serves `/metrics` natively or does so behind a single flag. **No ex
 | `ntfy` | `ntfy:9090/metrics` | `NTFY_METRICS_LISTEN_HTTP=:9090` |
 | `prometheus`, `grafana` | themselves | on by default |
 
-Targets are **static**, not discovered. `docker_sd_configs` would mean mounting the Docker socket into the container, and a process whose job is to read counters has no business being able to inspect and control every container on the host. The cost is visible: a service you have not enabled shows as **DOWN** on Prometheus's targets page. That is expected, nothing alerts on it, and the dashboard panels simply show no data — availability is Uptime Kuma's job.
+Targets are **static**, not discovered. `docker_sd_configs` would mean mounting the Docker socket into the container, and a process whose job is to read counters has no business being able to inspect and control every container on the host. The cost is visible: a service you have not enabled shows as **DOWN** on Prometheus's targets page. That is expected, nothing alerts on it, and the dashboard panels simply show no data — availability is Uptime Kuma's job. A target whose service *is* running must answer, though: CI boots the stack and fails when one does not (`tests/prometheus-targets.py`), so an image bump that breaks a metrics endpoint cannot blank a panel unnoticed.
 
 ### What enabling metrics exposes
 
