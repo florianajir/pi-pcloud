@@ -13,7 +13,8 @@
    shared-secret endpoint (scripts/tuwunel-pre-start.sh) - registration stays
    off for everyone else - and a server-side backup of its room keys.
 3. The people it answers: every LLDAP account but the service accounts,
-   cached for openclaw-pre-start.py, which renders one agent per person.
+   cached for openclaw-pre-start.py, which renders one agent per person; and
+   LLDAP's admin group, the accounts its Control UI admits.
 4. The family room: one encrypted room, created by the bot, where a shared
    family agent answers whoever mentions it; every person is invited once
    their Matrix account exists.
@@ -79,6 +80,8 @@ LLDAP = "http://lldap:17170"
 SERVICE_GROUPS = {"lldap_strict_readonly", "lldap_password_manager"}
 # The stack's administrators, as Authelia and the OIDC clients read them.
 ADMIN_GROUP = "admin"
+# LLDAP's admin group, the Control UI's allowUsers (openclaw-pre-start.py).
+ADMINS_FILE = "admins.json"
 # The shared-secret registration MAC covers the account's admin flag, spelled
 # as one of two fixed words (Synapse's protocol, which Tuwunel implements).
 REGISTER_AS_USER = b"notadmin"
@@ -340,7 +343,7 @@ def agent_id(uid):
     return re.sub(r"[^a-z0-9_-]", "_", uid.lower())[:64]
 
 
-def lldap_people():
+def lldap_users():
     admin = get_env_value("ADMIN_USER")
     password = get_env_value("PASSWORD")
     if not admin or not password:
@@ -350,15 +353,21 @@ def lldap_people():
         body=json.dumps({"username": admin, "password": password}),
     )["token"]  # fmt: skip
     query = {"query": "{ users { id email displayName groups { displayName } } }"}
-    users = pilib.docker_curl_json(
+    return pilib.docker_curl_json(
         "-H", "Content-Type: application/json", "-H", f"Authorization: Bearer {token}",
         f"{LLDAP}/api/graphql", body=json.dumps(query),
     )["data"]["users"]  # fmt: skip
 
+
+def group_names(user):
+    return {group["displayName"] for group in user["groups"]}
+
+
+def people_from(users):
     people = []
     agents = {FAMILY_AGENT}
     for user in sorted(users, key=lambda user: user["id"].lower()):
-        groups = {group["displayName"] for group in user["groups"]}
+        groups = group_names(user)
         if groups & SERVICE_GROUPS:
             continue
         uid = user["id"].lower()
@@ -383,24 +392,43 @@ def lldap_people():
     return people
 
 
-def sync_people():
-    people_file = data_dir() / "people.json"
-    try:
-        people = lldap_people()
-    except CurlError as exc:
-        log_warn(f"LLDAP did not answer ({exc}); keeping the cached people list")
-        return False
-    try:
-        cached = json.loads(people_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        cached = None
-    if cached == people:
-        return False
+def admins_from(users):
+    """Everyone Authelia lets through to the Control UI - its rule names the
+    admin group - including the service accounts and agent-id clashes the
+    people list leaves out."""
+    return sorted(user["id"].lower() for user in users if ADMIN_GROUP in group_names(user))
 
-    pilib.write_file_atomic(people_file, json.dumps(people, indent=2) + "\n")
-    fix_ownership(people_file)
+
+def cache(name, value):
+    """Whether a list cached for openclaw-pre-start.py changed; written only then."""
+    path = data_dir() / name
+    try:
+        if json.loads(path.read_text(encoding="utf-8")) == value:
+            return False
+    except (OSError, json.JSONDecodeError):
+        pass
+    pilib.write_file_atomic(path, json.dumps(value, indent=2) + "\n")
+    fix_ownership(path)
+    return True
+
+
+def sync_from_lldap():
+    try:
+        users = lldap_users()
+    except CurlError as exc:
+        log_warn(f"LLDAP did not answer ({exc}); keeping the cached people and admins")
+        return False
+    people = people_from(users)
+    admins = admins_from(users)
+    people_changed = cache("people.json", people)
+    admins_changed = cache(ADMINS_FILE, admins)
+    if not (people_changed or admins_changed):
+        return False
     render_config()
-    log(f"The assistant now answers {len(people)} people")
+    if people_changed:
+        log(f"The assistant now answers {len(people)} people")
+    if admins_changed:
+        log(f"The Control UI now admits {len(admins)} admins")
     return True
 
 
@@ -735,14 +763,14 @@ def main():
     server_name = f"chat.{host_name}"
     password = assistant_matrix_password()
     restart = ensure_bot_account(server_name, password)
-    restart = sync_people() or restart
+    restart = sync_from_lldap() or restart
     restart = ensure_family_room(server_name, password, assistant_people()) or restart
     restart = runs_stale_config() or restart
     # After the steps above, which re-render the config it is read from.
     scope = memory_scope()
     reindex = memory_scope_changed(scope)
-    # Before anything that can die: the next run finds people.json and the
-    # family room already current, and would never ask for this restart again.
+    # Before anything that can die: the next run finds people.json, admins.json
+    # and the family room already current, and would never ask for this restart again.
     if restart or reindex:
         restart_gateway(scope if reindex else None)
         restart = True

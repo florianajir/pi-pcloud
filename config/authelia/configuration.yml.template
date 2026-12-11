@@ -112,6 +112,8 @@ access_control:
         - 'grafana.__HOST_NAME__'
         # It searches anyone's username, from the Pi's address.
         - 'maigret.__HOST_NAME__'
+        # OpenClaw's Control UI: every person's conversations with the assistant.
+        - 'openclaw.__HOST_NAME__'
       subject:
         - 'group:admin'
       policy: two_factor

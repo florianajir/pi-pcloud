@@ -70,6 +70,8 @@ PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
 FAMILY_AGENT = "family"
 FAMILY_ROOM_FILE = "family-room.json"
 FAMILY_WORKSPACE = f"{STATE_DIR}/workspaces/{FAMILY_AGENT}"
+# LLDAP's admin group, which openclaw-bootstrap.py caches beside people.json.
+ADMINS_FILE = "admins.json"
 # A message that starts with the bot's name wakes it, besides Element's
 # mention pill: OpenClaw would otherwise derive a pattern from the agent's
 # name and wake on the word anywhere in a sentence.
@@ -94,9 +96,14 @@ FAMILY_ROOM_PROMPT = (
 # anyone but root - CI's runner, a non-root `make update` - cannot chown one to
 # the container's uid. Same shape and same trade as agentgateway.env.
 ENV_FILE = PROJECT_DIR / "config" / "openclaw" / "openclaw.env"
-GATEWAY_TOKEN = "OPENCLAW_GATEWAY_TOKEN"
+# The CLI's credential inside the container: trusted-proxy mode refuses a
+# gateway token and takes a password for callers that bypass the proxy.
+GATEWAY_PASSWORD = "OPENCLAW_GATEWAY_PASSWORD"
 MATRIX_PASSWORD = "OPENCLAW_MATRIX_PASSWORD"
 LLM_KEY = "OPENCLAW_LLM_KEY"
+# Traefik's static address on openclaw_web (compose.yaml), the only proxy whose
+# identity headers the gateway believes.
+TRAEFIK_IP = "172.30.16.250"
 
 
 def secret_ref(name):
@@ -104,7 +111,7 @@ def secret_ref(name):
 
 
 def ensure_env_file():
-    """The gateway token and the bot's Matrix password are minted once and kept;
+    """The gateway password and the bot's Matrix password are minted once and kept;
     the LLM key is copied from agentgateway's on every run, so a rotation there
     reaches the assistant at the next `up -d` (env_file values are frozen at
     container creation)."""
@@ -117,7 +124,7 @@ def ensure_env_file():
         die(f"{key_file} is empty")
 
     values = {
-        GATEWAY_TOKEN: read_env_value_from_file(ENV_FILE, GATEWAY_TOKEN) or secrets.token_hex(32),
+        GATEWAY_PASSWORD: read_env_value_from_file(ENV_FILE, GATEWAY_PASSWORD) or secrets.token_hex(32),
         MATRIX_PASSWORD: read_env_value_from_file(ENV_FILE, MATRIX_PASSWORD) or secrets.token_hex(32),
         LLM_KEY: f"sk-{llm_key}",
     }
@@ -132,6 +139,20 @@ def ensure_env_file():
         log(f"Wrote {ENV_FILE.name}")
     safe_chmod(0o600, ENV_FILE)
     fix_ownership(ENV_FILE)
+
+
+def read_admins(data_dir):
+    """Who the Control UI admits: none before the bootstrap's first run."""
+    path = data_dir / ADMINS_FILE
+    try:
+        admins = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, json.JSONDecodeError) as exc:
+        die(f"cannot read {path}: {exc}")
+    if not isinstance(admins, list) or not all(isinstance(uid, str) for uid in admins):
+        die(f"{path} is not a list of uids")
+    return admins
 
 
 def read_family_room(data_dir):
@@ -361,7 +382,7 @@ def tts_prefs_path(agent_id):
 
 def metrics_export():
     """Pushed to Prometheus's OTLP receiver rather than scraped: the gateway's
-    own Prometheus endpoint answers only a holder of the gateway token. Metrics
+    own Prometheus endpoint answers only a holder of the gateway password. Metrics
     only: no trace backend runs, and the logs are journald's."""
     return {
         "otel": {
@@ -372,11 +393,54 @@ def metrics_export():
     }
 
 
+def gateway(admins, host_name):
+    """The Control UI at openclaw.<host>, for LLDAP's admin group: Authelia
+    signs them in with two factors and Traefik hands their uid over in
+    Remote-User. Until the bootstrap has listed an admin the gateway stays on
+    loopback: an empty allowUsers admits anyone the proxy vouches for, and in
+    plain password mode the password is good from any address."""
+    password = secret_ref(GATEWAY_PASSWORD)
+    if not admins:
+        return {
+            "mode": "local",
+            "bind": "loopback",
+            "auth": {"mode": "password", "password": password},
+            "controlUi": {"enabled": False},
+            "terminal": {"enabled": False},
+        }
+    return {
+        "mode": "local",
+        # Traefik comes in over openclaw_web, the CLI over loopback. The members
+        # of ai and assistant reach the port too, but identity headers count
+        # from Traefik's address alone and the password over loopback alone.
+        "bind": "lan",
+        "publicOrigin": f"https://openclaw.{host_name}",
+        "trustedProxies": [TRAEFIK_IP],
+        "auth": {
+            "mode": "trusted-proxy",
+            "password": password,
+            # Admin for the session only: the devices paired below keep
+            # upstream's non-admin scopes, so a stolen session cookie cannot
+            # enroll a lasting administrator.
+            "identityScopes": {uid: ["operator.admin"] for uid in admins},
+            "trustedProxy": {
+                "userHeader": "remote-user",
+                "allowUsers": list(admins),
+                # Past Authelia's admin rule and two factors, a browser pairs
+                # without a manual `devices approve`.
+                "deviceAutoApprove": {"enabled": True},
+            },
+        },
+        "terminal": {"enabled": False},
+    }
+
+
 def render_config(
     people,
     host_name,
     timezone,
     family_room,
+    admins=(),
     maigret=False,
     parakeet=False,
     piper=False,
@@ -417,20 +481,12 @@ def render_config(
         # it, so background learning runs. Nothing reports that: the gateway
         # starts, and only `doctor --fix` would drop the entry.
         "meta": {"migrations": {"skillWorkshopPlugin": True}},
-        "gateway": {
-            # Nothing connects to the gateway but the CLI inside the container,
-            # so no port is published and no Control UI is served.
-            "mode": "local",
-            "bind": "loopback",
-            "auth": {"mode": "token", "token": secret_ref(GATEWAY_TOKEN)},
-            "controlUi": {"enabled": False},
-            "terminal": {"enabled": False},
-        },
+        "gateway": gateway(admins, host_name),
         "update": {"checkOnStart": False},
         **({"diagnostics": metrics_export()} if prometheus else {}),
         # An explicit allowlist: the provider resolves these three and no other
         # variable of the container's environment.
-        "secrets": {"providers": {"pi": {"source": "env", "allowlist": [GATEWAY_TOKEN, MATRIX_PASSWORD, LLM_KEY]}}},
+        "secrets": {"providers": {"pi": {"source": "env", "allowlist": [GATEWAY_PASSWORD, MATRIX_PASSWORD, LLM_KEY]}}},
         "models": {
             "mode": "replace",
             "catalogRefresh": {"enabled": False},
@@ -714,6 +770,7 @@ def main():
         host_name,
         timezone,
         family_room,
+        admins=read_admins(data_dir),
         maigret=service_enabled("maigret"),
         parakeet=service_enabled("parakeet"),
         piper=service_enabled("piper"),
