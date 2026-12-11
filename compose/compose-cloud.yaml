@@ -511,7 +511,7 @@ services:
   # consumer, task worker and scheduler all run in this one container.
   paperless:
     <<: *service-defaults
-    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.6.0
     container_name: pi-paperless
     profiles: ["paperless", "all"]
     networks:
