@@ -25,14 +25,16 @@ secret_sources() {
 }
 
 main() {
-    local started="" newer=""
+    local started_at="" started="" newer=""
 
     if ! container_is_running "$CONTAINER"; then
         log_debug "$CONTAINER is not running; nothing to reload"
         return 0
     fi
 
-    started="$(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$CONTAINER")" +%s)" \
+    # Read apart: `date -d ""` is today's midnight, not an error.
+    started_at="$(docker inspect -f '{{.State.StartedAt}}' "$CONTAINER")" && [ -n "$started_at" ] \
+        && started="$(date -d "$started_at" +%s)" \
         || die "could not read when $CONTAINER started"
 
     newer="$(secret_sources | while read -r source; do

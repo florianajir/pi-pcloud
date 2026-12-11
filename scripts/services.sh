@@ -295,6 +295,9 @@ run_shared_db_hook() {
 run_shared_post_start_hooks() {
     _just_ran=" ${1:-} "
     run_hook homepage-widgets-bootstrap.sh
+    # Grafana reads some of those keys once, at start: a key minted for the
+    # service just enabled needs it restarted. A no-op when Grafana is not up.
+    run_hook grafana-bootstrap.sh
     # Uptime Kuma pauses the monitor of every service COMPOSE_PROFILES leaves
     # out and resumes the rest, so the one just enabled stays paused - reported
     # down-but-ignored - and the one just disabled keeps being polled, alerting

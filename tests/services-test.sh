@@ -153,6 +153,7 @@ run_rc beszel enable changedetection
 ok       "enable changedetection succeeds"      "$rc" 0
 contains "  runs its own bootstrap"             "$out" "changedetection-bootstrap.sh"
 contains "  and homepage's widget bootstrap"    "$out" "homepage-widgets-bootstrap.sh"
+contains "  then Grafana's, which reloads keys"  "$out" "grafana-bootstrap.sh"
 ok "  after the container is started" \
     "$(printf '%s\n' "$out" \
         | grep -nE 'homepage-widgets-bootstrap\.sh|docker compose up -d' \
