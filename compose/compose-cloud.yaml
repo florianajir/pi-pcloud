@@ -889,10 +889,15 @@ services:
       # docs/MONITORING.md#what-enabling-metrics-exposes.
       - N8N_METRICS=true
       - NODE_OPTIONS=--max-old-space-size=512
-    # N8N_RUNNERS_AUTH_TOKEN, from scripts/n8n-pre-start.sh: the broker listens
-    # on frontend, and this keeps other containers from registering as runners.
     env_file:
+      # N8N_RUNNERS_AUTH_TOKEN, from scripts/n8n-pre-start.sh: the broker listens
+      # on frontend, and this keeps other containers from registering as runners.
       - path: ./config/n8n/n8n.env
+        required: false
+      # CREDENTIALS_OVERWRITE_DATA, from the same hook: agentgateway's URL and
+      # n8n's key behind every OpenAI credential. Not given to n8n-runners,
+      # which run workflow code.
+      - path: ./config/n8n/credentials-overwrite.env
         required: false
     volumes:
       - n8n_data:/home/node/.n8n

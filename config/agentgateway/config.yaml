@@ -56,6 +56,11 @@ llm:
         - key: ${TRILIUM_LLM_KEY}
           metadata:
             user: trilium
+        # n8n's AI nodes, through the OpenAI credential scripts/n8n-pre-start.sh
+        # fills in.
+        - key: ${N8N_LLM_KEY}
+          metadata:
+            user: n8n
   models:
     # The one model that has to exist before anyone can log in - everything
     # else is added through the UI. `name` is what clients ask for and what
