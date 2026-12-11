@@ -626,8 +626,16 @@ services:
       # Fetched at the first sign-in. ip_range_denylist, whose default covers
       # 172.16.0.0/12, does not refuse it (verified at v1.9.3).
       - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
+      # Tuwunel calls LiveKit's API at the address clients get, through
+      # Traefik. Its LiveKit client applies no ip_range_denylist (v2.1.0).
+      - "livekit.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 8008
+    # The LiveKit API key and secret, from scripts/livekit-pre-start.sh.
+    # Tuwunel reads them from the environment only: no *_file variant.
+    env_file:
+      - path: ./config/livekit/livekit.env
+        required: false
     environment:
       # Permanent: the suffix of every user and room ID. chat.<HOST_NAME> rather
       # than the apex, so no /.well-known delegation has to be served there.
@@ -672,6 +680,13 @@ services:
       # routes no /_synapse path, so only a container on Tuwunel's networks can
       # call it.
       - TUWUNEL_REGISTRATION_SHARED_SECRET_FILE=/run/secrets/registration_shared_secret
+      # Calls: Tuwunel issues the LiveKit tokens itself (native mode), so
+      # there is no lk-jwt-service.
+      - TUWUNEL_LIVEKIT__URL=wss://livekit.${HOST_NAME:-pi.lan}
+      # The same SFU again as a plain `livekit` transport, for the Element Call
+      # 0.28 embedded in Element X 26.11, which ignores `m.livekit`:
+      # docs/calls/matrix_rtc.md#native-mode in Tuwunel v2.1.0.
+      - TUWUNEL_WELL_KNOWN__RTC_TRANSPORTS=[{type="livekit", url="wss://livekit.${HOST_NAME:-pi.lan}"}]
     volumes:
       - tuwunel_data:/var/lib/tuwunel
       - tuwunel_media:/var/lib/tuwunel-media
@@ -753,6 +768,70 @@ services:
       - "traefik.http.services.element.loadbalancer.server.port=8080"
     cpu_shares: *cpu-prio-batch
     mem_limit: 64m
+    oom_score_adj: *oom-score-deprioritize
+
+  # The SFU that carries the chat's calls (MatrixRTC, Element Call). Tuwunel
+  # issues its tokens.
+  livekit:
+    <<: *service-defaults
+    image: livekit/livekit-server:v1.14.0@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2
+    container_name: pi-livekit
+    # Started with tuwunel too: Element X fails every call without it.
+    profiles: ["livekit", "tuwunel", "openclaw", "all"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - frontend
+    expose:
+      - 7880
+    ports:
+      # Media cannot go through Traefik: clients send it to node_ip below,
+      # which tailnet clients reach through the Pi's /32 route. IPv4 only, as
+      # for Headscale's STUN: docs/NETWORKING.md#ipv6.
+      - "0.0.0.0:7881:7881/tcp"
+      - "0.0.0.0:7882:7882/udp"
+    # LIVEKIT_KEYS, from scripts/livekit-pre-start.sh. Without it LiveKit
+    # refuses to start rather than fall back to a default key.
+    env_file:
+      - path: ./config/livekit/livekit.env
+        required: false
+    environment:
+      # The whole configuration, inline so compose fills in the addresses.
+      # node_ip: the address clients send media to, instead of the
+      # container's. stun_servers: Headscale's STUN, so clients do not query
+      # Google's, LiveKit's default. webhook: joins and leaves, which Tuwunel
+      # checks against room membership, signed with the key the hook names.
+      LIVEKIT_CONFIG: |
+        rtc:
+          udp_port: 7882
+          node_ip: ${HOST_LAN_IP:-192.168.1.30}
+          stun_servers:
+            - ${HOST_LAN_IP:-192.168.1.30}:3478
+        webhook:
+          api_key: tuwunel
+          urls:
+            - http://tuwunel:8008/_tuwunel/livekit/webhook
+    healthcheck:
+      <<: *healthcheck-light
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:7880/"]
+    labels:
+      - "pi-pcloud.description=Call server for the family chat"
+      - "pi-pcloud.companion-of=tuwunel"
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # Signalling and the API Tuwunel calls. No authelia@docker: clients hold
+      # a LiveKit token, not a session.
+      - "traefik.http.routers.livekit.rule=Host(`livekit.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.livekit.entrypoints=websecure"
+      - "traefik.http.routers.livekit.middlewares=lan@docker"
+      - "traefik.http.routers.livekit.tls=true"
+      - "traefik.http.services.livekit.loadbalancer.server.port=7880"
+    cpu_shares: *cpu-prio-normal
+    # ~15 MiB idle, ~47 MiB relaying six publishers to two subscribers.
+    mem_limit: 128m
     oom_score_adj: *oom-score-deprioritize
 
   n8n:

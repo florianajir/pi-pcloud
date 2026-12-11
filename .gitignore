@@ -23,6 +23,7 @@
 /config/gluetun/gluetun.env
 /config/shelfmark/shelfmark.env
 /config/n8n/n8n.env
+/config/livekit/livekit.env
 # lib.sh's ensure_env_secrets copies a generated env file aside as
 # <file>.bak.<timestamp> before dropping a key no caller claims. The copy holds
 # the same plaintext secrets as the original, and unlike rotate-secret.sh's it
