@@ -77,3 +77,11 @@ scrape_configs:
   - job_name: uptime-kuma
     static_configs:
       - targets: ["uptime-kuma:3001"]
+
+  # Admitted by openmetrics_allowed_clients in config/nextcloud/custom.config.php.
+  # Each scrape is a PHP request, and the file counts it carries are refreshed
+  # every 30 minutes anyway.
+  - job_name: nextcloud
+    scrape_interval: 2m
+    static_configs:
+      - targets: ["nextcloud:80"]

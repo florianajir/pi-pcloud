@@ -69,6 +69,10 @@ $CONFIG['shareapi_allow_custom_url'] = true;
 
 $CONFIG['skeletondirectory'] = '';
 
+// The `frontend` subnet in compose.yaml, for Prometheus. A request through
+// Traefik is judged by the forwarded client address, so the LAN stays out.
+$CONFIG['openmetrics_allowed_clients'] = ['172.30.11.0/24'];
+
 $redisHost = getenv('REDIS_HOST');
 if ($redisHost) {
   $CONFIG['memcache.local'] = '\\OC\\Memcache\\APCu';
