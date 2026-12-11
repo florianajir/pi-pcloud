@@ -85,3 +85,8 @@ scrape_configs:
     scrape_interval: 2m
     static_configs:
       - targets: ["nextcloud:80"]
+
+  # FORGEJO__metrics__ENABLED in compose/compose-cloud.yaml.
+  - job_name: forgejo
+    static_configs:
+      - targets: ["forgejo:3000"]

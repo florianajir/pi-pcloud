@@ -273,7 +273,7 @@ Five dashboards in the `pi-pcloud` folder, linked to each other from their heade
 | **Traffic** | Requests, 4xx/5xx share and latency by router; bandwidth each way by router; errors by router; the Stremio add-ons' routers | `traefik` |
 | **AI** | LLM spend, tokens/s, time to first token and duration by model and caller; gateway requests by caller and status; llama.cpp throughput and queue | `agentgateway`, `llama-cpp` |
 | **Access** | Authelia attempts, bans, second factors by method, forward-auth decisions, refused OpenID Connect requests by endpoint | `authelia` |
-| **Storage** | Nextcloud: files, users, active users, files by type | `nextcloud` |
+| **Storage** | Nextcloud: files, users, active users, files by type. Forgejo: repositories, mirrors, accounts, open issues, releases, attachments | `nextcloud`, `forgejo` |
 
 Some panels are worth knowing the shape of before you read them wrong:
 
@@ -300,6 +300,7 @@ Every target serves `/metrics` natively or does so behind a single flag. **No ex
 | `ntfy` | `ntfy:9090/metrics` | `NTFY_METRICS_LISTEN_HTTP=:9090` |
 | `uptime-kuma` | `uptime-kuma:3001/metrics` | nothing: Kuma serves it by default, and its own login is disabled behind Authelia's forward-auth, so it needs no credential |
 | `nextcloud` | `nextcloud:80/metrics` | nothing to turn on: Nextcloud has served it since 33. `openmetrics_allowed_clients` in `config/nextcloud/custom.config.php` admits the `frontend` subnet, where it otherwise answers only loopback. Scraped every 2 minutes, not 30 s: each scrape is a PHP request, and the file counts are recomputed every 30 minutes anyway |
+| `forgejo` | `forgejo:3000/metrics` | `FORGEJO__metrics__ENABLED=true`, without a `TOKEN` |
 | `prometheus`, `grafana` | themselves | on by default |
 
 Targets are **static**, not discovered. `docker_sd_configs` would mean mounting the Docker socket into the container, and a process whose job is to read counters has no business being able to inspect and control every container on the host. The cost is visible: a service you have not enabled shows as **DOWN** on Prometheus's targets page. That is expected, nothing alerts on it, and the dashboard panels simply show no data — availability is Uptime Kuma's job. A target whose service *is* running must answer, though: CI boots the stack and fails when one does not (`tests/prometheus-targets.py`), so an image bump that breaks a metrics endpoint cannot blank a panel unnoticed.
@@ -312,6 +313,7 @@ Some of those widen a surface, and it is worth being explicit about which:
 - **Traefik's `/metrics` sits on the same `:8080` as `api@internal`**, and the `internalapi-allow` middleware that restricts the latter to Homepage's address does **not** cover it — the metrics handler is an entrypoint-level handler, not a router. Anything on `frontend` can read router names and request counts. That port is never published to the LAN, and the payload is names and counters, not rules or credentials. `--metrics.prometheus.manualrouting=true` is the lever if that ever stops being acceptable: it removes the automatic handler and exposes a `prometheus@internal` service you route (and gate) yourself.
 - **ntfy uses `NTFY_METRICS_LISTEN_HTTP`, not `NTFY_ENABLE_METRICS`.** The second one adds `/metrics` to ntfy's *public* port; the first opens a separate listener and leaves `ntfy.<HOST_NAME>/metrics` answering the web app.
 
+- **Forgejo's `/metrics` is on its routed port, and ungated.** `git.<HOST_NAME>/metrics` is readable past the `lan` allowlist, sign-in or not, like n8n's. It holds instance-wide counts (repositories, accounts, issues, releases), no names; a `TOKEN` would gate it, at the cost of a credential for Prometheus to hold.
 - **Nextcloud's `/metrics` is on its routed port, gated by source address.** Every container on `frontend` may read it; a request through Traefik is judged by the forwarded client address, which is never in that subnet. The payload is counts: files by MIME type, accounts, active users, enabled apps and their versions.
 - **Uptime Kuma's `/metrics` is on its routed port, with its own login off.** Through Traefik it sits behind the same `lan` allowlist and forward-auth as the UI; from `frontend` it is as open as the rest of `:3001` already is. It carries monitor names and URLs, never credentials.
 
