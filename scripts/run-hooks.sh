@@ -127,6 +127,7 @@ openclaw:openclaw-morning-photos-bootstrap.py
 paperless:paperless-bootstrap.py
 changedetection:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
+n8n:n8n-bootstrap.py
 homepage-widgets-bootstrap.sh
 '
 

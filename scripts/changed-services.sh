@@ -129,7 +129,9 @@ SCRIPT_ALIASES='db-backup.sh:backrest sqlite-backup.sh:backrest'
 #     is an env_file for backrest and uptime-kuma, and env_file values are
 #     frozen at container creation - `restart` keeps the old token, only a
 #     recreate picks it up. config/n8n/n8n.env is the same for n8n-runners,
-#     and config/livekit/'s key pair for tuwunel.
+#     config/livekit/'s key pair for tuwunel, and the keys
+#     agentgateway-pre-start.sh mints for n8n and openclaw, which their own
+#     pre-start hooks copy into their env_files.
 #     headplane mounts config/headscale and reads what headscale-pre-start.sh
 #     renders there; system-tools reads a secret out of config/homepage. Those
 #     two could be spelled as CONFIG_DIR_ALIASES, but the generated .env files
@@ -149,6 +151,7 @@ SCRIPT_ALIASES='db-backup.sh:backrest sqlite-backup.sh:backrest'
 ALSO_RECREATE='ntfy:backrest,uptime-kuma
 n8n:n8n-runners
 livekit:tuwunel
+agentgateway:n8n,openclaw
 headscale:headplane
 homepage:system-tools
 redis:aiometadata

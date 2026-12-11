@@ -321,6 +321,7 @@ over it. `make api-keys` prints the three a client presents:
 | `llm_api_key` | The virtual key every `/v1` caller presents. Exported as `sk-<key>` into the gateway's own `apiKey` policy and into the `open-webui` entrypoint from the same file, so the caller and the gateway cannot disagree. Open WebUI mounts **this file alone**, not the directory: the cookie secret next to it signs admin sessions |
 | `agent_api_key` | The same, for tools on other machines, on the `/groq/v1` and `/openrouter/v1` routes — separate so revoking one does not lock the other out |
 | `trilium_llm_key` | The virtual key Trilium's AI assistant presents to `/v1`. Separate from `llm_api_key` so revoking the notes' access to the models does not log Open WebUI out |
+| `n8n_llm_key` | The key n8n's AI nodes present to `/v1`, through the credential overwrite `scripts/n8n-pre-start.sh` writes. Separate for the same reason as Trilium's |
 | `mcp_api_key` | The inbound key for `/mcp`. Everything behind it reads and writes every note, so it is not shared with `/v1` |
 | `openclaw_llm_key` | The family assistant's key, valid on its `/assistant/v1` route and nowhere else — not on `/v1`, so whatever a prompt talks the agent into, it reaches one model. `scripts/openclaw-pre-start.py` hands it to OpenClaw |
 | `trilium_etapi_token` | Trilium's own API token, which the MCP target presents back to it. Minted by `scripts/trilium-bootstrap.sh` and kept here rather than under Trilium's data directory, which its container `chown -R`'s to uid 1000 on every start. Paste one here by hand from *Options → ETAPI* when the owner password is not `${PASSWORD}` |
@@ -389,6 +390,13 @@ listens on `0.0.0.0` inside `frontend`, so without a per-install secret any cont
 register as a task runner and receive the workflow code and data n8n hands out for execution. It is
 machine-to-machine, so `rotate-password.sh` leaves it alone; rotate it with
 `make rotate-secret TARGET=n8n-runner`.
+
+`config/n8n/credentials-overwrite.env` (mode `600`, gitignored) holds `CREDENTIALS_OVERWRITE_DATA`,
+the gateway's URL and `sk-<n8n_llm_key>`, written by the same hook. `n8n` loads it and `n8n-runners`
+does not, since the runners execute workflow code; n8n's expressions cannot read it either, as n8n
+blocks `$env` unless `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`. Anyone who can build a workflow can still
+make requests with the OpenAI credential it fills in, so the key opens `/v1` and nothing else
+([AI](AI.md#n8ns-ai-nodes)).
 
 The [Google Drive import](ARCHITECTURE.md#google-drive-folders-into-paperless) adds two
 credentials to n8n for each person whose Drive it imports: a Google refresh token with the full

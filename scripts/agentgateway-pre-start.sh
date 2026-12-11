@@ -1,7 +1,6 @@
 #!/bin/sh
 # Prepares what agentgateway cannot get for itself: a writable data directory,
-# and an env_file carrying the four secrets its config reads from the
-# environment.
+# and an env_file carrying the secrets its config reads from the environment.
 #
 # An env_file rather than the `export $(cat ...)` entrypoint the other services
 # use, because the image is distroless and has no shell to run it in.
@@ -31,6 +30,7 @@ main() {
     local client_secret="" cookie_secret="" llm_api_key="" agent_api_key=""
     local trilium_key_file="" mcp_key_file="" trilium_llm_key="" mcp_api_key=""
     local trilium_etapi_token="" openclaw_key_file="" openclaw_llm_key=""
+    local n8n_key_file="" n8n_llm_key=""
 
     data_dir="$(resolve_data_location_path)/agentgateway"
     secrets_dir="$data_dir/secrets"
@@ -40,6 +40,7 @@ main() {
     trilium_key_file="$secrets_dir/trilium_llm_key"
     mcp_key_file="$secrets_dir/mcp_api_key"
     openclaw_key_file="$secrets_dir/openclaw_llm_key"
+    n8n_key_file="$secrets_dir/n8n_llm_key"
 
     mkdir -p "$secrets_dir"
     safe_chmod 700 "$secrets_dir"
@@ -100,6 +101,14 @@ main() {
         safe_chmod 600 "$openclaw_key_file"
         log "Generated the OpenClaw LLM API key"
     fi
+    # n8n's AI nodes. Its own key, so revoking the workflows' access to the
+    # models leaves the chat alone. scripts/n8n-pre-start.sh hands it to n8n.
+    if [ ! -s "$n8n_key_file" ]; then
+        write_file_atomic "$n8n_key_file" generate_secret \
+            || die "Failed to generate the n8n LLM API key"
+        safe_chmod 600 "$n8n_key_file"
+        log "Generated the n8n LLM API key"
+    fi
     # -R, and after the writes: a root-run systemd boot leaves both a 0700
     # directory the next non-root run cannot mktemp in and 0600 files it cannot
     # read, and this is a blocking pre-start hook.
@@ -111,6 +120,7 @@ main() {
     trilium_llm_key="sk-$(cat "$trilium_key_file")"
     mcp_api_key="sk-$(cat "$mcp_key_file")"
     openclaw_llm_key="sk-$(cat "$openclaw_key_file")"
+    n8n_llm_key="sk-$(cat "$n8n_key_file")"
 
     # Minted post-start by scripts/trilium-bootstrap.sh, which re-runs this
     # hook and recreates agentgateway once it holds the real one - so the gap
@@ -129,9 +139,10 @@ main() {
     fi
 
     mkdir -p "$AGW_ENV_DIR"
-    printf 'OIDC_COOKIE_SECRET=%s\nUI_CLIENT_SECRET=%s\nLLM_API_KEY=%s\nAGENT_API_KEY=%s\nTRILIUM_LLM_KEY=%s\nMCP_API_KEY=%s\nTRILIUM_ETAPI_TOKEN=%s\nOPENCLAW_LLM_KEY=%s\n' \
+    printf 'OIDC_COOKIE_SECRET=%s\nUI_CLIENT_SECRET=%s\nLLM_API_KEY=%s\nAGENT_API_KEY=%s\nTRILIUM_LLM_KEY=%s\nMCP_API_KEY=%s\nTRILIUM_ETAPI_TOKEN=%s\nOPENCLAW_LLM_KEY=%s\nN8N_LLM_KEY=%s\n' \
         "$cookie_secret" "$client_secret" "$llm_api_key" "$agent_api_key" \
         "$trilium_llm_key" "$mcp_api_key" "$trilium_etapi_token" "$openclaw_llm_key" \
+        "$n8n_llm_key" \
         | write_secret_file "$AGW_ENV_FILE" \
         || die "Failed to write $AGW_ENV_FILE"
     safe_chmod 600 "$AGW_ENV_FILE"
