@@ -224,6 +224,8 @@ address over the local link, so there is nothing to SNAT and no `403`. `WAN_HAIR
   LAN is then a limitation of the router, not of this stack.
 - **Headscale's STUN `:3478`.** It has no IPv6 address, so a `[::]` publish would fall back to
   docker-proxy and report a Docker gateway address to its own clients.
+- **LiveKit's media `:7881` and `:7882`.** It has no IPv6 address either, and it advertises
+  `HOST_LAN_IP` as its only ICE candidate, so an IPv6 listener would carry no call.
 - **Pi-hole's answers for `*.<HOST_NAME>`.** `address=/<HOST_NAME>/<lan-ip>` configures an A record
   only, and dnsmasq then answers AAAA for those names from config with `NODATA-IPv6` rather than
   forwarding. A LAN client using Pi-hole keeps the IPv4 path, which works; one the router took off
@@ -315,6 +317,8 @@ Since Pi-hole resolves `*.<HOST_NAME>` to the Pi, every service works from the V
 | 443 | UDP | IPv4 + IPv6 | Traefik | HTTP/3 (QUIC). `--entrypoints.websecure.http3=true` advertises it via `Alt-Svc`, which browsers cache for ~30 days; without a UDP listener every connection would retry QUIC, time out and fall back |
 | 53 | TCP/UDP | IPv4 only | Pi-hole | Host + macvlan IP, for LAN and VPN clients. IPv6 would be an open resolver — see [IPv6](#what-stays-ipv4-and-why) |
 | 3478 | UDP | IPv4 only | Headscale | STUN, via the embedded DERP relay. IPv6 would report a Docker address to its own clients. Only STUN is v4-only: the relay itself is reached over Traefik's `443`, which listens in both families. The DERP node advertises no literal address, so clients resolve `headscale.<HOST_NAME>` — over IPv6 only where an `AAAA` exists for it, i.e. with `IPV6_PUBLIC_RECORDS` set, and never from `pi-tailscale`, whose `extra_hosts` pins the name to `HOST_LAN_IP` |
+| 7881 | TCP | IPv4 only | LiveKit | Call media over ICE-TCP, the fallback when UDP is blocked. Media cannot go through Traefik: LiveKit advertises `HOST_LAN_IP` as its only address, which tailnet clients reach through the Pi's `/32` route. With no public address advertised, calls work on the LAN and the tailnet only |
+| 7882 | UDP | IPv4 only | LiveKit | Call media, every participant multiplexed on one port. Same scope as `7881` |
 | 41641 | UDP | IPv4 + IPv6 | Tailscale (host network) | WireGuard. `tailscaled` binds a socket in each family; unlike the rows above this is the host's own listener, not a Docker publish |
 
 Each is written out per family (`"0.0.0.0:443:443"`, `"[::]:443:443"`) rather than left as a bare `"443:443"`, which binds both: an IPv6 listener is only safe once the container behind it has an IPv6 address to DNAT to, and only Traefik has one. See [IPv6](#ipv6).

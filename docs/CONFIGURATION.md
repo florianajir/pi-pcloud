@@ -247,7 +247,7 @@ COMPOSE_PROFILES=                                             # core services on
 
 **Core services always run** (they carry no profile): `traefik`, `socket-proxy`, `authelia`, `lldap`, `postgres`, `redis`, `pihole`, `unbound`, `headscale`, `tailscale`, `ntfy`, `backrest`, `ddns-updater`, `homepage`. Pi-hole and Unbound stay core because subdomain resolution depends on the Pi-hole wildcard record; Headscale and Tailscale stay core because they provide remote access to everything else.
 
-**Optional services:** `beszel`, `beszel-agent`, `uptime-kuma`, `dockhand`, `n8n`, `n8n-runners`, `headplane`, `immich-server`, `immich-machine-learning`, `nextcloud`, `gluetun`, `qbittorrent`, `aiostreams`, `aiometadata`, `stremthru`, `prowlarr`, `kapowarr`, `kavita`, `shelfmark`, `audiobookshelf`, `freshrss`, `searxng`, `maigret`, `trilium`, `changedetection`, `forgejo`, `paperless`, `tuwunel`, `element`, `vaultwarden`, `llama-cpp`, `piper`, `parakeet`, `system-tools`, `open-webui`, `agentgateway`, `openclaw`, `prometheus`, `grafana`.
+**Optional services:** `beszel`, `beszel-agent`, `uptime-kuma`, `dockhand`, `n8n`, `n8n-runners`, `headplane`, `immich-server`, `immich-machine-learning`, `nextcloud`, `gluetun`, `qbittorrent`, `aiostreams`, `aiometadata`, `stremthru`, `prowlarr`, `kapowarr`, `kavita`, `shelfmark`, `audiobookshelf`, `freshrss`, `searxng`, `maigret`, `trilium`, `changedetection`, `forgejo`, `paperless`, `tuwunel`, `element`, `livekit`, `vaultwarden`, `llama-cpp`, `piper`, `parakeet`, `system-tools`, `open-webui`, `agentgateway`, `openclaw`, `prometheus`, `grafana`.
 
 **Some services pull in their dependencies** — the dependency carries the dependent's profile too, so enabling one starts both:
 
@@ -257,8 +257,8 @@ COMPOSE_PROFILES=                                             # core services on
 | `n8n-runners` | `n8n` |
 | `beszel-agent` | `beszel` |
 | `open-webui` | `agentgateway` (it reaches the models through the gateway, not `llama-cpp` directly) and `searxng` (its web search) |
-| `openclaw` | `tuwunel`, `element`, `agentgateway` and `searxng` — the [assistant](AI.md#the-family-assistant-openclaw) is a bot on that homeserver that thinks through the gateway and searches through SearXNG. Forgejo is optional: without it, the assistant's memory stays in its own volume |
-| `tuwunel` | `element` |
+| `openclaw` | `tuwunel`, `element`, `livekit`, `agentgateway` and `searxng` — the [assistant](AI.md#the-family-assistant-openclaw) is a bot on that homeserver that thinks through the gateway and searches through SearXNG. Forgejo is optional: without it, the assistant's memory stays in its own volume |
+| `tuwunel` | `element` and `livekit` (calls) |
 
 Disabling `searxng` has one consequence outside its own service: Homepage's search box and
 quick-launch bar submit to `search.<HOST_NAME>` in the browser, and start answering 404. Set

@@ -182,6 +182,8 @@ admin (Tuwunel's `grant_admin_to_first_user`) and is joined to its admin room, w
 - **On a phone, use Element X** and type `chat.<HOST_NAME>` as the server. It signs in
   through Tuwunel's own OAuth server, which hands over to Authelia. Like every LAN-only
   service here, it only connects over the LAN or the tailnet.
+- **Calls need Element X 26.11 or later**, or Element Web: both run Element Call, which
+  Tuwunel points at LiveKit. Earlier Element X releases cannot get a call token from Tuwunel.
 - **Nobody outside this server can join a room or message one** — federation is off.
 
 ## Next steps

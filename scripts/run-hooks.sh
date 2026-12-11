@@ -81,6 +81,7 @@ searxng,open-webui,openclaw:searxng-pre-start.sh
 trilium:trilium-pre-start.sh
 tuwunel,openclaw:tuwunel-pre-start.sh
 element,tuwunel,openclaw:element-pre-start.sh
+livekit,tuwunel,openclaw:livekit-pre-start.sh
 qbittorrent:qbittorrent-pre-start.sh
 prowlarr:prowlarr-pre-start.sh
 kapowarr:kapowarr-pre-start.sh

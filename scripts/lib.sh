@@ -364,7 +364,14 @@ generate_secret() {
 # more generated secrets in an env file: keep the values already there, mint the
 # missing ones, write the file 0600 and hand it back to the project owner.
 #
-# Usage: ensure_env_secrets <file> <KEY> [KEY...]
+# Usage: ensure_env_secrets <file> <KEY | KEY=TEMPLATE> [...]
+#
+# A KEY=TEMPLATE entry is derived, never generated: TEMPLATE is written as
+# given, a {SOURCE} in it (one at most) replaced by the value of SOURCE, a key
+# listed before it. It is rebuilt on every run, so it cannot drift from its
+# source. That is how one secret reaches readers that name it differently
+# (KEY={SOURCE}) or want it wrapped (LiveKit's "name: {SOURCE}" pairs), beside
+# the non-secret settings that go with it.
 #
 # It owns the whole file - anything in it that is not a listed key is dropped -
 # which is what makes it safe to rewrite on every start. A service whose env
@@ -394,6 +401,8 @@ ensure_env_secrets() {
     local _value=""
     local _dir=""
     local _created=""
+    local _template=""
+    local _source=""
 
     shift
     [ "$#" -gt 0 ] || {
@@ -429,15 +438,39 @@ ensure_env_secrets() {
     fi
 
     for _key in "$@"; do
-        _value="$(read_env_value_from_file "$_file" "$_key")"
-        if [ -z "$_value" ]; then
-            _value="$(generate_secret)" || return 1
-            [ -n "$_value" ] || {
-                log_error "could not generate a value for $_key"
-                return 1
-            }
-            _generated="$_generated $_key"
-        fi
+        case "$_key" in
+            *=*)
+                _template="${_key#*=}"
+                _key="${_key%%=*}"
+                _value="$_template"
+                case "$_template" in
+                    *\{*\}*)
+                        _source="${_template#*\{}"
+                        _source="${_source%%\}*}"
+                        case "$_source" in
+                            '' | *[!A-Za-z0-9_]*) _value="" ;;
+                            *) _value="$(printf '%s' "$_body" | grep "^$_source=" | tail -n1 | cut -d= -f2-)" ;;
+                        esac
+                        [ -n "$_value" ] || {
+                            log_error "$_key: {$_source} names no key listed before it"
+                            return 1
+                        }
+                        _value="${_template%%"{$_source}"*}$_value${_template#*"{$_source}"}"
+                        ;;
+                esac
+                ;;
+            *)
+                _value="$(read_env_value_from_file "$_file" "$_key")"
+                if [ -z "$_value" ]; then
+                    _value="$(generate_secret)" || return 1
+                    [ -n "$_value" ] || {
+                        log_error "could not generate a value for $_key"
+                        return 1
+                    }
+                    _generated="$_generated $_key"
+                fi
+                ;;
+        esac
         # A literal newline rather than $(printf): command substitution strips
         # trailing newlines, so the last key would run into the one after it.
         _body="$_body$_key=$_value
@@ -451,7 +484,7 @@ ensure_env_secrets() {
         local _present=""
         for _present in $(grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' "$_file" 2>/dev/null | tr -d '='); do
             for _key in "$@"; do
-                [ "$_present" = "$_key" ] && continue 2
+                [ "$_present" = "${_key%%=*}" ] && continue 2
             done
             _unclaimed="$_unclaimed $_present"
         done

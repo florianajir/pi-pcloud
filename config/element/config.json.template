@@ -8,7 +8,7 @@
   "integrations_rest_url": null,
   "integrations_widgets_urls": null,
   "element_call": {
-    "disable": true
+    "use_exclusively": true
   },
   "setting_defaults": {
     "UIFeature.registration": false,
