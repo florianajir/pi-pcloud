@@ -90,6 +90,25 @@ ensure_env_secrets "$STRAY" STRAY_TOKEN >/dev/null 2>&1
 ok "a directory in the way is repaired" "$([ -f "$STRAY" ] && echo yes)" yes
 ok "and the secret lands in it"         "$([ -n "$(value_of "$STRAY" STRAY_TOKEN)" ] && echo yes)" yes
 
+# --- what it hands back to the project owner ---------------------------------
+#
+# Under systemd it runs as root, and a directory it creates under config/ must
+# not stay root's. Recorded rather than observed: a non-root test cannot chown.
+
+# Usage: handed_back <file> - the paths given to fix_ownership, one per line.
+handed_back() {
+    (
+        fix_ownership() { printf '%s\n' "$1" >> "$WORK/handed"; }
+        rm -f "$WORK/handed"
+        ensure_env_secrets "$1" OWNED_TOKEN >/dev/null 2>&1
+        cat "$WORK/handed"
+    )
+}
+
+ok "a new directory goes back with the file" "$(handed_back "$WORK/four/deeper/service.env")" "$WORK/four
+$WORK/four/deeper/service.env"
+ok "an existing one is left as it is"        "$(handed_back "$WORK/four/deeper/service.env")" "$WORK/four/deeper/service.env"
+
 # --- refusals ---------------------------------------------------------------
 
 rc=0

@@ -392,6 +392,8 @@ ensure_env_secrets() {
     local _body=""
     local _key=""
     local _value=""
+    local _dir=""
+    local _created=""
 
     shift
     [ "$#" -gt 0 ] || {
@@ -403,7 +405,17 @@ ensure_env_secrets() {
     # file belongs, and docker recreates it on every start until something moves
     # it aside. write_secret_file would refuse; this repairs.
     ensure_config_target_is_file "$_file" || return 1
+
+    # The directories this creates are handed back too: left root-owned, a
+    # config/<service>/ stops the next `git pull` from writing a tracked file
+    # into it. Only those, since fix_ownership is recursive.
+    _dir="$(dirname "$_file")"
+    while [ ! -d "$_dir" ]; do
+        _created="$_dir"
+        _dir="$(dirname "$_dir")"
+    done
     mkdir -p "$(dirname "$_file")" || return 1
+    [ -z "$_created" ] || fix_ownership "$_created"
 
     # An existing file we cannot read reads back as "no value at all", and the
     # loop below would then mint a fresh secret over a perfectly good one -
