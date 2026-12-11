@@ -473,6 +473,8 @@ services:
       # Tuwunel, Forgejo, Nextcloud, Immich and Paperless. Both segments are
       # internal: no egress.
       - assistant
+      # Traefik, for the Control UI. Internal too.
+      - openclaw_web
     environment:
       - TZ=${TIMEZONE:-Europe/Paris}
       # Rendered by scripts/openclaw-pre-start.py and mounted read-only, closing
@@ -481,7 +483,7 @@ services:
       - OPENCLAW_NO_AUTO_UPDATE=1
       - DO_NOT_TRACK=1
     env_file:
-      # The gateway token, the bot's Matrix password and its gateway key, from
+      # The gateway password, the bot's Matrix password and its gateway key, from
       # scripts/openclaw-pre-start.py. Frozen at creation: `up -d` after a
       # rotation.
       - path: ./config/openclaw/openclaw.env
@@ -518,6 +520,15 @@ services:
       - "homepage.href=https://chat.${HOST_NAME:-pi.lan}"
       - "homepage.description=Family assistant, @assistant in the chat"
       - "pi-pcloud.reconfigure-on=maigret parakeet piper system-tools immich-server paperless prometheus"
+      # The Control UI, an admin surface: Authelia's rule for this host admits
+      # the admin group alone, and the gateway checks the uid again.
+      - "traefik.enable=true"
+      - "traefik.docker.network=openclaw_web"
+      - "traefik.http.routers.openclaw.rule=Host(`openclaw.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.openclaw.entrypoints=websecure"
+      - "traefik.http.routers.openclaw.middlewares=frame-deny@docker,lan@docker,authelia@docker"
+      - "traefik.http.routers.openclaw.tls=true"
+      - "traefik.http.services.openclaw.loadbalancer.server.port=18789"
     cpu_shares: *cpu-prio-normal
     # ~1.6 GiB peak in a turn, and every `openclaw` CLI call is a second Node
     # process in this cgroup: 2g left a turn plus a CLI call short of an OOM.

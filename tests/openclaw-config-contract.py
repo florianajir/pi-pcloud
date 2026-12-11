@@ -72,7 +72,7 @@ pre_start = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pre_start)
 
 CONFIG_PATH = f"{pre_start.STATE_DIR}/openclaw.json"
-SECRET_ENV = [pre_start.GATEWAY_TOKEN, pre_start.MATRIX_PASSWORD, pre_start.LLM_KEY]
+SECRET_ENV = [pre_start.GATEWAY_PASSWORD, pre_start.MATRIX_PASSWORD, pre_start.LLM_KEY]
 PLUGINS_DIR = ROOT / "config" / "openclaw" / "plugins"
 # The mounts compose gives the gateway, without which the Nextcloud plugin's
 # load path is reported missing.
@@ -134,15 +134,18 @@ PEOPLE = [
     {"id": "alice", "agent": "alice", "name": "Alice", "email": "alice@example.com", "admin": True},
     {"id": "bob.k", "agent": "bob-k", "name": "Bob"},
 ]
+# LLDAP's admin group, which need not be a subset of the people.
+ADMINS = ["admin", "alice"]
 # Before the first bootstrap nobody is listed and there is no family room,
 # which renders a different config: both have to start.
 FIXTURES = {
     "fresh install": ([], "", {}),
-    "household with a family room": (PEOPLE, "!family:chat.test.local", {}),
+    "household with a family room": (PEOPLE, "!family:chat.test.local", {"admins": ADMINS}),
     "household with every optional service": (
         PEOPLE,
         "!family:chat.test.local",
         {
+            "admins": ADMINS,
             "maigret": True,
             "parakeet": True,
             "piper": True,
@@ -1490,8 +1493,8 @@ def main():
     imports_ok = check_image_imports(image)
     failed = [
         name
-        for name, (people, family_room, services) in FIXTURES.items()
-        if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, **services))
+        for name, (people, family_room, options) in FIXTURES.items()
+        if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, **options))
     ]
     tool_loop_passed = check_tool_loop(image)
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)

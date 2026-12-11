@@ -82,6 +82,10 @@ none "every publicly routed router carries a tls label" TLS
 # everyone, which the routing smoke test misses on a host several routers share.
 none "every authelia@docker router's host has an access_control rule" AUTHELIA
 
+# OpenClaw believes Remote-User from one address only: a renumbered Traefik
+# would be refused as an untrusted proxy on every Control UI request.
+none "OpenClaw's trusted proxy is Traefik's openclaw_web address" OPENCLAW
+
 # A config tree or a script the naming convention does not cover is answered by
 # changed-services.sh with ALL - a full-stack down/up on every `make update`
 # that touches it. Correct, and exactly the cost the targeted recreate exists to

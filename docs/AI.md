@@ -481,8 +481,8 @@ Podman), or on a separate host over SSH. Neither belongs here, so the boundary i
   agent cannot write into another person's DM, whatever it was told to.
 - **A config the agent cannot change.** The JSON is mounted read-only with `OPENCLAW_CONFIG_READONLY`,
   which closes the "model edits its own config" class of advisory.
-- **No inbound surface.** The gateway binds loopback inside its container, behind a token, with the
-  Control UI and the terminal off. There is no Traefik router.
+- **One inbound surface, for the admins.** The Control UI is served to the LLDAP `admin` group alone,
+  with two factors, and the gateway's terminal stays off: [The Control UI](#the-control-ui).
 
 The image's own entrypoint is bypassed: it runs `openclaw doctor --fix` before every start, which
 refreshes plugins from npm, and which exits 1 against a read-only config. The bootstrap installs the
@@ -1013,6 +1013,36 @@ repositories if they are missing, and pushes everything written while Forgejo wa
 last sync is already in the volume when it goes; `make config` does both. Forgejo's own
 data is kept while it is disabled, so re-enabling it picks up the same repositories. Started any
 other way, it gets the same at the next quarter hour.
+
+### The Control UI
+
+`https://openclaw.<HOST_NAME>` serves OpenClaw's own web UI: every agent's sessions, a chat with any
+agent, the reminders, the logs and token usage. It shows every person's conversations with the
+assistant and can act as any of their agents, so it is gated twice:
+
+- **Traefik**: `lan@docker`, and `authelia@docker` with a rule admitting the `admin` group alone,
+  with two factors.
+- **The gateway**, in `trusted-proxy` mode, takes the username from the `Remote-User` header Authelia
+  sets, only from Traefik's address on `openclaw_web` (`172.30.16.250`), and only for the members
+  of LLDAP's `admin` group (`allowUsers`). The bootstrap reads that group at post-start, beside the
+  people list, into `admins.json` next to `people.json`, so an account added to it gets in from the
+  next start. Until the bootstrap has listed an admin, the gateway stays on loopback with the UI
+  off: an empty `allowUsers` would admit anyone the proxy vouches for, and in plain password mode
+  the password works from any address. The CLI inside the container bypasses the proxy with
+  `OPENCLAW_GATEWAY_PASSWORD`, as this mode refuses a token.
+
+A browser that gets that far pairs on its own (`deviceAutoApprove`), with upstream's default
+scopes: read, write, approvals and questions, never `operator.admin`. Each admin gets that scope for
+the session only (`identityScopes`), so a stolen Authelia session can enroll a device that outlives
+it, but not an administrator. `docker exec pi-openclaw node openclaw.mjs devices list` shows the
+paired devices, and `… devices remove <deviceId>` drops one. A private window is a new device every
+time.
+
+A change made there cannot be saved, the config being mounted read-only: change
+`scripts/openclaw-pre-start.py` instead. `openclaw_web` holds Traefik and OpenClaw only and is
+internal, so the assistant still has no route out. The gateway listens on every interface, so the
+members of `ai` and `assistant` reach its port too, but it believes identity headers from Traefik's
+address alone and accepts the password over loopback alone.
 
 ### Operating it
 

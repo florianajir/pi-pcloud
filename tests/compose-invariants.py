@@ -204,6 +204,10 @@ def project(service):
             if key.startswith("traefik.")
         },
         "homepage_label_keys": sorted(key for key in labels_of(service) if key.startswith("homepage.")),
+        "ipv4_addresses": {
+            network: (spec or {}).get("ipv4_address")
+            for network, spec in (service.get("networks") or {}).items()
+        },
     }
 
 
@@ -217,6 +221,16 @@ def authelia_rule_hosts(repo_dir):
     if not match:
         return None
     return set(re.findall(r"'([a-z0-9-]+)\.__HOST_NAME__'", match.group(1)))
+
+
+def openclaw_proxy_address(repo_dir):
+    """The Traefik address OpenClaw's gateway believes identity headers from,
+    or None when the pre-start does not name one."""
+    path = Path(repo_dir, "scripts/openclaw-pre-start.py")
+    if not path.is_file():
+        return None
+    match = re.search(r'^TRAEFIK_IP = "([0-9.]+)"', path.read_text(), re.M)
+    return match.group(1) if match else None
 
 
 def routers_of(services):
@@ -968,6 +982,15 @@ def main():
             elif not host or host.group(1) not in authelia_hosts:
                 report("AUTHELIA", f"{router} ({spec['_service']}) uses authelia@docker, "
                                    "but no access_control rule names its host")
+
+    # A renumbered Traefik would have the gateway refuse every Control UI
+    # request as coming from an untrusted proxy, with nothing else failing.
+    if "openclaw" in services and "traefik" in services:
+        expected = openclaw_proxy_address(repo_dir)
+        actual = services["traefik"]["ipv4_addresses"].get("openclaw_web")
+        if expected != actual:
+            report("OPENCLAW", f"scripts/openclaw-pre-start.py trusts Traefik at {expected}, "
+                               f"but Traefik's openclaw_web address is {actual}")
 
     # A bare "443:443" binds [::] as well as 0.0.0.0, and an IPv6 listener in
     # front of a container with no IPv6 address is served by userland

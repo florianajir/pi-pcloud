@@ -267,6 +267,16 @@ networks:
     ipam:
       config:
         - subnet: 172.30.14.0/24
+  # Traefik and OpenClaw's Control UI. Internal, so the assistant keeps no route
+  # out; pinned, because the gateway trusts Traefik's identity headers by its
+  # address here.
+  openclaw_web:
+    driver: bridge
+    name: openclaw_web
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.16.0/24
   # Traefik alone, so it holds the stack's only IPv6 address. A v6 subnet on
   # frontend would give one to gluetun, and the containers in its namespace
   # would leave outside the tunnel.
