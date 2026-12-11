@@ -281,6 +281,7 @@ Some panels are worth knowing the shape of before you read them wrong:
 - **The counting panels count per graph interval, not per second.** Authelia logins, n8n executions and ntfy publications are a handful of events a day, which `rate()` would round to a flat zero. Those panels carry a 5-minute **minimum interval**, and it is load-bearing: without it a wide panel's interval drops to the datasource's 30 s `timeInterval`, `increase()` over a window holding a single sample returns nothing, and the panel renders "No data" while the counter is moving.
 - **The ban panel counts refused attempts, not bans.** `authelia_authn{banned="true"}` is incremented once per attempt *made while banned*, so one ban a client keeps hammering shows as a large number. Read it as pressure, not as a count of bans.
 - **The Stremio add-ons have mostly Traefik's view.** AIOStreams, AIOMetadata and StremThru export no metrics, and their own statistics sit behind a browser session, so their row reads their routers. The one exception is AIOStreams' count of stored configurations, which `EXPOSE_USER_COUNT=true` adds to its `/api/v1/status`.
+- **The llama.cpp row is empty while `llama-cpp` is disabled**, and partly duplicates the gateway's: the gateway measures the same calls one layer up, with the caller attached. The engine's row is where a slow generation is told apart from a slow queue.
 
 ### Panels that read a service's API
 
@@ -290,7 +291,6 @@ The Headscale, Immich, Kavita, Audiobookshelf, Paperless-ngx and AIOStreams pane
 - **Grafana reads a key once, when it starts.** `scripts/grafana-bootstrap.sh`, the last post-start hook, restarts it when a key it mounts is newer than the running container, which happens on a fresh install and when a key is renewed.
 - **Each key goes to its own service only**: one datasource per service, whose base URL refuses any other host.
 - **Anyone signed in to Grafana can send that service any GET or POST through the datasource**, not only what the panels ask for: Grafana's Viewer role does not restrict datasource queries. The Headscale key can do anything to the tailnet, Kavita's is an admin's and Audiobookshelf's is the root account's. That is why Grafana keeps the `admin`-only gates Headplane has; relaxing either would hand those keys to whoever gets in.
-- **The llama.cpp row is empty while `llama-cpp` is disabled**, and partly duplicates the gateway's: the gateway measures the same calls one layer up, with the caller attached. The engine's row is where a slow generation is told apart from a slow queue.
 
 ### What is scraped, and why nothing needed an exporter
 
