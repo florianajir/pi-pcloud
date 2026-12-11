@@ -627,12 +627,13 @@ services:
       # 172.16.0.0/12, does not refuse it (verified at v1.9.3).
       - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
       # Tuwunel calls LiveKit's API at the address clients get, through
-      # Traefik. Its LiveKit client applies no ip_range_denylist (v2.1.0).
+      # Traefik. Its LiveKit client applies no ip_range_denylist.
       - "livekit.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 8008
     # The LiveKit API key and secret, from scripts/livekit-pre-start.sh.
-    # Tuwunel reads them from the environment only: no *_file variant.
+    # Tuwunel reads them from the environment only: no *_file variant. Without
+    # them it refuses to start, as the url below needs both.
     env_file:
       - path: ./config/livekit/livekit.env
         required: false
@@ -759,8 +760,8 @@ services:
       - "pi-pcloud.companion-of=tuwunel"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
-      # SAMEORIGIN, not frame-deny: downloads, Jitsi and widgets are same-origin
-      # iframes.
+      # SAMEORIGIN, not frame-deny: downloads, Element Call and widgets are
+      # same-origin iframes.
       - "traefik.http.middlewares.element-frame.headers.customresponseheaders.X-Frame-Options=SAMEORIGIN"
       - "traefik.http.routers.element.rule=Host(`chat.${HOST_NAME:-pi.lan}`)"
       - "traefik.http.routers.element.entrypoints=websecure"

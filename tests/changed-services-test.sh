@@ -28,10 +28,10 @@ trap 'rm -rf "$WORK"' EXIT
 # off.
 ALL_SERVICES='traefik kavita ntfy backrest uptime-kuma immich-server
 immich-machine-learning gluetun qbittorrent kapowarr beszel beszel-agent
-postgres freshrss'
+postgres tuwunel livekit freshrss'
 ENABLED_SERVICES='traefik kavita ntfy backrest uptime-kuma immich-server
 immich-machine-learning gluetun qbittorrent kapowarr beszel beszel-agent
-postgres'
+postgres tuwunel livekit'
 export ALL_SERVICES ENABLED_SERVICES
 
 mkdir -p "$WORK/scripts" "$WORK/bin"
@@ -105,6 +105,10 @@ answer "the longest service name owns a script"    "beszel-agent" \
 # frozen at container creation: a restart keeps the old token.
 answer "an env_file drags its readers along" "backrest ntfy uptime-kuma" \
     config/ntfy/ntfy.env
+
+# The env file is gitignored, so a pull only ever shows the hook that writes it.
+answer "so does the hook that writes one" "livekit tuwunel" \
+    scripts/livekit-pre-start.sh
 
 # qbittorrent and kapowarr run in gluetun's network namespace, which docker
 # resolves to a container id at create time.

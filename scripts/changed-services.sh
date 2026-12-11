@@ -128,7 +128,8 @@ SCRIPT_ALIASES='db-backup.sh:backrest sqlite-backup.sh:backrest'
 #   - a file one service's hook writes and another mounts. config/ntfy/ntfy.env
 #     is an env_file for backrest and uptime-kuma, and env_file values are
 #     frozen at container creation - `restart` keeps the old token, only a
-#     recreate picks it up. config/n8n/n8n.env is the same for n8n-runners.
+#     recreate picks it up. config/n8n/n8n.env is the same for n8n-runners,
+#     and config/livekit/'s key pair for tuwunel.
 #     headplane mounts config/headscale and reads what headscale-pre-start.sh
 #     renders there; system-tools reads a secret out of config/homepage. Those
 #     two could be spelled as CONFIG_DIR_ALIASES, but the generated .env files
@@ -147,6 +148,7 @@ SCRIPT_ALIASES='db-backup.sh:backrest sqlite-backup.sh:backrest'
 #     down with nothing pointing at the pull.
 ALSO_RECREATE='ntfy:backrest,uptime-kuma
 n8n:n8n-runners
+livekit:tuwunel
 headscale:headplane
 homepage:system-tools
 redis:aiometadata

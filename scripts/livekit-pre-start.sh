@@ -4,8 +4,9 @@
 # sends Tuwunel.
 #
 # One generated secret under the names each reader takes: Tuwunel's
-# [global.livekit] settings from the environment (it has no *_file variant at
-# v2.1.0), LiveKit's "key: secret" pairs from LIVEKIT_KEYS.
+# [global.livekit] settings from the environment (it has no *_file variant),
+# LiveKit's "key: secret" pairs from LIVEKIT_KEYS. Tuwunel loads this file too,
+# hence livekit:tuwunel in changed-services.sh's ALSO_RECREATE.
 #
 # A pre-start hook (scripts/run-hooks.sh). Idempotent.
 
