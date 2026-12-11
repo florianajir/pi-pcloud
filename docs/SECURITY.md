@@ -4,8 +4,8 @@ To report a vulnerability, see the [security policy](../.github/SECURITY.md).
 
 Five layers, in the order a request meets them:
 
-1. **Nothing web-facing is exposed but Traefik** — `443/tcp` and `443/udp` (HTTP/3), with `80/tcp` only redirecting; the DNS-challenge certificates mean port 80 never has to be reachable from the internet. The host also publishes DNS (`53/tcp+udp`, Pi-hole) and the VPN's own UDP ports (`3478`, `41641`) — see [Networking → Ports](NETWORKING.md#ports).
-2. **IP allowlist** (`lan` middleware) — only your LAN, your tailnet and the Docker networks reach a service at all.
+1. **Nothing web-facing is exposed but Traefik** — `443/tcp` and `443/udp` (HTTP/3), with `80/tcp` only redirecting; the DNS-challenge certificates mean port 80 never has to be reachable from the internet. The host also publishes DNS (`53/tcp+udp`, Pi-hole), the VPN's own UDP ports (`3478`, `41641`) and LiveKit's call media (`7881/tcp`, `7882/udp`) — see [Networking → Ports](NETWORKING.md#ports).
+2. **IP allowlist** (`lan` middleware) — only your LAN, your tailnet and the Docker networks reach a service at all. It filters what goes through Traefik, so the ports above are outside it: Pi-hole, Headscale and LiveKit's media answer whoever reaches the port, and LiveKit admits only a participant holding a token Tuwunel issued.
 3. **VPN mesh** — remote access happens over WireGuard, not over an opened port.
 4. **SSO** — Authelia, either as forward-auth or as an OIDC provider.
 5. **LLDAP** — one directory of users and groups, the single source of truth for both.
@@ -571,7 +571,7 @@ timer.
 
 **The IPv6 surface is one container, by construction.** Traefik alone has an IPv6 address, so no other
 *container* is reachable over IPv6 whatever the router allows — a stronger guarantee than a firewall
-rule, because there is nothing to reach. `:53` and `:3478` stay IPv4-only to keep it that way; see
+rule, because there is nothing to reach. `:53`, `:3478` and LiveKit's `:7881`/`:7882` stay IPv4-only to keep it that way; see
 [Networking → IPv6](NETWORKING.md#ipv6).
 
 That does **not** extend to the host's own listeners, which is why a router rule for IPv6 has to name

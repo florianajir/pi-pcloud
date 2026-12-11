@@ -684,8 +684,9 @@ services:
       # there is no lk-jwt-service.
       - TUWUNEL_LIVEKIT__URL=wss://livekit.${HOST_NAME:-pi.lan}
       # The same SFU again as a plain `livekit` transport, for the Element Call
-      # 0.28 embedded in Element X 26.11, which ignores `m.livekit`:
-      # docs/calls/matrix_rtc.md#native-mode in Tuwunel v2.1.0.
+      # 0.28 that Element X 26.11 and Element Web embed: `m.livekit` support
+      # arrived in Element Call 0.29.0 (element-hq/element-call#4389). Drop it
+      # once both clients embed 0.29 or later.
       - TUWUNEL_WELL_KNOWN__RTC_TRANSPORTS=[{type="livekit", url="wss://livekit.${HOST_NAME:-pi.lan}"}]
     volumes:
       - tuwunel_data:/var/lib/tuwunel

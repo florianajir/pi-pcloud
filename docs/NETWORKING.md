@@ -224,6 +224,8 @@ address over the local link, so there is nothing to SNAT and no `403`. `WAN_HAIR
   LAN is then a limitation of the router, not of this stack.
 - **Headscale's STUN `:3478`.** It has no IPv6 address, so a `[::]` publish would fall back to
   docker-proxy and report a Docker gateway address to its own clients.
+- **LiveKit's media `:7881` and `:7882`.** It has no IPv6 address either, and it advertises
+  `HOST_LAN_IP` as its only ICE candidate, so an IPv6 listener would carry no call.
 - **Pi-hole's answers for `*.<HOST_NAME>`.** `address=/<HOST_NAME>/<lan-ip>` configures an A record
   only, and dnsmasq then answers AAAA for those names from config with `NODATA-IPv6` rather than
   forwarding. A LAN client using Pi-hole keeps the IPv4 path, which works; one the router took off
