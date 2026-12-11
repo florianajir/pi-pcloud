@@ -352,6 +352,13 @@ def voice_replies():
     }
 
 
+def tts_prefs_path(agent_id):
+    """`//tts on|off` writes this file. Shared by default, so one person's
+    `//tts on` would speak every reply of every agent; each agent gets its
+    own, and the family room's agent the room's."""
+    return f"{STATE_DIR}/settings/tts-{agent_id}.json"
+
+
 def render_config(
     people,
     host_name,
@@ -376,6 +383,9 @@ def render_config(
         *(["paperless"] if paperless else []),
     ]
     entries, bindings = agents_for(people, server_name, family_room)
+    if piper:
+        for agent_id, entry in entries.items():
+            entry["tts"] = {"prefsPath": tts_prefs_path(agent_id)}
     agents = {
         "defaults": {
             "model": {"primary": "agentgateway/assistant"},

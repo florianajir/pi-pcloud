@@ -34,7 +34,8 @@ document's text reaches the model as untrusted content. A spoken reply is
 synthesized against a stand-in for Piper, at a private address as on the `ai`
 network: a release that stops honouring the base URL, refuses that address or
 asks for another format would send spoken replies nowhere, or as files rather
-than voice messages.
+than voice messages. And one person's `//tts on` must stay with their own
+assistant, not speak every reply in the household.
 
 The stack's own plugins (config/openclaw/plugins) also import modules from the
 image by absolute path. A release that moves or renames one breaks that tool at
@@ -1364,28 +1365,56 @@ createServer((req, res) => {
   req.on("end", () => {
     writeFileSync("/tmp/piper-request.json", JSON.stringify({ url: req.url, body: JSON.parse(raw || "{}") }));
     res.writeHead(200, { "content-type": "audio/ogg" });
-    res.end(Buffer.from("OggS"));
+    res.end(Buffer.from(process.env.FAKE_AUDIO));
   });
 }).listen(8000, "0.0.0.0", () => writeFileSync("/tmp/piper-ready", ""));
 """
+FAKE_AUDIO = "OggS"
+# What the conversion sent and wrote, then each agent's auto mode once Alice's
+# conversation has had `//tts on`, written through the plugin SDK as the
+# command does.
+VOICE_PROBE = """
+import { existsSync, readFileSync } from "node:fs";
+const tts = await import("openclaw/plugin-sdk/tts-runtime");
+const read = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null);
+const cfg = read(process.env.CONFIG);
+const settings = async (agentId) => {
+  const config = tts.resolveTtsConfig(cfg, { agentId, channelId: "matrix" });
+  return { config, prefsPath: await tts.resolveTtsPrefsPathAsync(config) };
+};
+tts.setTtsAutoMode((await settings(process.env.SPEAKER)).prefsPath, "always");
+const modes = {};
+for (const agentId of Object.keys(cfg.agents.entries)) {
+  const { config, prefsPath } = await settings(agentId);
+  modes[agentId] = tts.resolveTtsAutoMode({ config, prefsPath });
+}
+console.log(JSON.stringify({
+  convertExit: Number(process.argv[1]),
+  written: existsSync("/tmp/voice.opus") ? readFileSync("/tmp/voice.opus", "utf8") : null,
+  request: read("/tmp/piper-request.json"),
+  modes,
+}));
+"""
 VOICE_TEXT = "Contract test of a spoken reply."
+VOICE_TIMEOUT = 180
 
 
-def check_voice_replies(image):
-    """True when OpenClaw asks the stack's Piper for Ogg Opus, the format the
-    Matrix plugin sends as a voice message."""
-    people, family_room, _ = FIXTURES["household with a family room"]
-    config = pre_start.render_config(people, "test.local", "UTC", family_room, piper=True)
+def voice_probe(image, config, speaker):
+    """VOICE_PROBE's answers, or why there are none."""
     convert = f"node openclaw.mjs infer tts convert --text {shlex.quote(VOICE_TEXT)} --output /tmp/voice.opus --json"
     script = (
         'node --input-type=module -e "$FAKE_PIPER" & '
-        "until [ -e /tmp/piper-ready ]; do sleep 0.2; done; "
-        f"{convert} >&2; cat /tmp/piper-request.json"
+        "for _ in $(seq 50); do [ -e /tmp/piper-ready ] && break; sleep 0.2; done; "
+        f'{convert} >&2; node --input-type=module -e "$VOICE_PROBE" "$?"'
     )
+    env = [f"FAKE_PIPER={FAKE_PIPER}", f"FAKE_AUDIO={FAKE_AUDIO}", f"VOICE_PROBE={VOICE_PROBE}"]
+    env += [f"CONFIG={CONFIG_PATH}", f"SPEAKER={speaker}"]
     # Not loopback: OpenClaw lets the base URL's host resolve to a private
     # address, as `piper` does on the `ai` network, but never to loopback.
     network = f"openclaw-contract-voice-{os.getpid()}"
-    subprocess.run(["docker", "network", "create", "--internal", network], capture_output=True, check=True)
+    created = subprocess.run(["docker", "network", "create", "--internal", network], capture_output=True, text=True)
+    if created.returncode != 0:
+        return None, f"could not create a network: {created.stderr.strip()}"
     try:
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "openclaw.json"
@@ -1393,40 +1422,58 @@ def check_voice_replies(image):
             path.chmod(0o644)
             Path(work).chmod(0o755)
             mount = ["-v", f"{path}:{CONFIG_PATH}:ro", "-e", "OPENCLAW_CONFIG_READONLY=1"]
-            args = docker_args([f"FAKE_PIPER={FAKE_PIPER}"], entrypoint="sh", network=network)
+            args = docker_args(env, entrypoint="sh", network=network)
             result = subprocess.run(
-                ["docker", "run", "--rm", *args, "--network-alias", "piper", *mount, image, "-c", script],
+                ["docker", "run", "--rm", *args, "--network-alias", "piper", *mount, "-w", "/app", image, "-c", script],
                 capture_output=True,
                 text=True,
-                timeout=180,
+                timeout=VOICE_TIMEOUT,
             )
+    except subprocess.TimeoutExpired:
+        return None, f"no answer within {VOICE_TIMEOUT} s"
     finally:
         subprocess.run(["docker", "network", "rm", network], capture_output=True)
     try:
-        request = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        request = None
-    body = (request or {}).get("body", {})
-    if request is None:
-        failed = [f"Piper got no request (exit {result.returncode}): {result.stderr.strip()[-500:]}"]
+        return json.loads(result.stdout.strip().splitlines()[-1]), None
+    except (IndexError, json.JSONDecodeError):
+        return None, f"the probe printed nothing (exit {result.returncode}): {result.stderr.strip()[-500:]}"
+
+
+def check_voice_replies(image):
+    """True when OpenClaw asks the stack's Piper for Ogg Opus, the format the
+    Matrix plugin sends as a voice message, writes what it gets, and keeps one
+    person's `//tts on` to that person's assistant."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room, piper=True)
+    speaker = people[0]["agent"]
+    answers, error = voice_probe(image, config, speaker)
+    if error:
+        failed = [error]
     else:
+        request = answers.get("request") or {}
+        body = request.get("body") or {}
+        others = {agent: mode for agent, mode in answers["modes"].items() if agent != speaker}
         failed = [
             why
             for why, ok in {
+                f"the conversion exited {answers['convertExit']}": answers["convertExit"] == 0,
                 f"asked {request.get('url')}, not /v1/audio/speech": request.get("url") == "/v1/audio/speech",
                 f"asked for {body.get('response_format')!r}, not 'opus'": body.get("response_format") == "opus",
                 "the text to speak was not sent": body.get("input") == VOICE_TEXT,
+                "Piper's audio was not written as it came": answers.get("written") == FAKE_AUDIO,
+                f"//tts on reached {speaker} as {answers['modes'].get(speaker)!r}": answers["modes"].get(speaker)
+                == "always",
+                f"one person's //tts on changed the others: {others}": set(others.values()) == {"inbound"},
             }.items()
             if not ok
         ]
     if not failed:
-        print("PASS spoken replies through Piper", flush=True)
+        print("PASS spoken replies through Piper, //tts per person", flush=True)
         return True
     lines = ["FAIL spoken replies through Piper", *(f"  {line}" for line in failed)]
     print("\n".join(lines), flush=True)
     write_summary(image, lines)
     return False
-
 
 def main():
     image = pinned_image()

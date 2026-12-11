@@ -610,11 +610,12 @@ written message still gets a written answer only (`tts.auto: inbound`).
   by the model — one more request — and the summary is read; 1,500 characters take about 20 s to
   synthesize, a reply of a sentence or two about 2 s.
 - **No tool, no directive.** The `tts` tool stays denied and the model gets no `[[tts:…]]` syntax: it
-  cannot choose a voice or speak an answer to a written message. The voice is Piper's default
-  (`PIPER_DEFAULT_VOICE` names another).
-- **`//tts` is household-wide.** `//tts on` and `//tts off` write OpenClaw's preferences for the
-  whole gateway — every reply spoken, or none, for everyone — while `//tts chat on|off|default`
-  changes only the conversation it is sent in.
+  cannot choose a voice or speak an answer to a written message. The voice is Piper's default, the
+  one matching [`DEFAULT_LANGUAGE`](#language).
+- **`//tts` stays with its agent.** `//tts on` (every reply spoken) and `//tts off` (none) change the
+  person's own assistant in all their conversations, or the family room's agent when sent there:
+  each agent has its own preference file, where OpenClaw's default is one for the whole gateway.
+  `//tts chat on|off|default` changes only the conversation it is sent in.
 - **Follows the service** like Parakeet: `make enable piper` and `make disable piper` re-render the
   config and restart the gateway.
 
