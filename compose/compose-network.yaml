@@ -45,7 +45,7 @@ x-healthcheck-fast: &healthcheck-fast
 services:
   unbound:
     <<: *service-defaults
-    image: klutchell/unbound:v1.26.2@sha256:de8e624f84337bdb2d16540c0b203d5df2a981180421cb50ab4212b67542d8b4
+    image: klutchell/unbound:v1.26.2@sha256:8443262fa41fd22c18c6d98c25b350076fec05eb57bd1583f0f3bb7098419e47
     container_name: pi-unbound
     networks:
       dns_internal:
