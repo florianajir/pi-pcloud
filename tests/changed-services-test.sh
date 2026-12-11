@@ -28,10 +28,10 @@ trap 'rm -rf "$WORK"' EXIT
 # off.
 ALL_SERVICES='traefik kavita ntfy backrest uptime-kuma immich-server
 immich-machine-learning gluetun qbittorrent kapowarr beszel beszel-agent
-postgres tuwunel livekit freshrss'
+postgres tuwunel livekit agentgateway n8n openclaw freshrss'
 ENABLED_SERVICES='traefik kavita ntfy backrest uptime-kuma immich-server
 immich-machine-learning gluetun qbittorrent kapowarr beszel beszel-agent
-postgres tuwunel livekit'
+postgres tuwunel livekit agentgateway n8n openclaw'
 export ALL_SERVICES ENABLED_SERVICES
 
 mkdir -p "$WORK/scripts" "$WORK/bin"
@@ -109,6 +109,11 @@ answer "an env_file drags its readers along" "backrest ntfy uptime-kuma" \
 # The env file is gitignored, so a pull only ever shows the hook that writes it.
 answer "so does the hook that writes one" "livekit tuwunel" \
     scripts/livekit-pre-start.sh
+
+# agentgateway-pre-start.sh mints the keys n8n's and openclaw's own pre-start
+# hooks copy into their env_files.
+answer "so does a key another hook copies" "agentgateway n8n openclaw" \
+    scripts/agentgateway-pre-start.sh
 
 # qbittorrent and kapowarr run in gluetun's network namespace, which docker
 # resolves to a container id at create time.
