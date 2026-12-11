@@ -780,7 +780,7 @@ services:
       - N8N_PORT=5678
       - N8N_PROTOCOL=https
       - NODE_ENV=production
-      - WEBHOOK_URL=https://n8n.${HOST_NAME:-pi.lan}/
+      - N8N_WEBHOOK_URL=https://n8n.${HOST_NAME:-pi.lan}/
       - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-${TIMEZONE:-Europe/Paris}}
       - TZ=${TIMEZONE:-Europe/Paris}
       - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=${N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS:-true}
