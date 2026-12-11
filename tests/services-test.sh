@@ -147,9 +147,8 @@ ok       "  before the container is created" \
         | head -n1 | grep -c 'authelia-pre-start')" 1
 
 # Every optional service's Homepage widget key is minted by homepage's own
-# bootstrap rather than the service's, and compose points HOMEPAGE_FILE_* at
-# those files unconditionally - so enabling changedetection without running it
-# left the dashboard throwing ENOENT on every render until the next full update.
+# bootstrap rather than the service's, so enabling changedetection without
+# running it left its widget unauthenticated until the next full update.
 run_rc beszel enable changedetection
 ok       "enable changedetection succeeds"      "$rc" 0
 contains "  runs its own bootstrap"             "$out" "changedetection-bootstrap.sh"

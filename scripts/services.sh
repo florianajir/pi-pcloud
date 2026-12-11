@@ -278,10 +278,9 @@ run_shared_db_hook() {
 
 # The same idea after the start: Homepage's hook is where every optional
 # service's widget key is minted, so without it `make enable changedetection`
-# left HOMEPAGE_FILE_CHANGEDETECTION_API_KEY pointing at a file nothing would
-# write until the next full `make update` - and Homepage opens that file on
-# every render, so the dashboard threw ENOENT the whole time. It also restarts
-# Homepage itself when a key changed, which is what the new widget needs.
+# left that widget with the empty file homepage-pre-start.sh made until the
+# next full `make update`. It also restarts Homepage itself when a key changed,
+# which is what the new widget needs.
 #
 # Cheap and safe to run unconditionally: it only rewrites a secret whose value
 # differs. The other unprefixed hooks in run-hooks.sh stay out - they belong to
