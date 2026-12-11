@@ -1,7 +1,7 @@
 {
   "uid": "pi-pcloud-ai",
   "title": "AI",
-  "description": "LLM calls through agentgateway and the local inference engine. Provisioned from config/grafana/dashboards/ai.json.",
+  "description": "LLM calls through agentgateway and the local inference engine, and the family assistant's work. Provisioned from config/grafana/dashboards/ai.json.",
   "tags": [
     "pi-pcloud"
   ],
@@ -494,6 +494,302 @@
         "w": 12,
         "x": 12,
         "y": 17
+      }
+    },
+    {
+      "type": "row",
+      "id": 11,
+      "title": "Family assistant",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 12,
+      "title": "Agent turns, by outcome",
+      "description": "Every turn an agent ran, for a chat message or a scheduled job, and how it ended. The gateway pushes its counters every minute and starts them over when it restarts, which costs each new series its first turn.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pi-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (openclaw_outcome) (increase(openclaw_run_duration_ms_milliseconds_count{openclaw_outcome!=\"\"}[$__interval]))",
+          "legendFormat": "{{openclaw_outcome}}"
+        }
+      ],
+      "interval": "5m",
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 0,
+        "y": 25
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 13,
+      "title": "Turn duration, p50 and p95",
+      "description": "From a turn's start to its last reply, model calls and tool runs included.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pi-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "pointSize": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(openclaw_run_duration_ms_milliseconds_bucket{openclaw_outcome!=\"\"}[$__rate_interval])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(openclaw_run_duration_ms_milliseconds_bucket{openclaw_outcome!=\"\"}[$__rate_interval])))",
+          "legendFormat": "p95"
+        }
+      ],
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 6,
+        "y": 25
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 14,
+      "title": "Tool calls, by tool",
+      "description": "Every tool an agent ran: web search, the Nextcloud, Immich and Paperless tools, reminders, memory.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pi-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (gen_ai_tool_name) (increase(openclaw_tool_execution_duration_ms_milliseconds_count[$__interval]))",
+          "legendFormat": "{{gen_ai_tool_name}}"
+        }
+      ],
+      "interval": "5m",
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 12,
+        "y": 25
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 15,
+      "title": "Failures and warnings",
+      "description": "Tool runs that failed or that policy refused, sessions OpenClaw found stuck and released, and its liveness warnings (the event loop or the CPU under pressure). Empty is the normal state.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pi-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (gen_ai_tool_name) (increase(openclaw_tool_execution_duration_ms_milliseconds_count{openclaw_errorCategory!=\"\"}[$__interval]))",
+          "legendFormat": "failed · {{gen_ai_tool_name}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (gen_ai_tool_name) (increase(openclaw_tool_execution_blocked_total[$__interval]))",
+          "legendFormat": "refused · {{gen_ai_tool_name}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(openclaw_session_stuck_total[$__interval]))",
+          "legendFormat": "session stuck"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pi-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (openclaw_liveness_reason) (increase(openclaw_liveness_warning_total[$__interval]))",
+          "legendFormat": "liveness · {{openclaw_liveness_reason}}"
+        }
+      ],
+      "interval": "5m",
+      "gridPos": {
+        "h": 7,
+        "w": 6,
+        "x": 18,
+        "y": 25
       }
     }
   ]

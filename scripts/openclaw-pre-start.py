@@ -359,6 +359,19 @@ def tts_prefs_path(agent_id):
     return f"{STATE_DIR}/settings/tts-{agent_id}.json"
 
 
+def metrics_export():
+    """Pushed to Prometheus's OTLP receiver rather than scraped: the gateway's
+    own Prometheus endpoint answers only a holder of the gateway token. Metrics
+    only: no trace backend runs, and the logs are journald's."""
+    return {
+        "otel": {
+            "enabled": True,
+            "metricsEndpoint": "http://prometheus:9090/api/v1/otlp/v1/metrics",
+            "traces": False,
+        }
+    }
+
+
 def render_config(
     people,
     host_name,
@@ -370,6 +383,7 @@ def render_config(
     system_tools=False,
     immich=False,
     paperless=False,
+    prometheus=False,
     locale="en-US",
 ):
     server_name = f"chat.{host_name}"
@@ -413,6 +427,7 @@ def render_config(
             "terminal": {"enabled": False},
         },
         "update": {"checkOnStart": False},
+        **({"diagnostics": metrics_export()} if prometheus else {}),
         # An explicit allowlist: the provider resolves these three and no other
         # variable of the container's environment.
         "secrets": {"providers": {"pi": {"source": "env", "allowlist": [GATEWAY_TOKEN, MATRIX_PASSWORD, LLM_KEY]}}},
@@ -607,6 +622,8 @@ def render_config(
             # only while immich-server runs.
             # openai, bundled, holds the speech provider voice_replies() points
             # at Piper. The `tts` block enables it even when unlisted.
+            # diagnostics-otel, in the image too, while Prometheus runs to
+            # receive what it exports.
             "allow": [
                 "matrix",
                 "memory-core",
@@ -615,6 +632,7 @@ def render_config(
                 "skill-workshop",
                 *(["openai"] if piper else []),
                 *household_plugins,
+                *(["diagnostics-otel"] if prometheus else []),
             ],
             "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
@@ -642,6 +660,7 @@ def render_config(
                 # By container name on the internal `ai` network: SearXNG makes
                 # the outbound requests, the gateway still has no route out.
                 "searxng": {"enabled": True, "config": {"webSearch": {"baseUrl": "http://searxng:8080"}}},
+                **({"diagnostics-otel": {"enabled": True}} if prometheus else {}),
             },
         },
         "channels": {
@@ -701,6 +720,7 @@ def main():
         system_tools=service_enabled("system-tools"),
         immich=service_enabled("immich-server"),
         paperless=service_enabled("paperless"),
+        prometheus=service_enabled("prometheus"),
         locale=get_env_value("DEFAULT_LANGUAGE") or "en-US",
     )
     rendered = json.dumps(config, indent=2) + "\n"

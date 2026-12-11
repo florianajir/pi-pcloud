@@ -230,7 +230,7 @@ What Prometheus adds is the axis the other two have no concept of: *time and qua
 
 There is no `prometheus.<HOST_NAME>`. The service carries no Traefik labels, no router, no `expose` and no OIDC client — Grafana is the only UI and the only reader.
 
-Prometheus's query API is unauthenticated and has no concept of a user, and everything it holds is already on a Grafana dashboard that *does* have access control. Instead, only containers on `frontend` and `ai` can open `:9090` — Prometheus needs both to reach its targets — and the only reader is Grafana, over `frontend`. Grafana is deliberately **not** on `ai`: everything it dials (`prometheus:9090` and the APIs [below](#panels-that-read-a-services-api)) is on `frontend`, and it has no business reaching the segment where system-tools holds the Docker socket.
+Prometheus's query API is unauthenticated and has no concept of a user, and everything it holds is already on a Grafana dashboard that *does* have access control. Instead, only containers on `frontend` and `ai` can open `:9090` — Prometheus needs both to reach its targets, and OpenClaw pushes over `ai` — and the only reader is Grafana, over `frontend`. Grafana is deliberately **not** on `ai`: everything it dials (`prometheus:9090` and the APIs [below](#panels-that-read-a-services-api)) is on `frontend`, and it has no business reaching the segment where system-tools holds the Docker socket.
 
 When you do need its own pages — the targets list is the one thing Grafana cannot show you — go in through the container:
 
@@ -271,7 +271,7 @@ Five dashboards in the `pi-pcloud` folder, linked to each other from their heade
 |-----------|------|-------|
 | **Overview** | Health: days left on the TLS certificate, Headscale nodes, Uptime Kuma monitors down, failed logins and 5xx answers lately, failed ntfy publications. Availability: the monitors not up, the lowest 30-day availability, route response times. Activity: n8n executions, Immich job queues, ntfy messages | `traefik`, `headscale`, `uptime-kuma`, `authelia`, `ntfy`, `n8n`, `immich-microservices` |
 | **Traffic** | Requests, 4xx/5xx share and latency by router; bandwidth each way by router; errors by router; the Stremio add-ons' routers and AIOStreams' user count | `traefik`; AIOStreams API |
-| **AI** | LLM spend, tokens/s, time to first token and duration by model and caller; gateway requests by caller and status; llama.cpp throughput and queue | `agentgateway`, `llama-cpp` |
+| **AI** | LLM spend, tokens/s, time to first token and duration by model and caller; gateway requests by caller and status; llama.cpp throughput and queue; the family assistant's turns by outcome, their duration, its tool calls by tool, its failures and warnings | `agentgateway`, `llama-cpp`, `openclaw` (pushed) |
 | **Access** | Authelia attempts, bans, second factors by method, forward-auth decisions, refused OpenID Connect requests by endpoint; every tailnet node with its user, state, last contact, addresses, approved routes and tags | `authelia`; Headscale API |
 | **Storage** | Nextcloud: files, users, active users, files by type. Forgejo: repositories, mirrors, accounts, open issues, releases, attachments. Immich: photos, videos and storage, in total and by user. Kavita: series, volumes, files, size, by format. Audiobookshelf: items, audio files, size, listening time. Paperless-ngx: documents, inbox, correspondents, types, tags, by file type | `nextcloud`, `forgejo`; Immich, Kavita, Audiobookshelf and Paperless-ngx APIs |
 
@@ -281,6 +281,7 @@ Some panels are worth knowing the shape of before you read them wrong:
 - **The counting panels count per graph interval, not per second.** Authelia logins, n8n executions and ntfy publications are a handful of events a day, which `rate()` would round to a flat zero. Those panels carry a 5-minute **minimum interval**, and it is load-bearing: without it a wide panel's interval drops to the datasource's 30 s `timeInterval`, `increase()` over a window holding a single sample returns nothing, and the panel renders "No data" while the counter is moving.
 - **The ban panel counts refused attempts, not bans.** `authelia_authn{banned="true"}` is incremented once per attempt *made while banned*, so one ban a client keeps hammering shows as a large number. Read it as pressure, not as a count of bans.
 - **The Stremio add-ons have mostly Traefik's view.** AIOStreams, AIOMetadata and StremThru export no metrics, and their own statistics sit behind a browser session, so their row reads their routers. The one exception is AIOStreams' count of stored configurations, which `EXPOSE_USER_COUNT=true` adds to its `/api/v1/status`.
+- **The family assistant's row has no tokens or spend.** OpenClaw sees one model, `assistant`, and agentgateway picks what serves it: the gateway rows already count those calls under OpenClaw's key, with the real model.
 - **The llama.cpp row is empty while `llama-cpp` is disabled**, and partly duplicates the gateway's: the gateway measures the same calls one layer up, with the caller attached. The engine's row is where a slow generation is told apart from a slow queue.
 
 ### Panels that read a service's API
@@ -312,6 +313,8 @@ Every target serves `/metrics` natively or does so behind a single flag. **No ex
 | `forgejo` | `forgejo:3000/metrics` | `FORGEJO__metrics__ENABLED=true`, without a `TOKEN` |
 | `prometheus`, `grafana` | themselves | on by default |
 
+**OpenClaw pushes instead of being scraped.** Its gateway serves Prometheus metrics only to a holder of its gateway token, which also drives the whole assistant. So while Prometheus is enabled, `scripts/openclaw-pre-start.py` turns on the `diagnostics-otel` plugin the image ships, and the gateway pushes metrics, no traces and no logs, to Prometheus's OTLP receiver (`--web.enable-otlp-receiver`) over `ai` once a minute. They land under `job="openclaw"`, with OTLP's names translated: a counter gains `_total` and a millisecond histogram `_milliseconds` (`openclaw_run_duration_ms_milliseconds_bucket`). The counters live in the gateway's memory and start over when it restarts, which costs each new series its first event. They carry each person's agent id, never a message or a conversation id. Enabling or disabling Prometheus re-renders OpenClaw's config (`pi-pcloud.reconfigure-on`), and `tests/prometheus-targets.py` fails CI when the push stops arriving.
+
 Targets are **static**, not discovered. `docker_sd_configs` would mean mounting the Docker socket into the container, and a process whose job is to read counters has no business being able to inspect and control every container on the host. The cost is visible: a service you have not enabled shows as **DOWN** on Prometheus's targets page. That is expected, nothing alerts on it, and the dashboard panels simply show no data — availability is Uptime Kuma's job. A target whose service *is* running must answer, though: CI boots the stack and fails when one does not (`tests/prometheus-targets.py`), so an image bump that breaks a metrics endpoint cannot blank a panel unnoticed.
 
 ### What enabling metrics exposes
@@ -324,6 +327,7 @@ Some of those widen a surface, and it is worth being explicit about which:
 
 - **Forgejo's `/metrics` is on its routed port, and ungated.** `git.<HOST_NAME>/metrics` is readable past the `lan` allowlist, sign-in or not, like n8n's. It holds instance-wide counts (repositories, accounts, issues, releases), no names; a `TOKEN` would gate it, at the cost of a credential for Prometheus to hold.
 - **Nextcloud's `/metrics` is on its routed port, gated by source address.** Every container on `frontend` may read it; a request through Traefik is judged by the forwarded client address, which is never in that subnet. The payload is counts: files by MIME type, accounts, active users, enabled apps and their versions.
+- **The OTLP receiver takes writes from anything that reaches `:9090`.** Any container on `frontend` or `ai` can push series, not only OpenClaw: false numbers on a dashboard, or enough series to strain Prometheus's memory limit. Reading was already that open, and the 8 GiB cap bounds the disk.
 - **Uptime Kuma's `/metrics` is on its routed port, with its own login off.** Through Traefik it sits behind the same `lan` allowlist and forward-auth as the UI; from `frontend` it is as open as the rest of `:3001` already is. It carries monitor names and URLs, never credentials.
 
 Everything else (`authelia`, `headscale`, `agentgateway`, `immich`) exports on a dedicated port that has no router in front of it.
@@ -358,7 +362,7 @@ Also deliberately absent:
 
 - **Prices for the path routes.** `providerOverride: groq` would light up the spend panel from the built-in catalog, and a `config.modelCatalog` overlay could price what that catalog lacks. Both are left out: the first would report list prices rather than what the account actually pays, and the second would be hand-maintained with no source of truth in this repository.
 - **Loki, or logs of any kind.** Logs go to journald, and `journalctl -t pi-<service>` is the interface.
-- **OTLP tracing.** agentgateway already emits OpenTelemetry GenAI semconv natively, so a trace backend is a real option — but a separate decision, with its own storage budget.
+- **OTLP tracing.** OpenClaw pushes metrics only, and agentgateway already emits OpenTelemetry GenAI semconv natively, so a trace backend is a real option — but a separate decision, with its own storage budget.
 
 ### Retention, and what it costs
 

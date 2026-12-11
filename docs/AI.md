@@ -1034,6 +1034,9 @@ other way, it gets the same at the next quarter hour.
   bootstrap records a digest of the index scope (each agent's workspace and extra paths, the search
   settings, the image) and, when it changes, runs the rebuild between stopping and starting the
   gateway, in a `docker compose run` of the same service. Keyword-only, a rebuild costs nothing.
+- **Metrics**, while Prometheus runs: the gateway pushes its counters to it once a minute — turns,
+  tool calls, failures, never a message — for the AI dashboard's family assistant row
+  ([Monitoring](MONITORING.md#what-is-scraped-and-why-nothing-needed-an-exporter)).
 - **The CLI** runs inside the container: `docker exec pi-openclaw node openclaw.mjs channels status`,
   `… agents list`, `… matrix verify status`. Each call is a second Node process in the same cgroup —
   about 400 MiB — which `mem_limit` leaves room for.
