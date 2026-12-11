@@ -101,7 +101,7 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Beszel** | Hardware metrics and threshold alerts | admins |
 | **beszel-agent** | Host-side collector, opens a WebSocket *to* the Beszel hub through Traefik | Beszel only |
 | **Uptime Kuma** | Service and route monitoring | admins |
-| **Prometheus** | Scrapes the /metrics endpoints the stack already serves and keeps 90 days of them. No UI and no Traefik router — Grafana is the only reader | Grafana |
+| **Prometheus** | Scrapes the /metrics endpoints the stack already serves, receives the metrics OpenClaw pushes, and keeps 90 days of them. No UI and no Traefik router — Grafana is the only reader | Grafana, OpenClaw |
 | **Grafana** | The dashboards over Prometheus, and over the APIs of Headscale, Immich, Kavita, Audiobookshelf, Paperless-ngx and AIOStreams: LLM spend and tokens, Traefik request rates, Authelia outcomes, service queues, tailnet nodes, library sizes | admins, 2FA |
 | **Dockhand** | Container management UI | admins, 2FA |
 | **Backrest** | Nightly restic backups | S3 |

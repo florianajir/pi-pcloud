@@ -197,7 +197,7 @@ services:
     profiles: ["prometheus", "all"]
     networks:
       # Between them these reach every target in prometheus.yml; `ai` is there
-      # for llama-cpp.
+      # for llama-cpp, and for OpenClaw to push to.
       - frontend
       - ai
     # No expose and no router: the query API is unauthenticated and Grafana is
@@ -211,6 +211,10 @@ services:
       - "--storage.tsdb.retention.size=8GiB"
       # The default, spelled out because no `expose` or router names the port.
       - "--web.listen-address=0.0.0.0:9090"
+      # OpenClaw pushes its metrics (scripts/openclaw-pre-start.py).
+      # Unauthenticated, like the query API: any container on frontend or ai
+      # could write series too.
+      - "--web.enable-otlp-receiver"
     volumes:
       - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       # Named, not DATA_LOCATION: high-churn, regenerable and not backed up.

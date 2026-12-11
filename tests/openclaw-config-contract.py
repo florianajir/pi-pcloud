@@ -142,7 +142,15 @@ FIXTURES = {
     "household with every optional service": (
         PEOPLE,
         "!family:chat.test.local",
-        {"maigret": True, "parakeet": True, "piper": True, "system_tools": True, "immich": True, "paperless": True},
+        {
+            "maigret": True,
+            "parakeet": True,
+            "piper": True,
+            "system_tools": True,
+            "immich": True,
+            "paperless": True,
+            "prometheus": True,
+        },
     ),
 }
 

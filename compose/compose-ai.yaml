@@ -467,7 +467,8 @@ services:
       - /home/node/.config:uid=1000,gid=1000,mode=0700
       - /home/node/.npm:uid=1000,gid=1000,mode=0700
     networks:
-      # agentgateway. The agent has no tool that fetches a URL.
+      # agentgateway, and Prometheus, which the gateway pushes its metrics to.
+      # The agent has no tool that fetches a URL.
       - ai
       # Tuwunel, Forgejo, Nextcloud, Immich and Paperless. Both segments are
       # internal: no egress.
@@ -516,7 +517,7 @@ services:
       - "homepage.icon=mdi-robot-outline"
       - "homepage.href=https://chat.${HOST_NAME:-pi.lan}"
       - "homepage.description=Family assistant, @assistant in the chat"
-      - "pi-pcloud.reconfigure-on=maigret parakeet piper system-tools immich-server paperless"
+      - "pi-pcloud.reconfigure-on=maigret parakeet piper system-tools immich-server paperless prometheus"
     cpu_shares: *cpu-prio-normal
     # ~1.6 GiB peak in a turn, and every `openclaw` CLI call is a second Node
     # process in this cgroup: 2g left a turn plus a CLI call short of an OOM.
