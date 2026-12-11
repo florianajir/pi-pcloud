@@ -261,26 +261,26 @@ docker exec pi-grafana grafana cli admin reset-admin-password '<new password>'
 
 Step 1 is not optional once auto-login is on: without it every visit to `/login` is a 307 into the flow that is broken, including the one you make to use the password you just reset.
 
-**The datasource and the dashboard are provisioned from files** — `config/grafana/provisioning/` and `config/grafana/dashboards/pi-pcloud.json` — mounted read-only, with `allowUiUpdates: false`. So Grafana's SQLite database holds nothing but sessions and per-user preferences, which is why **it is absent from Backrest**: losing it costs a re-login, and the dashboard comes back from Git. `allowUiUpdates: false` means Grafana refuses the save outright ("Cannot save provisioned dashboard") rather than letting an edit sit there until a restart quietly drops it. Change `pi-pcloud.json` instead — panel-by-panel edits are still possible in the browser for *trying* something, they just cannot be persisted.
+**The datasource and the dashboards are provisioned from files** — `config/grafana/provisioning/` and `config/grafana/dashboards/*.json` — mounted read-only, with `allowUiUpdates: false`. So Grafana's SQLite database holds nothing but sessions and per-user preferences, which is why **it is absent from Backrest**: losing it costs a re-login, and the dashboards come back from Git. `allowUiUpdates: false` means Grafana refuses the save outright ("Cannot save provisioned dashboard") rather than letting an edit sit there until a restart quietly drops it. Change the JSON file instead — panel-by-panel edits are still possible in the browser for *trying* something, they just cannot be persisted.
 
-### The dashboard
+### The dashboards
 
-One dashboard, four rows, sized to a single screen:
+Four dashboards in the `pi-pcloud` folder, linked to each other from their headers. Homepage already shows each service's state *now*; these show what it has been doing, and what cuts across services.
 
-| Row | Panels | Reads |
-|-----|--------|-------|
-| **LLM gateway** | spend over the range, tokens/s by model and caller, TTFT p95, request duration p95 | `agentgateway` |
-| **Traefik** | requests/s by router, 4xx and 5xx as a *share* of traffic, router latency p95 | `traefik` |
-| **Authentication** | Authelia attempts succeeded vs failed, attempts refused while banned over the range | `authelia` |
-| **Services** | n8n executions, Immich job queues in flight, Headscale nodes, ntfy messages published | `n8n`, `immich-microservices`, `headscale`, `ntfy` |
+| Dashboard | Rows | Reads |
+|-----------|------|-------|
+| **Overview** | Health: days left on the TLS certificate, Headscale nodes, failed logins and 5xx answers lately, failed ntfy publications. Activity: n8n executions, Immich job queues, ntfy messages | `traefik`, `headscale`, `authelia`, `ntfy`, `n8n`, `immich-microservices` |
+| **Traffic** | Requests, 4xx/5xx share and latency by router; bandwidth each way by router; errors by router; the Stremio add-ons' routers | `traefik` |
+| **AI** | LLM spend, tokens/s, time to first token and duration by model and caller; gateway requests by caller and status; llama.cpp throughput and queue | `agentgateway`, `llama-cpp` |
+| **Access** | Authelia attempts, bans, second factors by method, forward-auth decisions, refused OpenID Connect requests by endpoint | `authelia` |
 
-`llama-cpp` is scraped but has no panel: the agentgateway row already measures the same requests one layer up, with a `user` label the inference server cannot know. Its own series (`llamacpp:requests_processing`, `llamacpp:kv_cache_usage_ratio`, `llamacpp:predicted_tokens_seconds`) are there in Explore when a slow generation needs attributing to the engine rather than to the gateway.
-
-Three things are worth knowing the shape of before you read a panel wrong:
+Some panels are worth knowing the shape of before you read them wrong:
 
 - **The Immich queue panel matches on `__name__`.** Immich puts the queue name in the metric *name*, not in a label (`immich.queues.<queue>.active`), so there is no `queue` label to group by until `label_replace` invents one.
-- **The counting panels count per graph interval, not per second.** Authelia logins, n8n executions and ntfy publications are a handful of events a day, which `rate()` would round to a flat zero. Those three panels carry a 5-minute **minimum interval**, and it is load-bearing: without it a wide panel's interval drops to the datasource's 30 s `timeInterval`, `increase()` over a window holding a single sample returns nothing, and the panel renders "No data" while the counter is moving.
+- **The counting panels count per graph interval, not per second.** Authelia logins, n8n executions and ntfy publications are a handful of events a day, which `rate()` would round to a flat zero. Those panels carry a 5-minute **minimum interval**, and it is load-bearing: without it a wide panel's interval drops to the datasource's 30 s `timeInterval`, `increase()` over a window holding a single sample returns nothing, and the panel renders "No data" while the counter is moving.
 - **The ban panel counts refused attempts, not bans.** `authelia_authn{banned="true"}` is incremented once per attempt *made while banned*, so one ban a client keeps hammering shows as a large number. Read it as pressure, not as a count of bans.
+- **The Stremio add-ons have only Traefik's view.** AIOStreams, AIOMetadata and StremThru export no metrics, and their own statistics sit behind a browser session, so their row reads their routers.
+- **The llama.cpp row is empty while `llama-cpp` is disabled**, and partly duplicates the gateway's: the gateway measures the same calls one layer up, with the caller attached. The engine's row is where a slow generation is told apart from a slow queue.
 
 ### What is scraped, and why nothing needed an exporter
 
