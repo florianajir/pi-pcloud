@@ -1,4 +1,4 @@
-FROM ghcr.io/garethgeorge/backrest:v1.14.1
+FROM ghcr.io/garethgeorge/backrest:v1.15.0
 # postgresql-client is a virtual package, so the pin names its concrete provider.
 # The client major MUST match the stack's Postgres server major (compose/compose-core.yaml
 # pins immich-app/postgres:18): a newer pg_dump emits SET parameters the older
