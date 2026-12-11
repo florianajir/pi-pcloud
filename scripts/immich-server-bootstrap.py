@@ -41,7 +41,7 @@ CONTAINER = "pi-immich"
 # can delete it.
 KEY_NAME = "Family assistant (OpenClaw)"
 # What config/openclaw/plugins/immich calls, and nothing more.
-PERMISSIONS = "asset.read,asset.view,album.read,person.read"
+PERMISSIONS = "asset.read,asset.view,album.read,person.read,user.read"
 MINT_SQL = """
 INSERT INTO api_key (name, key, "userId", permissions)
 SELECT :'key_name', decode(:'key_hash', 'hex'), id, string_to_array(:'permissions', ',')::varchar[]
