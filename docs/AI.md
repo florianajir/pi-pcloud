@@ -304,7 +304,7 @@ background features — the heartbeat, automation triggers and memory consolidat
 | [Reminders](#reminders), in the conversation or a family member's | `automations` | — |
 | [Web search](#web-search-and-prompt-injection) through SearXNG | `web_search` | — |
 | [The server's status](#the-servers-status) | `system_status` | `system-tools` |
-| [Photos and PDFs](#photos-and-documents) sent in the chat, [voice notes](#voice-notes) | — | `parakeet` for voice |
+| [Photos and PDFs](#photos-and-documents) sent in the chat, [voice notes](#voice-notes) and their spoken answer | — | `parakeet` to hear them, `piper` to answer aloud |
 | [Username search](#maigret) and [the weekly check](#the-weekly-check) | `maigret_search` | `maigret` |
 | [Memory and a knowledge base](#memory-and-knowledge-in-forgejo), versioned | memory search | `forgejo` for the versioning |
 
@@ -434,8 +434,8 @@ Podman), or on a separate host over SSH. Neither belongs here, so the boundary i
 - **No tool that reaches another agent.** The other agents belong to other people, so
   `sessions_spawn`, `sessions_create` (the same spawn, visible), `sessions_send` and `agents_list` are
   denied, along with tools that do nothing in a DM but cost prompt tokens (`conversations_*`,
-  `subagents`, `agents_wait`, `sessions_yield`, `presence`, `session_project`), and `tts`, which has
-  no speech provider here and which the model mistook for transcription. What a generalist
+  `subagents`, `agents_wait`, `sessions_yield`, `presence`, `session_project`), and `tts`, which the
+  model mistook for transcription: [spoken answers](#voice-notes) need no tool. What a generalist
   assistant uses stays: `skill_workshop` (teach it a procedure, kept as a skill — only when asked: the
   bundled `skill-workshop` plugin is in `plugins.allow` with its background learning off), goals,
   `ask_user`, and its own sessions.
@@ -600,6 +600,23 @@ the recording leaves the house; the transcript goes to the model like any messag
 - **Follows the service.** `make enable parakeet` and `make disable parakeet` re-render OpenClaw's
   config and restart the gateway onto it (`pi-pcloud.reconfigure-on`), as for maigret. Without it, a
   voice note reaches the agent as an attachment it cannot hear.
+
+While `piper` runs too, the answer to a voice note comes back spoken as well as written: a voice
+message read by [Piper](#text-to-speech-piper) in the `DEFAULT_LANGUAGE` voice, beside the text. A
+written message still gets a written answer only (`tts.auto: inbound`).
+
+- **On the Pi.** Piper makes the audio and encodes it as Ogg Opus, the format Element shows as a
+  voice message; nothing of it leaves the house. An answer over 1,500 characters is first summarized
+  by the model — one more request — and the summary is read; 1,500 characters take about 20 s to
+  synthesize, a reply of a sentence or two about 2 s.
+- **No tool, no directive.** The `tts` tool stays denied and the model gets no `[[tts:…]]` syntax: it
+  cannot choose a voice or speak an answer to a written message. The voice is Piper's default
+  (`PIPER_DEFAULT_VOICE` names another).
+- **`//tts` is household-wide.** `//tts on` and `//tts off` write OpenClaw's preferences for the
+  whole gateway — every reply spoken, or none, for everyone — while `//tts chat on|off|default`
+  changes only the conversation it is sent in.
+- **Follows the service** like Parakeet: `make enable piper` and `make disable piper` re-render the
+  config and restart the gateway.
 
 ### Nextcloud
 
@@ -1182,7 +1199,7 @@ Changing it later is one variable and a restart: the seeding markers carry the l
 
 ## Text-to-speech (Piper)
 
-The read-aloud button goes through `piper`, built from `config/piper/` on top of [OHF-Voice/piper1-gpl](https://github.com/OHF-Voice/piper1-gpl). Upstream publishes no image and its HTTP server speaks its own protocol, so the image adds `config/piper/openai_api.py`, a small OpenAI-compatible facade (`/v1/audio/speech`, `/v1/audio/voices`, `/v1/audio/models`) — the shape Open WebUI's "OpenAI" TTS engine calls.
+The read-aloud button and the [assistant's spoken answers](#voice-notes) go through `piper`, built from `config/piper/` on top of [OHF-Voice/piper1-gpl](https://github.com/OHF-Voice/piper1-gpl). Upstream publishes no image and its HTTP server speaks its own protocol, so the image adds `config/piper/openai_api.py`, a small OpenAI-compatible facade (`/v1/audio/speech`, `/v1/audio/voices`, `/v1/audio/models`) — the shape Open WebUI's "OpenAI" TTS engine calls. It answers in WAV, or in Ogg Opus when asked for `opus`, as the assistant does: `opusenc` (opus-tools) encodes it.
 
 Roughly **five seconds of speech per second of CPU, ~215 MB resident.** Voices are baked into the image:
 

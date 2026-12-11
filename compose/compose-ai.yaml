@@ -110,9 +110,10 @@ services:
     memswap_limit: 8g
     oom_score_adj: *oom-score-deprioritize
 
-  # Text-to-speech for open-webui's read-aloud button. Built here: upstream
-  # publishes no image, and config/piper/openai_api.py translates its protocol
-  # to the OpenAI shape open-webui calls.
+  # Text-to-speech for open-webui's read-aloud button and the assistant's
+  # spoken replies. Built here: upstream publishes no image, and
+  # config/piper/openai_api.py translates its protocol to the OpenAI shape both
+  # call.
   piper:
     <<: *service-defaults
     build:
@@ -515,7 +516,7 @@ services:
       - "homepage.icon=mdi-robot-outline"
       - "homepage.href=https://chat.${HOST_NAME:-pi.lan}"
       - "homepage.description=Family assistant, @assistant in the chat"
-      - "pi-pcloud.reconfigure-on=maigret parakeet system-tools immich-server paperless"
+      - "pi-pcloud.reconfigure-on=maigret parakeet piper system-tools immich-server paperless"
     cpu_shares: *cpu-prio-normal
     # ~1.6 GiB peak in a turn, and every `openclaw` CLI call is a second Node
     # process in this cgroup: 2g left a turn plus a CLI call short of an OOM.

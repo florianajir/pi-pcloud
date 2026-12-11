@@ -62,7 +62,7 @@ Once signed in to the chat in Element (web, or Element X on a phone), everyone w
 | **Reminders** — in the conversation, or in a family member's | "Remind Alex at 6 to take the bins out" | — |
 | **Web search** — answers with its source | "When does the pool open on Sundays?" | — |
 | **Server health** — admins also get services, backups and devices | "Is the server OK?" | system-tools |
-| **Voice notes** — transcribed on the Pi | a voice message | Parakeet |
+| **Voice notes** — transcribed on the Pi, answered aloud as well as in writing | a voice message | Parakeet; Piper for the spoken answer |
 | **Memory** — kept per person, versioned with a shared knowledge base | "Remember that Léa is allergic to peanuts" | Forgejo, for the versioning |
 | **Accounts and breaches** — a username search on request, and a weekly check of each person's email address | "Which sites have an account named …?" | Maigret |
 
@@ -128,7 +128,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | Stream lookups from Stremio | Your debrid service and the add-ons AIOStreams queries | If `aiostreams` runs |
 | Book titles and authors you search in Shelfmark | Open Library, plus Google Books and Hardcover when their keys are set, through your VPN provider when Gluetun runs | If `shelfmark` runs |
 
-Open WebUI's speech-to-text and text-to-speech run on the Pi and send nothing out, and so does its chat on the local model.
+Speech-to-text and text-to-speech run on the Pi, for Open WebUI and the assistant alike: no recording and no spoken reply leaves it. Open WebUI's chat on the local model sends nothing out either.
 
 ## Scope
 
