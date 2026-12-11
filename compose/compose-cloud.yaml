@@ -446,6 +446,9 @@ services:
       - FORGEJO__server__LFS_START_SERVER=true
       # Unlocked, the instance serves /install to the first caller.
       - FORGEJO__security__INSTALL_LOCK=true
+      # No TOKEN: /metrics carries counts only, readable past lan@docker like
+      # n8n's. docs/MONITORING.md#what-enabling-metrics-exposes.
+      - FORGEJO__metrics__ENABLED=true
       # Traefik alone: the loopback default attributes everything to the proxy,
       # and a wider range lets any frontend container choose the address Forgejo
       # records.
