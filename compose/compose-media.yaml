@@ -237,6 +237,9 @@ services:
       # Addons are fetched in parallel, so latency holds but memory grows: raise
       # mem_limit with it.
       - MAX_ADDONS=30
+      # For Grafana's Traffic dashboard: a count on /api/v1/status, which only
+      # the LAN router reaches.
+      - EXPOSE_USER_COUNT=true
       # The default 7000 aborts every anime lookup: ~4.5 s goes on resolving
       # titles before any search. Only for addons with no timeout of their own -
       # the SEL wizard sets one per addon (Prowlarr needs 30000, set in the

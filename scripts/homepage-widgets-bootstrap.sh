@@ -21,7 +21,9 @@ set -eu
 SECRETS_DIR="$PROJECT_DIR/config/homepage/secrets"
 CHANGED=0
 
-# Write $2 to file $1 if different from its current content. Sets CHANGED=1 on write.
+# Write $2 to file $1 if different from its current content. Sets CHANGED=1 on
+# write. In place, keeping the 0644 scripts/homepage-pre-start.sh gave it: the
+# containers that bind-mount the file follow its inode.
 write_secret() {
     file="$1"
     value="$2"
@@ -38,7 +40,6 @@ write_secret() {
     fi
 
     printf '%s' "$value" > "$file"
-    safe_chmod 600 "$file"
     CHANGED=1
 }
 

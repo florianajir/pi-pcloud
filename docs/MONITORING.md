@@ -230,7 +230,7 @@ What Prometheus adds is the axis the other two have no concept of: *time and qua
 
 There is no `prometheus.<HOST_NAME>`. The service carries no Traefik labels, no router, no `expose` and no OIDC client — Grafana is the only UI and the only reader.
 
-Prometheus's query API is unauthenticated and has no concept of a user, and everything it holds is already on a Grafana dashboard that *does* have access control. Instead, only containers on `frontend` and `ai` can open `:9090` — Prometheus needs both to reach its targets — and the only reader is Grafana, over `frontend`. Grafana is deliberately **not** on `ai`: it dials nothing but `prometheus:9090`, and has no business reaching the segment where system-tools holds the Docker socket.
+Prometheus's query API is unauthenticated and has no concept of a user, and everything it holds is already on a Grafana dashboard that *does* have access control. Instead, only containers on `frontend` and `ai` can open `:9090` — Prometheus needs both to reach its targets — and the only reader is Grafana, over `frontend`. Grafana is deliberately **not** on `ai`: everything it dials (`prometheus:9090` and the APIs [below](#panels-that-read-a-services-api)) is on `frontend`, and it has no business reaching the segment where system-tools holds the Docker socket.
 
 When you do need its own pages — the targets list is the one thing Grafana cannot show you — go in through the container:
 
@@ -261,7 +261,7 @@ docker exec pi-grafana grafana cli admin reset-admin-password '<new password>'
 
 Step 1 is not optional once auto-login is on: without it every visit to `/login` is a 307 into the flow that is broken, including the one you make to use the password you just reset.
 
-**The datasource and the dashboards are provisioned from files** — `config/grafana/provisioning/` and `config/grafana/dashboards/*.json` — mounted read-only, with `allowUiUpdates: false`. So Grafana's SQLite database holds nothing but sessions and per-user preferences, which is why **it is absent from Backrest**: losing it costs a re-login, and the dashboards come back from Git. `allowUiUpdates: false` means Grafana refuses the save outright ("Cannot save provisioned dashboard") rather than letting an edit sit there until a restart quietly drops it. Change the JSON file instead — panel-by-panel edits are still possible in the browser for *trying* something, they just cannot be persisted.
+**The datasources and the dashboards are provisioned from files** — `config/grafana/provisioning/` and `config/grafana/dashboards/*.json` — mounted read-only, with `allowUiUpdates: false`. So Grafana's SQLite database holds nothing but sessions and per-user preferences, which is why **it is absent from Backrest**: losing it costs a re-login, and the dashboards come back from Git. `allowUiUpdates: false` means Grafana refuses the save outright ("Cannot save provisioned dashboard") rather than letting an edit sit there until a restart quietly drops it. Change the JSON file instead — panel-by-panel edits are still possible in the browser for *trying* something, they just cannot be persisted.
 
 ### The dashboards
 
@@ -270,17 +270,26 @@ Five dashboards in the `pi-pcloud` folder, linked to each other from their heade
 | Dashboard | Rows | Reads |
 |-----------|------|-------|
 | **Overview** | Health: days left on the TLS certificate, Headscale nodes, Uptime Kuma monitors down, failed logins and 5xx answers lately, failed ntfy publications. Availability: the monitors not up, the lowest 30-day availability, route response times. Activity: n8n executions, Immich job queues, ntfy messages | `traefik`, `headscale`, `uptime-kuma`, `authelia`, `ntfy`, `n8n`, `immich-microservices` |
-| **Traffic** | Requests, 4xx/5xx share and latency by router; bandwidth each way by router; errors by router; the Stremio add-ons' routers | `traefik` |
+| **Traffic** | Requests, 4xx/5xx share and latency by router; bandwidth each way by router; errors by router; the Stremio add-ons' routers and AIOStreams' user count | `traefik`; AIOStreams API |
 | **AI** | LLM spend, tokens/s, time to first token and duration by model and caller; gateway requests by caller and status; llama.cpp throughput and queue | `agentgateway`, `llama-cpp` |
-| **Access** | Authelia attempts, bans, second factors by method, forward-auth decisions, refused OpenID Connect requests by endpoint | `authelia` |
-| **Storage** | Nextcloud: files, users, active users, files by type. Forgejo: repositories, mirrors, accounts, open issues, releases, attachments | `nextcloud`, `forgejo` |
+| **Access** | Authelia attempts, bans, second factors by method, forward-auth decisions, refused OpenID Connect requests by endpoint; every tailnet node with its user, state, last contact, addresses, approved routes and tags | `authelia`; Headscale API |
+| **Storage** | Nextcloud: files, users, active users, files by type. Forgejo: repositories, mirrors, accounts, open issues, releases, attachments. Immich: photos, videos and storage, in total and by user. Kavita: series, volumes, files, size, by format. Audiobookshelf: items, audio files, size, listening time | `nextcloud`, `forgejo`; Immich, Kavita and Audiobookshelf APIs |
 
 Some panels are worth knowing the shape of before you read them wrong:
 
 - **The Immich queue panel matches on `__name__`.** Immich puts the queue name in the metric *name*, not in a label (`immich.queues.<queue>.active`), so there is no `queue` label to group by until `label_replace` invents one.
 - **The counting panels count per graph interval, not per second.** Authelia logins, n8n executions and ntfy publications are a handful of events a day, which `rate()` would round to a flat zero. Those panels carry a 5-minute **minimum interval**, and it is load-bearing: without it a wide panel's interval drops to the datasource's 30 s `timeInterval`, `increase()` over a window holding a single sample returns nothing, and the panel renders "No data" while the counter is moving.
 - **The ban panel counts refused attempts, not bans.** `authelia_authn{banned="true"}` is incremented once per attempt *made while banned*, so one ban a client keeps hammering shows as a large number. Read it as pressure, not as a count of bans.
-- **The Stremio add-ons have only Traefik's view.** AIOStreams, AIOMetadata and StremThru export no metrics, and their own statistics sit behind a browser session, so their row reads their routers.
+- **The Stremio add-ons have mostly Traefik's view.** AIOStreams, AIOMetadata and StremThru export no metrics, and their own statistics sit behind a browser session, so their row reads their routers. The one exception is AIOStreams' count of stored configurations, which `EXPOSE_USER_COUNT=true` adds to its `/api/v1/status`.
+
+### Panels that read a service's API
+
+The Headscale, Immich, Kavita, Audiobookshelf and AIOStreams panels have no `/metrics` to read, so they call each service's JSON API through the [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/) datasource, `config/grafana/provisioning/datasources/infinity.yml`. Grafana installs the pinned plugin from grafana.com into its volume on the first start (`GF_PLUGINS_PREINSTALL_SYNC`), and exits until it can; later starts find it there and download nothing. They show the state at the time of the request: there is no history behind them.
+
+- **They use the keys Homepage's widgets use**, mounted from `config/homepage/secrets/`, so one key per service serves both dashboards and both break together. Immich's has to be pasted in by hand (see `scripts/homepage-pre-start.sh`); until it is, and for a service you have not enabled, the panel shows an authentication or connection error.
+- **Grafana reads a key once, when it starts.** `scripts/grafana-bootstrap.sh`, the last post-start hook, restarts it when a key it mounts is newer than the running container, which happens on a fresh install and when a key is renewed.
+- **Each key goes to its own service only**: one datasource per service, whose base URL refuses any other host.
+- **Anyone signed in to Grafana can send that service any GET or POST through the datasource**, not only what the panels ask for: Grafana's Viewer role does not restrict datasource queries. The Headscale key can do anything to the tailnet, Kavita's is an admin's and Audiobookshelf's is the root account's. That is why Grafana keeps the `admin`-only gates Headplane has; relaxing either would hand those keys to whoever gets in.
 - **The llama.cpp row is empty while `llama-cpp` is disabled**, and partly duplicates the gateway's: the gateway measures the same calls one layer up, with the caller attached. The engine's row is where a slow generation is told apart from a slow queue.
 
 ### What is scraped, and why nothing needed an exporter

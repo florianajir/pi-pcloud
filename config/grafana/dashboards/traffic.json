@@ -645,6 +645,72 @@
       "panels": []
     },
     {
+      "type": "stat",
+      "title": "AIOStreams users",
+      "description": "Every configuration AIOStreams stores, one per user who set it up. From /api/v1/status, which counts them with EXPOSE_USER_COUNT.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-aiostreams"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-aiostreams"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/v1/status",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "data",
+          "columns": [
+            {
+              "selector": "users",
+              "text": "Users",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 17,
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 0,
+        "y": 25
+      }
+    },
+    {
       "type": "timeseries",
       "id": 14,
       "title": "Requests per second",
@@ -695,8 +761,8 @@
       ],
       "gridPos": {
         "h": 7,
-        "w": 8,
-        "x": 0,
+        "w": 7,
+        "x": 4,
         "y": 25
       }
     },
@@ -751,8 +817,8 @@
       ],
       "gridPos": {
         "h": 7,
-        "w": 8,
-        "x": 8,
+        "w": 7,
+        "x": 11,
         "y": 25
       }
     },
@@ -807,8 +873,8 @@
       ],
       "gridPos": {
         "h": 7,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 18,
         "y": 25
       }
     }

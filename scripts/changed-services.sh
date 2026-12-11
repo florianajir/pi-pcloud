@@ -133,10 +133,10 @@ SCRIPT_ALIASES='db-backup.sh:backrest sqlite-backup.sh:backrest'
 #     agentgateway-pre-start.sh mints for n8n and openclaw, which their own
 #     pre-start hooks copy into their env_files.
 #     headplane mounts config/headscale and reads what headscale-pre-start.sh
-#     renders there; system-tools reads a secret out of config/homepage. Those
-#     two could be spelled as CONFIG_DIR_ALIASES, but the generated .env files
-#     are gitignored, so the only thing a pull ever shows is the *-pre-start.sh
-#     that writes them - and an alias keyed on config/ never sees it.
+#     renders there; system-tools and grafana read secrets out of
+#     config/homepage. Those could be spelled as CONFIG_DIR_ALIASES, but the
+#     generated files are gitignored, so the only thing a pull ever shows is
+#     the hook that writes them - and an alias keyed on config/ never sees it.
 #
 #   - a shared network namespace. qbittorrent and kapowarr run with
 #     network_mode: service:gluetun, which docker resolves to the container id
@@ -153,7 +153,7 @@ n8n:n8n-runners
 livekit:tuwunel
 agentgateway:n8n,openclaw
 headscale:headplane
-homepage:system-tools
+homepage:system-tools,grafana
 redis:aiometadata
 gluetun:qbittorrent,kapowarr'
 

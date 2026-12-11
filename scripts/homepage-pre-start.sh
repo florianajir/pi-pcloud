@@ -21,29 +21,32 @@ WIDGET_SECRETS_DIR="$PROJECT_DIR/config/homepage/secrets"
 
 # Every file a HOMEPAGE_FILE_* in compose/compose-monitoring.yaml points at.
 # Homepage opens all of them on each render, so a missing one is an ENOENT
-# thrown out of the dashboard page, and system-tools bind-mounts one.
-# scripts/homepage-widgets-bootstrap.sh fills them once their service runs,
-# except Immich's: its keys are stored hashed and no script holds an Immich
-# admin login, so paste one in (Immich > Account Settings > API Keys,
+# thrown out of the dashboard page, and Grafana and system-tools bind-mount
+# some. scripts/homepage-widgets-bootstrap.sh fills them once their service
+# runs, except Immich's: its keys are stored hashed and no script holds an
+# Immich admin login, so paste one in (Immich > Account Settings > API Keys,
 # "server.statistics"). tests/compose-invariants.py fails if this list and
 # those variables drift.
 WIDGET_SECRET_FILES='prowlarr_api_key kavita_api_key audiobookshelf_api_key
 headscale_api_key headscale_node_id immich_api_key backrest_password
 changedetection_api_key'
 
-# Never overwrites: a filled-in key must survive every run.
+# 0644 in a 0700 directory: Grafana reads the ones it mounts as its own uid,
+# and the directory keeps every other host user out. Never overwrites: a
+# filled-in key must survive every run.
 ensure_widget_secret_files() {
     local name="" file=""
 
     mkdir -p "$WIDGET_SECRETS_DIR"
+    safe_chmod 700 "$WIDGET_SECRETS_DIR"
     for name in $WIDGET_SECRET_FILES; do
         file="$WIDGET_SECRETS_DIR/$name"
         ensure_config_target_is_file "$file"
         if [ ! -e "$file" ]; then
             : > "$file"
-            safe_chmod 600 "$file"
             log "Created empty $file - its widget stays unauthenticated until it is filled"
         fi
+        safe_chmod 644 "$file"
     done
     fix_ownership "$WIDGET_SECRETS_DIR"
 }

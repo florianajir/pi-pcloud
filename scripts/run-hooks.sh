@@ -101,7 +101,8 @@ n8n:n8n-pre-start.sh
 # immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
 # people it mints keys for, and before openclaw-morning-photos-bootstrap.py,
 # which gives whoever has a key their morning job. paperless-bootstrap.py after
-# openclaw-bootstrap.py too, for the same people list.
+# openclaw-bootstrap.py too, for the same people list. grafana-bootstrap.sh
+# last: it restarts Grafana for the keys the hooks before it wrote.
 POST_START_HOOKS='
 postgres-bootstrap.sh
 headscale-init.sh
@@ -129,6 +130,7 @@ changedetection:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n:n8n-bootstrap.py
 homepage-widgets-bootstrap.sh
+grafana:grafana-bootstrap.sh
 '
 
 # --- Running them ---
