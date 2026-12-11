@@ -587,8 +587,9 @@ services:
       - "homepage.icon=paperless-ngx.png"
       - "homepage.href=https://docs.${HOST_NAME:-pi.lan}"
       - "homepage.description=Scanned documents, OCR and full-text search"
-      # No homepage.widget: it needs a local account, and every account here
-      # comes from OIDC.
+      - "homepage.widget.type=paperlessngx"
+      - "homepage.widget.url=http://pi-paperless:8000"
+      - "homepage.widget.key={{HOMEPAGE_FILE_PAPERLESS_API_KEY}}"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
       # No authelia@docker: Paperless runs OIDC itself, and its mobile apps

@@ -1,0 +1,71 @@
+apiVersion: 1
+
+# JSON APIs of services that have no /metrics for what the dashboards show.
+# One datasource per service, its base URL the only host its key is sent to.
+# The keys are Homepage's widget keys, which compose mounts under
+# /run/secrets/. Grafana reads them when it starts, so
+# scripts/grafana-bootstrap.sh restarts it when one is newer than that.
+datasources:
+  - name: Headscale
+    type: yesoreyeram-infinity-datasource
+    uid: pi-headscale
+    url: http://headscale:8080
+    jsonData:
+      auth_method: bearerToken
+    secureJsonData:
+      bearerToken: $__file{/run/secrets/headscale_api_key}
+    editable: false
+
+  - name: Immich
+    type: yesoreyeram-infinity-datasource
+    uid: pi-immich
+    url: http://immich-server:2283
+    jsonData:
+      auth_method: apiKey
+      apiKeyKey: x-api-key
+      apiKeyType: header
+    secureJsonData:
+      apiKeyValue: $__file{/run/secrets/immich_api_key}
+    editable: false
+
+  - name: Kavita
+    type: yesoreyeram-infinity-datasource
+    uid: pi-kavita
+    url: http://kavita:5000
+    jsonData:
+      auth_method: apiKey
+      apiKeyKey: x-api-key
+      apiKeyType: header
+    secureJsonData:
+      apiKeyValue: $__file{/run/secrets/kavita_api_key}
+    editable: false
+
+  - name: Audiobookshelf
+    type: yesoreyeram-infinity-datasource
+    uid: pi-audiobookshelf
+    url: http://audiobookshelf
+    jsonData:
+      auth_method: bearerToken
+    secureJsonData:
+      bearerToken: $__file{/run/secrets/audiobookshelf_api_key}
+    editable: false
+
+  - name: Paperless-ngx
+    type: yesoreyeram-infinity-datasource
+    uid: pi-paperless
+    url: http://paperless:8000
+    jsonData:
+      auth_method: apiKey
+      apiKeyKey: Authorization
+      apiKeyType: header
+    secureJsonData:
+      apiKeyValue: Token $__file{/run/secrets/paperless_api_key}
+    editable: false
+
+  # No key: /api/v1/status answers anyone on frontend, and its router keeps it
+  # to the LAN.
+  - name: AIOStreams
+    type: yesoreyeram-infinity-datasource
+    uid: pi-aiostreams
+    url: http://aiostreams:3000
+    editable: false

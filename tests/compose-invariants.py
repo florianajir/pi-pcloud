@@ -588,9 +588,9 @@ def postgres_roles(repo_dir, variable="SERVICES"):
 
 
 def widget_secret_files(repo_dir):
-    """The placeholder list scripts/homepage-widgets-bootstrap.sh guarantees."""
+    """The placeholder list scripts/homepage-pre-start.sh guarantees."""
     try:
-        source = Path(repo_dir, "scripts/homepage-widgets-bootstrap.sh").read_text()
+        source = Path(repo_dir, "scripts/homepage-pre-start.sh").read_text()
     except OSError:
         return None
     match = re.search(r"^WIDGET_SECRET_FILES='([^']+)'", source, re.M)
@@ -1032,14 +1032,14 @@ def main():
     if homepage is not None:
         referenced = homepage_secret_vars(config["services"]["homepage"])
         if placeholders is None:
-            report("WIDGET", "could not read WIDGET_SECRET_FILES from scripts/homepage-widgets-bootstrap.sh")
+            report("WIDGET", "could not read WIDGET_SECRET_FILES from scripts/homepage-pre-start.sh")
         elif not referenced:
             report("WIDGET", "homepage declares no HOMEPAGE_FILE_* secret, so this check reads nothing")
         else:
             for name in sorted(referenced - placeholders):
                 report("WIDGET", f"homepage opens {name} on every render, but no run creates it")
             for name in sorted(placeholders - referenced):
-                report("WIDGET", f"homepage-widgets-bootstrap.sh creates {name}, which no HOMEPAGE_FILE_* reads")
+                report("WIDGET", f"homepage-pre-start.sh creates {name}, which no HOMEPAGE_FILE_* reads")
 
     for finding in findings:
         print(finding)

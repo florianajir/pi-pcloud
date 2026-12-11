@@ -135,7 +135,7 @@ The remaining clients have nowhere to put one, so signing out of them leaves the
 | n8n | ✓ | — | — | LAN-only + its own auth |
 | ntfy | ✓ | — | — | LAN-only + its own accounts and ACLs (`deny-all` default) |
 | Homepage | ✓ | ✓ | ✓ | LAN-only + SSO + its own OIDC. `HOMEPAGE_OIDC_AUTO_LOGIN=true` sends an unauthenticated visitor straight to Authelia, whose session the forward-auth hop has already established, so the dashboard opens in one hop. Stacking is not redundant: forward-auth guards only the Traefik path, while `/api/*` — which proxies every widget's credentials — is reachable from anything on `frontend` that dials `:3000` with a forged `Host: homepage.<HOST_NAME>`, which is all `HOMEPAGE_ALLOWED_HOSTS` checks. `/api/healthcheck` and `/api/config/custom.css` stay public by design |
-| Grafana | ✓ | ✓ | ✓ | LAN-only + SSO + OIDC + admin + 2FA. Both layers, as with Homepage: the dashboards carry per-caller LLM spend and Authelia's failure counts, and `/api` is reachable from anything on `frontend` that dials `:3000`. `GF_AUTH_GENERIC_OAUTH_AUTO_LOGIN=true` skips the lone sign-in button. The built-in admin account is inert — `GF_AUTH_BASIC_ENABLED=false` as well as `GF_AUTH_DISABLE_LOGIN_FORM=true`, because the API accepts HTTP basic auth regardless of the form — so no `PASSWORD` is injected. On `frontend` only: it dials nothing but `prometheus:9090`, and `ai` would give it a path to system-tools and the Docker socket |
+| Grafana | ✓ | ✓ | ✓ | LAN-only + SSO + OIDC + admin + 2FA. Both layers, as with Homepage: the dashboards carry per-caller LLM spend and Authelia's failure counts, and `/api` is reachable from anything on `frontend` that dials `:3000`. `GF_AUTH_GENERIC_OAUTH_AUTO_LOGIN=true` skips the lone sign-in button. The built-in admin account is inert — `GF_AUTH_BASIC_ENABLED=false` as well as `GF_AUTH_DISABLE_LOGIN_FORM=true`, because the API accepts HTTP basic auth regardless of the form — so no `PASSWORD` is injected. On `frontend` only: everything it dials is there (Prometheus and the APIs its panels read with Homepage's widget keys, see [Monitoring](MONITORING.md#panels-that-read-a-services-api)), and `ai` would give it a path to system-tools and the Docker socket |
 | Prometheus | — | — | — | **Not routed at all**: no Traefik labels, no router, no `expose`. Its query API is unauthenticated, so the access control is that only containers on `frontend` and `ai` can reach `:9090`, and Grafana is the only one that does |
 | Uptime Kuma | ✓ | ✓ | — | LAN-only + SSO |
 | qBittorrent | ✓ | ✓ | — | LAN-only + SSO |
@@ -438,7 +438,8 @@ Every consumer but AIOMetadata reads it from a file, so `docker inspect` shows n
 it. AIOMetadata is the same environment-only exception as its OIDC client secret above.
 
 **The two files under `${DATA_LOCATION}/redis` are `0644`, and that is deliberate.** With Grafana's
-OIDC client secret they are the only secrets in this stack that are not `0600`, because the processes
+OIDC client secret and Homepage's widget keys they are the only secrets in this stack that are not
+`0600`, because the processes
 that read them are not root — Valkey runs as uid 999, and Nextcloud's cron and post-installation hooks
 run as `www-data` (uid 33), which gets the container's configured environment rather than the
 entrypoint's exports and so re-reads the file itself — while the hook that writes them runs as root
@@ -450,6 +451,11 @@ and the authoritative copy there stays `0600`.
 on every run: Grafana runs as uid 472 and reads the file itself through `$__file{}`, with no root
 entrypoint in front, so a `0600` file makes it exit at startup with `permission denied`. Every other
 OIDC client secret is read by a root process and stays `0600`.
+
+**Homepage's widget keys are `0644` too, in a `0700` `config/homepage/secrets/`**, both re-applied by
+`scripts/homepage-pre-start.sh`: Grafana mounts the Headscale, Immich, Kavita, Audiobookshelf and
+Paperless-ngx ones for its API panels and reads them as uid 472. What a Grafana user can do with them
+is in [Monitoring](MONITORING.md#panels-that-read-a-services-api).
 
 **The healthcheck authenticates, and matches on the reply.** `valkey-cli ping` exits 0 even while
 printing `NOAUTH Authentication required`, so the probe reads the password from the mounted file and

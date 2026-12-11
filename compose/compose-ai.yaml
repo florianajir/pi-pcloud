@@ -233,7 +233,7 @@ services:
       # first run, and Docker would create a directory in its place.
       - ${DATA_LOCATION:-./data}/backrest/data:/run/backrest:ro
       # The key Homepage's widget uses, so both break together when it expires.
-      # scripts/headscale-pre-start.sh keeps the path a file.
+      # scripts/homepage-pre-start.sh keeps the path a file.
       - ./config/homepage/secrets/headscale_api_key:/run/secrets/headscale_api_key:ro
     healthcheck:
       <<: *healthcheck-relaxed

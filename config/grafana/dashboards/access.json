@@ -1,7 +1,7 @@
 {
   "uid": "pi-pcloud-access",
   "title": "Access",
-  "description": "Who signs in, and what Authelia refuses. Provisioned from config/grafana/dashboards/access.json.",
+  "description": "Who signs in, what Authelia refuses, and the nodes on the tailnet. Provisioned from config/grafana/dashboards/access.json.",
   "tags": [
     "pi-pcloud"
   ],
@@ -398,6 +398,178 @@
         "w": 24,
         "x": 0,
         "y": 15
+      }
+    },
+    {
+      "type": "row",
+      "title": "Tailnet",
+      "collapsed": false,
+      "panels": [],
+      "id": 7,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      }
+    },
+    {
+      "type": "table",
+      "title": "Tailnet nodes",
+      "description": "Every node Headscale knows, from its API. A tagged node is listed under the tagged-devices user.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-headscale"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Online"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "true": {
+                        "text": "online",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "false": {
+                        "text": "offline",
+                        "color": "text",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Online",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Node": 0,
+              "User": 1,
+              "Online": 2,
+              "Last seen": 3,
+              "Addresses": 4,
+              "Approved routes": 5,
+              "Tags": 6
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-headscale"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/v1/node",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$map(nodes, function($n){ {\"node\": $n.givenName, \"user\": $n.user.name, \"online\": $n.online, \"seen\": $n.lastSeen, \"addresses\": $join($n.ipAddresses, \" \"), \"routes\": $join($n.approvedRoutes, \" \"), \"tags\": $join($n.tags, \" \")} })",
+          "columns": [
+            {
+              "selector": "node",
+              "text": "Node",
+              "type": "string"
+            },
+            {
+              "selector": "user",
+              "text": "User",
+              "type": "string"
+            },
+            {
+              "selector": "online",
+              "text": "Online",
+              "type": "boolean"
+            },
+            {
+              "selector": "seen",
+              "text": "Last seen",
+              "type": "timestamp"
+            },
+            {
+              "selector": "addresses",
+              "text": "Addresses",
+              "type": "string"
+            },
+            {
+              "selector": "routes",
+              "text": "Approved routes",
+              "type": "string"
+            },
+            {
+              "selector": "tags",
+              "text": "Tags",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "id": 8,
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 23
       }
     }
   ]

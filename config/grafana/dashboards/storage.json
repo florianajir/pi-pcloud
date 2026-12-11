@@ -708,6 +708,799 @@
         "x": 20,
         "y": 14
       }
+    },
+    {
+      "type": "row",
+      "title": "Immich",
+      "collapsed": false,
+      "panels": [],
+      "id": 15,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Immich library",
+      "description": "Every user's photos and videos, and the space their originals take, from Immich's /api/server/statistics.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-immich"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Storage"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-immich"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/server/statistics",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "",
+          "columns": [
+            {
+              "selector": "photos",
+              "text": "Photos",
+              "type": "number"
+            },
+            {
+              "selector": "videos",
+              "text": "Videos",
+              "type": "number"
+            },
+            {
+              "selector": "usage",
+              "text": "Storage",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 16,
+      "gridPos": {
+        "h": 6,
+        "w": 10,
+        "x": 0,
+        "y": 20
+      }
+    },
+    {
+      "type": "table",
+      "title": "Immich, by user",
+      "description": "Quota is empty for an account without one.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-immich"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Storage"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Quota"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "noValue",
+                "value": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Storage",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "User": 0,
+              "Photos": 1,
+              "Videos": 2,
+              "Storage": 3,
+              "Quota": 4
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-immich"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/server/statistics",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "usageByUser",
+          "columns": [
+            {
+              "selector": "userName",
+              "text": "User",
+              "type": "string"
+            },
+            {
+              "selector": "photos",
+              "text": "Photos",
+              "type": "number"
+            },
+            {
+              "selector": "videos",
+              "text": "Videos",
+              "type": "number"
+            },
+            {
+              "selector": "usage",
+              "text": "Storage",
+              "type": "number"
+            },
+            {
+              "selector": "quotaSizeInBytes",
+              "text": "Quota",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 17,
+      "gridPos": {
+        "h": 6,
+        "w": 14,
+        "x": 10,
+        "y": 20
+      }
+    },
+    {
+      "type": "row",
+      "title": "Kavita",
+      "collapsed": false,
+      "panels": [],
+      "id": 18,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Kavita library",
+      "description": "Every library Kavita has scanned, from its /api/Stats/server/stats. Reading time is Kavita's estimate for all of it.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-kavita"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Size"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Reading time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-kavita"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/Stats/server/stats",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "",
+          "columns": [
+            {
+              "selector": "seriesCount",
+              "text": "Series",
+              "type": "number"
+            },
+            {
+              "selector": "volumeCount",
+              "text": "Volumes",
+              "type": "number"
+            },
+            {
+              "selector": "totalFiles",
+              "text": "Files",
+              "type": "number"
+            },
+            {
+              "selector": "totalSize",
+              "text": "Size",
+              "type": "number"
+            },
+            {
+              "selector": "totalReadingTime",
+              "text": "Reading time",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 19,
+      "gridPos": {
+        "h": 6,
+        "w": 14,
+        "x": 0,
+        "y": 27
+      }
+    },
+    {
+      "type": "table",
+      "title": "Kavita, by format",
+      "description": "From /api/Stats/server/file-breakdown.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-kavita"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Size"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Files",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Format": 0,
+              "Files": 1,
+              "Size": 2
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-kavita"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/Stats/server/file-breakdown",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "fileBreakdown",
+          "columns": [
+            {
+              "selector": "extension",
+              "text": "Format",
+              "type": "string"
+            },
+            {
+              "selector": "totalFiles",
+              "text": "Files",
+              "type": "number"
+            },
+            {
+              "selector": "totalSize",
+              "text": "Size",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 20,
+      "gridPos": {
+        "h": 6,
+        "w": 10,
+        "x": 14,
+        "y": 27
+      }
+    },
+    {
+      "type": "row",
+      "title": "Audiobookshelf",
+      "collapsed": false,
+      "panels": [],
+      "id": 21,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Audiobookshelf libraries",
+      "description": "The sum over every library, from /api/libraries?include=stats.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-audiobookshelf"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Size"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Listening time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dtdurations"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-audiobookshelf"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/libraries?include=stats",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "$map(libraries, function($l){ {\"library\": $l.name, \"items\": $l.stats.totalItems, \"files\": $l.stats.numAudioFiles, \"size\": $l.stats.totalSize, \"duration\": $l.stats.totalDuration} })",
+          "columns": [
+            {
+              "selector": "library",
+              "text": "Library",
+              "type": "string"
+            },
+            {
+              "selector": "items",
+              "text": "Items",
+              "type": "number"
+            },
+            {
+              "selector": "files",
+              "text": "Audio files",
+              "type": "number"
+            },
+            {
+              "selector": "size",
+              "text": "Size",
+              "type": "number"
+            },
+            {
+              "selector": "duration",
+              "text": "Listening time",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 22,
+      "gridPos": {
+        "h": 6,
+        "w": 14,
+        "x": 0,
+        "y": 34
+      }
+    },
+    {
+      "type": "row",
+      "title": "Paperless-ngx",
+      "collapsed": false,
+      "panels": [],
+      "id": 23,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Paperless-ngx documents",
+      "description": "Every document, from /api/statistics/, read by an account that can count them and open none. Inbox counts the documents carrying an inbox tag.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-paperless"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-paperless"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/statistics/",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "",
+          "columns": [
+            {
+              "selector": "documents_total",
+              "text": "Documents",
+              "type": "number"
+            },
+            {
+              "selector": "documents_inbox",
+              "text": "Inbox",
+              "type": "number"
+            },
+            {
+              "selector": "correspondent_count",
+              "text": "Correspondents",
+              "type": "number"
+            },
+            {
+              "selector": "document_type_count",
+              "text": "Types",
+              "type": "number"
+            },
+            {
+              "selector": "tag_count",
+              "text": "Tags",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 24,
+      "gridPos": {
+        "h": 6,
+        "w": 14,
+        "x": 0,
+        "y": 41
+      }
+    },
+    {
+      "type": "table",
+      "title": "Paperless-ngx, by file type",
+      "description": "The original file's MIME type.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-paperless"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Documents",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "File type": 0,
+              "Documents": 1
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-paperless"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/statistics/",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "document_file_type_counts",
+          "columns": [
+            {
+              "selector": "mime_type",
+              "text": "File type",
+              "type": "string"
+            },
+            {
+              "selector": "mime_type_count",
+              "text": "Documents",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 25,
+      "gridPos": {
+        "h": 6,
+        "w": 10,
+        "x": 14,
+        "y": 41
+      }
     }
   ]
 }

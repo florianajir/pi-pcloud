@@ -1,9 +1,10 @@
 #!/bin/sh
 # Bootstrap Homepage service widgets: extracts/creates the API keys that
 # gethomepage.dev's built-in widgets need, and writes them as single-line
-# secret files under config/homepage/secrets/. Every widget secret lives there,
-# including the one nobody can mint (Immich), so there is a single place to look
-# and no env_file for Homepage at all. That directory is already
+# secret files under config/homepage/secrets/, which scripts/homepage-pre-start.sh
+# creates. Every widget secret lives there, including the one nobody can mint
+# (Immich), so there is a single place to look and no env_file for Homepage at
+# all. That directory is already
 # visible inside the homepage container at /app/config/secrets (it's a
 # subpath of the existing ./config/homepage:/app/config mount), and is
 # referenced from compose/compose-monitoring.yaml via HOMEPAGE_FILE_* env vars, which Homepage
@@ -20,18 +21,9 @@ set -eu
 SECRETS_DIR="$PROJECT_DIR/config/homepage/secrets"
 CHANGED=0
 
-# Every file a HOMEPAGE_FILE_* in compose/compose-monitoring.yaml points at.
-# Homepage opens all of them on *each* render, so one that does not exist is an
-# ENOENT thrown out of the dashboard page itself - not a widget quietly doing
-# without. An optional service that has never started leaves exactly that:
-# nothing mints changedetection.io's token before its first boot, and enabling
-# it used to take a second full start before the dashboard stopped erroring.
-# tests/compose-invariants.py fails if this list and those variables drift.
-WIDGET_SECRET_FILES='prowlarr_api_key kavita_api_key audiobookshelf_api_key
-headscale_api_key headscale_node_id immich_api_key backrest_password
-changedetection_api_key'
-
-# Write $2 to file $1 if different from its current content. Sets CHANGED=1 on write.
+# Write $2 to file $1 if different from its current content. Sets CHANGED=1 on
+# write. In place, keeping the 0644 scripts/homepage-pre-start.sh gave it: the
+# containers that bind-mount the file follow its inode.
 write_secret() {
     file="$1"
     value="$2"
@@ -48,7 +40,6 @@ write_secret() {
     fi
 
     printf '%s' "$value" > "$file"
-    safe_chmod 600 "$file"
     CHANGED=1
 }
 
@@ -237,31 +228,8 @@ sync_backrest_password() {
     log_debug "Backrest API password ready for Homepage widget"
 }
 
-# --- Every referenced file exists before anything is synced ---
-# Immich's can only ever be a placeholder: its admin password is chosen at
-# signup and is not in .env, and api_key.key is stored hashed, so neither the
-# API nor the database can hand one back - paste it in yourself (Immich >
-# Account Settings > API Keys, "server.statistics"). The rest are placeholders
-# only until the service they belong to runs. Never overwrites: a filled-in key
-# must survive every run.
-ensure_secret_placeholders() {
-    for name in $WIDGET_SECRET_FILES; do
-        file="$SECRETS_DIR/$name"
-        [ -e "$file" ] && continue
-
-        : > "$file"
-        safe_chmod 600 "$file"
-        log "Created empty $file - its widget stays unauthenticated until it is filled"
-    done
-}
-
 main() {
     log_debug "=== Homepage Widgets Bootstrap ==="
-    mkdir -p "$SECRETS_DIR"
-
-    # Before the syncs, not after: the renders happening while they run are the
-    # ones a missing file would throw on.
-    ensure_secret_placeholders
 
     wait_for_container "pi-homepage" 60 2 || log_warn "pi-homepage did not appear in time"
 
