@@ -203,7 +203,8 @@ work:
 1. `scripts/n8n-pre-start.sh` writes `CREDENTIALS_OVERWRITE_DATA` into
    `config/n8n/credentials-overwrite.env`: `http://agentgateway:4000/v1` and `sk-<n8n_llm_key>`. n8n
    fills both into any OpenAI credential whose fields are empty, each time it uses one, and hides them in
-   the editor. A change to the file recreates n8n at the next start or `make update`.
+   the editor. The hook removes the file while agentgateway is not enabled. A change to the file
+   recreates n8n at the next start or `make update`.
 2. `scripts/n8n-bootstrap.py` imports the credential with `n8n import:credentials`, holding no data of
    its own, so the key never reaches n8n's database. The import works before the owner account exists,
    and a deleted credential comes back on the next start. To tell whether it exists, the hook reads

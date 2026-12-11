@@ -36,10 +36,13 @@ IMPORT_RETRY_SECONDS = 10
 
 
 def credential_exists():
-    proc = subprocess.run(
-        ["docker", "exec", CONTAINER, "node", "--no-warnings", "-e", EXISTS_JS, CREDENTIAL["id"]],
-        capture_output=True, text=True, timeout=60, check=False,
-    )  # fmt: skip
+    try:
+        proc = subprocess.run(
+            ["docker", "exec", CONTAINER, "node", "--no-warnings", "-e", EXISTS_JS, CREDENTIAL["id"]],
+            capture_output=True, text=True, timeout=60, check=False,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        die("reading n8n's credentials table timed out")
     answer = proc.stdout.strip()
     if proc.returncode != 0 or answer not in ("true", "false"):
         die(f"could not read n8n's credentials table; has a bump moved it? {proc.stderr.strip()[-300:]}")
@@ -58,9 +61,12 @@ def import_credential():
     command = ["docker", "run", "--rm", "-i", "--network", "none", "--volumes-from", CONTAINER, image]
     command += ["import:credentials", "--input=/dev/stdin"]
     for attempt in range(1, IMPORT_ATTEMPTS + 1):
-        proc = subprocess.run(
-            command, input=json.dumps([CREDENTIAL]), capture_output=True, text=True, timeout=300, check=False
-        )
+        try:
+            proc = subprocess.run(
+                command, input=json.dumps([CREDENTIAL]), capture_output=True, text=True, timeout=300, check=False
+            )
+        except subprocess.TimeoutExpired:
+            die("n8n import:credentials timed out")
         if proc.returncode == 0:
             return
         output = (proc.stdout + proc.stderr).strip()

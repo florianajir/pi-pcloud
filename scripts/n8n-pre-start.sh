@@ -25,6 +25,15 @@ GATEWAY_URL="http://agentgateway:4000/v1"
 write_credentials_overwrite() {
     local key_file="" key="" data="" content=""
     key_file="$(resolve_data_location_path)/agentgateway/secrets/n8n_llm_key"
+    # The key outlives a disabled gateway: without this, every OpenAI
+    # credential would keep pointing at a host that is not there.
+    if ! service_enabled agentgateway,open-webui,openclaw; then
+        if [ -e "$OVERWRITE_FILE" ]; then
+            rm -f "$OVERWRITE_FILE"
+            log "agentgateway is not enabled; removed n8n's credential overwrite"
+        fi
+        return 0
+    fi
     if [ ! -s "$key_file" ]; then
         log_debug "agentgateway has not minted n8n's key; n8n gets no AI credential"
         return 0
