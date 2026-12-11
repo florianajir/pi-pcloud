@@ -10,7 +10,7 @@ datasources:
   - name: Prometheus
     type: prometheus
     access: proxy
-    # Pinned: pi-pcloud.json references it by uid, and a generated one would
+    # Pinned: the dashboards reference it by uid, and a generated one would
     # leave every panel pointing at nothing.
     uid: pi-prometheus
     url: http://prometheus:9090
