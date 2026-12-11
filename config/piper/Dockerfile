@@ -22,6 +22,13 @@ ARG VOICES="fr_FR-siwis-medium fr_FR-tom-medium fr_FR-upmc-medium en_US-lessac-m
 ENV PIPER_VOICE_DIR=/voices \
     PYTHONUNBUFFERED=1
 
+# opusenc, for the Ogg Opus the assistant's voice messages need. It also
+# resamples Piper's 22.05 kHz to a rate Opus accepts, in 4.5 MB where ffmpeg
+# takes 430 MB.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends opus-tools \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN pip install --no-cache-dir \
         "piper-tts==${PIPER_VERSION}" \
         "fastapi==0.141.1" \

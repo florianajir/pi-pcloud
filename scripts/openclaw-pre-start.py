@@ -333,6 +333,32 @@ def voice_notes():
     }
 
 
+def voice_replies():
+    """A voice note's reply is spoken as well as written, by the stack's Piper
+    on the `ai` network. Opus, because the Matrix plugin sends Ogg Opus as a
+    voice message, and WAV - Piper's own format - as a file."""
+    return {
+        "auto": "inbound",
+        "provider": "openai",
+        # Piper ignores the key, which OpenClaw requires.
+        "providers": {"openai": {"baseUrl": "http://piper:8000/v1", "apiKey": "piper", "responseFormat": "opus"}},
+        # Piper took 22 s on an idle Pi for 1,500 characters, the length above
+        # which OpenClaw summarizes the reply first: the 30 s default leaves a
+        # busy Pi no margin.
+        "timeoutMs": 90000,
+        # Piper picks the voice from DEFAULT_LANGUAGE: no [[tts:...]] syntax in
+        # the prompt, nor in a reply.
+        "modelOverrides": {"enabled": False},
+    }
+
+
+def tts_prefs_path(agent_id):
+    """`//tts on|off` writes this file. Shared by default, so one person's
+    `//tts on` would speak every reply of every agent; each agent gets its
+    own, and the family room's agent the room's."""
+    return f"{STATE_DIR}/settings/tts-{agent_id}.json"
+
+
 def render_config(
     people,
     host_name,
@@ -340,6 +366,7 @@ def render_config(
     family_room,
     maigret=False,
     parakeet=False,
+    piper=False,
     system_tools=False,
     immich=False,
     paperless=False,
@@ -356,6 +383,9 @@ def render_config(
         *(["paperless"] if paperless else []),
     ]
     entries, bindings = agents_for(people, server_name, family_room)
+    if piper:
+        for agent_id, entry in entries.items():
+            entry["tts"] = {"prefsPath": tts_prefs_path(agent_id)}
     agents = {
         "defaults": {
             "model": {"primary": "agentgateway/assistant"},
@@ -473,6 +503,7 @@ def render_config(
         # snapshot of it. This covers OpenClaw's own copy only; the one it puts
         # in the agent's workspace is pruned by scripts/openclaw-sync.py.
         "attachments": {"ttlHours": 168},
+        **({"tts": voice_replies()} if piper else {}),
         # Reminders a person asks for, and no other background work: no
         # dreaming (plugins), no heartbeat - an automation job only an
         # interactive setup provisions, which never runs here - and no
@@ -527,8 +558,8 @@ def render_config(
                 "presence",
                 "agents_list",
                 "session_project",
-                # No speech provider is configured, so every call fails - and
-                # the model took it for transcription when sent a voice note.
+                # Spoken replies follow tts.auto alone (voice_replies); the
+                # model took this tool for transcription when sent a voice note.
                 "tts",
                 # Registered once the model takes images. Both fetch any http(s)
                 # URL they are given, and both declare `exclusiveMinimum`, which
@@ -574,7 +605,17 @@ def render_config(
             # member's DM. maigret, system-status and paperless, this stack's
             # own too, only while their services run; immich always, for anyone
             # only while immich-server runs.
-            "allow": ["matrix", "memory-core", "searxng", "document-extract", "skill-workshop", *household_plugins],
+            # openai, bundled, holds the speech provider voice_replies() points
+            # at Piper. The `tts` block enables it even when unlisted.
+            "allow": [
+                "matrix",
+                "memory-core",
+                "searxng",
+                "document-extract",
+                "skill-workshop",
+                *(["openai"] if piper else []),
+                *household_plugins,
+            ],
             "load": {"paths": [f"{HOUSEHOLD_PLUGINS}/{name}" for name in household_plugins]},
             "entries": {
                 **({"maigret": maigret_plugin(people)} if maigret else {}),
@@ -656,6 +697,7 @@ def main():
         family_room,
         maigret=service_enabled("maigret"),
         parakeet=service_enabled("parakeet"),
+        piper=service_enabled("piper"),
         system_tools=service_enabled("system-tools"),
         immich=service_enabled("immich-server"),
         paperless=service_enabled("paperless"),

@@ -7,6 +7,10 @@ URL, so those are exactly what this serves:
     GET  /v1/audio/voices   {"voices": [{"id", "name"}, ...]}
     GET  /v1/audio/models   {"models": [{"id"}, ...]}
 
+OpenClaw, the family assistant, calls the first one for its spoken replies with
+"response_format": "opus", and gets Ogg Opus: the format Matrix clients play as
+a voice message. Any other format gets WAV.
+
 Piper reads a .onnx per voice off disk; loading one costs about a second, so
 they are cached after first use. Synthesis is CPU-bound and releases no GIL
 worth speaking of, hence the single worker and the lock: on this Pi the point is
@@ -19,6 +23,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import subprocess
 import threading
 import wave
 from pathlib import Path
@@ -109,6 +114,8 @@ def get_voice(name: str) -> PiperVoice:
 # OpenAI's own cap. Synthesis holds _synth_lock and the single worker for its
 # whole duration, so an unbounded input takes the endpoint down for everyone.
 MAX_INPUT_CHARS = 4096
+# Encoding runs at many times real time: this only bounds a stuck process.
+OPUS_TIMEOUT_SECONDS = 60
 
 
 class SpeechRequest(BaseModel):
@@ -165,4 +172,22 @@ def speech(req: SpeechRequest) -> Response:
     with _synth_lock, wave.open(buffer, "wb") as wav_file:
         voice.synthesize_wav(text, wav_file, syn_config=config)
 
+    if req.response_format == "opus":
+        return Response(content=encode_opus(buffer.getvalue()), media_type="audio/ogg")
     return Response(content=buffer.getvalue(), media_type="audio/wav")
+
+
+def encode_opus(wav: bytes) -> bytes:
+    try:
+        result = subprocess.run(
+            ["opusenc", "--quiet", "-", "-"],
+            input=wav,
+            capture_output=True,
+            check=True,
+            timeout=OPUS_TIMEOUT_SECONDS,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        stderr = (exc.stderr or b"").decode(errors="replace").strip()
+        log.error("opusenc failed: %s %s", exc, stderr)
+        raise HTTPException(status_code=500, detail="opus encoding failed") from exc
+    return result.stdout
