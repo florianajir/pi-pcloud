@@ -1320,6 +1320,187 @@
         "x": 0,
         "y": 34
       }
+    },
+    {
+      "type": "row",
+      "title": "Paperless-ngx",
+      "collapsed": false,
+      "panels": [],
+      "id": 23,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Paperless-ngx documents",
+      "description": "Every document, from /api/statistics/, read by an account that can count them and open none. Inbox counts the documents carrying an inbox tag.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-paperless"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-paperless"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/statistics/",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "",
+          "columns": [
+            {
+              "selector": "documents_total",
+              "text": "Documents",
+              "type": "number"
+            },
+            {
+              "selector": "documents_inbox",
+              "text": "Inbox",
+              "type": "number"
+            },
+            {
+              "selector": "correspondent_count",
+              "text": "Correspondents",
+              "type": "number"
+            },
+            {
+              "selector": "document_type_count",
+              "text": "Types",
+              "type": "number"
+            },
+            {
+              "selector": "tag_count",
+              "text": "Tags",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 24,
+      "gridPos": {
+        "h": 6,
+        "w": 14,
+        "x": 0,
+        "y": 41
+      }
+    },
+    {
+      "type": "table",
+      "title": "Paperless-ngx, by file type",
+      "description": "The original file's MIME type.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "pi-paperless"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Documents",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "File type": 0,
+              "Documents": 1
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "pi-paperless"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "/api/statistics/",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "document_file_type_counts",
+          "columns": [
+            {
+              "selector": "mime_type",
+              "text": "File type",
+              "type": "string"
+            },
+            {
+              "selector": "mime_type_count",
+              "text": "Documents",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "id": 25,
+      "gridPos": {
+        "h": 6,
+        "w": 10,
+        "x": 14,
+        "y": 41
+      }
     }
   ]
 }

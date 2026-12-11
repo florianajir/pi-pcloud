@@ -453,9 +453,9 @@ entrypoint in front, so a `0600` file makes it exit at startup with `permission 
 OIDC client secret is read by a root process and stays `0600`.
 
 **Homepage's widget keys are `0644` too, in a `0700` `config/homepage/secrets/`**, both re-applied by
-`scripts/homepage-pre-start.sh`: Grafana mounts the Headscale, Immich, Kavita and Audiobookshelf ones
-for its API panels and reads them as uid 472. What a Grafana user can do with them is in
-[Monitoring](MONITORING.md#panels-that-read-a-services-api).
+`scripts/homepage-pre-start.sh`: Grafana mounts the Headscale, Immich, Kavita, Audiobookshelf and
+Paperless-ngx ones for its API panels and reads them as uid 472. What a Grafana user can do with them
+is in [Monitoring](MONITORING.md#panels-that-read-a-services-api).
 
 **The healthcheck authenticates, and matches on the reply.** `valkey-cli ping` exits 0 even while
 printing `NOAUTH Authentication required`, so the probe reads the password from the mounted file and

@@ -50,6 +50,18 @@ datasources:
       bearerToken: $__file{/run/secrets/audiobookshelf_api_key}
     editable: false
 
+  - name: Paperless-ngx
+    type: yesoreyeram-infinity-datasource
+    uid: pi-paperless
+    url: http://paperless:8000
+    jsonData:
+      auth_method: apiKey
+      apiKeyKey: Authorization
+      apiKeyType: header
+    secureJsonData:
+      apiKeyValue: Token $__file{/run/secrets/paperless_api_key}
+    editable: false
+
   # No key: /api/v1/status answers anyone on frontend, and its router keeps it
   # to the LAN.
   - name: AIOStreams

@@ -28,8 +28,8 @@ WIDGET_SECRETS_DIR="$PROJECT_DIR/config/homepage/secrets"
 # "server.statistics"). tests/compose-invariants.py fails if this list and
 # those variables drift.
 WIDGET_SECRET_FILES='prowlarr_api_key kavita_api_key audiobookshelf_api_key
-headscale_api_key headscale_node_id immich_api_key backrest_password
-changedetection_api_key'
+headscale_api_key headscale_node_id immich_api_key paperless_api_key
+backrest_password changedetection_api_key'
 
 # 0644 in a 0700 directory: Grafana reads the ones it mounts as its own uid,
 # and the directory keeps every other host user out. Never overwrites: a

@@ -307,6 +307,7 @@ services:
       - ./config/homepage/secrets/immich_api_key:/run/secrets/immich_api_key:ro
       - ./config/homepage/secrets/kavita_api_key:/run/secrets/kavita_api_key:ro
       - ./config/homepage/secrets/audiobookshelf_api_key:/run/secrets/audiobookshelf_api_key:ro
+      - ./config/homepage/secrets/paperless_api_key:/run/secrets/paperless_api_key:ro
       # Provisioned by file so the database below stays disposable.
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -442,9 +443,11 @@ services:
       - HOMEPAGE_FILE_HEADSCALE_API_KEY=/app/config/secrets/headscale_api_key
       - HOMEPAGE_FILE_HEADSCALE_NODE_ID=/app/config/secrets/headscale_node_id
       # Immich's key cannot be minted (the admin password is set at signup and
-      # keys are stored hashed): paste one into the file the bootstrap creates
-      # empty.
+      # keys are stored hashed): paste one into the file
+      # scripts/homepage-pre-start.sh creates empty.
       - HOMEPAGE_FILE_IMMICH_API_KEY=/app/config/secrets/immich_api_key
+      # The token of an account that can only count documents.
+      - HOMEPAGE_FILE_PAPERLESS_API_KEY=/app/config/secrets/paperless_api_key
       # Copied out of backrest's env file: that credential is not PASSWORD.
       - HOMEPAGE_FILE_BACKREST_PASSWORD=/app/config/secrets/backrest_password
       # Minted by changedetection.io into its datastore, and copied out.
