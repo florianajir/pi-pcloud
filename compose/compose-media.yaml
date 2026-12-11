@@ -643,6 +643,14 @@ services:
       # kavita-library-bootstrap.sh for why, and for the naming an issue has to
       # follow to join its series.
       - ${DATA_LOCATION:-./data}/download/magazines:/magazines:ro
+    depends_on:
+      # Both healthy: Kavita reads the OIDC discovery document once at startup,
+      # through Traefik, and when that fails it requests its default scopes
+      # unfiltered - Authelia then rejects `roles` until Kavita restarts.
+      authelia:
+        condition: service_healthy
+      traefik:
+        condition: service_healthy
     labels:
       - "homepage.group=Books"
       - "homepage.name=Kavita"
