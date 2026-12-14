@@ -112,19 +112,24 @@ OUTSIDER_REMINDER = reminder_for("@mallory:chat.test.local")
 REMINDER_REFUSED = "Automation refused"
 # Stamped on every write, so they would show in every diff.
 NOISE_PREFIXES = ("meta.lastTouchedVersion", "wizard.")
-# Each module the plugins import from the image, and the export they call.
+# Each module the plugins import from the image (a `*_MODULE` constant), and
+# the export they call. The probe resolves them as the plugins do, through the
+# image's package.
 IMAGE_EXPORTS = {
-    "/app/node_modules/linkedom/esm/index.js": "DOMParser",
-    "/app/dist/run-external-content.runtime.js": "buildSafeExternalPrompt",
+    "linkedom": "DOMParser",
+    "openclaw/plugin-sdk/security-runtime": "wrapExternalContent",
     "/app/dist/extensions/document-extract/document-extractor.runtime.js": "extractPdfContent",
 }
 IMPORT_PROBE = """
+import { createRequire } from "node:module";
+const openclaw = createRequire("/app/package.json");
 const failures = [];
-for (const [path, name] of Object.entries(JSON.parse(process.env.IMAGE_EXPORTS))) {
+for (const [module, name] of Object.entries(JSON.parse(process.env.IMAGE_EXPORTS))) {
   try {
-    if (typeof (await import(path))[name] !== "function") failures.push(`${path}: no function ${name}`);
+    const exported = (await import(openclaw.resolve(module)))[name];
+    if (typeof exported !== "function") failures.push(`${module}: no function ${name}`);
   } catch (error) {
-    failures.push(`${path}: ${error.code ?? error.message}`);
+    failures.push(`${module}: ${error.code ?? error.message}`);
   }
 }
 console.log(JSON.stringify(failures));
@@ -325,18 +330,20 @@ def check(name, image, config):
     return passed
 
 
-def image_paths_in_plugins():
+def image_modules_in_plugins():
     found = set()
     for source in sorted(PLUGINS_DIR.rglob("*.js")):
-        found.update(re.findall(r"""["'](/app/[^"']+)["']""", source.read_text(encoding="utf-8")))
+        text = source.read_text(encoding="utf-8")
+        found.update(re.findall(r'^const \w+_MODULE = "([^"]+)";', text, re.MULTILINE))
+        found.update(re.findall(r"""["'](/app/[^"']+\.m?js)["']""", text))
     return found
 
 
 def check_image_imports(image):
     """True when the image still provides what the plugins import from it."""
-    named, listed = image_paths_in_plugins(), IMAGE_EXPORTS.keys()
-    problems = [f"{path}: imported by a plugin, missing from IMAGE_EXPORTS" for path in sorted(named - listed)]
-    problems += [f"{path}: in IMAGE_EXPORTS, imported by no plugin" for path in sorted(listed - named)]
+    named, listed = image_modules_in_plugins(), IMAGE_EXPORTS.keys()
+    problems = [f"{module}: imported by a plugin, missing from IMAGE_EXPORTS" for module in sorted(named - listed)]
+    problems += [f"{module}: in IMAGE_EXPORTS, imported by no plugin" for module in sorted(listed - named)]
     probe = ["--network", "none", "--entrypoint", "node", "-e", f"IMAGE_EXPORTS={json.dumps(IMAGE_EXPORTS)}"]
     result = subprocess.run(
         ["docker", "run", "--rm", *probe, image, "--input-type=module", "-e", IMPORT_PROBE],

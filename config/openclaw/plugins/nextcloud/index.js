@@ -19,6 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 
 import {
@@ -36,11 +37,12 @@ import {
   zonedEpoch,
 } from "./icalendar.js";
 
-// Shipped in the OpenClaw image this runs in: an XML parser for WebDAV, the
-// untrusted-content envelope OpenClaw wraps web results in, and its own PDF
-// extractor. A version that moves them fails the tool call, not the gateway.
-const XML_MODULE = "/app/node_modules/linkedom/esm/index.js";
-const ENVELOPE_MODULE = "/app/dist/run-external-content.runtime.js";
+// From the OpenClaw image, through its package's export map rather than its build
+// layout, which moves between releases; the PDF extractor stays an internal path,
+// its SDK subpath exporting only types. A miss fails the tool, not the gateway.
+const openclaw = createRequire("/app/package.json");
+const XML_MODULE = "linkedom";
+const ENVELOPE_MODULE = "openclaw/plugin-sdk/security-runtime";
 const PDF_MODULE = "/app/dist/extensions/document-extract/document-extractor.runtime.js";
 
 // Under media/, which openclaw-sync.py keeps out of Forgejo and prunes weekly.
@@ -149,7 +151,7 @@ function firstText(node, name) {
 }
 
 async function parseXml(xml) {
-  const { DOMParser } = await import(XML_MODULE);
+  const { DOMParser } = await import(openclaw.resolve(XML_MODULE));
   return new DOMParser().parseFromString(xml, "text/xml");
 }
 
@@ -380,12 +382,12 @@ class Nextcloud {
 }
 
 async function wrapUntrusted(text, subject) {
-  const { buildSafeExternalPrompt } = await import(ENVELOPE_MODULE);
-  return buildSafeExternalPrompt({ content: text.slice(0, MAX_TEXT_CHARS), source: "unknown", subject });
+  const { wrapExternalContent } = await import(openclaw.resolve(ENVELOPE_MODULE));
+  return wrapExternalContent(text.slice(0, MAX_TEXT_CHARS), { source: "unknown", subject });
 }
 
 async function extractPdf(buffer) {
-  const { extractPdfContent } = await import(PDF_MODULE);
+  const { extractPdfContent } = await import(openclaw.resolve(PDF_MODULE));
   return extractPdfContent(
     { buffer: new Uint8Array(buffer), maxPages: PDF_MAX_PAGES, minTextChars: 200, maxPixels: 4_000_000 },
     { throwIfCancelled() {}, runNativeSection: (section) => section() },
