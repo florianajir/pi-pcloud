@@ -218,6 +218,24 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
 
+      # The runner's default pools hand out /16s, so an unpinned network can take
+      # the one holding a subnet compose pins, and creating that network fails
+      # with "Pool overlaps". The keys install.sh writes on a real host, read from there.
+      - name: Give Docker the address pool a real install has
+        run: |
+          set -euo pipefail
+          keys="$(sed -n "/^DOCKER_ADDRESS_POOL_JSON='/,/^}'\$/p" install.sh \
+            | sed "1s/^DOCKER_ADDRESS_POOL_JSON='//; \$s/'\$//")"
+          current='{}'
+          if [ -s /etc/docker/daemon.json ]; then current="$(sudo cat /etc/docker/daemon.json)"; fi
+          jq -n --argjson current "$current" --argjson keys "$keys" '$current + $keys' \
+            | sudo tee /etc/docker/daemon.json >/dev/null
+          sudo systemctl restart docker
+          pools="$(docker info --format '{{json .DefaultAddressPools}}')"
+          echo "Docker address pools: ${pools}"
+          jq -e --argjson keys "$keys" '. == ($keys["default-address-pools"] | map({Base: .base, Size: .size}))' \
+            <<<"$pools" >/dev/null
+
       # Computed, never listed here: a hand-written list is how a newly added
       # optional service ends up never started in CI with nothing to report it.
       # tests/ci-profiles.py reads the merged render and picks one profile per
