@@ -15,10 +15,13 @@
 
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 
-// Shipped in the OpenClaw image: the envelope it wraps web results in.
-const ENVELOPE_MODULE = "/app/dist/run-external-content.runtime.js";
+// The envelope OpenClaw wraps web results in, from its plugin SDK, resolved from
+// the image's package: a bare import finds no `openclaw` from this directory.
+const openclaw = createRequire("/app/package.json");
+const ENVELOPE_MODULE = "openclaw/plugin-sdk/security-runtime";
 // The REST API version these calls and fields were written against: a release
 // that drops it answers 406 rather than a shape the tools misread.
 const ACCEPT = "application/json; version=10";
@@ -40,8 +43,8 @@ function textResult(text, details = {}) {
 }
 
 async function wrapUntrusted(text, subject) {
-  const { buildSafeExternalPrompt } = await import(ENVELOPE_MODULE);
-  return buildSafeExternalPrompt({ content: text, source: "unknown", subject });
+  const { wrapExternalContent } = await import(openclaw.resolve(ENVELOPE_MODULE));
+  return wrapExternalContent(text, { source: "unknown", subject });
 }
 
 /**

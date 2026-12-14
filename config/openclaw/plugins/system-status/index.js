@@ -6,7 +6,12 @@
  * a deferred tool with no arguments first and spends a request on the refusal.
  */
 
-const ENVELOPE_MODULE = "/app/dist/run-external-content.runtime.js";
+import { createRequire } from "node:module";
+
+// The envelope OpenClaw wraps web results in, from its plugin SDK, resolved from
+// the image's package: a bare import finds no `openclaw` from this directory.
+const openclaw = createRequire("/app/package.json");
+const ENVELOPE_MODULE = "openclaw/plugin-sdk/security-runtime";
 const REQUEST_MS = 20_000;
 
 export const TOPICS = {
@@ -34,8 +39,8 @@ function textResult(text, details = {}) {
 }
 
 async function wrapUntrusted(text, topic) {
-  const { buildSafeExternalPrompt } = await import(ENVELOPE_MODULE);
-  return buildSafeExternalPrompt({ content: text, source: "unknown", subject: `server ${topic}` });
+  const { wrapExternalContent } = await import(openclaw.resolve(ENVELOPE_MODULE));
+  return wrapExternalContent(text, { source: "unknown", subject: `server ${topic}` });
 }
 
 function statusTool({ url, topics }) {

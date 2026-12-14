@@ -695,10 +695,12 @@ events in their calendars, and look someone up in their contacts, through a plug
   unwanted files or events, never lose one.
 - **Fetched copies** go to `media/nextcloud/` in the workspace: kept out of Forgejo with the rest of
   `media/`, and pruned after a week by `openclaw-sync.py`.
-- **Tied to the image.** The plugin imports three modules by absolute path from the OpenClaw image —
-  linkedom for WebDAV's XML, OpenClaw's untrusted-content envelope and its PDF extractor. An image bump
-  that moves one makes that tool fail with an error, not the gateway. `make openclaw-check`, which CI
-  runs on a bump, imports each of them from the image.
+- **Tied to the image.** The plugin imports three modules from the OpenClaw image: linkedom for
+  WebDAV's XML and the untrusted-content envelope, both resolved through the package's export map
+  (the envelope through the plugin SDK's `security-runtime` subpath), and the PDF extractor, by
+  absolute path because no SDK subpath exports it. An image bump that drops one makes that tool fail
+  with an error, not the gateway. `make openclaw-check`, which CI runs on a bump, imports each of them
+  from the image.
 - **Calendars and contacts tested in CI.** CI gives the LLDAP admin a Nextcloud account, lets the
   bootstrap mint its app password, and runs `tests/openclaw-calendar-contract.mjs` and
   `tests/openclaw-contacts-contract.mjs` in the gateway against the pinned Nextcloud: events added on
