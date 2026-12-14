@@ -324,7 +324,7 @@ services:
 
   aiometadata:
     <<: *service-defaults
-    image: ghcr.io/cedya77/aiometadata:4.2.3@sha256:3e4f0b479de6c58b4ceac513df0b29e0adcd3e26afdc729f2b1f709072becf74
+    image: ghcr.io/cedya77/aiometadata:4.3.1@sha256:544479afee6f68c27f864a0344a482b341637032d39e86ab3a2ce669cbeda0b6
     container_name: pi-aiometadata
     profiles: ["aiometadata", "all"]
     networks:
