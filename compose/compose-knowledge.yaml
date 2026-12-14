@@ -211,7 +211,7 @@ services:
     <<: *service-defaults
     # ghcr: the docker.io repository stopped at v0.95.0 when the project
     # renamed.
-    image: ghcr.io/triliumnext/trilium:v0.108.0@sha256:2d4031c311d6395efddd29a006f2c4fab6b785aea35773ad0357d74c5fe90c43
+    image: ghcr.io/triliumnext/trilium:v0.108.1@sha256:a023f1a6ffec527b0c4bff509f2f9a910aabeed7ec9be7858067646b99487bce
     container_name: pi-trilium
     profiles: ["trilium", "all"]
     networks:
