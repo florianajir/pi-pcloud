@@ -442,6 +442,7 @@ services:
       # {{HOMEPAGE_FILE_x}} in labels, written by
       # scripts/homepage-widgets-bootstrap.sh.
       - HOMEPAGE_FILE_PROWLARR_API_KEY=/app/config/secrets/prowlarr_api_key
+      - HOMEPAGE_FILE_LIDARR_API_KEY=/app/config/secrets/lidarr_api_key
       - HOMEPAGE_FILE_KAVITA_API_KEY=/app/config/secrets/kavita_api_key
       - HOMEPAGE_FILE_AUDIOBOOKSHELF_API_KEY=/app/config/secrets/audiobookshelf_api_key
       - HOMEPAGE_FILE_HEADSCALE_API_KEY=/app/config/secrets/headscale_api_key
@@ -654,6 +655,9 @@ services:
       - ${DATA_LOCATION:-./data}/qbittorrent:/userdata/qbittorrent:ro
       - ${DATA_LOCATION:-./data}/prowlarr:/userdata/prowlarr:ro
       - ${DATA_LOCATION:-./data}/kapowarr/db:/userdata/kapowarr-db:ro
+      # The followed artists and their albums: with it, Lidarr can fetch the
+      # music library again, which is not backed up itself.
+      - ${DATA_LOCATION:-./data}/lidarr:/userdata/lidarr:ro
       - ${DATA_LOCATION:-./data}/shelfmark:/userdata/shelfmark:ro
       # Media and the RocksDB backup tuwunel-backup.timer writes, never the live
       # database. The plan re-includes the backup's WAL files after its `*.log`
@@ -673,6 +677,8 @@ services:
       # Only /config (database, settings, OIDC client); /metadata is rebuilt by
       # a scan.
       - ${DATA_LOCATION:-./data}/audiobookshelf/config:/userdata/audiobookshelf:ro
+      # Accounts, playlists, favourites and play counts; the caches are excluded.
+      - ${DATA_LOCATION:-./data}/navidrome:/userdata/navidrome:ro
       # Read by backrest-env-snapshot.sh for two plans: s3-backup, and usb-env,
       # whose password sits beside it so the env file can be restored from the
       # data disk alone (docs/BACKUP.md). The project directory, not the

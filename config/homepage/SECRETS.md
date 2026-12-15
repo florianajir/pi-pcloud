@@ -15,6 +15,7 @@ place to look.
 | File                | Service   | How it gets there |
 |---------------------|-----------|--------------------|
 | `prowlarr_api_key`  | Prowlarr  | `scripts/homepage-widgets-bootstrap.sh` reads it from Prowlarr's own `config.xml` |
+| `lidarr_api_key`    | Lidarr    | same script, copies `LIDARR__AUTH__APIKEY` out of `config/lidarr/lidarr.env`, which `scripts/lidarr-pre-start.sh` generates |
 | `headscale_api_key` | Headscale | same script, creates a dedicated `headscale apikeys create` token |
 | `headscale_node_id` | Headscale | same script, looks up the `tailscale` client's node ID |
 | `kavita_api_key`    | Kavita    | same script, reads an admin key from `kavita.db` - Kavita refuses password logins while OIDC is enforced, so a key is the only way in |

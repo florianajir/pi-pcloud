@@ -19,12 +19,6 @@ set -eu
 AGW_ENV_DIR="$PROJECT_DIR/config/agentgateway"
 AGW_ENV_FILE="$AGW_ENV_DIR/agentgateway.env"
 
-# The uid compose pins the container to. Deliberately not fix_ownership's
-# project owner: where the two differ, that chown succeeds and the container
-# still cannot open its database.
-WRITER_UID="${WRITER_UID:-1000}"
-WRITER_GID="${WRITER_GID:-1000}"
-
 main() {
     local data_dir="" secrets_dir="" cookie_file="" key_file="" agent_key_file=""
     local client_secret="" cookie_secret="" llm_api_key="" agent_api_key=""

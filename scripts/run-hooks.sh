@@ -88,6 +88,8 @@ kapowarr:kapowarr-pre-start.sh
 kavita:kavita-pre-start.sh
 shelfmark:shelfmark-pre-start.sh
 audiobookshelf:audiobookshelf-pre-start.sh
+lidarr:lidarr-pre-start.sh
+navidrome:navidrome-pre-start.sh
 paperless:paperless-pre-start.py
 nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh
@@ -98,6 +100,8 @@ aiometadata:aiometadata-pre-start.sh
 n8n:n8n-pre-start.sh
 '
 
+# lidarr-bootstrap.py after prowlarr-bootstrap.sh and qbittorrent-bootstrap.sh:
+# it registers Lidarr in the one and the other in Lidarr.
 # immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
 # people it mints keys for, and before openclaw-morning-photos-bootstrap.py,
 # which gives whoever has a key their morning job. paperless-bootstrap.py after
@@ -115,11 +119,13 @@ pihole-bootstrap.sh
 qbittorrent:qbittorrent-bootstrap.sh
 prowlarr:prowlarr-bootstrap.sh
 kapowarr:kapowarr-bootstrap.sh
+lidarr:lidarr-bootstrap.py
 uptime-kuma:uptime-kuma-bootstrap.sh
 kavita:kavita-oidc-bootstrap.sh
 kavita:kavita-library-bootstrap.sh
 shelfmark:shelfmark-settings-bootstrap.sh
 audiobookshelf:audiobookshelf-bootstrap.sh
+navidrome:navidrome-bootstrap.py
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
 openclaw:openclaw-bootstrap.py

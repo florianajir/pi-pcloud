@@ -140,6 +140,7 @@ GROUPS = [
             "pi-vaultwarden",
             "pi-kavita",
             "pi-audiobookshelf",
+            "pi-navidrome",
             "pi-freshrss",
             "pi-trilium",
             # Beside the other two: a repository pushed only here has no second
@@ -170,6 +171,7 @@ GROUPS = [
             "pi-stremthru",
             "pi-prowlarr",
             "pi-kapowarr",
+            "pi-lidarr",
             "pi-shelfmark",
         ],
     },

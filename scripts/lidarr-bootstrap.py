@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Post-start for Lidarr: the music root folder, qBittorrent as its download
+client, and Lidarr as an application in Prowlarr, which then pushes it every
+indexer. Idempotent: each is created when missing and corrected only where a
+field this script owns differs.
+
+The download client and the application are built from the live schemas, so
+their field names follow the installed versions. The qBittorrent password stored
+in Lidarr is .env's PASSWORD, which scripts/rotate-password.sh updates; it is
+never compared here, since Lidarr returns it masked.
+"""
+
+import json
+import xml.etree.ElementTree as ET
+
+import pilib
+from pilib import (
+    PROJECT_DIR,
+    container_is_running,
+    die,
+    docker_curl_json,
+    log,
+    log_debug,
+    service_enabled,
+    wait_for_health,
+)
+
+LIDARR_CONTAINER = "pi-lidarr"
+LIDARR = "http://pi-lidarr:8686"
+PROWLARR_CONTAINER = "pi-prowlarr"
+PROWLARR = "http://pi-prowlarr:9696"
+ENV_FILE = PROJECT_DIR / "config" / "lidarr" / "lidarr.env"
+
+# download/ in qBittorrent's and Lidarr's mounts alike; Navidrome reads it.
+ROOT_FOLDER = "/downloads/music"
+# The profiles Lidarr seeds on a fresh install. Only the root folder's defaults
+# for the add-artist dialog, which offers the others.
+QUALITY_PROFILE = "Any"
+METADATA_PROFILE = "Standard"
+
+QB_NAME = "qBittorrent"
+# qBittorrent runs in gluetun's network namespace, so it answers on gluetun's
+# name. The schema's port (8080) and category (lidarr) already fit.
+QB_FIELDS = {"host": "gluetun"}
+
+
+def api(base: str, key: str, method: str, path: str, body=None):
+    args = ["-X", method, "-H", f"X-Api-Key: {key}"]
+    if body is not None:
+        args += ["-H", "Content-Type: application/json"]
+    payload = None if body is None else json.dumps(body)
+    return docker_curl_json(*args, f"{base}/api/v1/{path}", body=payload)
+
+
+def field_values(item: dict) -> dict:
+    return {f.get("name"): f.get("value") for f in item.get("fields", [])}
+
+
+def with_fields(item: dict, values: dict) -> dict:
+    fields = [{**f, "value": values[f["name"]]} if f.get("name") in values else f for f in item.get("fields", [])]
+    return {**item, "fields": fields}
+
+
+def schema_for(base: str, key: str, path: str, implementation: str) -> dict:
+    for item in api(base, key, "GET", f"{path}/schema"):
+        if item.get("implementation") == implementation:
+            return item
+    die(f"{base} offers no {implementation} {path}; its API changed")
+
+
+def profile_id(key: str, path: str, name: str) -> int:
+    profiles = api(LIDARR, key, "GET", path)
+    if not profiles:
+        die(f"Lidarr has no {path}")
+    return next((p["id"] for p in profiles if p.get("name") == name), profiles[0]["id"])
+
+
+def ensure_root_folder(key: str) -> None:
+    folders = api(LIDARR, key, "GET", "rootfolder")
+    if any((f.get("path") or "").rstrip("/") == ROOT_FOLDER for f in folders):
+        log_debug(f"Lidarr root folder {ROOT_FOLDER} already present")
+        return
+    api(
+        LIDARR,
+        key,
+        "POST",
+        "rootfolder",
+        {
+            "name": "Music",
+            "path": ROOT_FOLDER,
+            "defaultQualityProfileId": profile_id(key, "qualityprofile", QUALITY_PROFILE),
+            "defaultMetadataProfileId": profile_id(key, "metadataprofile", METADATA_PROFILE),
+        },
+    )
+    log(f"Added Lidarr root folder {ROOT_FOLDER}")
+
+
+def ensure_download_client(key: str) -> None:
+    user = pilib.get_env_value("ADMIN_USER")
+    password = pilib.get_env_value("PASSWORD")
+    if not (user and password):
+        die("ADMIN_USER or PASSWORD is not set in .env; cannot register qBittorrent in Lidarr")
+
+    current = next((c for c in api(LIDARR, key, "GET", "downloadclient") if c.get("name") == QB_NAME), None)
+    if current is None:
+        client = with_fields(
+            schema_for(LIDARR, key, "downloadclient", "QBittorrent"),
+            {**QB_FIELDS, "username": user, "password": password},
+        )
+        api(LIDARR, key, "POST", "downloadclient", {**client, "name": QB_NAME, "enable": True})
+        log(f"Added qBittorrent ({QB_FIELDS['host']}) to Lidarr")
+        return
+
+    values = field_values(current)
+    if all(values.get(k) == v for k, v in QB_FIELDS.items()):
+        log_debug("Lidarr's qBittorrent download client already configured")
+        return
+    api(LIDARR, key, "PUT", f"downloadclient/{current['id']}", with_fields(current, QB_FIELDS))
+    log("Updated Lidarr's qBittorrent download client")
+
+
+def prowlarr_api_key() -> str:
+    """Prowlarr's key, from the host copy of the config.xml
+    scripts/prowlarr-pre-start.sh renders."""
+    path = pilib.resolve_data_location_path() / "prowlarr" / "config.xml"
+    try:
+        return (ET.parse(path).getroot().findtext("ApiKey") or "").strip()
+    except (OSError, ET.ParseError) as exc:
+        die(f"could not read Prowlarr's API key from {path}: {exc}")
+
+
+def ensure_prowlarr_application(lidarr_key: str) -> None:
+    key = prowlarr_api_key()
+    if not key:
+        die("Prowlarr's config.xml holds no API key")
+
+    desired = {"prowlarrUrl": PROWLARR, "baseUrl": LIDARR, "apiKey": lidarr_key}
+    current = next((a for a in api(PROWLARR, key, "GET", "applications") if a.get("implementation") == "Lidarr"), None)
+    if current is None:
+        app = with_fields(schema_for(PROWLARR, key, "applications", "Lidarr"), desired)
+        api(PROWLARR, key, "POST", "applications", {**app, "name": "Lidarr"})
+        log("Registered Lidarr in Prowlarr, which now syncs it the indexers")
+        return
+
+    values = field_values(current)
+    # Prowlarr may mask a stored key: compare it only when it reads back in clear.
+    stored_key = values.get("apiKey") or ""
+    if stored_key and set(stored_key) <= {"*"}:
+        values["apiKey"] = lidarr_key
+    stale = [k for k, v in desired.items() if values.get(k) != v]
+    if not stale:
+        log_debug("Lidarr already registered in Prowlarr")
+        return
+    api(PROWLARR, key, "PUT", f"applications/{current['id']}", with_fields(current, desired))
+    log(f"Updated Lidarr's registration in Prowlarr ({', '.join(stale)})")
+
+
+def main() -> int:
+    key = pilib.read_env_value_from_file(ENV_FILE, "LIDARR__AUTH__APIKEY")
+    if not key:
+        die(f"no LIDARR__AUTH__APIKEY in {ENV_FILE}; lidarr-pre-start.sh writes it")
+    if not wait_for_health(LIDARR_CONTAINER):
+        die("Lidarr did not become healthy")
+
+    # A disabled service is never registered: both servers test a connection
+    # before they save one.
+    try:
+        ensure_root_folder(key)
+        if service_enabled("qbittorrent"):
+            ensure_download_client(key)
+        else:
+            log_debug("qbittorrent is not enabled; leaving Lidarr's download clients alone")
+        if service_enabled("prowlarr") and container_is_running(PROWLARR_CONTAINER):
+            ensure_prowlarr_application(key)
+        else:
+            log_debug("prowlarr is not running; Lidarr gets no indexers from it")
+    except pilib.CurlError as exc:
+        die(f"Lidarr bootstrap failed: {exc}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

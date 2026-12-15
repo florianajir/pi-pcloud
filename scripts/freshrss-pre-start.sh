@@ -18,21 +18,9 @@ set -eu
 
 . "$(dirname "$0")/lib.sh"
 
-# Create $1 if missing and hand it to the project owner, so the data directory
-# stays inspectable without sudo. Only what this run created is chowned, and
-# that matters more here than in the hooks this is copied from: FreshRSS's own
-# entrypoint runs cli/access-permissions.sh, which leaves the tree root:www-data
-# with the cache and per-user directories at 0770. An unconditional
-# fix_ownership (chown -R to uid/gid 1000) would take the *group* off those and
-# lock Apache's uid 33 out of its own cache - and because `up -d` does not
-# recreate an unchanged container, nothing would repair it until the next image
-# bump. A directory we just made is empty, so walking it is free.
-ensure_dir() {
-    [ -d "$1" ] && return 0
-    mkdir -p "$1"
-    fix_ownership "$1"
-}
-
+# ensure_dir, never fix_ownership on the tree: the entrypoint leaves it
+# root:www-data at 0770, and a chown -R would lock Apache's uid 33 out of its
+# cache until the next image bump recreates the container.
 main() {
     data_dir="$(resolve_data_location_path)"
     secrets_dir="$data_dir/authelia-config/secrets"

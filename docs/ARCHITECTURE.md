@@ -19,7 +19,7 @@ flowchart LR
 
     subgraph Apps["Routed services"]
       A1["nextcloud · immich · vaultwarden\nn8n · ntfy · kavita"]
-      A2["prowlarr\nqbittorrent · kapowarr (via gluetun)"]
+      A2["prowlarr · lidarr\nqbittorrent · kapowarr (via gluetun)"]
       A3["open-webui · agentgateway\nbeszel · uptime-kuma · grafana\nhomepage · dockhand · backrest"]
       Authelia[authelia]
     end
@@ -81,6 +81,8 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Kapowarr** | Comics and manga manager; feeds the Kavita libraries | users |
 | **Shelfmark** | Book and audiobook search; files what it downloads into the Kavita Books library | users |
 | **Audiobookshelf** | Audiobook player for `download/audiobooks/`, with Audible metadata matching and progress sync | users |
+| **Lidarr** | Music manager: follows artists, searches the indexers Prowlarr syncs to it for their albums, new releases included, and imports what qBittorrent downloads into `download/music/` | users |
+| **Navidrome** | Music server for `download/music/`: web player, per-account playlists, favourites and play counts, and the Subsonic API the mobile apps speak | users, and Subsonic clients |
 | **FreshRSS** | RSS/Atom reader; per-account subscriptions and read state in Postgres, refreshed by its own cron | users, and Google Reader API clients |
 | **SearXNG** | Metasearch: forwards a query to many upstream search engines and merges the answers; keeps no index and no accounts | users (browser and Homepage), and Open WebUI's web search |
 | **Maigret** | Username search: checks which of thousands of sites hold an account under a name, and reports the profiles it finds as a graph and as HTML, PDF, CSV and JSON files. Searches, reports and saved settings live on a tmpfs and are gone after a restart. A weekly check sends each chat user the breaches and accounts found for their email address ([details](AI.md#the-weekly-check)) | admins (LAN-only + 2FA), and the assistant's `maigret_search` |
@@ -211,6 +213,8 @@ root and a software torrent's installer tree becomes a list of series.
 | `download/manga/`, `download/comics/`, `download/books/`, `download/magazines/` | the matching qBittorrent category | yes |
 | `download/audiobooks/` | the `audiobooks` qBittorrent category, and Shelfmark (`DESTINATION_AUDIOBOOK`); read by **Audiobookshelf**, not Kavita | no |
 | `download/shelfmark/` | qBittorrent's `shelfmark` and `shelfmark-audiobooks` categories, where Shelfmark's own grabs land before import | no |
+| `download/music/` | Lidarr's imports; read by **Navidrome**, not Kavita | no |
+| `download/lidarr/` | qBittorrent's `lidarr` category, where Lidarr's grabs land before import | no |
 | `download/prowlarr/` | qBittorrent's `prowlarr` category (Prowlarr's default) | no |
 | `download/incomplete/` | qBittorrent's temp path | no |
 | `download/` (root) | torrents added by hand with no category — nothing indexes it | no |
@@ -232,6 +236,7 @@ are in the map's order, which matters (below).
 | `books` | `download/books/` | Kavita, **Books** | 7000, 7020, 7040, 7050, 7060 |
 | `shelfmark` | `download/shelfmark/` | staging — Shelfmark imports it | — |
 | `shelfmark-audiobooks` | `download/shelfmark/` | staging, same folder; a label so the list distinguishes the two | — |
+| `lidarr` | `download/lidarr/` | staging — Lidarr imports it into `download/music/` | — (Lidarr sets it on its own grabs) |
 | `prowlarr` | `download/prowlarr/` | nothing; Prowlarr's fallback for unmapped ids | — |
 
 Prowlarr picks the client category from the release's category ids, and a release that
@@ -276,8 +281,9 @@ These paths are set in several places that must agree, all provisioned by the st
 `scripts/kavita-library-bootstrap.sh`, `LIBRARY_CATEGORIES` in
 `scripts/qbittorrent-bootstrap.sh`, `QB_CATEGORY_MAP` in
 `scripts/prowlarr-bootstrap.sh`, `ROOT_FOLDERS` in `scripts/kapowarr-bootstrap.py`,
-`INGEST_DIR` and `DESTINATION_AUDIOBOOK` on the `shelfmark` service, and
-`LIBRARY_PATH` in `scripts/audiobookshelf-bootstrap.sh`.
+`INGEST_DIR` and `DESTINATION_AUDIOBOOK` on the `shelfmark` service,
+`LIBRARY_PATH` in `scripts/audiobookshelf-bootstrap.sh`, and `ROOT_FOLDER` in
+`scripts/lidarr-bootstrap.py` with the `navidrome` volumes.
 
 ### Shelfmark
 
@@ -366,6 +372,41 @@ Podcasts are deliberately not offered. Audiobookshelf downloads episodes *into* 
 library folder, and its own mount of that folder is `:ro`, so a podcast library would
 fail with `EROFS` on its first fetch. It would need a writable mount of its own, which
 nothing in the download chain feeds.
+
+### Music: Lidarr and Navidrome
+
+Lidarr fetches, Navidrome plays. Lidarr follows artists and searches for their albums,
+then for each new release, unless an artist's "Monitor New Albums" is turned off.
+`scripts/lidarr-bootstrap.py` registers it in Prowlarr, which then syncs it every
+indexer, and gives it the stack's qBittorrent, so its torrents go through the VPN under
+the `lidarr` category. Its root folder, `download/music/`, sits on the same `/downloads`
+mount as that category's folder, so an import hardlinks a file the torrent still seeds
+instead of copying it.
+
+- **Lidarr has no login of its own.** `LIDARR__AUTH__METHOD=External` leaves sign-in to
+  Authelia at Traefik, as for Prowlarr and Kapowarr. Its API key comes in through
+  `LIDARR__AUTH__APIKEY`, which `scripts/lidarr-pre-start.sh` generates into an env
+  file under `config/lidarr/`, so the bootstrap, the Homepage widget and Prowlarr all
+  have it before Lidarr first starts.
+- **Every artist search and album list comes from Lidarr's metadata server**, which
+  the Lidarr project runs. While it is down, adding an artist fails; the library and
+  Navidrome are unaffected.
+- **Navidrome keeps its own accounts.** It has no OIDC, and the Subsonic apps sign in
+  with a username and a password or an OpenSubsonic API key, which no portal can stand
+  in front of, so its router carries `lan@docker` only. Reverse-proxy authentication
+  (`ExtAuth`) stays off: Traefik forwards a client's own `Remote-User` header, and
+  Navidrome would trust it from the proxy's address.
+- **The first admin is `ADMIN_USER` with `PASSWORD`**, created by
+  `scripts/navidrome-bootstrap.py` on the first start; `make rotate-password-full` keeps
+  it in step. Navidrome is routed before that post-start hook runs: if someone on the
+  LAN claims the first-run page in between, the hook fails because `ADMIN_USER` cannot
+  sign in. Family members get accounts from that admin, in the UI.
+- **Navidrome reads `download/music/` read-only** and picks each import up through its
+  file watcher, with no scheduled scan.
+
+The music itself is not backed up. Backrest keeps Lidarr's database (the artists
+followed and their albums, from which Lidarr can fetch the library again) and
+Navidrome's (accounts, playlists, favourites, play counts).
 
 ### Kapowarr folder naming
 
