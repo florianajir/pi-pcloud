@@ -340,7 +340,10 @@ services:
     healthcheck:
       <<: *healthcheck-relaxed
       test: ["CMD", "curl", "-fsS", "http://localhost:8080"]
-      start_period: 60s
+      # It answers only once torch and the embedding model are loaded, ~3 min on
+      # a CI runner. Docker probes every 5 s within start_period, so it turns
+      # healthy as soon as it answers, not at the next 2-minute probe.
+      start_period: 300s
     labels:
       - "homepage.group=AI"
       - "homepage.name=Open WebUI"
