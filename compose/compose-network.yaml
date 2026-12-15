@@ -224,7 +224,7 @@ services:
 
   headplane:
     <<: *service-defaults
-    image: ghcr.io/tale/headplane:0.8.2
+    image: ghcr.io/tale/headplane:0.8.3
     container_name: pi-headplane
     profiles: ["headplane", "all"]
     networks:
