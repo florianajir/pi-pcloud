@@ -20,18 +20,12 @@ main() {
     # systemd this runs as root. Leaving download/ root-owned would stop
     # qBittorrent (PUID 1000) creating any *other* category folder under it -
     # exactly the failure this hook exists to prevent, one level up.
-    #
-    # Only chown what this run created: fix_ownership is chown -R, and by the
-    # time these exist they hold the whole download tree, which is far too much
-    # to walk on every boot. A directory we just made is empty, so it is free.
     for dir in "$data_location/download" \
                "$data_location/download/manga" \
                "$data_location/download/comics" \
                "$data_location/download/books" \
                "$data_location/download/magazines"; do
-        [ -d "$dir" ] && continue
-        mkdir -p "$dir"
-        fix_ownership "$dir"
+        ensure_dir "$dir"
     done
 
     log_debug "Ensured Kavita download library directories"

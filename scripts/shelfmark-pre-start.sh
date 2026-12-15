@@ -126,9 +126,8 @@ render() {
 }
 
 # Docker creates a missing bind source as root:root, which Shelfmark (PUID 1000)
-# could not then write into. Same reasoning, and the same "only chown what this
-# run created", as scripts/kavita-pre-start.sh - which already covers
-# download/books.
+# could not then write into. Same reasoning as scripts/kavita-pre-start.sh -
+# which already covers download/books.
 ensure_directories() {
     local data_location="" dir=""
     data_location="$(resolve_data_location_path)"
@@ -141,9 +140,7 @@ ensure_directories() {
                "$data_location/download/audiobooks" \
                "$data_location/download/shelfmark" \
                "$data_location/shelfmark"; do
-        [ -d "$dir" ] && continue
-        mkdir -p "$dir"
-        fix_ownership "$dir"
+        ensure_dir "$dir"
     done
 }
 
