@@ -107,9 +107,10 @@ def write_token(person, token_file, token):
 
 
 def stats_token_answers(token):
+    # By service name: Paperless answers 400 to a host outside PAPERLESS_ALLOWED_HOSTS.
     try:
         pilib.docker_curl(
-            "-o", "/dev/null", "-H", f"Authorization: Token {token}", f"http://{CONTAINER}:8000/api/statistics/"
+            "-o", "/dev/null", "-H", f"Authorization: Token {token}", "http://paperless:8000/api/statistics/"
         )
     except pilib.CurlError:
         return False
@@ -138,6 +139,8 @@ def ensure_stats_token():
     if proc.returncode != 0 or not STATS_TOKEN.fullmatch(token):
         reason = (proc.stderr.strip().splitlines() or ["no output"])[-1]
         die(f"could not set up the '{STATS_USER}' account (exit {proc.returncode}): {reason}")
+    if not stats_token_answers(token):
+        die(f"/api/statistics/ refuses the '{STATS_USER}' account's token")
     # In place: Grafana bind-mounts this file and reads it as its own uid, so
     # it keeps the inode and the 0644 homepage-pre-start.sh gave it.
     with open(token_file, "w", encoding="utf-8") as handle:

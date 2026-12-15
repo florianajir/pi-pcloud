@@ -532,8 +532,8 @@ services:
       - 8000
     environment:
       - PAPERLESS_URL=https://docs.${HOST_NAME:-pi.lan}
-      # With PAPERLESS_URL set, only its host and localhost are accepted; the
-      # assistant calls Paperless by its service name.
+      # With PAPERLESS_URL set, only its host and localhost are accepted: the
+      # assistant, Homepage and Grafana call Paperless by its service name.
       - PAPERLESS_ALLOWED_HOSTS=paperless
       - PAPERLESS_TIME_ZONE=${TIMEZONE:-Europe/Paris}
       # Readable paths, because Nextcloud shows this tree as its read-only
@@ -588,7 +588,7 @@ services:
       - "homepage.href=https://docs.${HOST_NAME:-pi.lan}"
       - "homepage.description=Scanned documents, OCR and full-text search"
       - "homepage.widget.type=paperlessngx"
-      - "homepage.widget.url=http://pi-paperless:8000"
+      - "homepage.widget.url=http://paperless:8000"
       - "homepage.widget.key={{HOMEPAGE_FILE_PAPERLESS_API_KEY}}"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
