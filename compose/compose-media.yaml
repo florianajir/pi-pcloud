@@ -841,3 +841,99 @@ services:
     # file with ffprobe, and for the ffmpeg transcode a non-m4b stream triggers.
     mem_limit: 1g
     oom_score_adj: *oom-score-deprioritize
+
+  lidarr:
+    <<: *service-defaults
+    image: lscr.io/linuxserver/lidarr:3.1.6@sha256:d5d36bde027db0f0a220998405133b91f2e0bb72126a581677457c05a251d6e4
+    container_name: pi-lidarr
+    profiles: ["lidarr", "all"]
+    networks:
+      - frontend
+    expose:
+      - 8686
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=${TIMEZONE:-Europe/Paris}
+      # Authelia signs users in at Traefik, so Lidarr shows no login page.
+      - LIDARR__AUTH__METHOD=External
+      - LIDARR__LOG__ANALYTICSENABLED=False
+    env_file:
+      - path: ./config/lidarr/lidarr.env
+        required: false
+    volumes:
+      - ${DATA_LOCATION:-./data}/lidarr:/config
+      # The path qBittorrent uses, so grabs import with no path mapping. The
+      # library is download/music on the same mount, so an import hardlinks
+      # instead of copying a file that is still seeding.
+      - ${DATA_LOCATION:-./data}/download:/downloads
+    labels:
+      - "homepage.group=Download"
+      - "homepage.name=Lidarr"
+      - "homepage.icon=lidarr.png"
+      - "homepage.href=https://lidarr.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Music downloader, follows artists' new releases"
+      - "homepage.widget.type=lidarr"
+      - "homepage.widget.url=http://pi-lidarr:8686"
+      - "homepage.widget.key={{HOMEPAGE_FILE_LIDARR_API_KEY}}"
+      # scripts/lidarr-bootstrap.py registers Lidarr in Prowlarr and qBittorrent
+      # in Lidarr only while each of them runs.
+      - "pi-pcloud.reconfigure-on=prowlarr qbittorrent"
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      - "traefik.http.routers.lidarr.rule=Host(`lidarr.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.lidarr.entrypoints=websecure"
+      - "traefik.http.routers.lidarr.middlewares=frame-deny@docker,lan@docker,authelia@docker"
+      - "traefik.http.routers.lidarr.tls=true"
+      - "traefik.http.services.lidarr.loadbalancer.server.port=8686"
+    healthcheck:
+      <<: *healthcheck-default
+      # /ping needs no auth.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8686/ping"]
+      start_period: 45s
+    cpu_shares: *cpu-prio-batch
+    # Idle RSS is ~110 MB and ~155 MB after adding an artist; the headroom is
+    # for imports, which fingerprint every track with fpcalc.
+    mem_limit: 512m
+    oom_score_adj: *oom-score-deprioritize
+
+  navidrome:
+    <<: *service-defaults
+    image: docker.io/navidrome/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4
+    container_name: pi-navidrome
+    profiles: ["navidrome", "all"]
+    networks:
+      - frontend
+    expose:
+      - 4533
+    environment:
+      - ND_ENABLEINSIGHTSCOLLECTOR=false
+      # ExtAuth stays off: Traefik forwards a client's own Remote-User header,
+      # and Navidrome would trust it from the proxy's address.
+    volumes:
+      - ${DATA_LOCATION:-./data}/navidrome:/data
+      # Lidarr's root folder. The file watcher picks up each import.
+      - ${DATA_LOCATION:-./data}/download/music:/music:ro
+    labels:
+      - "homepage.group=Music"
+      - "homepage.name=Navidrome"
+      - "homepage.icon=navidrome.png"
+      - "homepage.href=https://music.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Music streaming, web player and Subsonic apps"
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # No authelia@docker: own accounts, and Subsonic apps cannot pass the
+      # portal. Navidrome has no OIDC.
+      - "traefik.http.routers.navidrome.rule=Host(`music.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.navidrome.entrypoints=websecure"
+      - "traefik.http.routers.navidrome.middlewares=frame-deny@docker,lan@docker"
+      - "traefik.http.routers.navidrome.tls=true"
+      - "traefik.http.services.navidrome.loadbalancer.server.port=4533"
+    healthcheck:
+      <<: *healthcheck-default
+      test: ["CMD", "curl", "-fsS", "http://localhost:4533/ping"]
+    cpu_shares: *cpu-prio-normal
+    # Idle RSS is ~15 MB, ~60 MB after scanning 200 tracks and ~75 MB while
+    # transcoding; the headroom is for a larger library and cover resizing.
+    mem_limit: 512m
+    oom_score_adj: *oom-score-deprioritize

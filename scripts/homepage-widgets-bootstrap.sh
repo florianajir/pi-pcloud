@@ -62,6 +62,20 @@ sync_prowlarr_key() {
     log_debug "Prowlarr API key ready for Homepage widget"
 }
 
+# --- Lidarr: mirror the API key lidarr-pre-start.sh generated ---
+sync_lidarr_key() {
+    service_enabled lidarr || return 0
+
+    key="$(read_env_value_from_file "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)"
+    if [ -z "$key" ]; then
+        log_warn "no LIDARR__AUTH__APIKEY in config/lidarr/lidarr.env; skipping Lidarr widget key"
+        return 1
+    fi
+
+    write_secret "$SECRETS_DIR/lidarr_api_key" "$key"
+    log_debug "Lidarr API key ready for Homepage widget"
+}
+
 # --- Headscale: dedicated API key (can't be re-read once created, so only
 # make one the first time) + the tailscale client's node ID (can change if
 # the node re-registers, so refresh it every run). ---
@@ -234,6 +248,7 @@ main() {
     wait_for_container "pi-homepage" 60 2 || log_warn "pi-homepage did not appear in time"
 
     sync_prowlarr_key || true
+    sync_lidarr_key || true
     sync_headscale || true
     sync_kavita_key || true
     sync_audiobookshelf_key || true

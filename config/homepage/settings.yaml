@@ -59,6 +59,8 @@ layout:
         icon: mdi-database
       Books:
         icon: mdi-book-open-page-variant
+      Music:
+        icon: mdi-music
       Notes:
         icon: mdi-notebook-outline
       Communication:

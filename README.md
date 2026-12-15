@@ -80,7 +80,7 @@ Enable `openclaw` and set `GEMINI_API_KEY`: see [the family assistant](docs/AI.m
 | **Communication** | Matrix chat: Tuwunel (homeserver) + Element Web, voice and video calls through LiveKit, with the family assistant as `@assistant` |
 | **Network & access** | Traefik, Authelia, LLDAP, Headscale + Headplane, Tailscale |
 | **DNS & filtering** | Pi-hole, Unbound |
-| **Download & media** | qBittorrent, Prowlarr, Kapowarr, Shelfmark, Kavita, Audiobookshelf, FreshRSS, AIOStreams + AIOMetadata, StremThru, Gluetun |
+| **Download & media** | qBittorrent, Prowlarr, Kapowarr, Lidarr, Shelfmark, Kavita, Audiobookshelf, Navidrome, FreshRSS, AIOStreams + AIOMetadata, StremThru, Gluetun |
 | **Notes & knowledge** | Trilium, changedetection.io |
 | **Search** | SearXNG, Maigret (username search) |
 | **AI** | OpenClaw (family assistant), Open WebUI, Agentgateway, llama.cpp, Piper (TTS), Parakeet (STT), system-tools |
@@ -127,6 +127,8 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | Torrent and indexer traffic | Your VPN provider, through Gluetun | If a download service runs |
 | Stream lookups from Stremio | Your debrid service and the add-ons AIOStreams queries | If `aiostreams` runs |
 | Book titles and authors you search in Shelfmark | Open Library, plus Google Books and Hardcover when their keys are set, through your VPN provider when Gluetun runs | If `shelfmark` runs |
+| Artist and album searches, and the MusicBrainz IDs of the artists you follow, to list their releases | Lidarr's metadata server, run by the Lidarr project, and the hosts of the cover art it links, from the Pi's address | If `lidarr` runs |
+| The names of the artists and albums you browse, for biographies, photos and similar artists; what you play, only for someone who links a ListenBrainz or Last.fm account in their settings | Deezer and ListenBrainz; Last.fm for the scrobbles of whoever linked it | If `navidrome` runs |
 
 Speech-to-text and text-to-speech run on the Pi, for Open WebUI and the assistant alike: no recording and no spoken reply leaves it. Open WebUI's chat on the local model sends nothing out either.
 
@@ -134,7 +136,7 @@ Speech-to-text and text-to-speech run on the Pi, for Open WebUI and the assistan
 
 pi-pcloud is one person's home setup, published. It targets a Raspberry Pi 5 on Raspberry Pi OS; other hardware may work but is not tested. There are no versioned installs: the installer clones `main`, `make update` follows it, and the monthly [releases](https://github.com/florianajir/pi-pcloud/releases) are dated changelogs to read before updating.
 
-The download services (qBittorrent, Prowlarr, Kapowarr, Shelfmark and the Stremio add-ons) are general-purpose tools, and Prowlarr starts with no indexer. Which sources you add, and what you download, is your responsibility under the law where you live.
+The download services (qBittorrent, Prowlarr, Kapowarr, Lidarr, Shelfmark and the Stremio add-ons) are general-purpose tools, and Prowlarr starts with no indexer. Which sources you add, and what you download, is your responsibility under the law where you live.
 
 ## Everyday use
 

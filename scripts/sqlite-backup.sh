@@ -48,8 +48,10 @@ beszel-auxiliary:/userdata/beszel/auxiliary.db
 uptime-kuma:/userdata/uptime-kuma/kuma.db
 prowlarr:/userdata/prowlarr/prowlarr.db
 kapowarr:/userdata/kapowarr-db/Kapowarr.db
+lidarr:/userdata/lidarr/lidarr.db
 shelfmark:/userdata/shelfmark/users.db
 audiobookshelf:/userdata/audiobookshelf/absdatabase.sqlite
+navidrome:/userdata/navidrome/navidrome.db
 agentgateway:/userdata/agentgateway/agentgateway.db
 trilium:/userdata/trilium/document.db
 aiostreams:/userdata/aiostreams/db.sqlite

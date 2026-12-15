@@ -186,6 +186,19 @@ admin (Tuwunel's `grant_admin_to_first_user`) and is joined to its admin room, w
   Tuwunel points at LiveKit. Earlier Element X releases cannot get a call token from Tuwunel.
 - **Nobody outside this server can join a room or message one** — federation is off.
 
+### 8. Music — follow artists, then add accounts
+
+`scripts/lidarr-bootstrap.py` gives Lidarr its `download/music/` root folder, qBittorrent
+when it runs, and registers it in Prowlarr, so the indexers you add there reach Lidarr on
+the next sync. Follow artists at `https://lidarr.<HOST_NAME>`: the **Monitor** option of
+each decides which of its existing albums Lidarr searches for, and albums released later
+are monitored too.
+
+Navidrome, at `https://music.<HOST_NAME>`, is provisioned with one admin, `ADMIN_USER` /
+`PASSWORD`. It has no SSO: create an account for each family member from its **Users**
+page. On a phone, any [Subsonic or OpenSubsonic app](https://www.navidrome.org/apps/)
+signs in with that account at the same address, over the LAN or the tailnet.
+
 ## Next steps
 
 - **[Connect your devices to the VPN](TAILSCALE.md)** — one command per device.

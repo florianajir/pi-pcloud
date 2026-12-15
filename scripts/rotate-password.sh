@@ -87,8 +87,8 @@ confirm() {
         echo "   Postgres roles (immich, nextcloud, open-webui,"
         echo "   freshrss, forgejo), the LLDAP admin account (LDAP password-modify, not env),"
         echo "   Authelia's ldap_password secret, Nextcloud (DB + admin"
-        echo "   login), Pi-hole, Beszel, ntfy, qBittorrent, Prowlarr, Kapowarr, Trilium,"
-        echo "   Dockhand,"
+        echo "   login), Pi-hole, Beszel, ntfy, qBittorrent, Prowlarr, Kapowarr, Lidarr,"
+        echo "   Audiobookshelf, Navidrome, Trilium, Dockhand,"
         echo "   and recreates the containers that bake it into their environment."
     fi
     echo "   Active sessions on Authelia/Nextcloud/etc. may be interrupted."
@@ -547,6 +547,42 @@ rotate_audiobookshelf() {
     fi
 }
 
+# --- Navidrome: the admin navidrome-bootstrap.py created from PASSWORD ---
+# Navidrome changes a user's own password only against the current one, so this
+# signs in with the OLD password and sends both.
+rotate_navidrome() {
+    local url="" response="" token="" user_id="" updated="" code=""
+
+    if ! container_is_running "pi-navidrome"; then
+        note "✘ SKIPPED Navidrome (pi-navidrome not running)"
+        return 0
+    fi
+    url="http://pi-navidrome:4533"
+
+    response="$(RP_OLD_PASSWORD="$OLD_PASSWORD" jq -nc --arg u "$ADMIN_USER" \
+            '{username:$u, password:$ENV.RP_OLD_PASSWORD}' \
+        | docker_curl_stdin -X POST -H 'Content-Type: application/json' "$url/auth/login" 2>/dev/null || true)"
+    token="$(printf '%s' "$response" | jq -r '.token // empty' 2>/dev/null)"
+    user_id="$(printf '%s' "$response" | jq -r '.id // empty' 2>/dev/null)"
+    if [ -z "$token" ] || [ -z "$user_id" ]; then
+        note "✘ FAILED to rotate Navidrome (the old password does not sign $ADMIN_USER in)"
+        return 0
+    fi
+
+    updated="$(docker_curl -H "X-ND-Authorization: Bearer $token" "$url/api/user/$user_id" 2>/dev/null \
+        | RP_OLD_PASSWORD="$OLD_PASSWORD" RP_NEW_PASSWORD="$NEW_PASSWORD" jq -c \
+            '.password = $ENV.RP_NEW_PASSWORD | .currentPassword = $ENV.RP_OLD_PASSWORD' 2>/dev/null)"
+    [ -n "$updated" ] || { note "✘ FAILED to rotate Navidrome (could not read its user $user_id)"; return 0; }
+
+    code="$(printf '%s' "$updated" | docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
+        -H "X-ND-Authorization: Bearer $token" -H 'Content-Type: application/json' --data @- \
+        "$url/api/user/$user_id" 2>/dev/null)"
+    case "$code" in
+        20*) note "✔ Rotated Navidrome admin password" ;;
+        *)   note "✘ FAILED to rotate Navidrome admin password (HTTP $code)" ;;
+    esac
+}
+
 # --- Trilium: the owner password scripts/trilium-bootstrap.sh set ---
 
 # Only reachable while a password still signs in. Once SSO is enrolled Trilium
@@ -700,6 +736,39 @@ PY
     else
         note "✘ FAILED to rotate Kapowarr external client password ($(printf '%s\n' "$out" | tail -n1))"
     fi
+}
+
+# --- Lidarr: update the stored qBittorrent download-client password ---
+
+rotate_lidarr() {
+    local key="" existing="" id="" updated="" code=""
+    if ! container_is_running "pi-lidarr"; then
+        note "✘ SKIPPED Lidarr (pi-lidarr not running)"
+        return 0
+    fi
+    if [ "$QBITTORRENT_CREDENTIALS_OK" != "1" ]; then
+        note "… Skipped Lidarr's stored qBittorrent password (qBittorrent's own WebUI login was never rotated - see above)"
+        return 0
+    fi
+
+    key="$(read_env_value_from_file "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)"
+    [ -n "$key" ] || { note "✘ FAILED to rotate Lidarr download client (no API key)"; return 0; }
+
+    existing="$(docker_curl -H "X-Api-Key: $key" "http://pi-lidarr:8686/api/v1/downloadclient" 2>/dev/null \
+        | jq -c '.[]? | select(.name=="qBittorrent")' 2>/dev/null)"
+    [ -n "$existing" ] || { note "… Skipped Lidarr (no qBittorrent download client registered)"; return 0; }
+
+    id="$(printf '%s' "$existing" | jq -r '.id')"
+    updated="$(printf '%s' "$existing" | RP_NEW_PASSWORD="$NEW_PASSWORD" jq -c \
+        '.fields = ([.fields[] | if .name=="password" then .value=$ENV.RP_NEW_PASSWORD else . end])')"
+    code="$(printf '%s' "$updated" | docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
+        -H "X-Api-Key: $key" -H 'Content-Type: application/json' --data @- \
+        "http://pi-lidarr:8686/api/v1/downloadclient/$id" 2>/dev/null)"
+
+    case "$code" in
+        20*) note "✔ Rotated Lidarr qBittorrent download client password" ;;
+        *)   note "✘ FAILED to rotate Lidarr download client password (HTTP $code)" ;;
+    esac
 }
 
 # --- Dockhand: authenticate with the OLD password, then update it ---
@@ -876,7 +945,9 @@ main() {
         rotate_aiostreams
         rotate_prowlarr
         rotate_kapowarr
+        rotate_lidarr
         rotate_audiobookshelf
+        rotate_navidrome
         rotate_trilium
         rotate_dockhand
         rotate_beszel_superuser

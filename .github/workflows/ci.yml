@@ -311,10 +311,12 @@ jobs:
           # owner owns on the Pi. A runner's user is uid 1001, so the directory
           # backrest's pre-start creates is one the container cannot write:
           # agentgateway exits with "unable to open database file", and
-          # vaultwarden-pre-start.sh, not root here, cannot chown it.
+          # vaultwarden-pre-start.sh, not root here, cannot chown it. Lidarr
+          # (PUID 1000) refuses a root folder it cannot write.
           sudo install -d -m 0755 -o 1000 -g 1000 \
             /tmp/pi-pcloud-ci-data/agentgateway \
-            /tmp/pi-pcloud-ci-data/vaultwarden
+            /tmp/pi-pcloud-ci-data/vaultwarden \
+            /tmp/pi-pcloud-ci-data/download/music
 
           # Guard against bind-mount path type mismatches in CI
           test -f ./config/headplane/config.yaml
