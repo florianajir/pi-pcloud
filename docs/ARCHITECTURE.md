@@ -424,10 +424,12 @@ song joins the playlist at the first sync after Lidarr imports it.
   Trackhop looks the song up on MusicBrainz and asks Lidarr for the single or the album
   that holds it, and adds an artist Lidarr lacks with "Monitor New Albums" off. Lidarr's
   Standard metadata profile has no singles, so it is the album.
-- **`scripts/trackhop-bootstrap.py` links each person's Trackhop to Lidarr** through the
-  `trackhop` command, and turns off the update check. Neither that command nor the API
-  lists the people, so the hook reads their folders under `data/trackhop/users/`:
-  someone added later is linked at the next start, or by
+- **`scripts/trackhop-bootstrap.py` links each person's Trackhop to Lidarr**, and turns off
+  the update check. It reads their settings with the `trackhop` command, and saves the
+  Lidarr key through the API from inside the container, with curl's options on stdin:
+  the command takes values as arguments, which Docker's events repeat. Neither that
+  command nor the API lists the people, so the hook reads their folders under
+  `data/trackhop/users/`: someone added later is linked at the next start, or by
   `make enable trackhop`. A person whose "API and command line" permission is unticked
   is skipped with a warning. Trackhop sends a saved Lidarr key only to the address it
   was saved with, and never shows it again.

@@ -200,10 +200,12 @@ page. On a phone, any [Subsonic or OpenSubsonic app](https://www.navidrome.org/a
 signs in with that account at the same address, over the LAN or the tailnet.
 
 Trackhop, at `https://playlists.<HOST_NAME>`, copies each person's streaming playlists
-into their Navidrome account. Sign in as `ADMIN_USER` / `PASSWORD`, add each family
-member in **Users** and send them the invitation link it makes. Untick **Unofficial
-connectors**, which sign in with browser cookies that open the whole Google account, and
-keep **API and command line**, through which the stack links their Trackhop to Lidarr.
+into their Navidrome account. Sign in as `ADMIN_USER` / `PASSWORD` (as `admin` when
+`ADMIN_USER` holds anything but letters, digits, `-` and `_`, or more than 32 of them:
+Trackhop refuses such an admin name), add each family member in **Users** and send them
+the invitation link it makes. Untick **Unofficial connectors**, which sign in with
+browser cookies that open the whole Google account, and keep **API and command line**,
+through which the stack links their Trackhop to Lidarr.
 Then each person, in their own Trackhop:
 
 1. connects **YouTube Music (Google API)** with a Google key of their own, made once by
