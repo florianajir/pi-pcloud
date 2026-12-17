@@ -937,3 +937,50 @@ services:
     # transcoding; the headroom is for a larger library and cover resizing.
     mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize
+
+  trackhop:
+    <<: *service-defaults
+    image: ghcr.io/xlollx/trackhop:2.4.0@sha256:06197b2e698e3bd689ca93710e95ae6492442be100519f67f3516490c828740a
+    container_name: pi-trackhop
+    profiles: ["trackhop", "all"]
+    networks:
+      - frontend
+    expose:
+      - 8080
+    environment:
+      - SONGPORT_URL=https://playlists.${HOST_NAME:-pi.lan}
+      # One Trackhop per person, each with their own streaming accounts and
+      # syncs; the admin adds the others from the Users page.
+      - SONGPORT_MULTIUSER=true
+      - SONGPORT_USER=${ADMIN_USER:-admin}
+      - SONGPORT_PASSWORD=${PASSWORD}
+      - PUID=1000
+      - PGID=1000
+      - TZ=${TIMEZONE:-Europe/Paris}
+    volumes:
+      - ${DATA_LOCATION:-./data}/trackhop:/data
+    labels:
+      # scripts/trackhop-bootstrap.py points each person's Trackhop at Lidarr
+      # only while Lidarr runs.
+      - "pi-pcloud.reconfigure-on=lidarr"
+      - "homepage.group=Music"
+      - "homepage.name=Trackhop"
+      - "homepage.icon=mdi-playlist-music"
+      - "homepage.href=https://playlists.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Daily sync of streaming playlists into Navidrome"
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # No authelia@docker: own accounts, one per person. Trackhop has no OIDC.
+      - "traefik.http.routers.trackhop.rule=Host(`playlists.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.trackhop.entrypoints=websecure"
+      - "traefik.http.routers.trackhop.middlewares=frame-deny@docker,lan@docker"
+      - "traefik.http.routers.trackhop.tls=true"
+      - "traefik.http.services.trackhop.loadbalancer.server.port=8080"
+    healthcheck:
+      <<: *healthcheck-default
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+    cpu_shares: *cpu-prio-batch
+    # Idle RSS is ~60 MB plus ~30 MB per person, ~140 MB during a sync. Java
+    # caps its heap at about a quarter of this limit.
+    mem_limit: 512m
+    oom_score_adj: *oom-score-deprioritize

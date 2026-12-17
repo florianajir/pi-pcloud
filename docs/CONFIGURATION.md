@@ -248,7 +248,7 @@ COMPOSE_PROFILES=                                             # core services on
 
 **Core services always run** (they carry no profile): `traefik`, `socket-proxy`, `authelia`, `lldap`, `postgres`, `redis`, `pihole`, `unbound`, `headscale`, `tailscale`, `ntfy`, `backrest`, `ddns-updater`, `homepage`. Pi-hole and Unbound stay core because subdomain resolution depends on the Pi-hole wildcard record; Headscale and Tailscale stay core because they provide remote access to everything else.
 
-**Optional services:** `beszel`, `beszel-agent`, `uptime-kuma`, `dockhand`, `n8n`, `n8n-runners`, `headplane`, `immich-server`, `immich-machine-learning`, `nextcloud`, `gluetun`, `qbittorrent`, `aiostreams`, `aiometadata`, `stremthru`, `prowlarr`, `kapowarr`, `lidarr`, `kavita`, `shelfmark`, `audiobookshelf`, `navidrome`, `freshrss`, `searxng`, `maigret`, `trilium`, `changedetection`, `forgejo`, `paperless`, `tuwunel`, `element`, `livekit`, `vaultwarden`, `llama-cpp`, `piper`, `parakeet`, `system-tools`, `open-webui`, `agentgateway`, `openclaw`, `prometheus`, `grafana`.
+**Optional services:** `beszel`, `beszel-agent`, `uptime-kuma`, `dockhand`, `n8n`, `n8n-runners`, `headplane`, `immich-server`, `immich-machine-learning`, `nextcloud`, `gluetun`, `qbittorrent`, `aiostreams`, `aiometadata`, `stremthru`, `prowlarr`, `kapowarr`, `lidarr`, `kavita`, `shelfmark`, `audiobookshelf`, `navidrome`, `trackhop`, `freshrss`, `searxng`, `maigret`, `trilium`, `changedetection`, `forgejo`, `paperless`, `tuwunel`, `element`, `livekit`, `vaultwarden`, `llama-cpp`, `piper`, `parakeet`, `system-tools`, `open-webui`, `agentgateway`, `openclaw`, `prometheus`, `grafana`.
 
 **Some services pull in their dependencies** — the dependency carries the dependent's profile too, so enabling one starts both:
 
@@ -333,7 +333,7 @@ make rotate-password-full    # the above, plus every Postgres role and every ser
 
 Editing `.env` alone is **not enough**: LLDAP does not reset an existing admin's password to match the env var on startup. `make rotate-password` performs the actual LDAP password-modify operation and updates Authelia's `ldap_password` secret — and since everything logs in through Authelia SSO, that is the credential a leaked `PASSWORD` actually exposes.
 
-`rotate-password-full` additionally covers Nextcloud, Pi-hole, qBittorrent, Prowlarr, Kapowarr, Lidarr, Navidrome, Beszel, ntfy and Dockhand, in an order that matters — the header of `scripts/rotate-password.sh` explains it. Done by hand out of order, it breaks things.
+`rotate-password-full` additionally covers Nextcloud, Pi-hole, qBittorrent, Prowlarr, Kapowarr, Lidarr, Navidrome, Trackhop, Beszel, ntfy and Dockhand, in an order that matters — the header of `scripts/rotate-password.sh` explains it. Done by hand out of order, it breaks things.
 
 A Postgres role and the connection string in its container's environment must move together. A role rotated without its container being recreated keeps working on the established connection, then fails at the *next* recreate — an unrelated reboot or image bump much later. `rotate-password-full` does both; do not rotate roles by hand. The roles with a password of their own, Vaultwarden's, Authelia's and LLDAP's, are not in it: `make rotate-secret TARGET=postgres-roles` rotates those.
 

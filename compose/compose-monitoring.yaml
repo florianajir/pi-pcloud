@@ -679,6 +679,9 @@ services:
       - ${DATA_LOCATION:-./data}/audiobookshelf/config:/userdata/audiobookshelf:ro
       # Accounts, playlists, favourites and play counts; the caches are excluded.
       - ${DATA_LOCATION:-./data}/navidrome:/userdata/navidrome:ro
+      # Each person's syncs and settings, and the sign-ins to their streaming
+      # accounts and Navidrome.
+      - ${DATA_LOCATION:-./data}/trackhop:/userdata/trackhop:ro
       # Read by backrest-env-snapshot.sh for two plans: s3-backup, and usb-env,
       # whose password sits beside it so the env file can be restored from the
       # data disk alone (docs/BACKUP.md). The project directory, not the

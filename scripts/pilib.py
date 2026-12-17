@@ -455,6 +455,12 @@ def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str
     return proc.stdout
 
 
+def curl_config_value(value: str) -> str:
+    """A value for a config curl reads with --config, which keeps a credential
+    off every argv: quoted, with the quote and the backslash escaped."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def docker_curl_json(*args: str, body: str | None = None, timeout: float = 60):
     """docker_curl, with the response parsed. An empty body is {} rather than a
     decode error: several PocketBase endpoints answer 204 to a successful PATCH.
@@ -478,18 +484,14 @@ def matrix_api(token: str, method: str, path: str, body=None) -> tuple[int, dict
     """One client-server call, as (status, parsed body); status 0 when Tuwunel
     did not answer. curl takes its options as a config on stdin, so the access
     token is in no argv on the host's process table."""
-
-    def quoted(value):
-        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
     config = [
-        f"url = {quoted(TUWUNEL + path)}",
-        f"request = {quoted(method)}",
-        f"header = {quoted('Authorization: Bearer ' + token)}",
+        f"url = {curl_config_value(TUWUNEL + path)}",
+        f"request = {curl_config_value(method)}",
+        f"header = {curl_config_value('Authorization: Bearer ' + token)}",
         'header = "Content-Type: application/json"',
     ]
     if body is not None:
-        config.append(f"data-binary = {quoted(json.dumps(body))}")
+        config.append(f"data-binary = {curl_config_value(json.dumps(body))}")
     try:
         proc = subprocess.run(
             ["curl", "-sS", *CURL_TIMEOUTS, *curl_resolve_flags([TUWUNEL]),
