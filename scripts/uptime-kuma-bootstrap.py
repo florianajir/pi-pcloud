@@ -1114,20 +1114,19 @@ class UptimeKumaBootstrap:
         }
         return self.ensure_monitor("backup freshness", desired, defaults={"conditions": []})
 
-    def status_page_exists(self, slug):
-        """Check via the public (auth-free) HTTP API whether a status page slug exists."""
+    def public_status_page(self, slug):
+        """The status page as its public (auth-free) HTTP API shows it, None
+        when no page has that slug."""
         import urllib.error
         import urllib.request
 
         try:
-            urllib.request.urlopen(f"{self.url}/api/status-page/{slug}", timeout=10)
-            return True
+            with urllib.request.urlopen(f"{self.url}/api/status-page/{slug}", timeout=10) as response:
+                return json.load(response)
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                return False
+                return None
             raise
-        except Exception:
-            return False
 
     def ensure_status_page(self, slug, title, group_name, monitor_ids):
         """Ensure a public status page exists containing the given monitor IDs.
@@ -1140,7 +1139,8 @@ class UptimeKumaBootstrap:
         Server signature: addStatusPage(title, slug, callback), then
         saveStatusPage(slug, config, imgDataUrl, publicGroupList, callback).
         """
-        if not self.status_page_exists(slug):
+        current = self.public_status_page(slug)
+        if current is None:
             r = self._call("addStatusPage", title, slug)
             if not r.get("ok"):
                 raise Exception(r.get("msg", "Failed to add status page"))
@@ -1168,14 +1168,32 @@ class UptimeKumaBootstrap:
             "analyticsType": None,
             "domainNameList": [],
         }
-        monitor_list = [{"id": mid} for mid in monitor_ids]
+        groups = [{"name": group_name, "weight": 1, "monitorList": [{"id": mid} for mid in monitor_ids]}]
+        if current is not None and status_page_matches(current, config, groups):
+            log_debug(f"Status page '{slug}' already lists its {len(monitor_ids)} monitor(s)")
+            return
         # imgDataUrl must be a string (not null) or the server's `.startsWith()` check throws.
-        r = self._call("saveStatusPage", slug, config, "", [
-            {"name": group_name, "weight": 1, "monitorList": monitor_list},
-        ])
+        r = self._call("saveStatusPage", slug, config, "", groups)
         if not r.get("ok"):
             raise Exception(r.get("msg", "Failed to save status page"))
-        log_debug(f"Status page '{slug}' updated with {len(monitor_ids)} monitor(s)")
+        log(f"Status page '{slug}' updated with {len(monitor_ids)} monitor(s)")
+
+
+def status_page_matches(current, config, groups):
+    """Whether a status page's public view already shows this config and these
+    groups, monitors in order. A key the view leaves out (domainNameList) cannot
+    be compared, so it is skipped."""
+    shown = current.get("config") or {}
+    if any(key in shown and shown[key] != value for key, value in config.items()):
+        return False
+
+    def outline(group_list):
+        return [
+            (group.get("name"), group.get("weight"), [monitor.get("id") for monitor in group.get("monitorList") or []])
+            for group in group_list
+        ]
+
+    return outline(current.get("publicGroupList") or []) == outline(groups)
 
 
 def build_container_map():
