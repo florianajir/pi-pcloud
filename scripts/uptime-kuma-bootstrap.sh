@@ -1,19 +1,15 @@
 #!/bin/sh
 # Bootstrap Uptime Kuma: auto-configures admin account, ntfy notifications,
 # Docker host, and container monitors for all services in compose/*.yaml.
-# Runs the Python bootstrap script inside a temporary container on the
-# same Docker network as Uptime Kuma (no local venv required).
+# Runs the Python bootstrap script in a throwaway container of the image
+# config/uptime-kuma builds, on the same Docker network as Uptime Kuma.
 
 set -eu
 
 . "$(dirname "$0")/lib.sh"
 
 PYTHON_SCRIPT="$SCRIPT_DIR/uptime-kuma-bootstrap.py"
-PYTHON_IMAGE="python:3.12-slim"
-# Pinned, not floating: this runs on every start, as root, on the frontend
-# network, and a compromised release of any of these would run with whatever the
-# container can reach. Bump deliberately, like any other dependency here.
-PIP_PACKAGES="python-socketio==5.16.4 python-engineio==4.14.0 websocket-client==1.9.2 bidict==0.24.1 simple-websocket==1.1.0 h11==0.16.0 wsproto==1.3.2"
+BOOTSTRAP_IMAGE="pi-uptime-kuma-bootstrap:local"
 MAX_RETRIES=90
 RETRY_INTERVAL=2
 
@@ -45,7 +41,9 @@ main() {
     started="$(docker inspect -f '{{.State.StartedAt}}' pi-uptime-kuma)"
     [ "$(($(date +%s) - $(date -d "$started" +%s 2>/dev/null || echo 0)))" -gt 60 ] || sleep 5
 
-    docker image inspect "$PYTHON_IMAGE" >/dev/null 2>&1 || docker pull "$PYTHON_IMAGE"
+    # From the layer cache once built: a fraction of a second, and no network.
+    docker build --quiet --tag "$BOOTSTRAP_IMAGE" "$PROJECT_DIR/config/uptime-kuma" >/dev/null ||
+        die "could not build $BOOTSTRAP_IMAGE from config/uptime-kuma"
 
     # Passed explicitly: the script's fallback shells out to `docker inspect`, which
     # cannot work inside this container (no docker CLI, no socket mounted), so
@@ -53,9 +51,8 @@ main() {
     HOST_NAME="${HOST_NAME:-$(get_env_value HOST_NAME)}"
     [ -n "$HOST_NAME" ] || log_warn "HOST_NAME not resolved; TLS certificate monitor will be skipped"
 
-    # The bootstrap container used to get the whole .env bind-mounted for this
-    # one value, putting every secret in the stack inside a container that
-    # installs packages from PyPI at runtime.
+    # This one value rather than the .env bind-mounted, which would put every
+    # secret in the stack inside the bootstrap container.
     ADMIN_USER="${ADMIN_USER:-$(get_env_value_clean ADMIN_USER)}"
     [ -n "$ADMIN_USER" ] || die "ADMIN_USER is not set in .env"
     export ADMIN_USER
@@ -85,8 +82,8 @@ main() {
         -e ENABLED_SERVICES="$ENABLED_SERVICES" \
         -e LOG_LEVEL="${LOG_LEVEL:-info}" \
         -e LOG_STYLE="$LOG_STYLE" \
-        "$PYTHON_IMAGE" \
-        sh -c "pip install --quiet --disable-pip-version-check --root-user-action=ignore $PIP_PACKAGES && python /bootstrap.py"
+        "$BOOTSTRAP_IMAGE" \
+        python /bootstrap.py
 }
 
 main "$@"

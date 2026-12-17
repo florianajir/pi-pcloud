@@ -167,8 +167,7 @@ ok       "enable with Uptime Kuma on succeeds"                "$rc" 0
 contains "the monitors are reconciled when Uptime Kuma runs"  "$out" "uptime-kuma-bootstrap.sh"
 
 # ...and exactly once when Uptime Kuma is itself the service being enabled: its
-# own post-start hook already ran it, and it is the most expensive hook here (a
-# throwaway container that pip-installs its client).
+# own post-start hook already ran it, and each run starts a throwaway container.
 run_rc beszel,uptime-kuma enable uptime-kuma
 ok "its own bootstrap is not run twice" \
     "$(printf '%s\n' "$out" | grep -c 'uptime-kuma-bootstrap\.sh')" 1

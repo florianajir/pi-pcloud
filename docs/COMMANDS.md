@@ -63,7 +63,7 @@ The command is a symlink to `scripts/pi-pcloud` inside the checkout, so `git pul
 
 It runs `scripts/update.sh`. In order: `git pull`, validate `.env` against the required-variable list (so a variable added upstream is caught before anything is applied), pull and rebuild the images, re-apply host files, apply in place, prune.
 
-**Images are refreshed while the stack runs.** It pulls only what `COMPOSE_PROFILES` selects, rebuilds the images built from `config/*/Dockerfile` against their updated bases, and finishes with `docker image prune -f` — dangling layers only. Expect several minutes on a Pi when base images have moved.
+**Images are refreshed while the stack runs.** It pulls only what `COMPOSE_PROFILES` selects, rebuilds the images services build from `config/*/Dockerfile` against their updated bases, and finishes with `docker image prune -f` — dangling layers only. Expect several minutes on a Pi when base images have moved.
 
 **One failed image does not cancel the others.** A plain `compose pull` aborts every pull in flight at its first error, so `scripts/pull-images.sh` — which `make update-images` and CI's smoke test use too — first fetches every image it can, then retries only what is still missing, 15 s, 30 s, 1, 2 and 4 min apart: long enough to outlast a registry's rate limit or short outage. A sixth failure stops the update before anything is rebuilt or applied. An image that could not be refreshed but is already local at the tag the checkout asks for is kept, so one registry being down does not block an update that leaves its image alone.
 
