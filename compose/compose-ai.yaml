@@ -448,7 +448,7 @@ services:
   # but its own config, no capability.
   openclaw:
     <<: *service-defaults
-    image: ghcr.io/openclaw/openclaw:2026.12.11@sha256:1007e4f4368426a401df8d30816cb06bf64ba42e0a9963c32f6ffebbee945ea5
+    image: ghcr.io/openclaw/openclaw:2026.12.13@sha256:9e97ea5550ee4ebfc5074ab11b137a77fbd685058b84813ea335c8205e4ea141
     container_name: pi-openclaw
     profiles: ["openclaw", "all"]
     # Not the image's docker-entrypoint.mjs: its `openclaw doctor --fix`
