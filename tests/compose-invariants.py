@@ -146,6 +146,22 @@ def bytes_of(value):
     return int(float(match.group(1)) * scale[match.group(2)])
 
 
+def seconds_of(value):
+    """A compose duration - "300s", "5m", or the render's "5m0s" - in seconds."""
+    parts = re.findall(r"([0-9]*\.?[0-9]+)(h|ms|m|s)", str(value))
+    if not parts or "".join(n + u for n, u in parts) != str(value).strip():
+        return None
+    scale = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+    return sum(float(n) * scale[u] for n, u in parts)
+
+
+def boot_window(repo_dir):
+    """compose.yaml's x-healthcheck-start-period, the start window every probe gets."""
+    text = Path(repo_dir, "compose.yaml").read_text()
+    match = re.search(r"^x-healthcheck-start-period:\s*&\S+\s+(\S+)\s*$", text, re.M)
+    return seconds_of(match.group(1)) if match else None
+
+
 def bind_sources(service):
     """The host paths a service reads: its env_file entries and its bind mounts.
 
@@ -173,11 +189,14 @@ def project(service):
 
     An allowlist rather than a blocklist: a compose release that adds another
     field carrying a credential is safe here by default. healthcheck collapses
-    to a boolean because only its presence is ever asked about, and labels keep
+    to whether it names a test, the one thing ever asked about: a block that
+    only sets timers runs the image's probe, if the image has one. Labels keep
     the traefik keys only - homepage's carry widget API keys. `deploy` keeps its
     key names and not their values, so a finding can say which subsection is
     there without echoing anything from it.
     """
+    healthcheck = service.get("healthcheck") or {}
+    probed = bool(healthcheck) and not healthcheck.get("disable")
     return {
         "deploy_keys": sorted((service.get("deploy") or {}).keys()),
         "ports": [port for port in (service.get("ports") or []) if isinstance(port, dict)],
@@ -187,7 +206,9 @@ def project(service):
         "image": service.get("image"),
         "has_build": bool(service.get("build")),
         "skips_update_check": labels_of(service).get("dockhand.update") == "false",
-        "has_healthcheck": bool(service.get("healthcheck")),
+        "has_healthcheck": bool(healthcheck.get("test")),
+        # A duration, never a credential. None when nothing is probed.
+        "start_period": healthcheck.get("start_period", "0s") if probed else None,
         # A service name, never a credential - and the one thing that says which
         # containers a recreate cannot leave behind. See recreate_mapping_gaps.
         "network_mode": service.get("network_mode"),
@@ -899,6 +920,22 @@ def main():
                 report("HEALTH", f"{name} waits on {target}, which this profile does not render")
             elif not services[target]["has_healthcheck"] and target not in IMAGE_HEALTHCHECK:
                 report("HEALTH", f"{name} waits for {target} to be healthy, but {target} declares no healthcheck")
+
+    window = boot_window(repo_dir)
+    if window is None:
+        report("HEALTH", "compose.yaml defines no x-healthcheck-start-period, so no start window is checked")
+    for name, service in sorted(services.items()):
+        if window is None or service["start_period"] is None:
+            continue
+        seconds = seconds_of(service["start_period"])
+        if seconds is None:
+            report("HEALTH", f"{name}'s start_period {service['start_period']!r} is not a duration this check reads")
+        elif seconds < window:
+            report(
+                "HEALTH",
+                f"{name}'s start_period is shorter than x-healthcheck-start-period ({window:g} s): "
+                "a slow cold boot turns it healthy one interval late",
+            )
 
     if health_deps < MIN_HEALTH_DEPS:
         report("FLOOR", f"found only {health_deps} service_healthy dependencies, expected at least {MIN_HEALTH_DEPS}")

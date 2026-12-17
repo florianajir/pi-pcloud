@@ -87,9 +87,10 @@ replaced, and it is the only place these trade-offs are recorded.
   `make update` to recreate this container alone instead of the whole stack
   (step 10)
 - `expose`, not `ports` — everything reaches the LAN through Traefik
-- healthcheck built on an `x-healthcheck-*` anchor; check which tools the image
-  actually ships first (curl/wget/bash/nc/python3 vary widely, and `CMD-SHELL`
-  runs `/bin/sh`, so `/dev/tcp` needs `["CMD", "bash", "-c", ...]`)
+- healthcheck built on an `x-healthcheck-*` anchor, keeping its start window;
+  check which tools the image actually ships first (curl/wget/bash/nc/python3
+  vary widely, and `CMD-SHELL` runs `/bin/sh`, so `/dev/tcp` needs
+  `["CMD", "bash", "-c", ...]`)
 - `mem_limit` from the step 0 measurement, `cpu_shares: *cpu-prio-<tier>` and
   `oom_score_adj: *oom-score-<tier>`; never a `deploy:` block, which compose
   ignores outside swarm

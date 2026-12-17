@@ -21,26 +21,27 @@ x-oom-score-critical: &oom-score-critical -1000
 x-oom-score-important: &oom-score-important -500
 x-oom-score-deprioritize: &oom-score-deprioritize 500
 
+x-healthcheck-start-period: &healthcheck-start-period 300s
 x-healthcheck-default: &healthcheck-default
   interval: 60s
   timeout: 10s
   retries: 3
-  start_period: 20s
+  start_period: *healthcheck-start-period
 x-healthcheck-light: &healthcheck-light
   interval: 90s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-relaxed: &healthcheck-relaxed
   interval: 120s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-fast: &healthcheck-fast
   interval: 30s
   timeout: 10s
   retries: 3
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 services:
   # Inference backend for open-webui: Gemma 4 E2B on the CPU. llama.cpp's own
@@ -93,8 +94,6 @@ services:
       <<: *healthcheck-relaxed
       # /health is 503 while the weights load, 200 once a slot is free.
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
-      start_period: 120s
-      start_interval: 5s
     labels:
       # No homepage.href: an API, not a page. mdi- icons: dashboard-icons has
       # none for these.
@@ -135,7 +134,6 @@ services:
       <<: *healthcheck-relaxed
       # No curl or wget in the image.
       test: ["CMD", "python3", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health').read()"]
-      start_period: 30s
     labels:
       - "dockhand.update=false"
       - "homepage.group=AI"
@@ -174,7 +172,6 @@ services:
       <<: *healthcheck-relaxed
       # /health is 503 until the model is resident, ~5s from start.
       test: ["CMD", "python3", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health').read()"]
-      start_period: 60s
     labels:
       - "dockhand.update=false"
       - "homepage.group=AI"
@@ -238,7 +235,6 @@ services:
     healthcheck:
       <<: *healthcheck-relaxed
       test: ["CMD", "python3", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health').read()"]
-      start_period: 20s
     labels:
       - "dockhand.update=false"
       - "homepage.group=AI"
@@ -340,10 +336,6 @@ services:
     healthcheck:
       <<: *healthcheck-relaxed
       test: ["CMD", "curl", "-fsS", "http://localhost:8080"]
-      # It answers only once torch and the embedding model are loaded, ~3 min on
-      # a CI runner. Docker probes every 5 s within start_period, so it turns
-      # healthy as soon as it answers, not at the next 2-minute probe.
-      start_period: 300s
     labels:
       - "homepage.group=AI"
       - "homepage.name=Open WebUI"
@@ -515,7 +507,6 @@ services:
       <<: *healthcheck-relaxed
       # Liveness only: a disconnected Matrix channel shows on /readyz.
       test: ["CMD", "node", "dist/docker-healthcheck.js"]
-      start_period: 120s
     labels:
       - "homepage.group=Communication"
       - "homepage.name=Assistant"
