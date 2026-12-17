@@ -390,8 +390,10 @@ def configure_pocketbase_settings(email: str, password: str) -> None:
     if not token:
         log_warn("Could not authenticate as Beszel superuser; skipping PocketBase settings")
         return
+    # Sent on every start: GET /api/settings redacts the SMTP and S3 secrets, so
+    # a rotated one cannot be told from the one in place.
     Hub(token).send("PATCH", "/api/settings", build_pocketbase_settings_payload())
-    log_debug("PocketBase settings reconciled from .env")
+    log_debug("PocketBase settings reasserted from .env (its secrets cannot be read back to compare)")
 
 
 # --- System visibility ---
@@ -454,7 +456,8 @@ def sync_system_user_access(hub: Hub) -> None:
 
 
 def build_user_settings_patches(records: list[dict], webhook_url: str) -> list[tuple[str, dict]]:
-    """(record_id, patch) for every user_settings record needing the webhook.
+    """(record_id, patch) for every user_settings record whose webhooks differ
+    from the ones wanted.
 
     Every ntfy webhook this script owns (same host, beszel user) is dropped
     whatever its topic, so the configured topic stays authoritative: matching on
@@ -468,13 +471,12 @@ def build_user_settings_patches(records: list[dict], webhook_url: str) -> list[t
         if not record_id:
             continue
         settings = item.get("settings") or {}
-        webhooks = [
-            webhook
-            for webhook in (settings.get("webhooks") or [])
-            if not _is_own_ntfy_webhook(urlparse(webhook), target)
-        ]
+        current = settings.get("webhooks") or []
+        webhooks = [webhook for webhook in current if not _is_own_ntfy_webhook(urlparse(webhook), target)]
         if webhook_url not in webhooks:
             webhooks.append(webhook_url)
+        if webhooks == current:
+            continue
         settings["webhooks"] = webhooks
         patches.append((record_id, {"settings": settings}))
     return patches
@@ -520,16 +522,19 @@ def configure_ntfy_webhook_and_alerts(hub: Hub) -> None:
     webhook_url = f"ntfy://beszel:{quote(ntfy_password, safe='')}@ntfy/{quote(topic, safe='')}?scheme={NTFY_SCHEME}"
 
     log_debug("Ensuring Beszel notification webhook is configured for all users")
-    patches = build_user_settings_patches(hub.records("user_settings"), webhook_url)
-    if not patches:
+    records = hub.records("user_settings")
+    if not records:
         log_warn("No user_settings records found; skipping notifications webhook bootstrap")
+    patches = build_user_settings_patches(records, webhook_url)
+    if records and not patches:
+        log_debug("Every user already has the ntfy webhook")
     for record_id, patch in patches:
         try:
             hub.send("PATCH", f"/api/collections/user_settings/records/{record_id}", patch)
         except CurlError as exc:
             log_warn(f"Failed to configure ntfy webhook for user_settings id={record_id}: {exc}")
             continue
-        log_debug(f"Configured ntfy webhook for user_settings id={record_id}")
+        log(f"Configured ntfy webhook for user_settings id={record_id}")
 
     log_debug("Ensuring default resource alerts are configured")
     systems = hub.records("systems", fields="id")
