@@ -704,7 +704,8 @@ upsert_dockhand_notifications_db() {
 }
 
 verify_dockhand_oidc_db() {
-    local oidc_id enabled client_id issuer_url redirect_uri scopes username_claim email_claim display_name_claim admin_claim admin_value
+    local expected_secret="$1"
+    local oidc_id enabled client_id client_secret issuer_url redirect_uri scopes username_claim email_claim display_name_claim admin_claim admin_value
 
     oidc_id="$(find_dockhand_oidc_id_db || true)"
     if [ -z "$oidc_id" ]; then
@@ -713,6 +714,7 @@ verify_dockhand_oidc_db() {
 
     enabled="$(dockhand_db_scalar "SELECT enabled FROM oidc_config WHERE id = ${oidc_id};")"
     client_id="$(dockhand_db_scalar "SELECT client_id FROM oidc_config WHERE id = ${oidc_id};")"
+    client_secret="$(dockhand_db_scalar "SELECT client_secret FROM oidc_config WHERE id = ${oidc_id};")"
     issuer_url="$(dockhand_db_scalar "SELECT issuer_url FROM oidc_config WHERE id = ${oidc_id};")"
     redirect_uri="$(dockhand_db_scalar "SELECT redirect_uri FROM oidc_config WHERE id = ${oidc_id};")"
     scopes="$(dockhand_db_scalar "SELECT scopes FROM oidc_config WHERE id = ${oidc_id};")"
@@ -724,6 +726,7 @@ verify_dockhand_oidc_db() {
 
     [ "$enabled" = "1" ] || return 1
     [ "$client_id" = "$OIDC_CLIENT_ID_VAL" ] || return 1
+    [ "$client_secret" = "$expected_secret" ] || return 1
     [ "$issuer_url" = "$OIDC_ISSUER_URL" ] || return 1
     [ "$redirect_uri" = "$OIDC_REDIRECT_URI" ] || return 1
     [ "$(printf '%s' "$scopes" | tr -s ' ')" = "$(printf '%s' "$OIDC_SCOPES" | tr -s ' ')" ] || return 1
@@ -835,15 +838,31 @@ configure_dockhand_via_api() {
     return 0
 }
 
+# Writes a setting only when its check fails, then checks it again: a write
+# that does not take fails the hook instead of leaving the drift in place.
+converge_dockhand_db() {
+    local what="$1" check="$2" apply="$3"
+    shift 3
+
+    if "$check" "$@"; then
+        log_debug "Dockhand $what already in place"
+        return 0
+    fi
+    "$apply" "$@" || return 1
+    if ! "$check" "$@"; then
+        log_error "Dockhand $what still differs after the update"
+        return 1
+    fi
+    log "Updated Dockhand $what"
+}
+
 configure_dockhand_via_db() {
     local oidc_client_secret="$1"
 
-    upsert_dockhand_oidc_provider_db "$oidc_client_secret" || return 1
-    configure_dockhand_timezone_db || return 1
-    upsert_dockhand_notifications_db || return 1
-    enable_dockhand_auth_with_oidc_default_db || return 1
-
-    return 0
+    converge_dockhand_db "OIDC provider" verify_dockhand_oidc_db upsert_dockhand_oidc_provider_db "$oidc_client_secret" || return 1
+    converge_dockhand_db "timezone" verify_dockhand_timezones_db configure_dockhand_timezone_db || return 1
+    converge_dockhand_db "ntfy notification" verify_dockhand_notifications_db upsert_dockhand_notifications_db || return 1
+    converge_dockhand_db "auth settings" verify_dockhand_auth_settings_db enable_dockhand_auth_with_oidc_default_db || return 1
 }
 
 main() {
@@ -920,36 +939,16 @@ main() {
         die "Failed to build Dockhand OIDC payload"
     }
 
-    if [ "$used_db_fallback" = "true" ]; then
-        configure_dockhand_via_db "$oidc_client_secret" || {
-            die "Failed to configure Dockhand via database fallback"
-        }
+    # The database path checks each setting itself; the API's writes are
+    # checked here, against the database they land in.
+    if [ "$used_db_fallback" = "false" ] && configure_dockhand_via_api "$dockhand_cookie" "$oidc_payload"; then
+        verify_dockhand_oidc_db "$oidc_client_secret" || die "Dockhand OIDC verification failed after settings update"
+        verify_dockhand_auth_settings_db || die "Dockhand auth settings verification failed after update"
+        verify_dockhand_timezones_db || die "Dockhand timezone verification failed after update"
+        verify_dockhand_notifications_db || die "Dockhand ntfy notification verification failed after update"
     else
-        configure_dockhand_via_api "$dockhand_cookie" "$oidc_payload" || {
-            log_warn "API-based Dockhand bootstrap failed; retrying via database fallback"
-            used_db_fallback="true"
-            configure_dockhand_via_db "$oidc_client_secret" || {
-                die "Failed to configure Dockhand via database fallback"
-            }
-        }
-    fi
-
-    oidc_defaults "$HOST_NAME"
-
-    if ! verify_dockhand_oidc_db; then
-        die "Dockhand OIDC verification failed after settings update"
-    fi
-
-    if ! verify_dockhand_auth_settings_db; then
-        die "Dockhand auth settings verification failed after update"
-    fi
-
-    if ! verify_dockhand_timezones_db; then
-        die "Dockhand timezone verification failed after update"
-    fi
-
-    if ! verify_dockhand_notifications_db; then
-        die "Dockhand ntfy notification verification failed after update"
+        [ "$used_db_fallback" = "true" ] || log_warn "API-based Dockhand bootstrap failed; retrying via database fallback"
+        configure_dockhand_via_db "$oidc_client_secret" || die "Failed to configure Dockhand via database fallback"
     fi
 
     if ! verify_dockhand_auth_public_session; then
