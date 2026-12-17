@@ -83,6 +83,7 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Audiobookshelf** | Audiobook player for `download/audiobooks/`, with Audible metadata matching and progress sync | users |
 | **Lidarr** | Music manager: follows artists, searches the indexers Prowlarr syncs to it for their albums, new releases included, and imports what qBittorrent downloads into `download/music/` | users |
 | **Navidrome** | Music server for `download/music/`: web player, per-account playlists, favourites and play counts, and the Subsonic API the mobile apps speak | users, and Subsonic clients |
+| **Trackhop** | Playlist sync: copies each person's streaming playlists (YouTube Music and others) into their Navidrome account on a schedule, and sends the songs the library lacks to Lidarr | users, one Trackhop each |
 | **FreshRSS** | RSS/Atom reader; per-account subscriptions and read state in Postgres, refreshed by its own cron | users, and Google Reader API clients |
 | **SearXNG** | Metasearch: forwards a query to many upstream search engines and merges the answers; keeps no index and no accounts | users (browser and Homepage), and Open WebUI's web search |
 | **Maigret** | Username search: checks which of thousands of sites hold an account under a name, and reports the profiles it finds as a graph and as HTML, PDF, CSV and JSON files. Searches, reports and saved settings live on a tmpfs and are gone after a restart. A weekly check sends each chat user the breaches and accounts found for their email address ([details](AI.md#the-weekly-check)) | admins (LAN-only + 2FA), and the assistant's `maigret_search` |
@@ -405,8 +406,34 @@ instead of copying it.
   file watcher, with no scheduled scan.
 
 The music itself is not backed up. Backrest keeps Lidarr's database (the artists
-followed and their albums, from which Lidarr can fetch the library again) and
-Navidrome's (accounts, playlists, favourites, play counts).
+followed and their albums, from which Lidarr can fetch the library again),
+Navidrome's (accounts, playlists, favourites, play counts) and Trackhop's data.
+
+### Playlist sync: Trackhop
+
+Trackhop copies a streaming playlist into a Navidrome account on a schedule. A song the
+library lacks goes on its "missing" list, which it sends to Lidarr after each sync; the
+song joins the playlist at the first sync after Lidarr imports it.
+
+- **One Trackhop per person.** With `SONGPORT_MULTIUSER=true`, the admin (`ADMIN_USER`
+  with `PASSWORD`) adds the others from its Users page, and each person connects their
+  own streaming and Navidrome accounts and sees only their own syncs. It has no OIDC,
+  so its router carries `lan@docker` only. `make rotate-password-full` recreates it for
+  the admin's new password; the others choose theirs.
+- **Lidarr gets the album of each missing song, not the artist's discography.**
+  Trackhop looks the song up on MusicBrainz and asks Lidarr for the single or the album
+  that holds it, and adds an artist Lidarr lacks with "Monitor New Albums" off. Lidarr's
+  Standard metadata profile has no singles, so it is the album.
+- **`scripts/trackhop-bootstrap.py` links each person's Trackhop to Lidarr** through the
+  `trackhop` command, and turns off the update check. Neither that command nor the API
+  lists the people, so the hook reads their folders under `data/trackhop/users/`:
+  someone added later is linked at the next start, or by
+  `make enable trackhop`. A person whose "API and command line" permission is unticked
+  is skipped with a warning. Trackhop sends a saved Lidarr key only to the address it
+  was saved with, and never shows it again.
+- **YouTube Music goes through Google's YouTube Data API**, with a Google OAuth client
+  each person creates for their own account. Trackhop's cookie-based connectors also
+  reach it, but those cookies give full access to the Google account.
 
 ### Kapowarr folder naming
 

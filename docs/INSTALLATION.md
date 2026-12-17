@@ -186,7 +186,7 @@ admin (Tuwunel's `grant_admin_to_first_user`) and is joined to its admin room, w
   Tuwunel points at LiveKit. Earlier Element X releases cannot get a call token from Tuwunel.
 - **Nobody outside this server can join a room or message one** — federation is off.
 
-### 8. Music — follow artists, then add accounts
+### 8. Music — follow artists, add accounts, sync playlists
 
 `scripts/lidarr-bootstrap.py` gives Lidarr its `download/music/` root folder, qBittorrent
 when it runs, and registers it in Prowlarr, so the indexers you add there reach Lidarr on
@@ -198,6 +198,23 @@ Navidrome, at `https://music.<HOST_NAME>`, is provisioned with one admin, `ADMIN
 `PASSWORD`. It has no SSO: create an account for each family member from its **Users**
 page. On a phone, any [Subsonic or OpenSubsonic app](https://www.navidrome.org/apps/)
 signs in with that account at the same address, over the LAN or the tailnet.
+
+Trackhop, at `https://playlists.<HOST_NAME>`, copies each person's streaming playlists
+into their Navidrome account. Sign in as `ADMIN_USER` / `PASSWORD`, add each family
+member in **Users** and send them the invitation link it makes. Untick **Unofficial
+connectors**, which sign in with browser cookies that open the whole Google account, and
+keep **API and command line**, through which the stack links their Trackhop to Lidarr.
+Then each person, in their own Trackhop:
+
+1. connects **YouTube Music (Google API)** with a Google key of their own, made once by
+   following [Trackhop's guide](https://github.com/xlollx/Trackhop/blob/main/docs/guide/youtube-google-key.md);
+2. connects **Subsonic / Navidrome** with the address `http://pi-navidrome:4533` and
+   their Navidrome account;
+3. makes a sync from each playlist to Navidrome, daily.
+
+Lidarr then fetches the album of every song the library lacks, and the song joins the
+playlist at the first sync after the import. Each person's Trackhop is linked to Lidarr
+at the next start; run `make enable trackhop` to link someone you just added.
 
 ## Next steps
 

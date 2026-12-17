@@ -937,6 +937,8 @@ main() {
         recreate pihole
         recreate beszel
         recreate homepage
+        # Trackhop's admin signs in with SONGPORT_PASSWORD, read at start.
+        recreate trackhop
         rotate_ntfy
 
         log "=== Live API credential updates (no recreate needed) ==="

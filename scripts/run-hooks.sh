@@ -126,6 +126,7 @@ kavita:kavita-library-bootstrap.sh
 shelfmark:shelfmark-settings-bootstrap.sh
 audiobookshelf:audiobookshelf-bootstrap.sh
 navidrome:navidrome-bootstrap.py
+trackhop:trackhop-bootstrap.py
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
 openclaw:openclaw-bootstrap.py
