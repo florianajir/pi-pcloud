@@ -144,7 +144,7 @@ configure_oidc_only_login() {
         php occ --no-interaction config:app:set user_oidc allow_multiple_user_backends --type=string --value=0 \
         >/dev/null
 
-    log_debug "Configured Nextcloud for OIDC-only login redirect"
+    log "Configured Nextcloud for OIDC-only login redirect"
 }
 
 verify_oidc_only_login() {
@@ -200,10 +200,11 @@ main() {
         die "OIDC provider verification failed"
     fi
 
-    configure_oidc_only_login
-
-    if ! verify_oidc_only_login; then
-        die "OIDC-only login verification failed"
+    if verify_oidc_only_login; then
+        log_debug "Nextcloud already redirects to OIDC only"
+    else
+        configure_oidc_only_login
+        verify_oidc_only_login || die "OIDC-only login verification failed"
     fi
 
     log_debug "Nextcloud OIDC configured successfully"
