@@ -2,7 +2,7 @@
 # every start, so a release reaches it only through a pull request whose CI
 # boot runs the bootstrap.
 python-socketio==5.16.4
-python-engineio==4.14.0
+python-engineio==4.15.3
 websocket-client==1.9.2
 bidict==0.24.1
 simple-websocket==1.1.0
