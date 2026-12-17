@@ -333,7 +333,7 @@ upsert_dockhand_oidc_provider_db() {
                    updated_at=CURRENT_TIMESTAMP
              WHERE id=${oidc_id};
         "
-        log_debug "Updated Dockhand OIDC provider '$OIDC_PROVIDER_NAME' via database fallback"
+        log_debug "Dockhand OIDC provider '$OIDC_PROVIDER_NAME' reasserted (Dockhand encrypts the client secret, so it cannot be read back to compare)"
     else
         dockhand_db_exec "
             INSERT INTO oidc_config (
@@ -704,8 +704,7 @@ upsert_dockhand_notifications_db() {
 }
 
 verify_dockhand_oidc_db() {
-    local expected_secret="$1"
-    local oidc_id name enabled client_id client_secret issuer_url redirect_uri scopes username_claim email_claim display_name_claim admin_claim admin_value
+    local oidc_id name enabled client_id issuer_url redirect_uri scopes username_claim email_claim display_name_claim admin_claim admin_value
 
     oidc_id="$(find_dockhand_oidc_id_db || true)"
     if [ -z "$oidc_id" ]; then
@@ -715,7 +714,6 @@ verify_dockhand_oidc_db() {
     name="$(dockhand_db_scalar "SELECT name FROM oidc_config WHERE id = ${oidc_id};")"
     enabled="$(dockhand_db_scalar "SELECT enabled FROM oidc_config WHERE id = ${oidc_id};")"
     client_id="$(dockhand_db_scalar "SELECT client_id FROM oidc_config WHERE id = ${oidc_id};")"
-    client_secret="$(dockhand_db_scalar "SELECT client_secret FROM oidc_config WHERE id = ${oidc_id};")"
     issuer_url="$(dockhand_db_scalar "SELECT issuer_url FROM oidc_config WHERE id = ${oidc_id};")"
     redirect_uri="$(dockhand_db_scalar "SELECT redirect_uri FROM oidc_config WHERE id = ${oidc_id};")"
     scopes="$(dockhand_db_scalar "SELECT scopes FROM oidc_config WHERE id = ${oidc_id};")"
@@ -728,7 +726,6 @@ verify_dockhand_oidc_db() {
     [ "$name" = "$OIDC_PROVIDER_NAME" ] || return 1
     [ "$enabled" = "1" ] || return 1
     [ "$client_id" = "$OIDC_CLIENT_ID_VAL" ] || return 1
-    [ "$client_secret" = "$expected_secret" ] || return 1
     [ "$issuer_url" = "$OIDC_ISSUER_URL" ] || return 1
     [ "$redirect_uri" = "$OIDC_REDIRECT_URI" ] || return 1
     [ "$(printf '%s' "$scopes" | tr -s ' ')" = "$(printf '%s' "$OIDC_SCOPES" | tr -s ' ')" ] || return 1
@@ -846,14 +843,13 @@ configure_dockhand_via_api() {
 # that does not take fails the hook instead of leaving the drift in place.
 converge_dockhand_db() {
     local what="$1" check="$2" apply="$3"
-    shift 3
 
-    if "$check" "$@"; then
+    if "$check"; then
         log_debug "Dockhand $what already in place"
         return 0
     fi
-    "$apply" "$@" || return 1
-    if ! "$check" "$@"; then
+    "$apply" || return 1
+    if ! "$check"; then
         log_error "Dockhand $what still differs after the update"
         return 1
     fi
@@ -863,7 +859,14 @@ converge_dockhand_db() {
 configure_dockhand_via_db() {
     local oidc_client_secret="$1"
 
-    converge_dockhand_db "OIDC provider" verify_dockhand_oidc_db upsert_dockhand_oidc_provider_db "$oidc_client_secret" || return 1
+    # Written on every run, like Nextcloud's provider: Dockhand encrypts the
+    # client secret each time it starts, so a rotated one cannot be told from
+    # the one in place.
+    upsert_dockhand_oidc_provider_db "$oidc_client_secret" || return 1
+    verify_dockhand_oidc_db || {
+        log_error "Dockhand OIDC verification failed after settings update"
+        return 1
+    }
     converge_dockhand_db "timezone" verify_dockhand_timezones_db configure_dockhand_timezone_db || return 1
     converge_dockhand_db "ntfy notification" verify_dockhand_notifications_db upsert_dockhand_notifications_db || return 1
     converge_dockhand_db "auth settings" verify_dockhand_auth_settings_db enable_dockhand_auth_with_oidc_default_db || return 1
@@ -946,7 +949,7 @@ main() {
     # The database path checks each setting itself; the API's writes are
     # checked here, against the database they land in.
     if [ "$used_db_fallback" = "false" ] && configure_dockhand_via_api "$dockhand_cookie" "$oidc_payload"; then
-        verify_dockhand_oidc_db "$oidc_client_secret" || die "Dockhand OIDC verification failed after settings update"
+        verify_dockhand_oidc_db || die "Dockhand OIDC verification failed after settings update"
         verify_dockhand_auth_settings_db || die "Dockhand auth settings verification failed after update"
         verify_dockhand_timezones_db || die "Dockhand timezone verification failed after update"
         verify_dockhand_notifications_db || die "Dockhand ntfy notification verification failed after update"
