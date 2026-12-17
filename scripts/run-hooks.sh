@@ -90,6 +90,7 @@ shelfmark:shelfmark-pre-start.sh
 audiobookshelf:audiobookshelf-pre-start.sh
 lidarr:lidarr-pre-start.sh
 navidrome:navidrome-pre-start.sh
+yubal:yubal-pre-start.sh
 paperless:paperless-pre-start.py
 nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh

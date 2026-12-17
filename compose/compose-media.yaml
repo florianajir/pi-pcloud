@@ -994,6 +994,9 @@ services:
       # Playlists also hold plain YouTube videos (live sets, clips, uploads),
       # skipped by default; they land in _Unofficial/.
       - YUBAL_DOWNLOAD_UGC=true
+      # The default, any origin with credentials, lets a page on any other
+      # subdomain drive the API with the visitor's Authelia session.
+      - 'YUBAL_CORS_ORIGINS=["https://ytdl.${HOST_NAME:-pi.lan}"]'
     volumes:
       - ${DATA_LOCATION:-./data}/download/youtube-music:/app/data
       - ${DATA_LOCATION:-./data}/yubal:/app/config
