@@ -82,8 +82,9 @@ Every routed service follows the same path: TLS at Traefik, then the `lan` IP al
 | **Shelfmark** | Book and audiobook search; files what it downloads into the Kavita Books library | users |
 | **Audiobookshelf** | Audiobook player for `download/audiobooks/`, with Audible metadata matching and progress sync | users |
 | **Lidarr** | Music manager: follows artists, searches the indexers Prowlarr syncs to it for their albums, new releases included, and imports what qBittorrent downloads into `download/music/` | users |
-| **Navidrome** | Music server for `download/music/`: web player, per-account playlists, favourites and play counts, and the Subsonic API the mobile apps speak | users, and Subsonic clients |
-| **Trackhop** | Playlist sync: copies each person's streaming playlists (YouTube Music and others) into their Navidrome account on a schedule, and sends the songs the library lacks to Lidarr | users, one Trackhop each |
+| **Navidrome** | Music server for `download/music/` and `download/youtube-music/`: web player, per-account playlists, favourites and play counts, and the Subsonic API the mobile apps speak | users, and Subsonic clients |
+| **Trackhop** | Playlist sync: copies each person's streaming playlists (YouTube Music and others) into their Navidrome account on a schedule, and lists the songs the library lacks, for Lidarr | users, one Trackhop each |
+| **yubal** | YouTube Music downloader: follows playlists and downloads their new songs every night, one file per song, into `download/youtube-music/` | users |
 | **FreshRSS** | RSS/Atom reader; per-account subscriptions and read state in Postgres, refreshed by its own cron | users, and Google Reader API clients |
 | **SearXNG** | Metasearch: forwards a query to many upstream search engines and merges the answers; keeps no index and no accounts | users (browser and Homepage), and Open WebUI's web search |
 | **Maigret** | Username search: checks which of thousands of sites hold an account under a name, and reports the profiles it finds as a graph and as HTML, PDF, CSV and JSON files. Searches, reports and saved settings live on a tmpfs and are gone after a restart. A weekly check sends each chat user the breaches and accounts found for their email address ([details](AI.md#the-weekly-check)) | admins (LAN-only + 2FA), and the assistant's `maigret_search` |
@@ -215,6 +216,7 @@ root and a software torrent's installer tree becomes a list of series.
 | `download/audiobooks/` | the `audiobooks` qBittorrent category, and Shelfmark (`DESTINATION_AUDIOBOOK`); read by **Audiobookshelf**, not Kavita | no |
 | `download/shelfmark/` | qBittorrent's `shelfmark` and `shelfmark-audiobooks` categories, where Shelfmark's own grabs land before import | no |
 | `download/music/` | Lidarr's imports; read by **Navidrome**, not Kavita | no |
+| `download/youtube-music/` | yubal; read by **Navidrome**, not Kavita | no |
 | `download/lidarr/` | qBittorrent's `lidarr` category, where Lidarr's grabs land before import | no |
 | `download/prowlarr/` | qBittorrent's `prowlarr` category (Prowlarr's default) | no |
 | `download/incomplete/` | qBittorrent's temp path | no |
@@ -402,27 +404,31 @@ instead of copying it.
   it in step. Navidrome is routed before that post-start hook runs: if someone on the
   LAN claims the first-run page in between, the hook fails because `ADMIN_USER` cannot
   sign in. Family members get accounts from that admin, in the UI.
-- **Navidrome reads `download/music/` read-only** and picks each import up through its
-  file watcher, with no scheduled scan.
+- **Navidrome reads `download/music/` and `download/youtube-music/` read-only**, as
+  `/music/lidarr` and `/music/youtube`, and picks each new file up through its file
+  watcher, with no scheduled scan. It imports no M3U file: Trackhop makes each person's
+  playlists, and yubal's would come back as duplicates owned by the admin.
 
 The music itself is not backed up. Backrest keeps Lidarr's database (the artists
 followed and their albums, from which Lidarr can fetch the library again),
-Navidrome's (accounts, playlists, favourites, play counts) and Trackhop's data.
+Navidrome's (accounts, playlists, favourites, play counts), Trackhop's data and the
+playlists yubal follows, from which it downloads the songs again.
 
 ### Playlist sync: Trackhop
 
 Trackhop copies a streaming playlist into a Navidrome account on a schedule. A song the
-library lacks goes on its "missing" list, which it sends to Lidarr after each sync; the
-song joins the playlist at the first sync after Lidarr imports it.
+library lacks goes on its "missing" list; it joins the playlist at the first sync after
+yubal downloads it or Lidarr imports its album.
 
 - **One Trackhop per person.** With `SONGPORT_MULTIUSER=true`, the admin (`ADMIN_USER`
   with `PASSWORD`) adds the others from its Users page, and each person connects their
   own streaming and Navidrome accounts and sees only their own syncs. It has no OIDC,
   so its router carries `lan@docker` only. `make rotate-password-full` recreates it for
   the admin's new password; the others choose theirs.
-- **Lidarr gets the album of each missing song, not the artist's discography.**
-  Trackhop looks the song up on MusicBrainz and asks Lidarr for the single or the album
-  that holds it, and adds an artist Lidarr lacks with "Monitor New Albums" off. Lidarr's
+- **Each person chooses what goes to Lidarr**, from the missing list: automatic sending
+  stays off, because Lidarr fetches whole albums. Trackhop looks each song up on
+  MusicBrainz and asks Lidarr for the single or the album that holds it, not the artist's
+  discography, and adds an artist Lidarr lacks with "Monitor New Albums" off. Lidarr's
   Standard metadata profile has no singles, so it is the album.
 - **`scripts/trackhop-bootstrap.py` links each person's Trackhop to Lidarr**, and turns off
   the update check. It reads their settings with the `trackhop` command, and saves the
@@ -436,6 +442,27 @@ song joins the playlist at the first sync after Lidarr imports it.
 - **YouTube Music goes through Google's YouTube Data API**, with a Google OAuth client
   each person creates for their own account. Trackhop's cookie-based connectors also
   reach it, but those cookies give full access to the Google account.
+
+### Song downloads: yubal
+
+yubal follows YouTube Music playlists and, every night at midnight, downloads the songs
+added since, one file per song, tagged with YouTube Music's artist, album and year, into
+`download/youtube-music/`. Navidrome picks them up, and Trackhop's next sync puts them in
+each person's playlist. Lidarr, which fetches whole albums, is for the albums wanted complete.
+
+- **Out of Lidarr's root folder.** Lidarr rescans `download/music/` every day and claims
+  the files it recognises as its own; Navidrome mounts the two folders side by side
+  instead.
+- **Lossy, from YouTube**: Opus at about 128 kbps, some 3 MB a song, stored once however
+  many playlists hold it. Plain YouTube videos in a playlist (live sets, clips, uploads)
+  are downloaded too, into `_Unofficial/`.
+- **No cookies.** Without a Google sign-in, yubal reads public and unlisted playlists
+  only: neither private ones nor Liked Music. Cookies would open the whole Google account
+  to it, and Google may block an account used that way.
+- **No accounts of its own**: anyone who passes Authelia (`one_factor`) can follow or drop
+  a playlist, and every playlist fills the shared library.
+- **A download job stops after 30 minutes**, about 140 songs; the next night resumes where
+  it stopped, so a large playlist's first download spreads over several nights.
 
 ### Kapowarr folder naming
 
