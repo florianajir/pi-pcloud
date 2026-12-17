@@ -705,13 +705,14 @@ upsert_dockhand_notifications_db() {
 
 verify_dockhand_oidc_db() {
     local expected_secret="$1"
-    local oidc_id enabled client_id client_secret issuer_url redirect_uri scopes username_claim email_claim display_name_claim admin_claim admin_value
+    local oidc_id name enabled client_id client_secret issuer_url redirect_uri scopes username_claim email_claim display_name_claim admin_claim admin_value
 
     oidc_id="$(find_dockhand_oidc_id_db || true)"
     if [ -z "$oidc_id" ]; then
         return 1
     fi
 
+    name="$(dockhand_db_scalar "SELECT name FROM oidc_config WHERE id = ${oidc_id};")"
     enabled="$(dockhand_db_scalar "SELECT enabled FROM oidc_config WHERE id = ${oidc_id};")"
     client_id="$(dockhand_db_scalar "SELECT client_id FROM oidc_config WHERE id = ${oidc_id};")"
     client_secret="$(dockhand_db_scalar "SELECT client_secret FROM oidc_config WHERE id = ${oidc_id};")"
@@ -724,6 +725,7 @@ verify_dockhand_oidc_db() {
     admin_claim="$(dockhand_db_scalar "SELECT COALESCE(admin_claim, '') FROM oidc_config WHERE id = ${oidc_id};")"
     admin_value="$(dockhand_db_scalar "SELECT COALESCE(admin_value, '') FROM oidc_config WHERE id = ${oidc_id};")"
 
+    [ "$name" = "$OIDC_PROVIDER_NAME" ] || return 1
     [ "$enabled" = "1" ] || return 1
     [ "$client_id" = "$OIDC_CLIENT_ID_VAL" ] || return 1
     [ "$client_secret" = "$expected_secret" ] || return 1
@@ -774,7 +776,7 @@ normalize_json() {
 }
 
 verify_dockhand_notifications_db() {
-    local notification_id enabled url desired_event_types current_event_types env_enabled env_id
+    local notification_id name enabled url desired_event_types current_event_types env_enabled env_id
 
     dockhand_notification_defaults
     if [ ! -f "$NTFY_ENV_FILE" ] || [ -z "$DOCKHAND_NTFY_PASSWORD" ] || [ -z "$DOCKHAND_NTFY_URL" ]; then
@@ -786,9 +788,11 @@ verify_dockhand_notifications_db() {
         return 1
     fi
 
+    name="$(dockhand_db_scalar "SELECT name FROM notification_settings WHERE id = ${notification_id};")"
     enabled="$(dockhand_db_scalar "SELECT enabled FROM notification_settings WHERE id = ${notification_id};")"
     url="$(dockhand_db_scalar "SELECT json_extract(config, '$.urls[0]') FROM notification_settings WHERE id = ${notification_id};")"
 
+    [ "$name" = "$DOCKHAND_NOTIFICATION_NAME" ] || return 1
     [ "$enabled" = "1" ] || return 1
     [ "$url" = "$DOCKHAND_NTFY_URL" ] || return 1
 
