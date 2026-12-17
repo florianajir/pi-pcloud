@@ -1,7 +1,7 @@
 # Pinned, dependencies included: this runs as root on the frontend network at
 # every start, so a release reaches it only through a pull request whose CI
 # boot runs the bootstrap.
-python-socketio==5.16.4
+python-socketio==5.20.0
 python-engineio==4.15.3
 websocket-client==1.9.2
 bidict==0.24.1
