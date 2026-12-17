@@ -881,11 +881,12 @@ rather than only point at the document. Both are read-only, from a plugin of thi
   for anyone else only what an administrator granted. No token, no tool; the family room's agent never
   gets one, as the whole room reads its replies.
 - **Handed over, not minted by hand.** The accounts come from SSO and have no local password, so
-  Paperless's `POST /api/token/` cannot issue one. `scripts/paperless-bootstrap.py` runs Django REST
-  framework's `drf_create_token`, which returns the account's token and creates it when there is none.
-  It never replaces one, so an app the person signed in with keeps working, and a token they regenerate
-  in Paperless reaches the assistant on the next run. The token goes to
-  `${DATA_LOCATION}/openclaw/secrets/paperless/`, mounted outside every workspace.
+  Paperless's `POST /api/token/` cannot issue one. `scripts/paperless-bootstrap.py` reads each
+  account's Django REST framework token through Django's shell, and creates it when there is none, as
+  `drf_create_token` does but in one start for everyone. It never replaces one, so an app the person
+  signed in with keeps working, and a token they regenerate in Paperless reaches the assistant on the
+  next run. The token goes to `${DATA_LOCATION}/openclaw/secrets/paperless/`, mounted outside every
+  workspace.
 - **The next morning.** An account exists only after its owner's first sign-in to Paperless.
   `openclaw-paperless.timer` runs the bootstrap every day at 07:30, as does every start of the stack.
 - **What the model gets.** The eight best matches, each with its title, date, correspondent, type,
@@ -898,7 +899,7 @@ rather than only point at the document. Both are read-only, from a plugin of thi
   whose token they send, and the text the model gets. CI's boot gives the LLDAP admin a Paperless
   account before the bootstraps run, then uploads a document with the token handed over and finds it
   by a word of its text and reads it back, through the gateway, so a Paperless release that changes
-  the API or `drf_create_token` fails the build.
+  the API or its token model fails the build.
 
 ### The weekly check
 
