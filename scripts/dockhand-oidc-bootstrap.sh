@@ -15,6 +15,8 @@ MAX_RETRIES=120
 RETRY_INTERVAL=2
 DOCKHAND_CONTAINER="${DOCKHAND_CONTAINER:-pi-dockhand}"
 DOCKHAND_URL_DOCKER="${DOCKHAND_URL_DOCKER:-http://pi-dockhand:3000}"
+# Kept in Dockhand's own volume, so a wiped database takes it along.
+DOCKHAND_OIDC_FINGERPRINT_FILE="/app/data/.pi-pcloud-oidc-secret.sha256"
 NTFY_ENV_FILE="${PROJECT_DIR}/config/ntfy/ntfy.env"
 DOCKHAND_NOTIFICATION_NAME="Dockhand ntfy"
 DOCKHAND_NTFY_DEFAULT_TOPIC="monitoring"
@@ -333,7 +335,7 @@ upsert_dockhand_oidc_provider_db() {
                    updated_at=CURRENT_TIMESTAMP
              WHERE id=${oidc_id};
         "
-        log_debug "Dockhand OIDC provider '$OIDC_PROVIDER_NAME' reasserted (Dockhand encrypts the client secret, so it cannot be read back to compare)"
+        log_debug "Updated Dockhand OIDC provider '$OIDC_PROVIDER_NAME' via database fallback"
     else
         dockhand_db_exec "
             INSERT INTO oidc_config (
@@ -856,17 +858,72 @@ converge_dockhand_db() {
     log "Updated Dockhand $what"
 }
 
+# Dockhand encrypts the client secret at rest (enc:v1:...), so the stored value
+# cannot be compared with Authelia's: the secret is compared through its hash,
+# recorded once Dockhand holds it encrypted. Hashed, so the file reveals nothing.
+dockhand_oidc_fingerprint() {
+    printf '%s\n' "$1" | sha256sum | cut -d' ' -f1
+}
+
+dockhand_oidc_fingerprint_recorded() {
+    [ "$(docker exec "$DOCKHAND_CONTAINER" cat "$DOCKHAND_OIDC_FINGERPRINT_FILE" 2>/dev/null || true)" = "$1" ]
+}
+
+record_dockhand_oidc_fingerprint() {
+    printf '%s\n' "$1" | docker exec -i "$DOCKHAND_CONTAINER" sh -c "cat > '$DOCKHAND_OIDC_FINGERPRINT_FILE'"
+}
+
+dockhand_oidc_secret_encrypted() {
+    local oidc_id=""
+
+    oidc_id="$(find_dockhand_oidc_id_db || true)"
+    [ -n "$oidc_id" ] || return 1
+    [ "$(dockhand_db_scalar "SELECT client_secret LIKE 'enc:v1:%' FROM oidc_config WHERE id = ${oidc_id};")" = "1" ]
+}
+
+# The database path can only write the secret in plaintext. Dockhand encrypts
+# plaintext credentials as it starts, asynchronously (migrateCredentials in
+# src/lib/server/encryption.ts): hence the restart, then the wait.
+converge_dockhand_oidc_db() {
+    local oidc_client_secret="$1"
+    local fingerprint="" attempt=0
+
+    fingerprint="$(dockhand_oidc_fingerprint "$oidc_client_secret")"
+    if verify_dockhand_oidc_db && dockhand_oidc_secret_encrypted && dockhand_oidc_fingerprint_recorded "$fingerprint"; then
+        log_debug "Dockhand OIDC provider already in place"
+        return 0
+    fi
+
+    upsert_dockhand_oidc_provider_db "$oidc_client_secret" || return 1
+    log "Restarting Dockhand so it encrypts the OIDC client secret"
+    compose --progress quiet restart dockhand || {
+        log_error "could not restart Dockhand; its OIDC client secret stays unencrypted until it restarts"
+        return 1
+    }
+    wait_for_dockhand_http || return 1
+    until dockhand_oidc_secret_encrypted; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 30 ]; then
+            log_error "Dockhand left its OIDC client secret unencrypted after a restart"
+            return 1
+        fi
+        sleep 1
+    done
+    verify_dockhand_oidc_db || {
+        log_error "Dockhand OIDC provider still differs after the update"
+        return 1
+    }
+    record_dockhand_oidc_fingerprint "$fingerprint" || {
+        log_error "could not record the Dockhand OIDC secret's fingerprint"
+        return 1
+    }
+    log "Updated Dockhand OIDC provider"
+}
+
 configure_dockhand_via_db() {
     local oidc_client_secret="$1"
 
-    # Written on every run, like Nextcloud's provider: Dockhand encrypts the
-    # client secret each time it starts, so a rotated one cannot be told from
-    # the one in place.
-    upsert_dockhand_oidc_provider_db "$oidc_client_secret" || return 1
-    verify_dockhand_oidc_db || {
-        log_error "Dockhand OIDC verification failed after settings update"
-        return 1
-    }
+    converge_dockhand_oidc_db "$oidc_client_secret" || return 1
     converge_dockhand_db "timezone" verify_dockhand_timezones_db configure_dockhand_timezone_db || return 1
     converge_dockhand_db "ntfy notification" verify_dockhand_notifications_db upsert_dockhand_notifications_db || return 1
     converge_dockhand_db "auth settings" verify_dockhand_auth_settings_db enable_dockhand_auth_with_oidc_default_db || return 1
@@ -950,6 +1007,9 @@ main() {
     # checked here, against the database they land in.
     if [ "$used_db_fallback" = "false" ] && configure_dockhand_via_api "$dockhand_cookie" "$oidc_payload"; then
         verify_dockhand_oidc_db || die "Dockhand OIDC verification failed after settings update"
+        dockhand_oidc_secret_encrypted || die "Dockhand's API stored the OIDC client secret unencrypted"
+        record_dockhand_oidc_fingerprint "$(dockhand_oidc_fingerprint "$oidc_client_secret")" ||
+            die "could not record the Dockhand OIDC secret's fingerprint"
         verify_dockhand_auth_settings_db || die "Dockhand auth settings verification failed after update"
         verify_dockhand_timezones_db || die "Dockhand timezone verification failed after update"
         verify_dockhand_notifications_db || die "Dockhand ntfy notification verification failed after update"
