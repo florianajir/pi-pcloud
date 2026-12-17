@@ -21,26 +21,27 @@ x-oom-score-critical: &oom-score-critical -1000
 x-oom-score-important: &oom-score-important -500
 x-oom-score-deprioritize: &oom-score-deprioritize 500
 
+x-healthcheck-start-period: &healthcheck-start-period 300s
 x-healthcheck-default: &healthcheck-default
   interval: 60s
   timeout: 10s
   retries: 3
-  start_period: 20s
+  start_period: *healthcheck-start-period
 x-healthcheck-light: &healthcheck-light
   interval: 90s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-relaxed: &healthcheck-relaxed
   interval: 120s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-fast: &healthcheck-fast
   interval: 30s
   timeout: 10s
   retries: 3
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 services:
   nextcloud:
@@ -144,7 +145,6 @@ services:
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "curl", "-f", "http://localhost/status.php"]
-      start_period: 60s
       start_interval: 10s
     depends_on:
       postgres:
@@ -195,6 +195,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # The image's HEALTHCHECK keeps its test; it only lacks a start window.
+    healthcheck:
+      start_period: *healthcheck-start-period
     expose:
       - 2283
       # Metrics of the API and microservices workers, at their default ports.
@@ -275,6 +278,9 @@ services:
       MACHINE_LEARNING_RKNN: "false"
     volumes:
       - immich_model_cache:/cache
+    # The image's HEALTHCHECK keeps its test; it only lacks a start window.
+    healthcheck:
+      start_period: *healthcheck-start-period
     cpuset: "2-3"
     cpu_shares: *cpu-prio-idle
     # A CLIP model's first load optimizes it for this CPU, once, into /cache:
@@ -491,7 +497,6 @@ services:
       <<: *healthcheck-default
       # /api/healthz pings the database and the cache, unlike GET /.
       test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/healthz"]
-      start_period: 60s
     labels:
       - "homepage.group=Storage"
       - "homepage.name=Forgejo"
@@ -579,7 +584,6 @@ services:
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "curl", "-fsS", "--max-time", "5", "http://localhost:8000"]
-      start_period: 180s
       start_interval: 10s
     labels:
       - "homepage.group=Storage"
@@ -940,7 +944,6 @@ services:
     healthcheck:
       <<: *healthcheck-fast
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5680/healthz && nc -z -w 2 n8n 5679"]
-      start_period: 5s
       start_interval: 3s
     cpu_shares: *cpu-prio-normal
     mem_limit: 256m

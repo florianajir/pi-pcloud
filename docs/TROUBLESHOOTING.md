@@ -28,7 +28,7 @@ required`. Re-render and propagate with `make rotate-secret TARGET=redis-auth`. 
 will not start and logs `can't open config file '/run/secrets/redis-auth.conf'`, the pre-start hook
 never rendered it: run `sudo sh scripts/redis-pre-start.sh`.
 
-**A service depends on one that never became healthy.** `docker compose ps` shows which. Compose `depends_on: service_healthy` means one failing healthcheck can hold back a whole branch of the stack — check the dependency's own logs first, not the service that appears stuck.
+**A service depends on one that never became healthy.** `docker compose ps` shows which. Compose `depends_on: service_healthy` means one failing healthcheck can hold back a whole branch of the stack — check the dependency's own logs first, not the service that appears stuck. A container can read `starting` for up to five minutes: failed probes do not count inside the start window, so its logs say more than its health status.
 
 ## Access
 

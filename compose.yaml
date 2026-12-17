@@ -36,29 +36,34 @@ x-oom-score-deprioritize: &oom-score-deprioritize 500
 # mem_limit, mem_reservation and memswap_limit each do a different job:
 # docs/ARCHITECTURE.md#memory.
 
+# Sized to a cold boot of the whole stack on the Pi (up to ~4 min): Docker probes
+# every start_interval (5 s) inside start_period but only every interval after it,
+# and Traefik routes to a container once healthy. The first pass closes the window.
+x-healthcheck-start-period: &healthcheck-start-period 300s
+
 x-healthcheck-default: &healthcheck-default
   interval: 60s
   timeout: 10s
   retries: 3
-  start_period: 20s
+  start_period: *healthcheck-start-period
 
 x-healthcheck-light: &healthcheck-light
   interval: 90s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 x-healthcheck-relaxed: &healthcheck-relaxed
   interval: 120s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 x-healthcheck-fast: &healthcheck-fast
   interval: 30s
   timeout: 10s
   retries: 3
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 include:
   - path: ./compose/compose-core.yaml

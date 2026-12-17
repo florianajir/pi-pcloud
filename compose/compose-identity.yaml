@@ -21,26 +21,27 @@ x-oom-score-critical: &oom-score-critical -1000
 x-oom-score-important: &oom-score-important -500
 x-oom-score-deprioritize: &oom-score-deprioritize 500
 
+x-healthcheck-start-period: &healthcheck-start-period 300s
 x-healthcheck-default: &healthcheck-default
   interval: 60s
   timeout: 10s
   retries: 3
-  start_period: 20s
+  start_period: *healthcheck-start-period
 x-healthcheck-light: &healthcheck-light
   interval: 90s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-relaxed: &healthcheck-relaxed
   interval: 120s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-fast: &healthcheck-fast
   interval: 30s
   timeout: 10s
   retries: 3
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 services:
   lldap:
@@ -82,7 +83,6 @@ services:
       <<: *healthcheck-default
       # The HTTP API answering implies the LDAP port authelia dials is up too.
       test: ["CMD", "curl", "-sf", "http://localhost:17170/"]
-      start_period: 30s
     labels:
       - "homepage.group=Authentication"
       - "homepage.name=LLDAP"
@@ -137,8 +137,6 @@ services:
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9091/api/health"]
-      start_period: 10s
-      start_interval: 5s
     labels:
       - "homepage.group=Authentication"
       - "homepage.name=Authelia"

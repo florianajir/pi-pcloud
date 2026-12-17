@@ -21,26 +21,27 @@ x-oom-score-critical: &oom-score-critical -1000
 x-oom-score-important: &oom-score-important -500
 x-oom-score-deprioritize: &oom-score-deprioritize 500
 
+x-healthcheck-start-period: &healthcheck-start-period 300s
 x-healthcheck-default: &healthcheck-default
   interval: 60s
   timeout: 10s
   retries: 3
-  start_period: 20s
+  start_period: *healthcheck-start-period
 x-healthcheck-light: &healthcheck-light
   interval: 90s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-relaxed: &healthcheck-relaxed
   interval: 120s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-fast: &healthcheck-fast
   interval: 30s
   timeout: 10s
   retries: 3
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 services:
   freshrss:
@@ -123,7 +124,6 @@ services:
       # The image's cli/health.php issues no query, so it passes on a dead
       # Postgres; the mounted script adds a SELECT 1.
       test: ["CMD", "/healthcheck.sh"]
-      start_period: 60s
     labels:
       - "homepage.group=News"
       - "homepage.name=FreshRSS"
@@ -264,7 +264,6 @@ services:
       # architecture (gosu on arm64, su-exec on amd64). Its path moves between
       # releases; tests/trilium-api-contract.sh catches that on a bump.
       test: ["CMD", "sh", "/usr/src/app/docker_healthcheck.sh"]
-      start_period: 40s
     labels:
       - "homepage.group=Notes"
       - "homepage.name=Trilium"
@@ -331,7 +330,6 @@ services:
       # python3 is the only HTTP client in the image, and the probe asserts the
       # fetch workers are alive: the watch list answers 200 with the pool dead.
       test: ["CMD", "python3", "/healthcheck.py"]
-      start_period: 40s
     labels:
       - "homepage.group=News"
       - "homepage.name=changedetection.io"
@@ -393,8 +391,6 @@ services:
       <<: *healthcheck-relaxed
       # python3 is the only HTTP client in the image.
       test: ["CMD", "python3", "-c", "import urllib.request as r; r.urlopen('http://localhost:5000/', timeout=5)"]
-      # The site database is downloaded before the web server starts.
-      start_period: 30s
     labels:
       - "homepage.group=Security"
       - "homepage.name=Maigret"

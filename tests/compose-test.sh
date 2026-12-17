@@ -167,6 +167,15 @@ catches "a service_healthy wait on a service with no healthcheck" HEALTH '{"serv
   "target": {"image": "x:1"}
 }}'
 
+catches "a service_healthy wait on a healthcheck that only sets timers" HEALTH '{"services":{
+  "waiter": {"image": "x:1", "depends_on": {"target": {"condition": "service_healthy"}}},
+  "target": {"image": "x:1", "healthcheck": {"start_period": "5m0s"}}
+}}'
+
+catches "a start_period shorter than the shared start window" HEALTH '{"services":{
+  "slow": {"image": "x:1", "healthcheck": {"test": ["CMD", "true"], "start_period": "45s"}}
+}}'
+
 catches "a service_healthy wait on a service this profile drops" HEALTH '{"services":{
   "waiter": {"image": "x:1", "depends_on": {"absent": {"condition": "service_healthy"}}}
 }}'

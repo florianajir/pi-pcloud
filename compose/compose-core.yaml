@@ -21,26 +21,27 @@ x-oom-score-critical: &oom-score-critical -1000
 x-oom-score-important: &oom-score-important -500
 x-oom-score-deprioritize: &oom-score-deprioritize 500
 
+x-healthcheck-start-period: &healthcheck-start-period 300s
 x-healthcheck-default: &healthcheck-default
   interval: 60s
   timeout: 10s
   retries: 3
-  start_period: 20s
+  start_period: *healthcheck-start-period
 x-healthcheck-light: &healthcheck-light
   interval: 90s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-relaxed: &healthcheck-relaxed
   interval: 120s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-fast: &healthcheck-fast
   interval: 30s
   timeout: 10s
   retries: 3
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 services:
   traefik:
@@ -190,7 +191,6 @@ services:
     healthcheck:
       <<: *healthcheck-fast
       test: ["CMD", "traefik", "healthcheck", "--ping"]
-      start_interval: 5s
     cpuset: "0"
     cpu_shares: *cpu-prio-critical
     mem_limit: 192m
@@ -282,7 +282,6 @@ services:
       <<: *healthcheck-fast
       # Matched on PONG: `valkey-cli ping` exits 0 on a NOAUTH reply.
       test: ["CMD-SHELL", "REDISCLI_AUTH=$(cat /run/secrets/redis_password) valkey-cli ping | grep -q PONG"]
-      start_period: 5s
       start_interval: 3s
     command: ["valkey-server", "/etc/valkey/valkey.conf"]
     volumes:

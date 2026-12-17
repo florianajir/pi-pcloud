@@ -159,7 +159,7 @@ pi-pcloud/
 └── docs/
 ```
 
-`compose.yaml` declares no service of its own: it `include:`s the eight domain files under `compose/` — `compose-core.yaml`, `compose-identity.yaml`, `compose-network.yaml`, `compose-cloud.yaml`, `compose-media.yaml`, `compose-knowledge.yaml`, `compose-ai.yaml`, `compose-monitoring.yaml`. Every command runs against the project root; a file under `compose/` is not startable on its own. Networks, volumes and the `x-cpu-prio-*` / `x-oom-score-*` / `x-healthcheck-*` tiers are defined in the root file. YAML anchors do not cross files, so each domain file repeats the tiers it uses.
+`compose.yaml` declares no service of its own: it `include:`s the eight domain files under `compose/` — `compose-core.yaml`, `compose-identity.yaml`, `compose-network.yaml`, `compose-cloud.yaml`, `compose-media.yaml`, `compose-knowledge.yaml`, `compose-ai.yaml`, `compose-monitoring.yaml`. Every command runs against the project root; a file under `compose/` is not startable on its own. Networks, volumes and the `x-cpu-prio-*` / `x-oom-score-*` / `x-healthcheck-*` tiers are defined in the root file. YAML anchors do not cross files, so each domain file repeats the tiers it uses. Every healthcheck tier shares one start window, `x-healthcheck-start-period` (300 s), sized to the slowest service of a cold boot of the whole stack on the Pi (about 4 min): Docker probes every 5 s inside it but only every `interval` after it, and Traefik routes to a container only once it is healthy. The first passing probe closes the window, and `tests/compose-invariants.py` refuses a shorter one.
 
 Traefik is the exception to `config/` — it has no config directory, being driven entirely by CLI flags and Docker labels in `compose/compose-core.yaml`.
 

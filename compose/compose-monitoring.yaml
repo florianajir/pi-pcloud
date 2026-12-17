@@ -21,26 +21,27 @@ x-oom-score-critical: &oom-score-critical -1000
 x-oom-score-important: &oom-score-important -500
 x-oom-score-deprioritize: &oom-score-deprioritize 500
 
+x-healthcheck-start-period: &healthcheck-start-period 300s
 x-healthcheck-default: &healthcheck-default
   interval: 60s
   timeout: 10s
   retries: 3
-  start_period: 20s
+  start_period: *healthcheck-start-period
 x-healthcheck-light: &healthcheck-light
   interval: 90s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-relaxed: &healthcheck-relaxed
   interval: 120s
   timeout: 10s
   retries: 2
-  start_period: 10s
+  start_period: *healthcheck-start-period
 x-healthcheck-fast: &healthcheck-fast
   interval: 30s
   timeout: 10s
   retries: 3
-  start_period: 10s
+  start_period: *healthcheck-start-period
 
 services:
   beszel:
@@ -65,7 +66,6 @@ services:
     healthcheck:
       <<: *healthcheck-light
       test: ["CMD", "/beszel", "health", "--url", "http://localhost:8090"]
-      start_period: 5s
       start_interval: 3s
     labels:
       - "homepage.group=Monitoring"
@@ -222,7 +222,6 @@ services:
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/healthy"]
-      start_period: 30s
     labels:
       # A group and description but no href: nothing to open, yet `make config`
       # only lists what carries them.
@@ -327,7 +326,6 @@ services:
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/health"]
-      start_period: 40s
     labels:
       - "homepage.group=Monitoring"
       - "homepage.name=Grafana"
@@ -732,7 +730,6 @@ services:
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "curl", "-fsS", "http://localhost:9898/"]
-      start_period: 45s
     cpu_shares: *cpu-prio-batch
     mem_limit: 1536m
     memswap_limit: 2g
