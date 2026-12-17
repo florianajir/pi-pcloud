@@ -69,6 +69,7 @@ updates:
       - "/config/backrest"
       - "/config/beszel-agent"
       - "/config/system-tools"
+      - "/config/uptime-kuma"
     schedule:
       interval: "daily"
       time: "04:00"
@@ -99,9 +100,12 @@ updates:
       - dependency-name: "python"
         versions: [">= 3.15"]
 
-  # Pinned linters (ruff, yamllint) shared by `make lint` and the CI lint job
+  # Pinned linters (ruff, yamllint) shared by `make lint` and the CI lint job,
+  # and the Uptime Kuma bootstrap's Socket.IO client.
   - package-ecosystem: "pip"
-    directory: "/"
+    directories:
+      - "/"
+      - "/config/uptime-kuma"
     schedule:
       interval: "weekly"
       day: "sunday"

@@ -138,7 +138,7 @@ to write the file is never an error.
 
 `https://uptime.<HOST_NAME>`, LAN-only + SSO.
 
-Everything below is created and kept in sync by `scripts/uptime-kuma-bootstrap.sh`, which runs on stack start and can be re-run any time. It *converges* existing monitors rather than only creating missing ones, so reshaping the instance means editing `scripts/uptime-kuma-bootstrap.py` and re-running. Monitors paused by hand in the UI stay paused.
+Everything below is created and kept in sync by `scripts/uptime-kuma-bootstrap.sh`, which runs on stack start and can be re-run any time. It *converges* existing monitors rather than only creating missing ones, so reshaping the instance means editing `scripts/uptime-kuma-bootstrap.py` and re-running. Monitors paused by hand in the UI stay paused. The Python script runs in a throwaway container of `pi-uptime-kuma-bootstrap:local`, which the hook builds from `config/uptime-kuma/`: Uptime Kuma takes its settings over Socket.IO only, and the client comes from PyPI on the first build, from the layer cache afterwards.
 
 The image is the `-slim` variant, with no Chromium and no embedded MariaDB: the database is SQLite, and a *Real Browser* monitor added by hand needs a remote browser configured in the UI.
 
