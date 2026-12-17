@@ -15,11 +15,12 @@ config/openclaw/plugins/paperless searches the documents with the token of the
 person who asks, so Paperless's own permissions decide what they see: all of
 them for an administrator, what an administrator granted for anyone else. The
 accounts come from SSO and have no local password, so `POST /api/token/` cannot
-issue one; Django REST framework's `drf_create_token`, which Paperless ships
-with the token authentication it accepts, returns the account's token and
-creates it when there is none. It never replaces one: an app the person signed
-in with keeps working, and a token they regenerate in Paperless reaches the
-assistant on the next run.
+issue one. Django's shell reads each account's token for the Django REST
+framework authentication Paperless accepts, and creates it when there is none,
+as `drf_create_token` does, but in one manage.py start for everyone rather than
+one per person. It never replaces one: an app the person signed in with keeps
+working, and a token they regenerate in Paperless reaches the assistant on the
+next run.
 
 An account exists only after its owner's first sign-in, so openclaw-paperless.timer also
 runs this every morning. After openclaw-bootstrap.py, which caches the people,
@@ -27,6 +28,7 @@ in scripts/run-hooks.sh. Idempotent: a file already holding the token is left
 alone.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -49,7 +51,7 @@ CONTAINER = "pi-paperless"
 # Django finds no PAPERLESS_SECRET_KEY and refuses to start.
 MANAGE = ["docker", "exec", "-w", "/usr/src/paperless/src", CONTAINER, "/command/with-contenv"]
 MANAGE += ["s6-setuidgid", "paperless", "python3", "manage.py"]
-GENERATED = re.compile(r"^Generated token (\S+) for user ", re.MULTILINE)
+TOKEN = re.compile(r"[0-9a-f]{40}")
 
 STATS_USER = "dashboards"
 # Refuses an account of that name that someone can sign in with, rather than
@@ -67,26 +69,45 @@ permission = Permission.objects.get(content_type__app_label="paperless", codenam
 user.user_permissions.set([permission])
 print(Token.objects.get_or_create(user=user)[0].key)
 """
-STATS_TOKEN = re.compile(r"[0-9a-f]{40}")
+
+# Preceded by USERNAMES. An account that does not exist yet is left out.
+ACCOUNT_TOKENS = """
+import json
+from django.contrib.auth.models import User
+from rest_framework.authtoken.models import Token
+users = User.objects.filter(username__in=USERNAMES)
+print(json.dumps({user.username: Token.objects.get_or_create(user=user)[0].key for user in users}))
+"""
 
 
-def account_token(person):
-    """The account's token, None when the person has not signed in yet."""
+def django_shell(code, purpose):
+    """The last line the code printed: the shell prints a banner on stdout
+    first, even when the code raised."""
     try:
-        proc = subprocess.run(
-            [*MANAGE, "drf_create_token", person["id"]], capture_output=True, text=True, timeout=180, check=False
-        )
+        proc = subprocess.run([*MANAGE, "shell", "-c", code], capture_output=True, text=True, timeout=180, check=False)
     except subprocess.TimeoutExpired:
-        die(f"Paperless did not answer for {person['agent']}'s token in time")
-    # drf_create_token's own message: any other "does not exist" (a missing
-    # table after a failed migration) is a failure, not a person to skip.
-    if proc.returncode != 0 and f"user {person['id']} does not exist" in proc.stderr:
-        return None
-    match = GENERATED.search(proc.stdout)
-    if proc.returncode != 0 or match is None:
-        # Never the output itself: on success it holds the token.
-        die(f"drf_create_token failed for {person['agent']} (exit {proc.returncode}): has Paperless dropped it?")
-    return match.group(1)
+        die(f"Paperless did not answer for {purpose} in time")
+    lines = proc.stdout.strip().splitlines()
+    if proc.returncode != 0 or not lines:
+        reason = (proc.stderr.strip().splitlines() or ["no output"])[-1]
+        die(f"could not set up {purpose} (exit {proc.returncode}): {reason}")
+    return lines[-1]
+
+
+def account_tokens(people):
+    """{username: token} of the people who have signed in to Paperless."""
+    # repr() of a list of str is a Python literal whatever the names hold.
+    usernames = repr([person["id"] for person in people])
+    line = django_shell(f"USERNAMES = {usernames}\n{ACCOUNT_TOKENS}", "the assistant's tokens")
+    try:
+        tokens = json.loads(line)
+    except json.JSONDecodeError:
+        tokens = None
+    valid = isinstance(tokens, dict) and all(isinstance(t, str) and TOKEN.fullmatch(t) for t in tokens.values())
+    if not valid:
+        # Never the line itself: it holds the tokens.
+        die("Paperless's shell printed no token map for the assistant: has its token model changed?")
+    return tokens
 
 
 def write_token(person, token_file, token):
@@ -126,19 +147,9 @@ def ensure_stats_token():
     if current and stats_token_answers(current):
         log_debug(f"the '{STATS_USER}' account's token is in place")
         return
-    try:
-        proc = subprocess.run(
-            [*MANAGE, "shell", "-c", STATS_SETUP], capture_output=True, text=True, timeout=180, check=False
-        )
-    except subprocess.TimeoutExpired:
-        die(f"Paperless did not answer for the '{STATS_USER}' account in time")
-    # The last line: the shell prints a banner on stdout first, even when the
-    # setup raised.
-    lines = proc.stdout.strip().splitlines()
-    token = lines[-1] if lines else ""
-    if proc.returncode != 0 or not STATS_TOKEN.fullmatch(token):
-        reason = (proc.stderr.strip().splitlines() or ["no output"])[-1]
-        die(f"could not set up the '{STATS_USER}' account (exit {proc.returncode}): {reason}")
+    token = django_shell(STATS_SETUP, f"the '{STATS_USER}' account")
+    if not TOKEN.fullmatch(token):
+        die(f"Paperless's shell printed no token for the '{STATS_USER}' account")
     if not stats_token_answers(token):
         die(f"/api/statistics/ refuses the '{STATS_USER}' account's token")
     # In place: Grafana bind-mounts this file and reads it as its own uid, so
@@ -167,8 +178,9 @@ def main():
         return
     # A timer's run that lands on a start's would otherwise write the same file twice.
     with directory_lock(token_dir):
+        tokens = account_tokens(people)
         for person in people:
-            token = account_token(person)
+            token = tokens.get(person["id"])
             if token is None:
                 log_debug(f"{person['agent']} has no Paperless account yet")
                 continue

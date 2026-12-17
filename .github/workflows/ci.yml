@@ -532,7 +532,7 @@ jobs:
       # handed over: a document uploaded into the account above, found by a word
       # of its text and read back. paperless-bootstrap.py skips a person with no
       # account and exits 0, so this is also what fails a release that changes
-      # drf_create_token.
+      # how it stores accounts or tokens.
       - name: Check the assistant's document search against Paperless
         run: |
           set -euo pipefail
