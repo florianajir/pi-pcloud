@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Post-start for Trackhop: points each person's Trackhop at Lidarr, so the
-songs their syncs cannot find in Navidrome are sent there, and turns off the
+"""Post-start for Trackhop: points each person's Trackhop at Lidarr, so they
+can send it the songs their syncs cannot find in Navidrome, and turns off the
 update check, since the image is pinned here.
 
 Settings are read through the trackhop command inside the container, as the
@@ -109,7 +109,7 @@ def save_lidarr_link(person: str | None, key: str) -> None:
         url, token = local["url"], local["key"]
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
         raise TrackhopError(f"{folder}/cli.json holds no address and key ({type(exc).__name__})", -1) from exc
-    body = json.dumps({"lidarrUrl": LIDARR_URL, "lidarrApiKey": key, "lidarrAutoSend": True})
+    body = json.dumps({"lidarrUrl": LIDARR_URL, "lidarrApiKey": key})
     config = (
         f"url = {curl_config_value(url + '/api/v1/settings')}\n"
         'request = "PATCH"\n'
@@ -123,10 +123,10 @@ def save_lidarr_link(person: str | None, key: str) -> None:
 def ensure_lidarr_link(person: str | None, key: str) -> None:
     current = settings(person)
     if current.get("lidarrUrl") == LIDARR_URL and current.get("lidarrApiKeySet"):
-        log_debug(f"{label(person)} already sends missing songs to Lidarr")
+        log_debug(f"{label(person)} is already linked to Lidarr")
         return
-    # Automatic sending is switched on only with the link: someone who turns it
-    # off later keeps it off.
+    # Automatic sending stays off: Lidarr fetches the whole album of each song
+    # sent, so each person picks what to send.
     save_lidarr_link(person, key)
     log(f"Pointed {label(person)} at Lidarr")
 

@@ -142,6 +142,7 @@ The remaining clients have nowhere to put one, so signing out of them leaves the
 | Uptime Kuma | ✓ | ✓ | — | LAN-only + SSO |
 | qBittorrent | ✓ | ✓ | — | LAN-only + SSO |
 | Prowlarr / Kapowarr / Lidarr | ✓ | ✓ | — | LAN-only + SSO. Lidarr has no login of its own (`LIDARR__AUTH__METHOD=External`); its API key, in an env file under `config/lidarr/`, is held by Prowlarr and the Homepage widget |
+| yubal (`ytdl.`) | ✓ | ✓ | — | LAN-only + SSO (`one_factor`). No accounts of its own: anyone signed in manages the playlists, and anything on `frontend` reaches its API at `pi-yubal:8000` without the portal. A page on another subdomain can neither read its API (`YUBAL_CORS_ORIGINS`) nor write to it: yubal has no CSRF protection, so the `yubal-cross-site` router refuses any write without `Sec-Fetch-Site: same-origin`. No YouTube cookies; one uploaded from its settings serves every download and is backed up with `data/yubal/` |
 | Traefik dashboard | ✓ | ✓ | — | LAN-only + admin + 2FA (the `traefik.<HOST_NAME>` router on `websecure`) |
 | Traefik API (`:8080`) | — | — | — | Not on `websecure` at all: the `internalapi` router serves `api@internal` on Traefik's implicit `traefik` entrypoint, reachable only inside `frontend`. `/api/rawdata` returns the full router map, including every public-bypass rule, so it carries `internalapi-allow` — an `ipallowlist` of `172.30.11.240/32`, Homepage's static address and its only consumer |
 | Pi-hole | ✓ | ✓ | — | LAN-only + admin + 2FA. The admin UI binds to `127.0.0.1:8082` and `172.30.11.241:8082` only, never `0.0.0.0`: Pi-hole also sits on the `lan` macvlan, where Docker's publishing rules do not apply, so a wildcard bind would serve the whole LAN (and, through the advertised subnet route, the tailnet) at `${PIHOLE_IP}:8082` behind `PASSWORD` alone, bypassing this row. Loopback is for `scripts/pihole-bootstrap.sh`; `172.30.11.241` is what Traefik dials |
@@ -568,7 +569,7 @@ integrity.
 
 **The VPN and the download tooling are one-factor.** Any LLDAP account can join the tailnet (the
 `headscale` OIDC client is `one_factor`, with no group filter, and the shipped ACL accepts all traffic,
-the advertised LAN subnet included), and any LLDAP account reaches qBittorrent, Prowlarr, Kapowarr and Lidarr —
+the advertised LAN subnet included), and any LLDAP account reaches qBittorrent, Prowlarr, Kapowarr, Lidarr and yubal —
 where Prowlarr's UI exposes indexer credentials and its API key. The stack targets a household, where
 2FA on every member's devices costs more than it protects. To change it, give the `headscale` client a
 `two_factor` policy and move those domains to a `two_factor` access-control rule.

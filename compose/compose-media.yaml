@@ -895,12 +895,18 @@ services:
       - 4533
     environment:
       - ND_ENABLEINSIGHTSCOLLECTOR=false
+      # Trackhop makes each person's playlists; the M3U files yubal writes would
+      # come back as duplicates owned by the admin.
+      - ND_AUTOIMPORTPLAYLISTS=false
       # ExtAuth stays off: Traefik forwards a client's own Remote-User header,
       # and Navidrome would trust it from the proxy's address.
     volumes:
       - ${DATA_LOCATION:-./data}/navidrome:/data
-      # Lidarr's root folder. The file watcher picks up each import.
-      - ${DATA_LOCATION:-./data}/download/music:/music:ro
+      # Lidarr's root folder and yubal's downloads, side by side: Lidarr rescans
+      # its whole root folder daily and claims the files it recognises. The file
+      # watcher picks up both.
+      - ${DATA_LOCATION:-./data}/download/music:/music/lidarr:ro
+      - ${DATA_LOCATION:-./data}/download/youtube-music:/music/youtube:ro
     labels:
       - "homepage.group=Music"
       - "homepage.name=Navidrome"
@@ -969,5 +975,57 @@ services:
     cpu_shares: *cpu-prio-batch
     # Idle RSS is ~60 MB plus ~30 MB per person, ~140 MB during a sync. Java
     # caps its heap at about a quarter of this limit.
+    mem_limit: 512m
+    oom_score_adj: *oom-score-deprioritize
+
+  yubal:
+    <<: *service-defaults
+    image: ghcr.io/guillevc/yubal:0.11.0@sha256:ce55229738a68953eae1cd3adca8a67d50bf2300ca23e9fc2f3f6ed144f5487a
+    container_name: pi-yubal
+    profiles: ["yubal", "all"]
+    networks:
+      - frontend
+    expose:
+      - 8000
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - YUBAL_TZ=${TIMEZONE:-Europe/Paris}
+      # Playlists also hold plain YouTube videos (live sets, clips, uploads),
+      # skipped by default; they land in _Unofficial/.
+      - YUBAL_DOWNLOAD_UGC=true
+      # The default, any origin with credentials, lets a page on another
+      # subdomain read the API's answers with the visitor's Authelia session.
+      - 'YUBAL_CORS_ORIGINS=["https://ytdl.${HOST_NAME:-pi.lan}"]'
+    volumes:
+      - ${DATA_LOCATION:-./data}/download/youtube-music:/app/data
+      - ${DATA_LOCATION:-./data}/yubal:/app/config
+    labels:
+      - "homepage.group=Music"
+      - "homepage.name=yubal"
+      - "homepage.icon=mdi-youtube"
+      - "homepage.href=https://ytdl.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Daily download of YouTube Music playlists into Navidrome"
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # yubal has no accounts: the portal is its only gate.
+      - "traefik.http.routers.yubal.rule=Host(`ytdl.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.yubal.entrypoints=websecure"
+      - "traefik.http.routers.yubal.middlewares=frame-deny@docker,lan@docker,authelia@docker"
+      - "traefik.http.routers.yubal.tls=true"
+      - "traefik.http.services.yubal.loadbalancer.server.port=8000"
+      # yubal has no CSRF protection, and the Authelia cookie reaches it from
+      # any sibling subdomain: a write its own page did not send is refused.
+      - "traefik.http.routers.yubal-cross-site.rule=Host(`ytdl.${HOST_NAME:-pi.lan}`) && !Method(`GET`) && !Method(`HEAD`) && !Header(`Sec-Fetch-Site`, `same-origin`)"
+      - "traefik.http.routers.yubal-cross-site.entrypoints=websecure"
+      - "traefik.http.routers.yubal-cross-site.middlewares=frame-deny@docker,lan@docker"
+      - "traefik.http.routers.yubal-cross-site.tls=true"
+      - "traefik.http.routers.yubal-cross-site.service=noop@internal"
+    healthcheck:
+      <<: *healthcheck-default
+      test: ["CMD", "python3", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/api/health', timeout=5)"]
+    cpu_shares: *cpu-prio-batch
+    # Idle RSS is ~100 MB, ~230 MB while a playlist's downloads are tagged and
+    # moved into the library.
     mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize

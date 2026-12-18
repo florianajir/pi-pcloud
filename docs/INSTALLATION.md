@@ -186,7 +186,7 @@ admin (Tuwunel's `grant_admin_to_first_user`) and is joined to its admin room, w
   Tuwunel points at LiveKit. Earlier Element X releases cannot get a call token from Tuwunel.
 - **Nobody outside this server can join a room or message one** — federation is off.
 
-### 8. Music — follow artists, add accounts, sync playlists
+### 8. Music — follow artists, add accounts, sync and download playlists
 
 `scripts/lidarr-bootstrap.py` gives Lidarr its `download/music/` root folder, qBittorrent
 when it runs, and registers it in Prowlarr, so the indexers you add there reach Lidarr on
@@ -214,9 +214,12 @@ Then each person, in their own Trackhop:
    their Navidrome account;
 3. makes a sync from each playlist to Navidrome, daily.
 
-Lidarr then fetches the album of every song the library lacks, and the song joins the
-playlist at the first sync after the import. Each person's Trackhop is linked to Lidarr
-at the next start; run `make enable trackhop` to link someone you just added.
+yubal, at `https://ytdl.<HOST_NAME>`, downloads the songs of the playlists it follows
+every night. In YouTube Music, set each playlist to **Unlisted**, then subscribe to its link
+in yubal; its songs join the person's playlist at the next Trackhop sync.
+
+Each person's Trackhop is linked to Lidarr at the next start; run `make enable trackhop`
+to link someone you just added.
 
 ## Next steps
 

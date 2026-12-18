@@ -173,6 +173,7 @@ GROUPS = [
             "pi-kapowarr",
             "pi-lidarr",
             "pi-trackhop",
+            "pi-yubal",
             "pi-shelfmark",
         ],
     },

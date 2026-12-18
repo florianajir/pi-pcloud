@@ -74,6 +74,7 @@ access_control:
         - 'prowlarr.__HOST_NAME__'
         - 'kapowarr.__HOST_NAME__'
         - 'lidarr.__HOST_NAME__'
+        - 'ytdl.__HOST_NAME__'
         - 'ai.__HOST_NAME__'
         # Same tier as the media plumbing above it, and proportionate: what it
         # edits is the Stremio addon collection, and doing so needs the Stremio
