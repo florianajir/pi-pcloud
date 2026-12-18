@@ -117,7 +117,6 @@ services:
       - X_AUTHELIA_CONFIG_FILTERS=template
       - SMTP_HOST=${SMTP_HOST:-localhost}
       - SMTP_PORT=${SMTP_PORT:-587}
-      - SMTP_ENCRYPTION=${SMTP_ENCRYPTION:-STARTTLS}
       - SMTP_USERNAME=${SMTP_USERNAME:-}
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - EMAIL=${EMAIL:-authelia@localhost}

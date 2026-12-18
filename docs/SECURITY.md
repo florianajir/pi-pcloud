@@ -206,7 +206,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | Domain | Subject | Policy |
 |--------|---------|--------|
 | `auth.*` | — | bypass (the portal itself) |
-| `uptime.*`, `homepage.*`, `qbittorrent.*`, `prowlarr.*`, `kapowarr.*`, `lidarr.*`, `ytdl.*`, `ai.*`, `stremthru.*`, `changes.*` | any user | one_factor |
+| `uptime.*`, `homepage.*`, `qbittorrent.*`, `prowlarr.*`, `kapowarr.*`, `lidarr.*`, `ytdl.*`, `stremthru.*`, `changes.*` | any user | one_factor |
 | `headscale.*`, path `/admin` | `admin` group | two_factor |
 | `vault.*`, path `/admin` | `admin` group | two_factor |
 | `backrest.*`, `pihole.*`, `traefik.*`, `lldap.*`, `grafana.*`, `maigret.*`, `openclaw.*` | `admin` group | two_factor |
