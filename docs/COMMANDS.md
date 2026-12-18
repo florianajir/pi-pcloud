@@ -35,7 +35,7 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `git pull` updates it
 | `make doctor` | Report what is outside its threshold (through `system-tools`, skipped while it is disabled), which memory ceilings bind ([Monitoring](MONITORING.md#ceilings-and-what-psi-cannot-see)), and whether each secret agrees with its consumers |
 | `make services` | List the optional services, which are enabled, the RAM the containers hold and the ceilings of the selection |
 | `make enable <service>` | Add it to `COMPOSE_PROFILES`, start it with its dependencies and run their hooks, then show what it costs ([details](CONFIGURATION.md#managing-the-selection)) |
-| `make disable <service>` | Remove it from `COMPOSE_PROFILES`, stop it, and show what that frees |
+| `make disable <service>` | Remove it from `COMPOSE_PROFILES`, stop it with whatever only it started (gluetun with qbittorrent), and show what that frees |
 | `make config` | Interactive checklist of the optional services |
 | `make check-env` | Validate the required `.env` variables |
 | `make recovery-kit` | Print the five values that open the off-site backup, as two sheets to store apart ([Backups](BACKUP.md#the-recovery-kit)) |

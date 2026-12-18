@@ -220,6 +220,23 @@ ok "  before the container is stopped" \
         | grep -nE 'uptime-kuma-bootstrap\.sh|docker compose stop' \
         | head -n1 | grep -c 'uptime-kuma-bootstrap')" 1
 
+# A disable stops what only the disabled service's profile started: gluetun
+# runs for qbittorrent, agentgateway and searxng for open-webui.
+run_rc qbittorrent disable qbittorrent
+ok       "disable qbittorrent succeeds"        "$rc" 0
+contains "  stopping gluetun with it"          "$out" "docker compose stop gluetun qbittorrent"
+run_rc open-webui disable open-webui
+contains "disable open-webui stops what it started" "$out" \
+    "docker compose stop agentgateway open-webui searxng"
+
+# ...and keeps what an enabled service still starts, rather than stopping a
+# container another one cannot run without.
+run_rc gluetun,qbittorrent disable gluetun
+ok       "disable gluetun under qbittorrent succeeds" "$rc" 0
+ok       "  taking it out of COMPOSE_PROFILES"  "$(written)" "qbittorrent"
+lacks    "  without stopping anything"          "$out" "docker compose stop"
+contains "  and says why"                       "$out" "gluetun keeps running"
+
 # config/postgres/init-databases.sh only runs on a fresh PGDATA, so a
 # Postgres-backed service enabled later has no role and cannot authenticate at
 # all. Its hook has to run *before* the container it would otherwise leave

@@ -260,8 +260,8 @@ dependents_of() {
     done
 }
 
-# Apply a new COMPOSE_PROFILES, the one way enable and config change the
-# selection. What starts and stops is the difference between the services
+# Apply a new COMPOSE_PROFILES, the one way enable, disable and config change
+# the selection. What starts and stops is the difference between the services
 # compose runs before and after it, so a dependency started through another
 # service's profile (gluetun under qbittorrent) comes and goes with that
 # service, and keeps running while an enabled one still starts it.
@@ -804,6 +804,7 @@ cmd_disable() {
     require_env_file
     known="$(known_profiles)"
     validate_service "$svc" disable "$known"
+    was_enabled="$(current_enabled)"
     if has_profiles_line; then
         current="$(get_env_value_clean COMPOSE_PROFILES)"
     else
@@ -813,26 +814,13 @@ cmd_disable() {
         echo "ℹ️  COMPOSE_PROFILES was '$current' (= everything enabled): writing the explicit list first"
         current="$(explicit_all "$known")"
     fi
-    new_profiles="$(printf '%s\n' "$current" | tr ',' '\n' | grep -vx "$svc" | paste -sd, - || true)"
-    [ -n "$new_profiles" ] || echo "⚠️  COMPOSE_PROFILES is now empty: only core services will run"
-    write_profiles "$new_profiles"
-    # `|| true`, as when this was a pipeline in the `if` below: compose refusing
-    # the new selection must not abort the disable it was asked for.
-    new_enabled="$(services_for_profiles "$new_profiles" 2>/dev/null || true)"
+    new="$(printf '%s\n' "$current" | tr ',' '\n' | grep -vx "$svc" | paste -sd, - || true)"
+    [ -n "$new" ] || echo "⚠️  COMPOSE_PROFILES is now empty: only core services will run"
+    apply_selection "$new" "$was_enabled"
     if in_lines "$new_enabled" "$svc"; then
-        echo "⚠️  $svc is still auto-enabled by another enabled service's profile — it will come back on the next stack restart"
+        echo "ℹ️  $svc keeps running: an enabled service's profile still starts it"
     fi
-    _dependents="$(dependents_of "$svc")"
-    [ -z "$_dependents" ] || run_hooks_keep_going pre-start "$_dependents"
-    run_hooks_keep_going post-start "$_dependents @change"
-    sync_assistant_memory "$svc"
-    echo "🛑 Stopping and removing $svc..."
-    run_compose_quiet stop "$svc"
-    run_compose_quiet rm -f "$svc"
-    [ -n "$failed_hooks" ] || echo "✅ $svc disabled"
-    change_note "" "$svc"
-    ram_note "$new_enabled"
-    report_failed_hooks "$svc disabled"
+    report_selection "$svc disabled"
 }
 
 # Print the COMPOSE_PROFILES value the user picks, and nothing else, so
