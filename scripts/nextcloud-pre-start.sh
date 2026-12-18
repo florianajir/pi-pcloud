@@ -24,8 +24,9 @@
 # uid 1000 gets the same entries back: a folder made in the Files app is uid
 # 33's in mode 0755, so Paperless could not delete what it imported from it.
 #
-# A pre-start hook (scripts/stack-up.sh). Idempotent, and cheap enough to run
-# every boot - the whole tree is a few hundred entries.
+# A pre-start hook (scripts/stack-up.sh). Idempotent. A tree is walked only
+# while its root lacks the entries: a recursive setfacl bumps the ctime of every
+# file under it, and the nightly backup then reads the whole library again.
 
 set -eu
 
@@ -42,8 +43,28 @@ SERVICES_UID=1000
 # books/ and audiobooks/ mounts, which are subdirectories of it.
 MEDIA_DIRS="download comics manga paperless/consume"
 
+MEDIA_ACL="d:u:${NEXTCLOUD_UID}:rwx,u:${NEXTCLOUD_UID}:rwX,d:u:${SERVICES_UID}:rwx,u:${SERVICES_UID}:rwX"
+
+# Whether <dir> itself carries the entries, as getfacl prints them on a
+# directory.
+acl_in_place() {
+    getfacl -n -p "$1" 2>/dev/null | awk \
+        -v want="user:$NEXTCLOUD_UID:rwx user:$SERVICES_UID:rwx default:user:$NEXTCLOUD_UID:rwx default:user:$SERVICES_UID:rwx" '
+        { have[$1] = 1 }
+        END { n = split(want, w, " "); for (i = 1; i <= n; i++) if (!(w[i] in have)) exit 1 }'
+}
+
+# The contents first and <dir> last, so a walk that fails part-way leaves <dir>
+# without its entries and the next start walks it again. Symlinks are skipped,
+# as setfacl -R skips them below its arguments: followed, one could carry the
+# ACL out of the tree.
+grant_write_access() {
+    find -H "$1" -mindepth 1 -maxdepth 1 ! -type l -exec setfacl -R -m "$MEDIA_ACL" {} + &&
+        setfacl -m "$MEDIA_ACL" "$1"
+}
+
 main() {
-    local data_location="" dir="" applied=0
+    local data_location="" dir=""
 
     if ! command -v setfacl >/dev/null 2>&1; then
         log_warn "setfacl not found (install the 'acl' package); Nextcloud will be able to read the libraries but not reorganise them"
@@ -54,16 +75,16 @@ main() {
 
     for dir in $MEDIA_DIRS; do
         [ -d "$data_location/$dir" ] || continue
-        if setfacl -R -m "d:u:${NEXTCLOUD_UID}:rwx,u:${NEXTCLOUD_UID}:rwX,d:u:${SERVICES_UID}:rwx,u:${SERVICES_UID}:rwX" "$data_location/$dir" 2>/dev/null; then
-            applied=$((applied + 1))
+        if acl_in_place "$data_location/$dir"; then
+            log_debug "uid $NEXTCLOUD_UID can already write to $data_location/$dir"
+        elif grant_write_access "$data_location/$dir" 2>/dev/null; then
+            log "Granted uid $NEXTCLOUD_UID write access to $data_location/$dir for Nextcloud"
         else
             # Not fatal: a filesystem without ACL support, or a non-root run
             # over files this user does not own, leaves the tree readable.
             log_warn "could not set ACLs on $data_location/$dir; Nextcloud will not be able to reorganise it"
         fi
     done
-
-    log_debug "Granted uid $NEXTCLOUD_UID write access to $applied media director$([ "$applied" = "1" ] && echo y || echo ies) for Nextcloud"
 }
 
 main "$@"
