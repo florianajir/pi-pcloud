@@ -635,6 +635,25 @@ resolve_compose_profiles() {
     export COMPOSE_PROFILES
 }
 
+# The services the selection runs, one per line - those it pulls in as
+# dependencies too, which service_enabled cannot see. Empty when compose could
+# not answer. Each render loads the whole project, so stack-up.sh renders once
+# and exports SELECTED_SERVICES to its hooks; a hook run on its own renders here.
+selected_services() {
+    if [ -n "${SELECTED_SERVICES:-}" ]; then
+        # shellcheck disable=SC2086 # one name per word, split on purpose
+        printf '%s\n' $SELECTED_SERVICES
+        return 0
+    fi
+    resolve_compose_profiles
+    compose config --services 2>/dev/null
+}
+
+# Usage: service_selected <service>
+service_selected() {
+    selected_services | grep -qx "$1"
+}
+
 # Silent generic retry loop; the caller logs around it.
 # Usage: wait_for_cmd <max_retries> <interval_seconds> <command...>
 wait_for_cmd() {

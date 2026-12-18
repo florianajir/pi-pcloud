@@ -136,14 +136,20 @@ write_stubs
 # Announces every call, and fails the next `up` once when the control file
 # exists — enough to exercise the fallback without looping.
 #
-# `compose ps` is answered with an empty list and no announcement: await_healthy
-# polls it, an unparseable "DOCKER compose ps ..." line reads as a container
-# that is not running, and the script would then wait out its whole health
-# budget on every single run of this file.
+# `docker ps` is answered with one healthy container, or the control file's
+# list, and no announcement: await_healthy polls it, an unparseable
+# "DOCKER ps ..." line reads as a container that is not running, and the script
+# would then wait out its whole health budget on every single run of this file.
+# Its arguments are kept, for the filter assertion below.
 cat >"$WORK/bin/docker" <<STUB
 #!/bin/sh
-if [ "\$1" = compose ] && [ "\$2" = ps ]; then
-    [ -f "$WORK/unhealthy" ] && cat "$WORK/unhealthy"
+if [ "\$1" = ps ]; then
+    printf '%s\n' "\$*" >"$WORK/ps-args"
+    if [ -f "$WORK/unhealthy" ]; then
+        cat "$WORK/unhealthy"
+    else
+        echo "traefik running Up 5 minutes (healthy)"
+    fi
     exit 0
 fi
 # The selection the health report filters by. Announcing this call instead
@@ -249,7 +255,7 @@ ok "pre-start, then up, then bootstrap" \
 # would take the whole stack down at boot. These two assertions are the reason
 # it is a poll and a warning instead.
 
-printf 'kavita running starting\ntraefik running healthy\n' >"$WORK/unhealthy"
+printf 'kavita running Up 3 seconds (health: starting)\ntraefik running Up 3 minutes (healthy)\n' >"$WORK/unhealthy"
 HEALTH_TIMEOUT=2 HEALTH_INTERVAL=1 run_rc all
 ok       "an unhealthy container does not fail the start" "$rc" 0
 contains "and it is named"                                "$out" "still not healthy"
@@ -266,14 +272,14 @@ rm -f "$WORK/unhealthy"
 # Compose leaves its container behind when a profile stops selecting it, so it
 # sits `exited` and would otherwise be named on every single start - which is
 # what kapowarr, disabled for months, did on the first real deploy.
-printf 'kapowarr exited\n' >"$WORK/unhealthy"
+printf 'kapowarr exited Exited (0) 3 months ago\n' >"$WORK/unhealthy"
 HEALTH_TIMEOUT=2 HEALTH_INTERVAL=1 run_rc all
 lacks    "a disabled service's stopped container is not reported" "$out" "still not healthy"
 rm -f "$WORK/unhealthy"
 
 # A container with no healthcheck counts as ready once it is running - the rule
 # `compose up --wait` applies too, and 5 of the 46 services declare none.
-printf 'agentgateway running \n' >"$WORK/unhealthy"
+printf 'agentgateway running Up 3 minutes\n' >"$WORK/unhealthy"
 HEALTH_TIMEOUT=2 HEALTH_INTERVAL=1 run_rc all
 lacks    "a running container with no healthcheck is ready" "$out" "still not healthy"
 rm -f "$WORK/unhealthy"
@@ -286,15 +292,36 @@ rm -f "$WORK/unhealthy"
 # minutes: the elapsed figure in the warning is what proves none of it was spent.
 # kavita, not kapowarr: this is the *enabled* service that died, which must be
 # named. The stub's selection list is what separates the two cases.
-printf 'kavita exited \n' >"$WORK/unhealthy"
+printf 'kavita exited Exited (1) 2 minutes ago\n' >"$WORK/unhealthy"
 HEALTH_TIMEOUT=600 HEALTH_INTERVAL=30 run_rc all
 warned="$(printf '%s\n' "$out" | grep 'still not healthy' || true)"
 contains "a container that died is named"                  "$warned" "kavita"
 contains "and is not waited on"                            "$warned" "after 0s"
 rm -f "$WORK/unhealthy"
+
+# Right after `up`, a project listing no container at all is a daemon or a label
+# filter gone wrong, and an empty list would otherwise read as a healthy stack.
+: >"$WORK/unhealthy"
+HEALTH_TIMEOUT=2 HEALTH_INTERVAL=1 run_rc all
+warned="$(printf '%s\n' "$out" | grep 'still not healthy' || true)"
+contains "a project with no container is reported"         "$warned" "docker-ps-unavailable"
+rm -f "$WORK/unhealthy"
 # An assignment prefixing a *function* call outlives the call, so the budget
 # would otherwise stay at two seconds for every test written after this one.
 unset HEALTH_TIMEOUT HEALTH_INTERVAL
+
+# The poll is `docker ps`, which needs compose's labels to see only this project
+# and to leave `compose run` containers out, as `compose ps` does.
+ps_args="$(cat "$WORK/ps-args")"
+contains "the poll is filtered on the project directory"   "$ps_args" "label=com.docker.compose.project.working_dir=$WORK"
+contains "and leaves one-off containers out"               "$ps_args" "label=com.docker.compose.oneoff=False"
+
+# Each render of the selection loads the whole project, so the hooks reuse the
+# one stack-up.sh made.
+printf '#!/bin/sh\necho "SELECTED=[$SELECTED_SERVICES]"\n' >"$WORK/scripts/homepage-widgets-bootstrap.sh"
+out="$(run all)"
+contains "the hooks are handed the selection"              "$out" "SELECTED=[traefik kavita agentgateway ]"
+printf '#!/bin/sh\necho "HOOK homepage-widgets-bootstrap.sh"\n' >"$WORK/scripts/homepage-widgets-bootstrap.sh"
 
 # --- failure semantics ------------------------------------------------------
 #

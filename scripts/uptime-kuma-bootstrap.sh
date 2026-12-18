@@ -13,19 +13,6 @@ BOOTSTRAP_IMAGE="pi-uptime-kuma-bootstrap:local"
 MAX_RETRIES=90
 RETRY_INTERVAL=2
 
-# Enabled compose services, comma-separated. `docker compose config --services`
-# applies the COMPOSE_PROFILES line from .env on its own; a .env without the
-# line is the legacy everything-enabled layout, which maps to the "all"
-# profile. Empty output (compose failure) makes the python side keep every
-# monitor active rather than pausing anything.
-enabled_services_csv() {
-    if grep -q '^COMPOSE_PROFILES=' "$ENV_FILE"; then
-        compose config --services 2>/dev/null | tr '\n' ',' | sed 's/,$//'
-    else
-        (cd "$PROJECT_DIR" && COMPOSE_PROFILES=all docker compose config --services) 2>/dev/null | tr '\n' ',' | sed 's/,$//'
-    fi
-}
-
 main() {
     log_debug "=== Uptime Kuma Bootstrap ==="
 
@@ -59,7 +46,8 @@ main() {
 
     # Computed here because the bootstrap container has no docker CLI: monitors
     # of profile-disabled services get paused (not deleted) by the python side.
-    ENABLED_SERVICES="$(enabled_services_csv)"
+    # Empty (compose failure) makes it keep every monitor active instead.
+    ENABLED_SERVICES="$(selected_services | tr '\n' ',' | sed 's/,$//')"
     if [ -n "$ENABLED_SERVICES" ]; then
         log_debug "Enabled services: $ENABLED_SERVICES"
     else

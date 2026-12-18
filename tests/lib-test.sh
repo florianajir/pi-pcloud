@@ -235,6 +235,7 @@ cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "$1" >>"$DOCKER_CALLS"
 case "$1" in
+    compose) printf 'traefik\nkavita\n' ;;
     ps) printf 'c1\nc2\nc3\n' ;;
     inspect)
         # inspect --type container --format <format> <container>...
@@ -268,6 +269,27 @@ ok "so is a container name"              "$(resolved pi-trilium)" "192.0.2.14|in
 ok "an alias falls back to the scan"     "$(resolved proxy)" "192.0.2.30|inspect ps inspect "
 ok "a stopped container answers nothing" "$(resolved old)" "|inspect ps inspect "
 ok "nor does an unknown name"            "$(resolved nosuch)" "|inspect ps inspect "
+
+# --- selected_services ---------------------------------------------------------
+#
+# Each render loads the whole project, so a hook reuses the one stack-up.sh
+# exports and renders only when run on its own.
+
+# Usage: selection [exported] - the selection, then the docker calls it took.
+selection() {
+    : >"$WORK/docker-calls"
+    printf '%s|%s' \
+        "$(SELECTED_SERVICES="${1:-}" PATH="$WORK/bin:$PATH" DOCKER_CALLS="$WORK/docker-calls" \
+            selected_services | tr '\n' ' ')" \
+        "$(tr '\n' ' ' <"$WORK/docker-calls")"
+}
+
+ok "the exported selection is reused"   "$(selection 'traefik gluetun ')" "traefik gluetun |"
+ok "a run on its own renders it"        "$(selection)" "traefik kavita |compose "
+ok "a selected service is found" \
+    "$(SELECTED_SERVICES='traefik gluetun' service_selected gluetun && echo yes)" yes
+ok "and only by its whole name" \
+    "$(SELECTED_SERVICES='traefik gluetun' service_selected glue || echo no)" no
 
 # --- docker_curl_resolve -------------------------------------------------------
 #

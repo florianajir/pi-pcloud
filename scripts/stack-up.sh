@@ -41,7 +41,7 @@ case "$HEALTH_INTERVAL" in '' | *[!0-9]*) HEALTH_INTERVAL=5 ;; esac
 # In lib.sh, because changed-services.sh has to resolve the same selection.
 resolve_compose_profiles
 
-# The services this selection actually runs. `compose ps -a` below lists the
+# The services this selection actually runs. `docker ps -a` below lists the
 # containers of *disabled* ones too: compose leaves them behind when a profile
 # stops selecting them - a profile-disabled service is not an orphan, so
 # --remove-orphans does not touch it - and they sit `exited` forever. A service
@@ -54,7 +54,11 @@ resolve_compose_profiles
 # Empty means "could not ask", not "nothing runs", so the filter is skipped
 # rather than applied - reporting a container that turns out to be disabled is
 # noise, reporting none at all is the silence this whole report exists to end.
+#
+# Exported: the hooks read it through lib.sh's selected_services instead of
+# rendering the project again.
 SELECTED_SERVICES="$(compose config --services 2>/dev/null | tr '\n' ' ')"
+export SELECTED_SERVICES
 
 # `up -d` refuses when a network or volume *definition* changed: compose can
 # only apply that by removing the object, which needs the stack down. Without
@@ -94,32 +98,43 @@ print_compose_progress() {
         grep -vE '^[[:space:]]*Container [^[:space:]]+[[:space:]]+(Running|Waiting|Healthy)[[:space:]]*$' || true
 }
 
-# `<service> <state>` for everything compose reports as other than
+# `<service> <state>` for every container of the project other than
 # up-and-healthy. A container with no healthcheck counts as ready once it is
 # running, which is the rule `compose up --wait` applies too.
 #
-# `-a` is load-bearing: a bare `compose ps` lists only what is running, so a
-# container that started and died is not reported as unhealthy - it is not
-# reported at all, and the loop below would call the stack healthy. That is the
-# one failure this exists to name.
+# `docker ps` filtered on compose's labels, not `compose ps`: this is polled,
+# and every `compose ps` loads the whole project first. The working_dir label,
+# as in ram-usage.sh, so nothing here has to know which project name is in
+# force; oneoff=False drops `compose run` containers, as `compose ps` does.
+# The health is the suffix .Status carries, `(healthy)`, `(unhealthy)` or
+# `(health: starting)`.
+#
+# `-a` is load-bearing: a bare `ps` lists only what is running, so a container
+# that started and died is not reported as unhealthy - it is not reported at
+# all, and the loop below would call the stack healthy. That is the one failure
+# this exists to name.
 #
 # The state comes out with the name because the loop needs it: `-a` also lists
 # containers that are never going to move again, and those must not be waited
 # on. See await_healthy.
 #
-# A compose that could not be answered is not a healthy stack either, so the
-# failure is named rather than dropped: an empty list here reads as "everything
-# is fine", and the bootstraps would then run into a daemon that is not
-# answering.
+# A daemon that could not be answered is not a healthy stack either, and right
+# after `up` neither is one that lists no container at all, so both are named
+# rather than dropped: an empty list here reads as "everything is fine", and the
+# bootstraps would then run into a daemon that is not answering.
 unready_services() {
-    if ! _ps="$(compose ps -a --format '{{.Service}} {{.State}} {{.Health}}' 2>/dev/null)"; then
-        printf 'compose-ps-unavailable unknown\n'
+    if ! _ps="$(docker ps -a \
+        --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
+        --filter label=com.docker.compose.oneoff=False \
+        --format '{{.Label "com.docker.compose.service"}} {{.State}} {{.Status}}' 2>/dev/null)" ||
+        [ -z "$_ps" ]; then
+        printf 'docker-ps-unavailable unknown\n'
         return 0
     fi
     printf '%s\n' "$_ps" |
         awk -v selected=" $SELECTED_SERVICES " '
             selected != "  " && index(selected, " " $1 " ") == 0 { next }
-            $2 != "running" || ($3 != "" && $3 != "healthy") { print $1, $2 }
+            $2 != "running" || /\((unhealthy|health: starting)\)/ { print $1, $2 }
         '
 }
 
