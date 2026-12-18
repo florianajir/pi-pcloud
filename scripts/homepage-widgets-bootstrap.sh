@@ -20,6 +20,8 @@ set -eu
 
 SECRETS_DIR="$PROJECT_DIR/config/homepage/secrets"
 CHANGED=0
+# Expired only once Homepage has restarted onto the key that replaces it.
+HEADSCALE_REPLACED_KEY_ID=""
 
 # Write $2 to file $1 if different from its current content. Sets CHANGED=1 on
 # write. In place, keeping the 0644 scripts/homepage-pre-start.sh gave it: the
@@ -108,7 +110,7 @@ sync_headscale_key() {
         log_error "could not write $key_file; expire the unsaved key with 'headscale apikeys expire'"
         return 1
     }
-    [ -z "$replaced_id" ] || expire_headscale_api_key "$replaced_id"
+    HEADSCALE_REPLACED_KEY_ID="$replaced_id"
 }
 
 sync_headscale() {
@@ -285,6 +287,7 @@ main() {
         log "Secret(s) changed; restarting Homepage to pick them up..."
         docker restart pi-homepage >/dev/null 2>&1 || log_warn "Failed to restart Homepage"
     fi
+    [ -z "$HEADSCALE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADSCALE_REPLACED_KEY_ID"
 
     log_debug "Homepage widgets bootstrap completed"
     # Reported last, so the other widgets and the restart still happen: a key
