@@ -459,4 +459,17 @@ spelled="$(grep -lE '(^|[^_a-z.])log ["'"'"'](WARNING|ERROR):|[^_a-z.]log\(f?["'
     done)" || true
 ok "no script spells its log level in the message" "$spelled" ""
 
+# --- no script redefines a lib.sh function ------------------------------------
+#
+# A function a script defines after sourcing lib.sh replaces lib.sh's own for
+# every lib.sh helper that calls it, with whatever arguments it happens to take.
+lib_functions="$(sed -n 's/^\([a-z_][a-z0-9_]*\)() *{.*/\1/p' "$REPO_DIR/scripts/lib.sh")"
+shadowed="$(for file in "$REPO_DIR"/scripts/*.sh; do
+    [ "${file##*/}" != lib.sh ] && grep -q 'lib\.sh"' "$file" || continue
+    sed -n 's/^[[:space:]]*\([a-z_][a-z0-9_]*\)() *{.*/\1/p' "$file" | while read -r name; do
+        if printf '%s\n' "$lib_functions" | grep -qx "$name"; then printf '%s:%s ' "${file##*/}" "$name"; fi
+    done
+done)" || true
+ok "no script redefines a lib.sh function" "$shadowed" ""
+
 finish
