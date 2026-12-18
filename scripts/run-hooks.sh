@@ -8,7 +8,8 @@
 # config.xml (the first-run wizard, not the External auth a real install gets),
 # and ntfy and Uptime Kuma with no ntfy.env at all.
 #
-# Usage: run-hooks.sh <pre-start|post-start> [blocking|tolerant]
+# Usage: run-hooks.sh <pre-start|post-start> [blocking|tolerant|keep-going]
+#                     [--only "<word> ..."] [--dry-run]
 #
 # The mode defaults to what the boot path needs, and a caller may override it:
 #   pre-start   blocking - nothing should start against a half-written config
@@ -16,7 +17,14 @@
 #               must not fail the boot; all are idempotent, so the next start
 #               picks up whatever was missed
 # CI asks for post-start blocking, because there a bootstrap that cannot finish
-# is the thing under test rather than a delay to absorb.
+# is the thing under test rather than a delay to absorb. keep-going runs on past
+# a failure like tolerant, then exits 1 and prints the failed hooks on stdout,
+# for scripts/services.sh to end its report on; hooks write to stderr.
+#
+# --only runs just the entries whose gate names one of the words given, still in
+# this file's order: services.sh passes the services `make enable`, `make
+# disable` and `make config` start or reconfigure. --dry-run names each hook
+# that would run instead of running it.
 #
 # HOOKS_SKIP is a space-separated list of script names to leave out entirely,
 # for a caller that cannot satisfy one at all — CI has no headscale container to
@@ -27,6 +35,13 @@
 # service being selected in COMPOSE_PROFILES. It may name several, comma-
 # separated, for a service more than one profile starts - agentgateway runs
 # whenever open-webui does, so its hook has to too.
+#
+# A gate word starting with "@" names no service: it marks a hook of an
+# always-on service that writes something for every optional one, which --only
+# then runs whichever service changes. @enable runs before an enabled service
+# starts (its OIDC client secret, its Postgres role), @change after any service
+# is enabled or disabled (its widget key, its monitor). A full start ignores
+# both.
 #
 # The extension is load-bearing: lib.sh's run_script picks python3 for a .py
 # and sh for everything else, so a hook that changes language changes its
@@ -43,16 +58,37 @@ phase="${1:-}"
 case "$phase" in
     pre-start) mode=blocking ;;
     post-start) mode=tolerant ;;
-    *) die "usage: $(basename "$0") <pre-start|post-start> [blocking|tolerant]" ;;
+    *) die "usage: $(basename "$0") <pre-start|post-start> [blocking|tolerant|keep-going] [--only \"<word> ...\"] [--dry-run]" ;;
+esac
+shift
+
+case "${1:-}" in
+    "" | --*) ;;
+    blocking | tolerant | keep-going)
+        mode="$1"
+        shift
+        ;;
+    *) die "mode must be keep-going, blocking or tolerant (got: $1)" ;;
 esac
 
-if [ "$#" -ge 2 ]; then
-    case "$2" in
-        blocking | tolerant) mode="$2" ;;
-        *) die "mode must be blocking or tolerant (got: $2)" ;;
+only=""
+filtered=no
+dry_run=no
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --only)
+            [ "$#" -ge 2 ] || die "--only takes the words to run the hooks of"
+            only="$2"
+            filtered=yes
+            shift 2
+            ;;
+        --dry-run)
+            dry_run=yes
+            shift
+            ;;
+        *) die "unexpected argument: $1" ;;
     esac
-fi
-[ "$#" -le 2 ] || die "takes at most two arguments (got: $*)"
+done
 
 # --- The sequence ---
 
@@ -68,7 +104,7 @@ fi
 # not a comment.
 PRE_START_HOOKS='
 redis-pre-start.sh
-authelia-pre-start.sh
+@enable:authelia-pre-start.sh
 homepage-pre-start.sh
 headscale-pre-start.sh
 postgres-pre-start.sh
@@ -108,8 +144,11 @@ n8n:n8n-pre-start.sh
 # which gives whoever has a key their morning job. paperless-bootstrap.py after
 # openclaw-bootstrap.py too, for the same people list. grafana-bootstrap.sh
 # last: it restarts Grafana for the keys the hooks before it wrote.
+# postgres-bootstrap.sh is @enable although it runs after the start here: a
+# service enabled later finds Postgres already up, and its container could only
+# crash-loop until the hook has created its role.
 POST_START_HOOKS='
-postgres-bootstrap.sh
+@enable:postgres-bootstrap.sh
 headscale-init.sh
 tailscale-post-start.sh
 beszel-agent:beszel-agent-bootstrap.py
@@ -121,7 +160,7 @@ qbittorrent:qbittorrent-bootstrap.sh
 prowlarr:prowlarr-bootstrap.sh
 kapowarr:kapowarr-bootstrap.sh
 lidarr:lidarr-bootstrap.py
-uptime-kuma:uptime-kuma-bootstrap.sh
+uptime-kuma,@change:uptime-kuma-bootstrap.sh
 kavita:kavita-oidc-bootstrap.sh
 kavita:kavita-library-bootstrap.sh
 shelfmark:shelfmark-settings-bootstrap.sh
@@ -137,17 +176,21 @@ paperless:paperless-bootstrap.py
 changedetection:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n:n8n-bootstrap.py
-homepage-widgets-bootstrap.sh
-grafana:grafana-bootstrap.sh
+@change:homepage-widgets-bootstrap.sh
+grafana,@change:grafana-bootstrap.sh
 '
 
 # --- Running them ---
 
-# Both read $mode — the `-` prefix the systemd unit's Exec* lines used to carry,
+failed=""
+
+# Reads $mode — the `-` prefix the systemd unit's Exec* lines used to carry,
 # now carried by which phase a hook is in and what the caller asked for.
+# Usage: hook_problem <script> <what went wrong>
 hook_problem() {
-    [ "$mode" = tolerant ] || die "$1"
-    log_warn "$1 (continuing)"
+    [ "$mode" != blocking ] || die "$1 $2"
+    log_warn "$1 $2 (continuing)"
+    failed="$failed $1"
 }
 
 hook_skipped() {
@@ -158,6 +201,30 @@ hook_skipped() {
     return 1
 }
 
+# Sets gated_on to the services <gate> names, comma-separated as
+# run-if-enabled.sh takes them, and picked to whether --only names any of its
+# words.
+# Usage: read_gate <gate>
+read_gate() {
+    gated_on=""
+    picked=no
+    _rest="$1"
+    while [ -n "$_rest" ]; do
+        _word="${_rest%%,*}"
+        case "$_rest" in
+            *,*) _rest="${_rest#*,}" ;;
+            *) _rest="" ;;
+        esac
+        case " $only " in
+            *" $_word "*) picked=yes ;;
+        esac
+        case "$_word" in
+            @*) ;;
+            *) gated_on="${gated_on:+$gated_on,}$_word" ;;
+        esac
+    done
+}
+
 case "$phase" in
     pre-start) list="$PRE_START_HOOKS" ;;
     post-start) list="$POST_START_HOOKS" ;;
@@ -166,14 +233,16 @@ esac
 # Word splitting on the list is the parse; no entry contains whitespace.
 # shellcheck disable=SC2086
 for entry in $list; do
-    service=""
+    gate=""
     script="$entry"
     case "$entry" in
         *:*)
-            service="${entry%%:*}"
+            gate="${entry%%:*}"
             script="${entry#*:}"
             ;;
     esac
+    read_gate "$gate"
+    [ "$filtered" = no ] || [ "$picked" = yes ] || continue
 
     if hook_skipped "$script"; then
         log "$script skipped (HOOKS_SKIP)"
@@ -182,17 +251,27 @@ for entry in $list; do
 
     # Gate before the script is looked at: the unit's `run-if-enabled.sh <svc>
     # <cmd>` returned 0 for a disabled service without ever reaching it.
-    if [ -n "$service" ] && ! service_enabled "$service"; then
-        log_debug "$script skipped ($service disabled)"
+    if [ -n "$gated_on" ] && ! service_enabled "$gated_on"; then
+        log_debug "$script skipped ($gated_on disabled)"
         continue
     fi
 
     if [ ! -f "$SCRIPT_DIR/$script" ]; then
-        hook_problem "$script is missing"
+        hook_problem "$script" "is missing"
+        continue
+    fi
+
+    if [ "$dry_run" = yes ]; then
+        echo "DRY-RUN: $script" >&2
         continue
     fi
 
     started="$(date +%s)"
-    run_script "$script" || hook_problem "$script failed"
+    run_script "$script" >&2 || hook_problem "$script" failed
     log_debug "$script took $(($(date +%s) - started))s"
 done
+
+if [ "$mode" = keep-going ] && [ -n "$failed" ]; then
+    echo "${failed# }"
+    exit 1
+fi

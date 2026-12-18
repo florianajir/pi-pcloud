@@ -26,7 +26,7 @@ trap 'rm -rf "$WORK"' EXIT
 # reads it to pick sh or python3, so a hook that changed language while keeping
 # its old suffix here would be handed to the wrong interpreter.
 hook_entries() {
-    grep -oE '^[a-z0-9,-]*:?[a-z0-9-]+\.(sh|py)$' "$HOOKS"
+    grep -oE '^[a-z0-9,@-]*:?[a-z0-9-]+\.(sh|py)$' "$HOOKS"
 }
 
 # One stub per declared hook, announcing itself so the run is a transcript. Each
@@ -120,7 +120,7 @@ contains "the bootstrap prefixes the key it stores in the database" \
 # And exactly one home for it: a list left behind in stack-up.sh would be the
 # one the boot path used while CI kept running the other.
 ok "stack-up.sh declares no hook list of its own" \
-    "$(grep -cE '^[a-z0-9,-]*:?[a-z0-9-]+\.(sh|py)$' "$SCRIPT" || true)" 0
+    "$(grep -cE '^[a-z0-9,@-]*:?[a-z0-9-]+\.(sh|py)$' "$SCRIPT" || true)" 0
 
 # The unit must go through the script, or boot and update drift apart again.
 contains "the unit starts the stack through stack-up.sh" \
