@@ -16,25 +16,16 @@ main() {
     HEADPLANE_CONFIG="$PROJECT_DIR/config/headplane/config.yaml"
     HEADPLANE_API_KEY_FILE="$PROJECT_DIR/config/headplane/headscale_api_key"
     mkdir -p "$(dirname "$HEADPLANE_CONFIG")"
-    if [ -d "$HEADPLANE_CONFIG" ]; then
-        log_warn "headplane config.yaml is a directory (Docker bind-mount artifact). Removing..."
-        rm -rf "$HEADPLANE_CONFIG"
-    fi
+    ensure_config_target_is_file "$HEADPLANE_CONFIG" ||
+        die "could not restore $HEADPLANE_CONFIG as a file"
     if [ ! -e "$HEADPLANE_CONFIG" ]; then
         touch "$HEADPLANE_CONFIG"
         log "Created placeholder $HEADPLANE_CONFIG (will be populated by headscale-init.sh)"
     fi
 
-    # Ensure the Headscale API key file bind-mounted by Headplane is a file.
-    if [ -d "$HEADPLANE_API_KEY_FILE" ]; then
-        log_warn "headplane headscale_api_key is a directory (Docker bind-mount artifact). Removing..."
-        rm -rf "$HEADPLANE_API_KEY_FILE"
-    fi
-    if [ ! -e "$HEADPLANE_API_KEY_FILE" ]; then
-        printf 'pending-headscale-api-key\n' > "$HEADPLANE_API_KEY_FILE"
-        chmod 600 "$HEADPLANE_API_KEY_FILE" 2>/dev/null || true
-        log "Created placeholder $HEADPLANE_API_KEY_FILE (will be populated by headscale-init.sh)"
-    fi
+    # headscale-init.sh mints the real key over this placeholder.
+    ensure_secret_file "$HEADPLANE_API_KEY_FILE" "the Headplane API key file" 600 \
+        printf 'pending-headscale-api-key\n'
 
     if [ ! -f "$POLICY_TEMPLATE_FILE" ]; then
         die "policy template not found at $POLICY_TEMPLATE_FILE"
@@ -46,7 +37,6 @@ main() {
 
     EMAIL="$(get_env_value EMAIL)"
     HOST_NAME="$(get_env_value HOST_NAME)"
-    DATA_LOCATION="$(get_env_value DATA_LOCATION)"
     HOST_LAN_SUBNET="$(get_env_value HOST_LAN_SUBNET)"
 
     if [ -z "$EMAIL" ]; then
@@ -54,18 +44,12 @@ main() {
     fi
 
     HOST_NAME="${HOST_NAME:-pi.lan}"
-    DATA_LOCATION="${DATA_LOCATION:-./data}"
     HOST_LAN_SUBNET="${HOST_LAN_SUBNET:-192.168.1.0/24}"
-    case "$DATA_LOCATION" in
-        /*) : ;;
-        *)  DATA_LOCATION="$PROJECT_DIR/$DATA_LOCATION" ;;
-    esac
 
-    # Read OIDC client secret for Headscale node registration. -r rather than -f:
-    # the file is mode 600 and root-owned, so a test for existence alone is also
-    # false when this script is run by hand as a normal user, and the secret then
-    # silently reads as empty.
-    OIDC_SECRET_FILE="$DATA_LOCATION/authelia-config/secrets/oidc_headscale_secret.txt"
+    # Read here rather than through get_oidc_secret, because the error below needs
+    # the path. -r rather than -f: in a run by hand as a normal user, the
+    # root-owned 600 file would otherwise silently read as empty.
+    OIDC_SECRET_FILE="$(resolve_data_location_path)/authelia-config/secrets/oidc_headscale_secret.txt"
     OIDC_HEADSCALE_SECRET=""
     if [ -r "$OIDC_SECRET_FILE" ]; then
         OIDC_HEADSCALE_SECRET=$(cat "$OIDC_SECRET_FILE")
