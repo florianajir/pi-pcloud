@@ -132,31 +132,6 @@ main() {
     # guard, so an install already at 0600 is repaired on the next run.
     safe_chmod 644 "$SECRETS_DIR/oidc_grafana_secret.txt"
 
-    # Overridable for CI and helper containers, which mount the project read-only.
-    LLDAP_CONFIG_DIR="${LLDAP_CONFIG_DIR:-$PROJECT_DIR/config/lldap}"
-    mkdir -p "$LLDAP_CONFIG_DIR"
-    LLDAP_ENV_FILE="$LLDAP_CONFIG_DIR/lldap.env"
-
-    # Same reasoning as write_password_secret, and it matters more here: compose
-    # reads this as an env_file at container-create time, so a truncated one is a
-    # lldap that starts with no JWT secret at all.
-    if [ ! -s "$LLDAP_ENV_FILE" ]; then
-        LLDAP_JWT_SECRET=$(generate_secret)
-        write_file_atomic "$LLDAP_ENV_FILE" \
-            printf 'LLDAP_JWT_SECRET=%s\n' "$LLDAP_JWT_SECRET" \
-            || die "Failed to write $LLDAP_ENV_FILE"
-        safe_chmod 600 "$LLDAP_ENV_FILE"
-        log "Generated lldap JWT secret at $LLDAP_ENV_FILE"
-    fi
-
-    # Silences lldap's key_seed/key_file warning on every start.
-    LLDAP_DATA_DIR="$DATA_LOCATION/lldap"
-    LLDAP_CONFIG="$LLDAP_DATA_DIR/lldap_config.toml"
-    if [ -f "$LLDAP_CONFIG" ] && ! grep -q '^key_file' "$LLDAP_CONFIG"; then
-        sed -i '/^key_seed/i key_file = ""' "$LLDAP_CONFIG"
-        log "Added key_file override to lldap_config.toml"
-    fi
-
     if [ ! -f "$CONFIG_TEMPLATE" ]; then
         die "Authelia config template not found at $CONFIG_TEMPLATE"
     fi
@@ -248,7 +223,6 @@ main() {
 
     fix_ownership "$SECRETS_DIR"
     fix_ownership "$AUTHELIA_DATA_DIR"
-    fix_ownership "$LLDAP_DATA_DIR"
 
     log_debug "Authelia pre-start complete"
 }
