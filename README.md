@@ -22,7 +22,7 @@ Photos, files, documents, passwords, a family chat with its own assistant, VPN, 
 curl -fsSL https://raw.githubusercontent.com/florianajir/pi-pcloud/main/install.sh | sh
 ```
 
-The installer checks prerequisites, clones the repo, asks only for what it cannot detect (domain, Cloudflare token, admin password), lets you pick which services to run, and deploys. Expect 5–10 minutes on a Pi 5.
+The installer checks prerequisites, clones the repo, asks for the eight required settings (domain, email, Cloudflare token and zone ID among them; timezone, LAN address, admin user and a generated password are offered as defaults), lets you pick which services to run, and deploys. Expect 5–10 minutes on a Pi 5.
 
 Then open `https://lldap.<HOST_NAME>` to create your users, and `https://auth.<HOST_NAME>` to log in.
 
@@ -37,7 +37,7 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 - **Backups you can restore.** Backrest (restic) snapshots app data and databases nightly, encrypted and deduplicated, to any S3-compatible bucket.
 - **Alerts on your phone.** Beszel watches the hardware, Uptime Kuma watches the services *through* Traefik, Prometheus records what they were doing at the time, and everything pushes to ntfy — split into muteable topics.
 - **A family assistant in your chat.** `@assistant` lives in the household's encrypted Matrix chat and works with each person's own services: calendar, files and contacts in Nextcloud, photos in Immich, documents in Paperless-ngx, reminders, web search and the server's health. [What it can do](#a-family-assistant-in-your-chat).
-- **An AI chat, local by default.** Open WebUI, with speech in and out on the Pi and a tool that reports the machine's health, gets its models from Agentgateway — one OpenAI-compatible endpoint with virtual keys, which your editor and scripts share and which also federates MCP tool servers. The gateway's config decides where chat answers come from: llama.cpp on the Pi's CPU out of the box, Groq or OpenRouter once their keys are set and an admin offers their models.
+- **An AI chat, local by default.** Open WebUI, with speech in and out on the Pi, behind Agentgateway: one OpenAI-compatible endpoint with per-client keys that your editor and scripts share, plus one MCP endpoint. Answers come from llama.cpp on the Pi's CPU, or from Groq or OpenRouter once their keys are set and an admin offers their models.
 
 ### Why not something else?
 
@@ -76,7 +76,7 @@ Enable `openclaw` and set `GEMINI_API_KEY`: see [the family assistant](docs/AI.m
 
 | Category | Services |
 |----------|----------|
-| **Cloud & storage** | Nextcloud, Immich, Paperless-ngx, Vaultwarden, Forgejo, n8n, ntfy |
+| **Cloud & storage** | Nextcloud, Immich, Paperless-ngx, Vaultwarden, Forgejo, n8n |
 | **Communication** | Matrix chat: Tuwunel (homeserver) + Element Web, voice and video calls through LiveKit, with the family assistant as `@assistant` |
 | **Network & access** | Traefik, Authelia, LLDAP, Headscale + Headplane, Tailscale |
 | **DNS & filtering** | Pi-hole, Unbound |
@@ -84,7 +84,7 @@ Enable `openclaw` and set `GEMINI_API_KEY`: see [the family assistant](docs/AI.m
 | **Notes & knowledge** | Trilium, changedetection.io |
 | **Search** | SearXNG, Maigret (username search) |
 | **AI** | OpenClaw (family assistant), Open WebUI, Agentgateway, llama.cpp, Piper (TTS), Parakeet (STT), system-tools |
-| **Monitoring & backup** | Beszel, Uptime Kuma, Prometheus + Grafana, Homepage, Backrest, Dockhand |
+| **Monitoring & backup** | Beszel, Uptime Kuma, Prometheus + Grafana, ntfy, Homepage, Backrest, Dockhand |
 | **Infrastructure** | PostgreSQL, Redis (Valkey), ddns-updater, socket-proxy |
 
 You don't have to run all of it. Core infrastructure always starts; every other service is toggled per-install with `make enable` / `make disable`, or the `make config` checklist — see [Choosing which services run](docs/CONFIGURATION.md#choosing-which-services-run).
@@ -107,30 +107,28 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 
 | What | Goes to | When |
 |------|---------|------|
-| DNS records for your domain, and the certificate challenge | Cloudflare (DNS only, never proxied) and Let's Encrypt | Always |
-| A request every five minutes, to learn the public address the DNS records must carry | ipify, icanhazip, ident.me, nnev.de, wtfismyip and SeeIP over HTTPS, and Cloudflare and OpenDNS resolvers, rotated by ddns-updater | Always |
-| A share of DNS queries | Cloudflare and Quad9, as Pi-hole's fallback upstreams — remove them in `PIHOLE_DNS_UPSTREAMS` ([why](docs/NETWORKING.md#the-dns-pipeline)) | By default |
-| `headscale.<HOST_NAME>` lookups from tailnet devices | Cloudflare and Quad9, straight from the device ([why](docs/TAILSCALE.md#remote-networks-numbered-like-yours)) | Always |
+| DNS records for your domain, and the certificate challenge | Cloudflare (DNS only, never proxied), Let's Encrypt | Always |
+| A lookup of the public address every five minutes, for those records | The services ddns-updater rotates through: ipify, icanhazip, ident.me, nnev.de, wtfismyip, SeeIP, and Cloudflare's and OpenDNS's resolvers | Always |
+| A share of DNS queries | Cloudflare and Quad9, Pi-hole's fallback upstreams; remove them in `PIHOLE_DNS_UPSTREAMS` ([why](docs/NETWORKING.md#the-dns-pipeline)) | By default |
+| `headscale.<HOST_NAME>` lookups from tailnet devices | Cloudflare and Quad9, from the device ([why](docs/TAILSCALE.md#remote-networks-numbered-like-yours)) | Always |
 | VPN traffic between two devices that cannot connect directly | Tailscale's public DERP relays, end-to-end encrypted | When a direct link fails |
 | Backups | Your S3 bucket, encrypted by restic before upload | If configured |
-| Every 15 minutes, a listing of the Drive folders you chose, then a download of each new or edited file and the order to trash it from a `move` folder; files come in, nothing is uploaded | Google Drive, with your account's token ([details](docs/ARCHITECTURE.md#google-drive-folders-into-paperless)) | If you import the n8n workflow |
-| The domain of each login saved in Vaultwarden | That site, from the Pi's address, to fetch its icon for the Bitwarden clients; cached 30 days | If `vaultwarden` runs |
-| Messages, photos and documents sent to `@assistant` | Google Gemini, then OpenRouter once the free quota is spent ([details](docs/AI.md#the-family-assistant-openclaw)) | If `openclaw` runs |
-| What the assistant reads in a person's Nextcloud when they ask: a file's content, the events of the days asked — titles, times, places and notes — in their calendars and those shared with them, or the contacts matching a search in their address books — names, numbers, emails, addresses, birthdays, groups and notes, never photos | The assistant's model, as above ([details](docs/AI.md#nextcloud)) | If `openclaw` and `nextcloud` run |
-| The server's status, when someone asks `@assistant` for it: readings, container names, backup results, and for admins the tailnet devices and their owners | The assistant's model, as above ([details](docs/AI.md#the-servers-status)) | If `openclaw` and `system-tools` run |
-| When a person asks their assistant for their photos: for a day, who Immich recognised in each, the place and the album names; for a search, the date and place of the closest matches, the names of the people asked for, and up to five names Immich matches to one that is ambiguous — never the photos themselves, and nothing for the morning photos, which do not use the model | The assistant's model, as above ([search](docs/AI.md#photo-search), [a day](docs/AI.md#photos-from-a-year-ago)) | If `openclaw` and `immich-server` run |
-| When a person asks their assistant to find or read a document: the title, date, tags and an excerpt of the best matches in Paperless-ngx, and the text of a document read | The assistant's model, as above ([details](docs/AI.md#document-search)) | If `openclaw` and `paperless` run |
-| Chats on a Groq or OpenRouter model, from Open WebUI or your own clients, through the gateway's `/groq/v1` and `/openrouter/v1` routes | Groq, OpenRouter | If their keys are set and you pick one of their models |
-| Web searches from the chat or the dashboard | The public engines SearXNG queries, from the Pi's address; Wikipedia, Wikidata and OpenStreetMap also receive this project's repository URL in the User-Agent | If `searxng` runs |
-| Usernames searched in Maigret | Every site it checks — the 500 most visited by default, its whole list in full mode — from the Pi's address. Its site list is refreshed from GitHub at each start, and its pages load their scripts, styles and images from public CDNs in your browser. What the assistant's maigret search returns — sites and profile links — goes to its model. The weekly check sends the part before the @ of each chat user's email address the same way | If `maigret` runs |
-| The email address of everyone who uses the chat, once a week | XposedOrNot, which answers with the known data breaches that exposed it ([details](docs/AI.md#the-weekly-check)) | If `maigret` and `openclaw` run |
+| Password resets, 2FA enrolment, sharing and alert emails | Your SMTP provider ([who sends what](docs/EMAIL.md#who-sends-what)) | If `SMTP_HOST` is set |
+| A listing of the chosen Drive folders every 15 minutes, then a download of each new or edited file, and its removal to the trash when it sits in a `move` folder; nothing is uploaded | Google Drive, with your account's token ([details](docs/ARCHITECTURE.md#google-drive-folders-into-paperless)) | If you import the n8n workflow |
+| The domain of each login saved in Vaultwarden, to fetch its icon (cached 30 days) | That site, from the Pi | If `vaultwarden` runs |
+| The map areas someone opens in Immich | Immich's map tile server, from their browser or app | If `immich-server` runs |
+| What people send `@assistant`, and what its tools return to it: the [files, events and contacts](docs/AI.md#nextcloud) asked about, the [server's status](docs/AI.md#the-servers-status) (with tailnet devices and their owners for admins), the dates, places, people and album names of [photos](docs/AI.md#photo-search) — never the photos, [document](docs/AI.md#document-search) excerpts, username-search results | Google Gemini, then OpenRouter when Gemini answers 429 or 503 ([details](docs/AI.md#the-family-assistant-openclaw)) | If `openclaw` runs, and each tool's service |
+| The email address of each chat user, once a week | XposedOrNot, for the breaches that exposed it; the part before the @ also goes through Maigret ([details](docs/AI.md#the-weekly-check)) | If `maigret` and `openclaw` run |
+| Usernames searched in Maigret | Every site it checks (the 500 most visited by default), from the Pi; its site list comes from GitHub at each start, and its pages load assets from public CDNs | If `maigret` runs |
+| Chats on a Groq or OpenRouter model, through the gateway's `/groq/v1` and `/openrouter/v1` routes | Groq, OpenRouter | If their keys are set and a client picks one of their models |
+| Web searches from the chat or the dashboard | The engines SearXNG queries, from the Pi; Wikipedia, Wikidata and OpenStreetMap also get this project's URL in the User-Agent | If `searxng` runs |
 | Torrent and indexer traffic | Your VPN provider, through Gluetun | If a download service runs |
 | Stream lookups from Stremio | Your debrid service and the add-ons AIOStreams queries | If `aiostreams` runs |
-| Book titles and authors you search in Shelfmark | Open Library, plus Google Books and Hardcover when their keys are set, through your VPN provider when Gluetun runs | If `shelfmark` runs |
-| Artist and album searches, and the MusicBrainz IDs of the artists you follow, to list their releases | Lidarr's metadata server, run by the Lidarr project, and the hosts of the cover art it links, from the Pi's address | If `lidarr` runs |
-| The names of the artists and albums you browse, for biographies, photos and similar artists; what you play, only for someone who links a ListenBrainz or Last.fm account in their settings | Deezer and ListenBrainz; Last.fm for the scrobbles of whoever linked it | If `navidrome` runs |
-| The playlists of the streaming accounts each person connects, read from those services; the title and artist of the songs being matched, to find their ISRC and their release | The streaming services connected (Google's YouTube Data API for YouTube Music), Deezer's public catalogue and MusicBrainz | If `trackhop` runs |
-| The YouTube Music playlists followed and the songs downloaded from them; the title and artist of each song, for its lyrics | YouTube, and lrclib.net, from the Pi's address | If `yubal` runs |
+| Book titles and authors searched in Shelfmark | Open Library, plus Google Books and Hardcover when their keys are set; through the VPN when Gluetun runs | If `shelfmark` runs |
+| Artist and album searches, and the MusicBrainz IDs of followed artists | Lidarr's metadata server and the cover-art hosts it links, from the Pi | If `lidarr` runs |
+| The artists and albums browsed, for biographies and similar artists; what a person plays, if they link a scrobbling account | Deezer, ListenBrainz; Last.fm for whoever links it | If `navidrome` runs |
+| The playlists of each connected streaming account, and the title and artist of the songs being matched | The connected services (YouTube Data API for YouTube Music), Deezer's catalogue, MusicBrainz | If `trackhop` runs |
+| The followed YouTube Music playlists and their songs, and each song's title and artist for its lyrics | YouTube, lrclib.net, from the Pi | If `yubal` runs |
 
 Speech-to-text and text-to-speech run on the Pi, for Open WebUI and the assistant alike: no recording and no spoken reply leaves it. Open WebUI's chat on the local model sends nothing out either.
 
