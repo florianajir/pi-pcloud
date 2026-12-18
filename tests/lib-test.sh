@@ -251,4 +251,47 @@ ok "an IP literal is left alone"  "$(pins http://127.0.0.1:8080/api)" "0 "
 ok "and so is localhost"          "$(pins http://localhost:9696/)" "0 "
 ok "a name nobody answers fails"  "$(pins http://nosuch:80/)" "6 "
 
+# --- headscale_api_key_to_replace ---------------------------------------------
+#
+# The shape `headscale apikeys list --output json` prints at the pinned tag
+# (cmd/headscale/cli/api_key.go, hscontrol/types/api_key.go): encoding/json over
+# the protobuf ApiKey, so a masked prefix and a Timestamp of seconds and nanos.
+# Read from upstream's source, not from a live Headscale.
+NOW="$(date +%s)"
+DAY=86400
+HEADSCALE_LIST="[
+  {\"id\": 3, \"prefix\": \"hskey-api-fixtureKeyA1-***\", \"expiration\": {\"seconds\": $((NOW + 90 * DAY)), \"nanos\": 5}},
+  {\"id\": 4, \"prefix\": \"hskey-api-fixtureKeyB2-***\", \"expiration\": {\"seconds\": $((NOW + 10 * DAY))}},
+  {\"id\": 5, \"prefix\": \"legacy1***\", \"expiration\": {\"seconds\": $((NOW - DAY))}},
+  {\"id\": 6, \"prefix\": \"hskey-api-fixtureKeyC3-***\"},
+  {\"id\": 7, \"prefix\": \"hskey-api-fixtureKeyD4-***\", \"expiration\": \"2020-01-01T00:00:00.5Z\"}
+]"
+
+docker() {
+    case "$*" in
+        *"apikeys list --output json") printf '%s' "$HEADSCALE_LIST" ;;
+        *) return 1 ;;
+    esac
+}
+
+# Usage: to_replace <key> - prints the status, then the id to replace.
+to_replace() {
+    local rc=0 out=""
+    out="$(headscale_api_key_to_replace "$1" 2>/dev/null)" || rc=$?
+    printf '%s %s' "$rc" "$out"
+}
+
+ok "a key far from expiry is kept"         "$(to_replace hskey-api-fixtureKeyA1-secret)" "0 "
+ok "one inside the margin is replaced"     "$(to_replace hskey-api-fixtureKeyB2-secret)" "0 4"
+ok "a legacy key is matched too"           "$(to_replace legacy1.secret)" "0 5"
+ok "a key with no expiry is kept"          "$(to_replace hskey-api-fixtureKeyC3-secret)" "0 "
+ok "an RFC 3339 expiry is read as well"    "$(to_replace hskey-api-fixtureKeyD4-secret)" "0 7"
+ok "a key Headscale no longer lists fails" "$(to_replace hskey-api-fixtureKeyZ9-secret)" "1 "
+HEADSCALE_LIST='{"api_keys": [{"id": 4, "prefix": "hskey-api-fixtureKeyB2-***"}]}'
+ok "a list of another shape fails"         "$(to_replace hskey-api-fixtureKeyB2-secret)" "1 "
+HEADSCALE_LIST='[{"id": 8, "prefix": "***"}]'
+ok "an empty prefix matches nothing"       "$(to_replace hskey-api-fixtureKeyB2-secret)" "1 "
+docker() { return 1; }
+ok "an unreachable Headscale fails"        "$(to_replace hskey-api-fixtureKeyA1-secret)" "1 "
+
 finish

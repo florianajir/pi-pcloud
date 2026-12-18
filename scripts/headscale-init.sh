@@ -10,6 +10,7 @@ MAX_RETRIES=60
 RETRY_INTERVAL=2
 HEADSCALE_BIN="headscale"
 HEADPLANE_OIDC_KEY_UPDATED=0
+HEADPLANE_OIDC_KEY_FAILED=0
 
 check_headscale_ready() {
     docker exec pi-headscale "$HEADSCALE_BIN" users list >/dev/null 2>&1
@@ -56,6 +57,7 @@ ensure_headplane_oidc_api_key() {
     local key_file="$PROJECT_DIR/config/headplane/headscale_api_key"
     local current_key=""
     local new_key=""
+    local replaced_id=""
 
     mkdir -p "$(dirname "$key_file")"
 
@@ -70,11 +72,19 @@ ensure_headplane_oidc_api_key() {
     fi
 
     if [ -n "$current_key" ] && [ "$current_key" != "pending-headscale-api-key" ]; then
-        log_debug "Headplane OIDC Headscale API key already exists"
-        return 0
+        if ! replaced_id="$(headscale_api_key_to_replace "$current_key")"; then
+            log_error "could not check the Headplane OIDC key in $key_file; if Headscale no longer lists it, remove the file to mint a new one"
+            return 1
+        fi
+        if [ -z "$replaced_id" ]; then
+            log_debug "Headplane OIDC Headscale API key is valid"
+            return 0
+        fi
+        log "Renewing the Headscale API key for Headplane OIDC (it expires within $HEADSCALE_API_KEY_RENEW_DAYS days)..."
+    else
+        log "Creating Headscale API key for Headplane OIDC (expires in 1 year)..."
     fi
 
-    log "Creating Headscale API key for Headplane OIDC (expires in 1 year)..."
     new_key=$(create_headscale_api_key)
 
     if [ -z "$new_key" ]; then
@@ -89,8 +99,10 @@ ensure_headplane_oidc_api_key() {
         return 1
     fi
     chmod 600 "$key_file" 2>/dev/null || true
+    fix_ownership "$key_file"
     HEADPLANE_OIDC_KEY_UPDATED=1
     log "Stored Headplane OIDC Headscale API key at $key_file"
+    [ -z "$replaced_id" ] || expire_headscale_api_key "$replaced_id"
 }
 
 init_headplane_config() {
@@ -197,6 +209,7 @@ main() {
 
     if ! ensure_headplane_oidc_api_key; then
         log_warn "Headplane OIDC key initialization failed; API-token login may still be required"
+        HEADPLANE_OIDC_KEY_FAILED=1
     fi
 
     # Wrapped like ensure_headplane_oidc_api_key above: Headplane's config is
@@ -217,6 +230,8 @@ main() {
     fi
 
     connect_tailscale_if_needed "$USER_ID"
+    # Reported last, so a key that could not be renewed holds back no tailnet.
+    return "$HEADPLANE_OIDC_KEY_FAILED"
 }
 
 main "$@"
