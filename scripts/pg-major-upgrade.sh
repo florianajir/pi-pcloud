@@ -45,7 +45,8 @@ KEEP_DUMPS=0
 REHEARSE=0
 
 # Every database in the cluster, and the role that owns it (same name here).
-DATABASES="immich nextcloud authelia lldap open-webui vaultwarden freshrss forgejo paperless"
+DATABASES="$(postgres_backed_services)"
+[ -n "$DATABASES" ] || die "could not read SERVICES from config/postgres/init-databases.sh"
 
 # The containers that hold connections into those databases, plus backrest
 # (whose scheduled db-backup.sh hooks would fire pg_dump against a stopped
@@ -180,7 +181,8 @@ docker exec "$PG_CONTAINER" pg_dumpall -U postgres --roles-only > "$DUMP_DIR/rol
 
 for db in $DATABASES; do
     log "dumping $db"
-    docker exec -e PGPASSWORD="$PASSWORD" "$PG_CONTAINER" \
+    # Over the container's local socket, which pg_hba trusts like pg_dumpall's.
+    docker exec "$PG_CONTAINER" \
         pg_dump -U "$db" -d "$db" > "$DUMP_DIR/$db.sql" \
         || die "pg_dump of $db failed"
     [ -s "$DUMP_DIR/$db.sql" ] || die "dump of $db is empty"
@@ -235,8 +237,9 @@ fi
 log "starting Postgres $TARGET_MAJOR on $NEW_DIR"
 mkdir -p "$NEW_DIR"
 docker rm -f pg-upgrade-target >/dev/null 2>&1 || true
-docker run -d --name pg-upgrade-target \
-    -e POSTGRES_PASSWORD="$PASSWORD" \
+# By name, never on argv: the host's process table is world-readable.
+POSTGRES_PASSWORD="$PASSWORD" docker run -d --name pg-upgrade-target \
+    -e POSTGRES_PASSWORD \
     -e POSTGRES_INITDB_ARGS=--data-checksums \
     -v "$NEW_DIR:/var/lib/postgresql" \
     --shm-size 256mb "$TARGET_IMAGE" >/dev/null

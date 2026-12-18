@@ -216,6 +216,13 @@ resolve_postgres_data_location_path() {
     absolute_data_root "$postgres_data_location"
 }
 
+# The Postgres-backed services, each with a role and a database of its name,
+# read from the script that creates them rather than restated.
+postgres_backed_services() {
+    sed -n 's/^SERVICES="\([^"]*\)".*/\1/p' \
+        "$PROJECT_DIR/config/postgres/init-databases.sh"
+}
+
 # The Postgres roles with a generated password of their own, and the directory
 # holding one file per role. Outside authelia-config: Authelia mounts that one
 # and shares a network with postgres.
