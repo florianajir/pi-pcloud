@@ -994,8 +994,8 @@ services:
       # Playlists also hold plain YouTube videos (live sets, clips, uploads),
       # skipped by default; they land in _Unofficial/.
       - YUBAL_DOWNLOAD_UGC=true
-      # The default, any origin with credentials, lets a page on any other
-      # subdomain drive the API with the visitor's Authelia session.
+      # The default, any origin with credentials, lets a page on another
+      # subdomain read the API's answers with the visitor's Authelia session.
       - 'YUBAL_CORS_ORIGINS=["https://ytdl.${HOST_NAME:-pi.lan}"]'
     volumes:
       - ${DATA_LOCATION:-./data}/download/youtube-music:/app/data
@@ -1014,6 +1014,13 @@ services:
       - "traefik.http.routers.yubal.middlewares=frame-deny@docker,lan@docker,authelia@docker"
       - "traefik.http.routers.yubal.tls=true"
       - "traefik.http.services.yubal.loadbalancer.server.port=8000"
+      # yubal has no CSRF protection, and the Authelia cookie reaches it from
+      # any sibling subdomain: a write its own page did not send is refused.
+      - "traefik.http.routers.yubal-cross-site.rule=Host(`ytdl.${HOST_NAME:-pi.lan}`) && !Method(`GET`) && !Method(`HEAD`) && !Header(`Sec-Fetch-Site`, `same-origin`)"
+      - "traefik.http.routers.yubal-cross-site.entrypoints=websecure"
+      - "traefik.http.routers.yubal-cross-site.middlewares=frame-deny@docker,lan@docker"
+      - "traefik.http.routers.yubal-cross-site.tls=true"
+      - "traefik.http.routers.yubal-cross-site.service=noop@internal"
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "python3", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/api/health', timeout=5)"]
