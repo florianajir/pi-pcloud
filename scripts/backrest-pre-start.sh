@@ -216,13 +216,7 @@ ensure_local_env_repo() {
 # Deliberately above every early return below: an install whose config.json already
 # exists must still get the file, and config/backrest/auth-entrypoint.sh re-hashes
 # whatever it finds here on each start, so a rotation is picked up by itself.
-AUTH_ENV_FILE="${CONFIG_DIR}/backrest.env"
-AUTH_PASSWORD_VALUE="$(read_env_value_from_file "$AUTH_ENV_FILE" BACKREST_AUTH_PASSWORD)"
-
-if [ -z "$AUTH_PASSWORD_VALUE" ]; then
-  AUTH_PASSWORD_VALUE="$(generate_secret)"
-  log "Generated BACKREST_AUTH_PASSWORD for the Backrest API"
-fi
+ensure_env_secrets "${CONFIG_DIR}/backrest.env" BACKREST_AUTH_PASSWORD
 
 # Docker materialises a bind-mount source it cannot find, as root:root. backrest
 # is a core service and mounts one data directory per *optional* service, so on a
@@ -255,17 +249,6 @@ ensure_backrest_mount_dirs() {
 }
 
 ensure_backrest_mount_dirs
-
-mkdir -p "${CONFIG_DIR}"
-
-# generate_secret emits hex, so no value here needs Compose's $$ escaping.
-# write_secret_file, not `> file` + chmod: the redirect creates the file 0644 with
-# the password already in it, and only the next line narrows it.
-{
-  printf '# Managed by scripts/backrest-pre-start.sh\n'
-  printf 'BACKREST_AUTH_PASSWORD=%s\n' "$AUTH_PASSWORD_VALUE"
-} | write_secret_file "$AUTH_ENV_FILE" || die "could not write $AUTH_ENV_FILE"
-fix_ownership "$AUTH_ENV_FILE"
 
 if [ ! -f "${TEMPLATE_FILE}" ]; then
   die "template not found at ${TEMPLATE_FILE}"
