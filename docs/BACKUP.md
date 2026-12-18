@@ -112,7 +112,8 @@ deleting, which does not restore. Tuwunel takes the backup itself:
 `pi-tuwunel` at 03:45, and `TUWUNEL_ADMIN_SIGNAL_EXECUTE` turns that into
 `server backup-database`, a RocksDB backup into the `tuwunel_backups` volume, keeping
 two. The 04:00 snapshot takes that volume and `tuwunel_media` (the uploads), never the
-live `tuwunel_data`. The timer skips itself while the `tuwunel` profile is off.
+live `tuwunel_data`. The timer skips itself while neither the `tuwunel` nor the
+`openclaw` profile, both of which start Tuwunel, is on.
 
 To restore, stop the server and run the binary once with `--restore-backup` against the
 same volumes:
