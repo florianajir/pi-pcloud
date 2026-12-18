@@ -11,85 +11,37 @@ IMMICH_OAUTH_TEMPLATE="$PROJECT_DIR/config/immich/oauth-config.yaml.template"
 IMMICH_CONFIG="$PROJECT_DIR/config/immich/config.yaml"
 
 # Generate a plaintext secret file and its PBKDF2 hash companion.
-# Usage: generate_oidc_secret <name>  (e.g. "oidc_nextcloud_secret")
+# Usage: generate_oidc_secret <name> [mode]  (e.g. "oidc_nextcloud_secret")
 # Creates: <name>.txt  (plaintext, for OIDC clients)
 #          <name>_hash (PBKDF2, for Authelia config)
 generate_oidc_secret() {
-    local name="$1"
+    local name="$1" mode="${2:-600}"
     local txt_file="$SECRETS_DIR/${name}.txt"
-    local hash_file="$SECRETS_DIR/${name}_hash"
 
-    # -s, not -f, like vaultwarden-pre-start.sh: write_file_atomic stops NEW
-    # empty files, but a zero-byte leftover from an older install must be
-    # regenerated, not accepted forever.
-    if [ ! -s "$txt_file" ]; then
-        write_file_atomic "$txt_file" generate_secret \
-            || die "Failed to generate $name"
-        safe_chmod 600 "$txt_file"
-        log "Generated $name"
-    fi
-
-    if [ ! -s "$hash_file" ]; then
-        local plaintext
-        plaintext="$(cat "$txt_file")"
-        # Through write_file_atomic: a plain redirect creates the hash file
-        # before hash_pbkdf2 runs, so a host without python3 leaves an empty
-        # one that the `[ ! -f ]` guard above then accepts forever — and
-        # Authelia rejects every OIDC login for the client with no error.
-        write_file_atomic "$hash_file" hash_pbkdf2 "$plaintext" \
-            || die "Failed to hash $name (is python3 installed?)"
-        safe_chmod 600 "$hash_file"
-        log "Generated ${name}_hash"
-    fi
+    ensure_secret_file "$txt_file" "$name" "$mode"
+    ensure_secret_file "$SECRETS_DIR/${name}_hash" "${name}_hash" 600 \
+        hash_pbkdf2_of_file "$txt_file"
 }
 
-# A secret that is not generated but copied from PASSWORD: ldap_password.
-# Usage: write_password_secret <name>
-#
-# Through write_file_atomic like everything else here: `printf > file` truncates
-# before it writes, so an interruption leaves a zero-byte secret in a directory
-# Authelia mounts read-only and reads at start. The `-s` guard would regenerate
-# it on the next run, but the window in between is a start where Authelia cannot
-# bind to lldap or reach Postgres, with an empty file as the only evidence.
-write_password_secret() {
-    local name="$1"
-    local file="$SECRETS_DIR/$name"
-
-    [ ! -s "$file" ] || return 0
-    write_file_atomic "$file" printf '%s' "$PASSWORD" \
-        || die "Failed to write $name"
-    safe_chmod 600 "$file"
-    log "Written $name"
+hash_pbkdf2_of_file() {
+    hash_pbkdf2 "$(cat "$1")"
 }
 
 # openssl writes progress to stderr; only the key on stdout matters here.
 openssl_genrsa_2048() {
+    command -v openssl >/dev/null 2>&1 || {
+        log_error "openssl is required to generate the OIDC RSA private key"
+        return 1
+    }
     openssl genrsa 2048 2>/dev/null
-}
-
-generate_rsa_key() {
-    local keyfile="$1"
-    if ! command -v openssl >/dev/null 2>&1; then
-        die "openssl is required to generate the OIDC RSA private key. Please install openssl."
-    fi
-    # `genrsa -out` writes in place, leaving a truncated key behind if openssl
-    # dies mid-write; that key is then never regenerated.
-    write_file_atomic "$keyfile" openssl_genrsa_2048 \
-        || die "openssl genrsa failed; no OIDC private key written to $keyfile"
-    log "Generated RSA private key at $keyfile"
 }
 
 main() {
     HOST_NAME="${HOST_NAME:-$(get_env_value HOST_NAME)}"
-    DATA_LOCATION="${DATA_LOCATION:-$(get_env_value DATA_LOCATION)}"
+    DATA_LOCATION="$(resolve_data_location_path)"
     PASSWORD="${PASSWORD:-$(get_env_value PASSWORD)}"
 
     HOST_NAME="${HOST_NAME:-pi.lan}"
-    DATA_LOCATION="${DATA_LOCATION:-./data}"
-    case "$DATA_LOCATION" in
-        /*) : ;;
-        *)  DATA_LOCATION="$PROJECT_DIR/$DATA_LOCATION" ;;
-    esac
 
     if [ -z "$PASSWORD" ]; then
         die "PASSWORD is not set in .env"
@@ -103,34 +55,24 @@ main() {
     safe_chmod 700 "$SECRETS_DIR"
 
     for secret in jwt_secret session_secret storage_encryption_key oidc_hmac_secret; do
-        if [ ! -s "$SECRETS_DIR/$secret" ]; then
-            write_file_atomic "$SECRETS_DIR/$secret" generate_secret \
-                || die "Failed to generate $secret"
-            safe_chmod 600 "$SECRETS_DIR/$secret"
-            log "Generated $secret"
-        fi
+        ensure_secret_file "$SECRETS_DIR/$secret" "$secret"
     done
 
     # Authelia binds to lldap as its admin, whose password is PASSWORD.
-    write_password_secret ldap_password
+    ensure_secret_file "$SECRETS_DIR/ldap_password" ldap_password 600 \
+        printf '%s' "$PASSWORD"
 
-    if [ ! -s "$SECRETS_DIR/oidc_private_key.pem" ]; then
-        generate_rsa_key "$SECRETS_DIR/oidc_private_key.pem"
-        safe_chmod 600 "$SECRETS_DIR/oidc_private_key.pem"
-    fi
+    ensure_secret_file "$SECRETS_DIR/oidc_private_key.pem" "the OIDC RSA private key" 600 \
+        openssl_genrsa_2048
 
-    # Add a client here when declaring one in configuration.yml.template.
-    for client in nextcloud immich beszel dockhand headplane headscale open-webui kavita vaultwarden shelfmark audiobookshelf agentgateway freshrss homepage trilium grafana aiostreams aiometadata forgejo tuwunel paperless; do
-        generate_oidc_secret "oidc_${client}_secret"
+    # Add a client here when declaring one in configuration.yml.template, as
+    # <id>:644 if it reads the file as a non-root uid (Grafana, uid 472, through
+    # `$__file{}`): the 0700 directory protects it, as it does redis-pre-start.sh's two.
+    for client in nextcloud immich beszel dockhand headplane headscale open-webui kavita vaultwarden shelfmark audiobookshelf agentgateway freshrss homepage trilium grafana:644 aiostreams aiometadata forgejo tuwunel paperless; do
+        mode="${client#*:}"
+        [ "$mode" != "$client" ] || mode=600
+        generate_oidc_secret "oidc_${client%:*}_secret" "$mode"
     done
-
-    # 0644, the only OIDC secret here that is not 0600 — same trade as the two
-    # files redis-pre-start.sh writes. Grafana runs as uid 472 and reads this
-    # one itself through its `$__file{}` expander, so a 0600 file written by
-    # root or by the project owner makes the container exit before serving. The
-    # 0700 directory carries the protection. Outside generate_oidc_secret's `-s`
-    # guard, so an install already at 0600 is repaired on the next run.
-    safe_chmod 644 "$SECRETS_DIR/oidc_grafana_secret.txt"
 
     if [ ! -f "$CONFIG_TEMPLATE" ]; then
         die "Authelia config template not found at $CONFIG_TEMPLATE"

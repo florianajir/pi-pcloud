@@ -27,14 +27,7 @@ WWW_COPY="$AUTH_CONF_DIR/redis-password"
 mkdir -p "$SECRETS_DIR" "$AUTH_CONF_DIR"
 safe_chmod 700 "$SECRETS_DIR"
 
-# -s, not -f: a zero-byte leftover would be accepted forever, and every client
-# would then authenticate with an empty string.
-if [ ! -s "$PASSWORD_FILE" ]; then
-    write_file_atomic "$PASSWORD_FILE" generate_secret \
-        || die "Failed to generate the Redis password"
-    safe_chmod 600 "$PASSWORD_FILE"
-    log "Generated the Redis password"
-fi
+ensure_secret_file "$PASSWORD_FILE" "the Redis password"
 
 REDIS_PASSWORD="$(cat "$PASSWORD_FILE")"
 [ -n "$REDIS_PASSWORD" ] || die "$PASSWORD_FILE is empty"
@@ -93,7 +86,6 @@ if [ "$CHANGED" -eq 1 ] && container_is_running "pi-redis"; then
         || log_warn "could not recreate redis"
 fi
 
-# Both, or a root-run start leaves a directory the project owner cannot traverse
-# and a password file it cannot re-render from.
+# A root-run start would otherwise leave a directory the project owner cannot
+# traverse.
 fix_ownership "$AUTH_CONF_DIR"
-fix_ownership "$PASSWORD_FILE"
