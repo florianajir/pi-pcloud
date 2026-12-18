@@ -3,8 +3,19 @@ name: CodeQL
 on:
   push:
     branches: [main, develop]
+  # Only the pull requests that touch code it analyses: most are compose-only
+  # image bumps. CodeQL is not a required check, so a run that does not start
+  # blocks nothing, and pushes to main and the weekly run still scan the tree.
   pull_request:
     branches: [main, develop]
+    paths:
+      - "**/*.py"
+      - "**/*.js"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "**/*.ts"
+      - "**/*.html"
+      - ".github/workflows/codeql.yml"
   schedule:
     # Run scans weekly on Monday at 2 AM UTC
     - cron: "0 2 * * 1"
