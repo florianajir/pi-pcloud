@@ -10,8 +10,7 @@ set -eu
 
 . "$(dirname "$0")/lib.sh"
 
-# Keep in sync with the llama-cpp image tag in compose/compose-ai.yaml.
-LLAMA_IMAGE="${LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b13004}"
+LLAMA_IMAGE="$(compose_service_image llama-cpp)"
 FETCH_SCRIPT="$PROJECT_DIR/config/llama-cpp/fetch-models.sh"
 
 # compose prefixes volume names with the project name (the project directory

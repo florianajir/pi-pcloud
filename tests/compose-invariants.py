@@ -929,6 +929,38 @@ def unit_gate_gaps(repo_dir, services):
     return messages
 
 
+def script_image_pins(repo_dir, services):
+    """No script pins a compose service's image a second time.
+
+    Dependabot bumps compose files, never scripts, so a copy in a hook keeps the
+    tag it was written with; lib.sh compose_service_image reads the render
+    instead. Namespaced repositories only: a Docker Hub library name such as
+    `nextcloud` also spells a run-hooks.sh gate (`nextcloud:nextcloud-pre-start.sh`).
+    Comment lines are skipped: a usage example runs nothing.
+    """
+    repositories = set()
+    for service in services.values():
+        repository, _, tag = (service.get("image") or "").split("@", 1)[0].rpartition(":")
+        if "/" in repository and tag != "local":
+            repositories.add(re.escape(repository))
+    if not repositories:
+        return []
+    pinned = re.compile(rf"(?<![\w./])(?:{'|'.join(sorted(repositories))}):\w[\w.-]*")
+    messages = []
+    for path in sorted(Path(repo_dir, "scripts").glob("*")):
+        if not path.is_file():
+            continue
+        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for match in pinned.finditer(line):
+                messages.append(
+                    f"scripts/{path.name}:{number} pins {match.group(0)} a second time, where no "
+                    "image bump reaches it: read compose's pin with lib.sh compose_service_image"
+                )
+    return messages
+
+
 def main():
     repo_dir = sys.argv[1]
     config = json.load(sys.stdin)
@@ -949,6 +981,9 @@ def main():
 
     for message in unit_gate_gaps(repo_dir, services):
         report("GATE", message)
+
+    for message in script_image_pins(repo_dir, services):
+        report("PIN", message)
 
     if len(services) < MIN_SERVICES:
         report("FLOOR", f"rendered only {len(services)} services, expected at least {MIN_SERVICES}")
