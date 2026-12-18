@@ -502,8 +502,9 @@ SQL
 # what this function is here for. Seeded, not enforced, like the TTS block above.
 #
 # An empty engine selects the built-in whisper, which runs inside the open-webui
-# container: `base`, 20.2% WER on read French, and no room under that container's
-# 1g for anything better. See the parakeet service in compose/compose-ai.yaml.
+# container: `base`, 20.2% WER on read French, and no room under that
+# container's mem_limit for anything better. See the parakeet service in
+# compose/compose-ai.yaml.
 apply_stt_defaults() {
     psql_owui -q <<SQL
 INSERT INTO config (key, value, updated_at) VALUES
