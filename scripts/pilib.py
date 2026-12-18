@@ -332,10 +332,12 @@ def postgres_sql(database: str, sql: str, **variables: str) -> subprocess.Comple
     service offers no API for. Values go in as psql variables (:'name'), never
     spliced into the statement; the output is one row per line, unaligned."""
     args = [arg for name, value in variables.items() for arg in ("-v", f"{name}={value}")]
+    # `docker exec`, not `docker compose exec`, which loads the whole project
+    # on every call.
     return subprocess.run(
-        ["docker", "compose", "exec", "-T", "postgres", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1",
+        ["docker", "exec", "-i", "pi-postgres", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1",
          *args, "-U", "postgres", "-d", database],
-        input=sql, cwd=str(PROJECT_DIR), capture_output=True, text=True, check=False,
+        input=sql, capture_output=True, text=True, check=False,
     )  # fmt: skip
 
 

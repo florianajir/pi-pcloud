@@ -157,8 +157,9 @@ case "$DEFAULT_LANGUAGE" in
     *)   SUGGESTIONS="$(suggestions_en)" ;;
 esac
 
+# `docker exec`, not `compose exec`, which loads the whole project on every call.
 psql_owui() {
-    compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d open-webui "$@"
+    docker exec -i pi-postgres psql -v ON_ERROR_STOP=1 -U postgres -d open-webui "$@"
 }
 
 # Three states, not two. `absent` means Open WebUI has not persisted its
@@ -173,23 +174,24 @@ connection_state() {
     # Scalar subqueries inside a one-row derived table, not a join: both config
     # rows are absent on a fresh install, and any join of two empty sides
     # returns no row at all - which would read as "cannot query" and skip.
-    psql_owui -tAc \
-        "SELECT CASE
-             WHEN s.urls IS NULL THEN 'absent'
-             WHEN NOT (s.urls ? '$url') THEN 'missing'
-             WHEN coalesce(s.keys ->> (
-                 SELECT (ord - 1)::int
-                 FROM jsonb_array_elements_text(s.urls) WITH ORDINALITY AS t(val, ord)
-                 WHERE t.val = '$url'
-                 LIMIT 1
-             ), '') = '$key' THEN 'current'
-             ELSE 'stale'
-         END
-         FROM (SELECT
-                 (SELECT value::jsonb FROM config WHERE key = 'openai.api_base_urls') AS urls,
-                 (SELECT value::jsonb FROM config WHERE key = 'openai.api_keys') AS keys
-              ) s;" \
-        2>/dev/null | tr -d ' \r\n'
+    # On stdin rather than -c, which would put the key in the host's argv.
+    psql_owui -tA 2>/dev/null <<SQL | tr -d ' \r\n'
+SELECT CASE
+    WHEN s.urls IS NULL THEN 'absent'
+    WHEN NOT (s.urls ? '$url') THEN 'missing'
+    WHEN coalesce(s.keys ->> (
+        SELECT (ord - 1)::int
+        FROM jsonb_array_elements_text(s.urls) WITH ORDINALITY AS t(val, ord)
+        WHERE t.val = '$url'
+        LIMIT 1
+    ), '') = '$key' THEN 'current'
+    ELSE 'stale'
+END
+FROM (SELECT
+        (SELECT value::jsonb FROM config WHERE key = 'openai.api_base_urls') AS urls,
+        (SELECT value::jsonb FROM config WHERE key = 'openai.api_keys') AS keys
+     ) s;
+SQL
 }
 
 # The repair half of the above: overwrite the key at the URL's own index. The
@@ -460,11 +462,19 @@ admin_present() {
         | tr -d '[:space:]'
 }
 
+# Every marker row at once, as "<key> <value>" lines: one psql round trip
+# instead of one per settings group. Every marker key starts with pi-pcloud.
+read_markers() {
+    psql_owui -tA <<'SQL'
+SELECT key || ' ' || value::text FROM config WHERE key LIKE 'pi-pcloud.%';
+SQL
+}
+
+# t or f, from what read_markers returned; empty when it failed, which seeds
+# nothing.
 marker_present() {
-    psql_owui -tAc \
-        "SELECT EXISTS (
-             SELECT 1 FROM config WHERE key = '$1' AND value::text = '$2'
-         );" 2>/dev/null | tr -d ' \r\n'
+    [ "$MARKERS_READ" = 1 ] || return 0
+    if printf '%s\n' "$MARKERS" | grep -qxF "$1 $2"; then echo t; else echo f; fi
 }
 
 # Seeded, not enforced: an engine has to be named for the read-aloud button to
@@ -729,6 +739,8 @@ main() {
             unset _rc
         done
     fi
+
+    if MARKERS="$(read_markers 2>/dev/null)"; then MARKERS_READ=1; else MARKERS_READ=0; fi
 
     if [ "$(marker_present "$DEFAULTS_MARKER" "$DEFAULTS_VERSION")" = "f" ]; then
         log "Seeding low-latency defaults (title/tags/follow-up generation off)"
