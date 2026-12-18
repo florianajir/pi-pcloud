@@ -5,7 +5,7 @@ Push notifications are the primary channel in this stack — see [ntfy topics](M
 One set of SMTP credentials in `.env` serves every service that can read them ([Configuration → Email](CONFIGURATION.md#email)); apply changes with `make restart`. Most large mail providers refuse the account password over SMTP: generate an **app password**.
 
 - **Sender.** Every service sends from `EMAIL`, except Nextcloud: `${MAIL_FROM_ADDRESS}@${HOST_NAME}` (local part `nextcloud` by default).
-- **Port 587 with STARTTLS is the default.** Moving to implicit TLS on 465 means editing the three services that pin STARTTLS in their files — Authelia (`submission://` in `config/authelia/configuration.yml.template`), Forgejo (`FORGEJO__mailer__PROTOCOL=smtp+starttls`) and Vaultwarden (`SMTP_SECURITY=starttls`, `force_tls` for 465) — and setting `SMTP_ENCRYPTION` (LLDAP), `SMTP_SECURE` (Nextcloud) and `SMTP_SSL` (n8n) in `.env`. Beszel switches by itself.
+- **Port 587 with STARTTLS is the default.** Moving to implicit TLS on 465 means editing the three services that pin STARTTLS in their files — Authelia (`submission://` in `config/authelia/configuration.yml.template`), Forgejo (`FORGEJO__mailer__PROTOCOL=smtp+starttls`) and Vaultwarden (`SMTP_SECURITY=starttls`, `force_tls` for 465) — and setting `SMTP_ENCRYPTION` (LLDAP), `SMTP_SECURE` (Nextcloud) and `SMTP_SSL` (n8n) in `.env`. Beszel switches by itself. ntfy and Shelfmark get only the host and port, with no TLS mode set here: check their own documentation before relying on their mail over 465.
 - **To run without email**, leave `SMTP_HOST` empty or `localhost`. The stack starts normally (Authelia has `disable_startup_check` on) and delivery fails silently.
 
 ## Who sends what

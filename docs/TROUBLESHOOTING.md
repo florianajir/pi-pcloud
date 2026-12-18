@@ -34,7 +34,7 @@ journalctl -t pi-traefik -n 200 | grep '"DownstreamStatus":403' | tail
 ```
 
 - An address of a network you use: add its range to `ALLOW_IP_RANGES` in `.env`, then `make restart`.
-- Your public IPv4: a hairpin. `WAN_HAIRPIN_IP` admits it, and a timer keeps it current; check that it ran:
+- Your public IPv4: a hairpin. `WAN_HAIRPIN_IP` admits it, and a timer keeps it current through the host's `tailscale` CLI (a warning that `tailscale netcheck` returned nothing means that CLI is missing or failing); check that it ran:
 
   ```bash
   systemctl status pi-pcloud-wan-allowlist.timer
