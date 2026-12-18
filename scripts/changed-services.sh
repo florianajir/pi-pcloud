@@ -197,9 +197,8 @@ alias_readers() {
     return 1
 }
 
-# The service a script belongs to, by longest name prefixing it - the same rule
-# services.sh applies to bootstrap hooks, so beszel-agent-bootstrap.py stays
-# beszel-agent's and is not also read as beszel's.
+# The service a script belongs to, by longest name prefixing it, so
+# beszel-agent-bootstrap.py stays beszel-agent's and is not also read as beszel's.
 script_owner() {
     _base="$1"
     _owner=""

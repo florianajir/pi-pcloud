@@ -232,7 +232,12 @@ hook rules: idempotent, compared by meaning, non-zero only when an instance the
 stack owns could not be configured. Wire it into `PRE_START_HOOKS` /
 `POST_START_HOOKS` in `scripts/run-hooks.sh` as `<service>:<script>` (the prefix
 gates it on `COMPOSE_PROFILES`; drop it for a core service). That one list is
-what the systemd unit, `make update` and CI run.
+what the systemd unit, `make update` and CI run, and `make enable`, `make
+disable` and `make config` run its entries gated on the services they toggle,
+in the same order. A core service's hook that writes something for every
+optional service carries `@enable` in its gate when an enabled service reads it
+at start (an OIDC client secret), `@change` when it follows any enable or
+disable (a widget key, a monitor).
 
 The `<service>-` prefix is not cosmetic: `scripts/changed-services.sh` reads it
 to decide which containers `make update` has to recreate when a pull rewrites

@@ -883,8 +883,8 @@ def recreate_mapping_gaps(repo_dir, services):
     classified = (lists["SHARED_START_PATH"] | lists["HOST_ONLY"]
                   | {entry.partition(":")[0] for entry in lists["SCRIPT_ALIASES"]})
     for script in sorted(scripts):
-        # Longest service name prefixing it, the rule services.sh applies to
-        # bootstraps so beszel-agent-* does not also read as beszel's.
+        # Longest service name prefixing it, the rule changed-services.sh's
+        # script_owner applies so beszel-agent-* does not also read as beszel's.
         if any(script.startswith(f"{service}-") for service in services):
             continue
         if script in classified:

@@ -18,14 +18,11 @@
 #                      instead of applying it (used by install.sh)
 #   names              The optional service names, one per line (completion)
 #
-# enable (and config, for newly-enabled services) runs the same per-service
-# hooks the systemd unit runs around `docker compose up`:
-#   scripts/<svc>-pre-start.sh                      before starting
-#   scripts/<svc>-*bootstrap.{sh,py}                after starting
-# Hooks are found by filename convention, never hardcoded, so future services
-# get theirs automatically. Post hooks tolerate failure, like the systemd
-# unit's `-` prefix does: the others still run, and the command then ends by
-# naming the failed ones, with a non-zero status.
+# enable, disable and config run the hooks scripts/run-hooks.sh declares for the
+# services they start, stop or reconfigure, in that file's order (see
+# apply_selection). Post-start hooks tolerate failure, as on boot: the others
+# still run, and the command then ends by naming the failed ones, with a
+# non-zero status.
 #
 # DRY_RUN=1 prints the docker/hook commands and the would-be .env line
 # instead of executing/writing anything. ENV_FILE=<path> (honored by lib.sh)
@@ -138,18 +135,10 @@ rollback_profiles() {
     exit "$_rc"
 }
 
-# Mutating docker compose command. Dry mode prints instead.
-run_compose() {
-    if is_dry_run; then
-        echo "DRY-RUN: docker compose $*"
-    else
-        compose "$@"
-    fi
-}
-
-# Same, with the output held back and replayed only if the command fails:
+# `docker compose` with the output held back and replayed only if it fails:
 # `stop` and `rm` each draw a progress block and `rm` announces every container
-# it is about to remove, which repeats what we just printed ourselves.
+# it is about to remove, which repeats what we just printed ourselves. Dry mode
+# prints instead.
 run_compose_quiet() {
     if is_dry_run; then
         echo "DRY-RUN: docker compose $*"
@@ -173,7 +162,7 @@ run_compose_up_with() {
     fi
 }
 
-# Elevated, because every other caller of these hooks is root: the systemd unit
+# Elevated, because every other caller of the hooks is root: the systemd unit
 # runs them through run-hooks.sh, so what they write under DATA_LOCATION is
 # root-owned. Unprivileged, authelia-pre-start.sh fails on its first line -
 # "mktemp: cannot create .../secrets/jwt_secret.XXXXXX: Permission denied".
@@ -181,33 +170,38 @@ run_compose_up_with() {
 #
 # Through `env`, because sudo resets the environment: a hook re-deriving
 # PROJECT_DIR and ENV_FILE from its own path would ignore the ENV_FILE this run
-# was given. Used unelevated too, so both paths run the identical command -
-# which is also what makes hook_command's dry-run print honest.
-hook_command() {
-    printf '%senv PROJECT_DIR=%s ENV_FILE=%s %s %s' \
-        "${SUDO:+$SUDO }" "$PROJECT_DIR" "$ENV_FILE" "$(script_interpreter "$1")" "$1"
+# was given, and COMPOSE_PROFILES is the selection being applied.
+# Usage: run_elevated <script> [args...]
+run_elevated() {
+    _script="$1"
+    shift
+    $SUDO env "PROJECT_DIR=$PROJECT_DIR" "ENV_FILE=$ENV_FILE" "COMPOSE_PROFILES=$new_profiles" \
+        "$(script_interpreter "$_script")" "$PROJECT_DIR/scripts/$_script" "$@"
 }
 
-run_hook_script() {
-    $SUDO env "PROJECT_DIR=$PROJECT_DIR" "ENV_FILE=$ENV_FILE" \
-        "$(script_interpreter "$1")" "$1"
-}
-
-# Run scripts/<name> if it exists, under the interpreter its extension calls
-# for; tolerate failure like the systemd unit's `-` prefix does. Dry mode prints
-# instead.
-run_hook() {
-    _hook="$PROJECT_DIR/scripts/$1"
-    [ -f "$_hook" ] || return 0
+# run-hooks.sh over the entries gated on the words given, in its order. A dry
+# run asks it to name them instead, unelevated, since it writes nothing.
+# Usage: run_hooks <phase> <mode> <word>...
+run_hooks() {
+    _phase="$1"
+    _mode="$2"
+    shift 2
     if is_dry_run; then
-        echo "DRY-RUN: $(hook_command "$_hook")"
-        return 0
+        COMPOSE_PROFILES="$new_profiles" sh "$PROJECT_DIR/scripts/run-hooks.sh" \
+            "$_phase" "$_mode" --only "$*" --dry-run
+    else
+        run_elevated run-hooks.sh "$_phase" "$_mode" --only "$*"
     fi
-    log "Running hook $1..."
-    if ! run_hook_script "$_hook"; then
-        log_warn "hook $1 failed (continuing)"
-        failed_hooks="$failed_hooks $1"
-    fi
+}
+
+# Runs past a failed hook, as the boot does after the start, and keeps the
+# names of the failed ones for report_failed_hooks.
+# Usage: run_hooks_keep_going <phase> <word>...
+run_hooks_keep_going() {
+    _phase="$1"
+    shift
+    _failed="$(run_hooks "$_phase" keep-going "$@")" ||
+        failed_hooks="$failed_hooks ${_failed:-run-hooks.sh}"
 }
 
 # A tolerated failure is one warning line among the hooks' own output, and a
@@ -219,97 +213,6 @@ report_failed_hooks() {
     echo "⚠️  $1, but these hooks failed:$failed_hooks" >&2
     echo "   Their output is above. Fix the cause, then run the same command again." >&2
     exit 1
-}
-
-# Same, for the pre-start hooks: a failure there stops the start, exactly as it
-# does in stack-up.sh's blocking list. They exist to refuse a half-written
-# configuration, so continuing past one only trades their message for a cryptic
-# one out of `docker compose up`.
-run_pre_start_hook() {
-    _hook="$PROJECT_DIR/scripts/$1"
-    [ -f "$_hook" ] || return 0
-    if is_dry_run; then
-        echo "DRY-RUN: $(hook_command "$_hook")"
-        return 0
-    fi
-    log "Running hook $1..."
-    run_hook_script "$_hook" || die "hook $1 failed; nothing was started"
-}
-
-# A service's own pre-start hook, in whichever language it is written: lib.sh's
-# run_script picks the interpreter from the extension, so a hook that moved to
-# Python keeps running on enable instead of silently dropping out of it.
-run_service_pre_start_hook() {
-    run_pre_start_hook "$1-pre-start.sh"
-    run_pre_start_hook "$1-pre-start.py"
-}
-
-# Hooks that belong to an always-on service but write files a *newly enabled*
-# one needs. Only `$svc-pre-start.sh` used to run on enable, and every OIDC
-# client secret is written by authelia-pre-start.sh rather than by the client's
-# own hook - so `make enable s=grafana` on a running stack left
-# authelia-config/secrets/oidc_grafana_secret.txt missing, Docker created a
-# *directory* at that single-file bind mount's source, and Grafana crash-looped
-# on "expanding auth.generic_oauth.client_secret ... is a directory" until the
-# directory was removed by hand. Grafana is the one that fails loudly (it mounts
-# the secret); the others just fail to authenticate.
-#
-# Cheap to run unconditionally: the hook compares the rendered configuration.yml
-# before writing it, so enabling a service that is not an OIDC client changes
-# nothing and Authelia is not restarted. Redis's hook is deliberately not here -
-# it is core, so its password file exists by the time anything can be enabled.
-run_shared_pre_start_hooks() {
-    run_pre_start_hook authelia-pre-start.sh
-}
-
-# Postgres' own hook, run here *before* the container it is about to start, not
-# after like everywhere else: config/postgres/init-databases.sh only runs on a
-# fresh PGDATA, so a service enabled later has no role and cannot authenticate
-# at all - `make enable freshrss` started a container whose only option was to
-# crash-loop. Postgres is core and already up by the time anything can be
-# enabled, which is what makes running its post-start hook early work at all.
-#
-# Tolerant (run_hook, not run_pre_start_hook): it talks to a database, and
-# "could not read the roles" must not abort an enable that has nothing to do
-# with Postgres.
-run_shared_db_hook() {
-    run_hook postgres-bootstrap.sh
-}
-
-# The same idea after the start: Homepage's hook is where every optional
-# service's widget key is minted, so without it `make enable changedetection`
-# left that widget with the empty file homepage-pre-start.sh made until the
-# next full `make update`. It also restarts Homepage itself when a key changed,
-# which is what the new widget needs.
-#
-# Cheap and safe to run unconditionally: it only rewrites a secret whose value
-# differs. The other unprefixed hooks in run-hooks.sh stay out - they belong to
-# core services that are already up, and headscale-init.sh mints an API key per
-# run.
-#
-# $1 is the list of services whose own post-start hooks just ran (empty on a
-# disable), so uptime-kuma-bootstrap.sh is not run a second time when Uptime
-# Kuma is itself the service being enabled - it is the most expensive hook in
-# the stack (a throwaway container that pip-installs its client), and
-# run_post_start_hooks has already run it by then.
-run_shared_post_start_hooks() {
-    _just_ran=" ${1:-} "
-    run_hook homepage-widgets-bootstrap.sh
-    # Grafana reads some of those keys once, at start: a key minted for the
-    # service just enabled needs it restarted. A no-op when Grafana is not up.
-    run_hook grafana-bootstrap.sh
-    # Uptime Kuma pauses the monitor of every service COMPOSE_PROFILES leaves
-    # out and resumes the rest, so the one just enabled stays paused - reported
-    # down-but-ignored - and the one just disabled keeps being polled, alerting
-    # on a container that is gone, until something reconciles them. Gated the
-    # way run-hooks.sh's `uptime-kuma:` prefix gates it, since Uptime Kuma is
-    # itself optional.
-    case "$_just_ran" in
-        *" uptime-kuma "*) return 0 ;;
-    esac
-    if service_enabled uptime-kuma >/dev/null 2>&1; then
-        run_hook uptime-kuma-bootstrap.sh
-    fi
 }
 
 # The assistant's memory lives in OpenClaw's volume, and Forgejo holds a copy
@@ -325,51 +228,23 @@ sync_assistant_memory() {
         *" forgejo "*) ;;
         *) return 0 ;;
     esac
-    service_enabled openclaw >/dev/null 2>&1 || return 0
-    run_hook openclaw-sync.py
+    in_lines "$new_enabled" openclaw || return 0
+    if is_dry_run; then
+        echo "DRY-RUN: openclaw-sync.py"
+        return 0
+    fi
+    log "Syncing the assistant's memory with Forgejo..."
+    if ! run_elevated openclaw-sync.py; then
+        log_warn "openclaw-sync.py failed (continuing)"
+        failed_hooks="$failed_hooks openclaw-sync.py"
+    fi
 }
 
-# Every scripts/<svc>-*bootstrap.{sh,py}, matching run-hooks.sh's
-# POST_START_HOOKS. Two exact names used to be hardcoded here, which missed the
-# -settings- and -library- ones and left those services half-configured.
-#
-# A script belongs to the longest service name prefixing it, so
-# beszel-agent-bootstrap.py stays beszel-agent's and is not also run for beszel.
-#
-# A .py beside a .sh of the same stem is the wrapper case (kapowarr's runs
-# inside the container, uptime-kuma's in a throwaway one): the .sh is the entry
-# point and running the .py here as well would run it twice, on the host, where
-# it cannot reach what it configures.
-run_post_start_hooks() {
-    _svc="$1"
-    _known="$2"
-    for _hook in "$PROJECT_DIR/scripts/$_svc"-*bootstrap.sh "$PROJECT_DIR/scripts/$_svc"-*bootstrap.py; do
-        [ -f "$_hook" ] || continue
-        case "$_hook" in
-            *.py) [ -f "${_hook%.py}.sh" ] && continue ;;
-        esac
-        _base="${_hook##*/}"
-        _owner="$_svc"
-        for _other in $_known; do
-            case "$_base" in
-                "$_other"-*)
-                    [ "${#_other}" -gt "${#_owner}" ] && _owner="$_other"
-                    ;;
-            esac
-        done
-        [ "$_owner" = "$_svc" ] || continue
-        run_hook "$_base"
-    done
-}
-
-# The enabled services whose pi-pcloud.reconfigure-on label names one of $1,
-# the services being started or stopped, re-run their own hooks: OpenClaw's
-# pre-start renders maigret's tool only while maigret runs, and its bootstrap
-# restarts the gateway onto the new render. Tolerant, like every post-start
-# hook: the service toggled is already started or about to stop. A service
-# among $1 is skipped, since its own hooks run anyway; $2 is the known services,
-# as run_post_start_hooks takes them.
-reconfigure_dependents() {
+# The services whose hooks re-run though they neither start nor stop: the
+# enabled ones whose pi-pcloud.reconfigure-on label names one of $1, the
+# services that do. OpenClaw's pre-start renders maigret's tool only while
+# maigret runs, and its bootstrap restarts the gateway onto the new render.
+dependents_of() {
     _changed=" $1 "
     for _dep in $(compose_rows | awk -F'|' -v changed="$_changed" '
         {
@@ -380,11 +255,86 @@ reconfigure_dependents() {
         case "$_changed" in
             *" $_dep "*) continue ;;
         esac
-        service_enabled "$_dep" >/dev/null 2>&1 || continue
-        run_hook "$_dep-pre-start.sh"
-        run_hook "$_dep-pre-start.py"
-        run_post_start_hooks "$_dep" "$2"
+        in_lines "$new_enabled" "$_dep" || continue
+        printf ' %s' "$_dep"
     done
+}
+
+# Apply a new COMPOSE_PROFILES, the one way enable and config change the
+# selection. What starts and stops is the difference between the services
+# compose runs before and after it, so a dependency started through another
+# service's profile (gluetun under qbittorrent) comes and goes with that
+# service, and keeps running while an enabled one still starts it.
+#
+# The hooks are those scripts/run-hooks.sh gates on the services that change,
+# in its order. Before the start: their pre-start hooks, blocking as on boot,
+# and the @enable ones. After it and before the stop: the rest, so a dependent
+# drops what it used of a service before that service goes.
+#
+# <rerun> is what enable restarts and re-runs the hooks of when the selection
+# does not change, rather than silently doing nothing. Sets new_enabled,
+# newly_on and newly_off for report_selection.
+# Usage: apply_selection <profiles> <enabled-before> [<rerun>]
+apply_selection() {
+    new_profiles="$1"
+    if ! has_profiles_line || [ "$(get_env_value_clean COMPOSE_PROFILES)" != "$new_profiles" ]; then
+        arm_profiles_rollback
+        write_profiles "$new_profiles"
+    fi
+
+    new_enabled="$(services_for_profiles "$new_profiles")"
+    newly_on=""
+    newly_off=""
+    for _svc in $known; do
+        if in_lines "$new_enabled" "$_svc"; then
+            in_lines "$2" "$_svc" || newly_on="$newly_on $_svc"
+        elif in_lines "$2" "$_svc"; then
+            newly_off="$newly_off $_svc"
+        fi
+    done
+    [ -n "$newly_on$newly_off" ] || newly_on="${3:+ $3}"
+
+    if [ -n "$newly_on" ]; then
+        run_hooks pre-start blocking "@enable$newly_on" ||
+            die "a pre-start hook failed; nothing was started"
+        run_hooks_keep_going post-start @enable
+        echo "🚀 Starting$newly_on..."
+        # shellcheck disable=SC2086 # service names, split on purpose
+        run_compose_up_with "$new_profiles" up -d $newly_on
+    fi
+    disarm_profiles_rollback
+    [ -n "$newly_on$newly_off" ] || return 0
+
+    _dependents="$(dependents_of "$newly_on $newly_off")"
+    [ -z "$newly_on$_dependents" ] || echo "🔧 Configuring$newly_on$_dependents..."
+    [ -z "$_dependents" ] || run_hooks_keep_going pre-start "$_dependents"
+    run_hooks_keep_going post-start "$newly_on $_dependents @change"
+    sync_assistant_memory "$newly_on $newly_off"
+
+    if [ -n "$newly_off" ]; then
+        echo "🛑 Stopping and removing$newly_off..."
+        # shellcheck disable=SC2086 # service names, split on purpose
+        run_compose_quiet stop $newly_off
+        # shellcheck disable=SC2086 # service names, split on purpose
+        run_compose_quiet rm -f $newly_off
+    fi
+}
+
+# The closing lines: what changed and what it costs, then any failed hook.
+# Usage: report_selection [<label>]
+report_selection() {
+    if [ -z "$newly_on$newly_off" ]; then
+        echo "✅ No service changes (COMPOSE_PROFILES=${new_profiles:-<empty: core only>})"
+        ram_note "$new_enabled"
+        return 0
+    fi
+    _label="${1:-}"
+    [ -n "$_label" ] ||
+        _label="Applied${newly_on:+ · enabled:$newly_on}${newly_off:+ · disabled:$newly_off}"
+    [ -n "$failed_hooks" ] || echo "✅ $_label"
+    change_note "$newly_on" "$newly_off"
+    ram_note "$new_enabled"
+    report_failed_hooks "$_label"
 }
 
 # Validate the service argument; on failure print usage plus the valid list.
@@ -831,7 +781,7 @@ cmd_enable() {
     require_env_file
     known="$(known_profiles)"
     validate_service "$svc" enable "$known"
-    # Captured before the write, to diff the *effective* service sets below.
+    # Captured before the write: apply_selection diffs the effective sets.
     was_enabled="$(current_enabled)"
     if has_profiles_line; then
         current="$(get_env_value_clean COMPOSE_PROFILES)"
@@ -839,53 +789,14 @@ cmd_enable() {
         echo "ℹ️  No COMPOSE_PROFILES line in .env (= everything enabled): writing the explicit list first"
         current="$(explicit_all "$known")"
     fi
-    if [ "$current" = "all" ]; then
-        echo "ℹ️  COMPOSE_PROFILES=all: every service is already enabled"
-        new="all"
-    else
-        case ",$current," in
-            ",,") new="$svc" ;;
-            *",$svc,"*) new="$current"; echo "ℹ️  $svc already in COMPOSE_PROFILES" ;;
-            *) new="$current,$svc" ;;
-        esac
-        arm_profiles_rollback
-        write_profiles "$new"
-    fi
-
-    # Compose starts more than the service named: one that carries this one's
-    # profile comes with it - agentgateway under open-webui, gluetun under
-    # qbittorrent - and its hooks have to run too, since agentgateway's is what
-    # writes the keys its entrypoint reads. Diffing the effective sets is what
-    # cmd_config already does; asking for `$svc-pre-start.sh` alone left the
-    # dependency unconfigured while reporting success.
-    new_enabled="$(services_for_profiles "$new")"
-    newly_on=""
-    for _svc in $new_enabled; do
-        in_lines "$was_enabled" "$_svc" || newly_on="$newly_on $_svc"
-    done
-    # Already running, so nothing is new: re-run the named service's own hooks
-    # rather than silently doing nothing.
-    [ -n "$newly_on" ] || newly_on=" $svc"
-
-    run_shared_pre_start_hooks
-    for _svc in $newly_on; do
-        run_service_pre_start_hook "$_svc"
-    done
-    run_shared_db_hook
-    echo "🚀 Starting$newly_on..."
-    # shellcheck disable=SC2086 # service names, split on purpose
-    run_compose_up_with "$new" up -d $newly_on
-    disarm_profiles_rollback
-    for _svc in $newly_on; do
-        run_post_start_hooks "$_svc" "$known"
-    done
-    sync_assistant_memory "$newly_on"
-    reconfigure_dependents "$newly_on" "$known"
-    run_shared_post_start_hooks "$newly_on"
-    [ -n "$failed_hooks" ] || echo "✅ $svc enabled"
-    change_note "$newly_on" ""
-    ram_note "$new_enabled"
-    report_failed_hooks "$svc enabled"
+    case ",$current," in
+        ,all,) new=all; echo "ℹ️  COMPOSE_PROFILES=all: every service is already enabled" ;;
+        ,,) new="$svc" ;;
+        *",$svc,"*) new="$current"; echo "ℹ️  $svc already in COMPOSE_PROFILES" ;;
+        *) new="$current,$svc" ;;
+    esac
+    apply_selection "$new" "$was_enabled" "$svc"
+    report_selection "$svc enabled"
 }
 
 cmd_disable() {
@@ -902,26 +813,22 @@ cmd_disable() {
         echo "ℹ️  COMPOSE_PROFILES was '$current' (= everything enabled): writing the explicit list first"
         current="$(explicit_all "$known")"
     fi
-    new="$(printf '%s\n' "$current" | tr ',' '\n' | grep -vx "$svc" | paste -sd, - || true)"
-    [ -n "$new" ] || echo "⚠️  COMPOSE_PROFILES is now empty: only core services will run"
-    write_profiles "$new"
+    new_profiles="$(printf '%s\n' "$current" | tr ',' '\n' | grep -vx "$svc" | paste -sd, - || true)"
+    [ -n "$new_profiles" ] || echo "⚠️  COMPOSE_PROFILES is now empty: only core services will run"
+    write_profiles "$new_profiles"
     # `|| true`, as when this was a pipeline in the `if` below: compose refusing
     # the new selection must not abort the disable it was asked for.
-    new_enabled="$(services_for_profiles "$new" 2>/dev/null || true)"
+    new_enabled="$(services_for_profiles "$new_profiles" 2>/dev/null || true)"
     if in_lines "$new_enabled" "$svc"; then
         echo "⚠️  $svc is still auto-enabled by another enabled service's profile — it will come back on the next stack restart"
     fi
+    _dependents="$(dependents_of "$svc")"
+    [ -z "$_dependents" ] || run_hooks_keep_going pre-start "$_dependents"
+    run_hooks_keep_going post-start "$_dependents @change"
     sync_assistant_memory "$svc"
-    reconfigure_dependents "$svc" "$known"
     echo "🛑 Stopping and removing $svc..."
     run_compose_quiet stop "$svc"
     run_compose_quiet rm -f "$svc"
-    # The other half of what `enable` runs: Uptime Kuma resumes and pauses
-    # monitors from COMPOSE_PROFILES, so without this the monitor of the
-    # container just removed keeps being polled and alerts as down until the
-    # next `make update`. Nothing here was started, so no service name is
-    # passed.
-    run_shared_post_start_hooks ""
     [ -n "$failed_hooks" ] || echo "✅ $svc disabled"
     change_note "" "$svc"
     ram_note "$new_enabled"
@@ -949,7 +856,7 @@ cmd_config() {
 
     # `|| rc=$?` keeps set -e out of it: a cancelled picker is a normal outcome.
     rc=0
-    new_profiles="$(pick_profiles "$old_enabled")" || rc="$?"
+    picked="$(pick_profiles "$old_enabled")" || rc="$?"
     case "$rc" in
         1)
             echo "Cancelled — no changes."
@@ -962,70 +869,9 @@ cmd_config() {
             exit 1
             ;;
     esac
-    [ -n "$new_profiles" ] || echo "⚠️  Nothing selected: COMPOSE_PROFILES will be empty — only core services will run"
-    arm_profiles_rollback
-    write_profiles "$new_profiles"
-
-    # Diff effective service sets (not raw profiles), so auto-enabled
-    # dependencies are handled and core services cancel out.
-    new_enabled="$(services_for_profiles "$new_profiles")"
-    newly_on=""
-    newly_off=""
-    for svc in $known; do
-        if in_lines "$new_enabled" "$svc"; then
-            in_lines "$old_enabled" "$svc" || newly_on="$newly_on $svc"
-        else
-            if in_lines "$old_enabled" "$svc"; then newly_off="$newly_off $svc"; fi
-        fi
-    done
-
-    if [ -z "$newly_on" ] && [ -z "$newly_off" ]; then
-        disarm_profiles_rollback
-        echo "✅ No service changes (COMPOSE_PROFILES=${new_profiles:-<empty: core only>})"
-        ram_note "$new_enabled"
-        return 0
-    fi
-
-    # Only the services that were just enabled are started, so disabling
-    # something does not redraw the whole stack (and does not rebuild images
-    # to reach a state it is already in).
-    if [ -n "$newly_on" ]; then
-        run_shared_pre_start_hooks
-        for svc in $newly_on; do
-            run_service_pre_start_hook "$svc"
-        done
-        run_shared_db_hook
-        echo "🚀 Starting$newly_on..."
-        # shellcheck disable=SC2086 # service names, split on purpose
-        run_compose_up_with "$new_profiles" up -d $newly_on
-    fi
-    disarm_profiles_rollback
-
-    if [ -n "$newly_off" ]; then
-        sync_assistant_memory "$newly_off"
-        reconfigure_dependents "$newly_off" "$known"
-        echo "🛑 Stopping and removing$newly_off..."
-        # shellcheck disable=SC2086 # service names, split on purpose
-        run_compose_quiet stop $newly_off
-        # shellcheck disable=SC2086 # service names, split on purpose
-        run_compose_quiet rm -f $newly_off
-    fi
-
-    for svc in $newly_on; do
-        run_post_start_hooks "$svc" "$known"
-    done
-    sync_assistant_memory "$newly_on"
-    reconfigure_dependents "$newly_on" "$known"
-    # Not gated on $newly_on: a pure disable is exactly when Uptime Kuma is
-    # left polling a container that no longer exists. Only reached when
-    # something actually changed - the no-change case returned above.
-    run_shared_post_start_hooks "$newly_on"
-
-    applied="Applied${newly_on:+ · enabled:$newly_on}${newly_off:+ · disabled:$newly_off}"
-    [ -n "$failed_hooks" ] || echo "✅ $applied"
-    change_note "$newly_on" "$newly_off"
-    ram_note "$new_enabled"
-    report_failed_hooks "$applied"
+    [ -n "$picked" ] || echo "⚠️  Nothing selected: COMPOSE_PROFILES will be empty — only core services will run"
+    apply_selection "$picked" "$old_enabled"
+    report_selection
 }
 
 # --- Main ---
