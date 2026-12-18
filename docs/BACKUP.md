@@ -75,7 +75,7 @@ mode for the length of its dump.
 
 | Database | Dumps under `DATA_LOCATION` | Kept |
 |----------|-----------------------------|------|
-| `nextcloud` | `nextcloud-config/backups/` | `NEXTCLOUD_SQL_BACKUP_KEEP` (7 in `.env.dist`) |
+| `nextcloud` | `nextcloud-config/backups/` | `NEXTCLOUD_SQL_BACKUP_KEEP` (default 7) |
 | `authelia` | `authelia-config/backups/` | 7 |
 | `immich`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo`, `paperless` | `<name>/backups/` | 7 |
 

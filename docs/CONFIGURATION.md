@@ -79,7 +79,7 @@ Backrest takes them, with `BACKREST_S3_REPO_PASSWORD`, only when `scripts/backre
 | `BACKREST_S3_REPO_PASSWORD` | — | Encryption key of the off-site repository, 32+ random characters. **Keep a copy off the Pi** ([why](BACKUP.md#the-env-file-twice)) |
 | `BACKREST_S3_URI` | `s3:${S3_ENDPOINT}/${S3_BUCKET}/restic` | Set only for another path or backend |
 | `BACKREST_LOCAL_REPO_PASSWORD` | *(generated)* | Key of the `usb` repository, which holds `.env`'s history on the data disk. Leave it empty: `backrest-pre-start.sh` writes one beside the repository so the disk can restore `.env` on its own |
-| `NEXTCLOUD_SQL_BACKUP_KEEP` | `7` (`30` if the line is absent) | Nextcloud SQL dumps kept in `${DATA_LOCATION}/nextcloud-config/backups` |
+| `NEXTCLOUD_SQL_BACKUP_KEEP` | `7` | Nextcloud SQL dumps kept in `${DATA_LOCATION}/nextcloud-config/backups` |
 
 For a local-only setup, add a repository under `/repos` (`${DATA_LOCATION}/backrest/repos`, where `/repos/env` is taken) in the Backrest UI. See [Backups](BACKUP.md#what-is-backed-up).
 
