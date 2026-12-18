@@ -224,6 +224,51 @@ ok "an unknown level reads as info" "$(logged loud)" "[t] i|[t] WARNING: w|[t] E
 ok "a pipe gets no colour"          "$(logged '' | grep -c "$(printf '\033')")" 0
 ok "the journal gets a priority"    "$(logged '' journal)" "<6>[t] i|<4>[t] WARNING: w|<3>[t] ERROR: e|"
 
+# --- docker_dns_address --------------------------------------------------------
+#
+# Every docker_curl asks it, so the common case must not inspect every container
+# on the network: a service name or a container name is one inspect, and only an
+# alias falls back to the scan.
+
+mkdir -p "$WORK/bin"
+cat >"$WORK/bin/docker" <<'STUB'
+#!/bin/sh
+echo "$1" >>"$DOCKER_CALLS"
+case "$1" in
+    ps) printf 'c1\nc2\nc3\n' ;;
+    inspect)
+        # inspect --type container --format <format> <container>...
+        shift 5
+        rc=0
+        for ref in "$@"; do
+            case "$ref" in
+                c1 | pi-trilium) echo "192.0.2.14 pi-trilium trilium c1" ;;
+                # Stopped: the format's .State.Running guard prints nothing.
+                c2 | pi-old) echo "" ;;
+                c3 | pi-gluetun) echo "192.0.2.30 pi-gluetun gluetun proxy" ;;
+                *) rc=1 ;;
+            esac
+        done
+        exit "$rc"
+        ;;
+esac
+STUB
+chmod +x "$WORK/bin/docker"
+
+# Usage: resolved <name> - the address, then the docker calls it took.
+resolved() {
+    : >"$WORK/docker-calls"
+    printf '%s|%s' \
+        "$(PATH="$WORK/bin:$PATH" DOCKER_CALLS="$WORK/docker-calls" docker_dns_address "$1")" \
+        "$(tr '\n' ' ' <"$WORK/docker-calls")"
+}
+
+ok "a service name is one inspect"       "$(resolved trilium)" "192.0.2.14|inspect "
+ok "so is a container name"              "$(resolved pi-trilium)" "192.0.2.14|inspect "
+ok "an alias falls back to the scan"     "$(resolved proxy)" "192.0.2.30|inspect ps inspect "
+ok "a stopped container answers nothing" "$(resolved old)" "|inspect ps inspect "
+ok "nor does an unknown name"            "$(resolved nosuch)" "|inspect ps inspect "
+
 # --- docker_curl_resolve -------------------------------------------------------
 #
 # Every bootstrap request goes through these pins: a URL left unpinned makes the

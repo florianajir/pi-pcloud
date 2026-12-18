@@ -377,18 +377,24 @@ class CurlError(RuntimeError):
         super().__init__(f"curl exited {returncode}: {self.stderr or 'no error output'}")
 
 
-def docker_dns_address(name: str) -> str:
-    """The address Docker's DNS gives `name` on DOCKER_CURL_NETWORK, "" when no
-    running container answers to that name there. Mirrors lib.sh's."""
-    ids = _docker_stdout(["ps", "-q", "--filter", f"network={DOCKER_CURL_NETWORK}"]).split()
-    if not ids:
-        return ""
-    fmt = '{{with index .NetworkSettings.Networks "%s"}}{{.IPAddress}} {{join .DNSNames " "}}{{end}}'
-    # Not _docker_stdout: a container that stopped since `ps` fails the whole
+# curl's exits for an address nothing answers on: the container behind a cached
+# one may have been recreated since.
+CURL_UNREACHABLE = (6, 7, 28)
+_dns_addresses: dict[tuple[str, str], str] = {}
+
+
+def _address_answering(name: str, *containers: str) -> str:
+    """The address of whichever of `containers` answers to `name` on
+    DOCKER_CURL_NETWORK, "" when none does."""
+    fmt = (
+        '{{if .State.Running}}{{with index .NetworkSettings.Networks "%s"}}'
+        '{{.IPAddress}} {{join .DNSNames " "}}{{end}}{{end}}'
+    )
+    # Not _docker_stdout: one missing or stopped container fails the whole
     # inspect, and the others' lines are still the answer.
     try:
         out = subprocess.run(
-            ["docker", "inspect", "--format", fmt % DOCKER_CURL_NETWORK, *ids],
+            ["docker", "inspect", "--type", "container", "--format", fmt % DOCKER_CURL_NETWORK, *containers],
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
@@ -401,6 +407,23 @@ def docker_dns_address(name: str) -> str:
         if name in names:
             return address
     return ""
+
+
+def docker_dns_address(name: str) -> str:
+    """The address Docker's DNS gives `name` on DOCKER_CURL_NETWORK, "" when no
+    running container answers to that name there. Mirrors lib.sh's, and keeps
+    what it found for the rest of the process: a bootstrap calls the same few
+    services many times."""
+    key = (DOCKER_CURL_NETWORK, name)
+    if key not in _dns_addresses:
+        address = _address_answering(name, name, f"pi-{name}")
+        if not address:
+            ids = _docker_stdout(["ps", "-q", "--filter", f"network={DOCKER_CURL_NETWORK}"]).split()
+            address = _address_answering(name, *ids) if ids else ""
+        if not address:
+            return ""
+        _dns_addresses[key] = address
+    return _dns_addresses[key]
 
 
 def curl_resolve_flags(args) -> list[str]:
@@ -453,6 +476,8 @@ def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str
         raise CurlError(cmd, -1, str(exc)) from exc
 
     if proc.returncode != 0:
+        if proc.returncode in CURL_UNREACHABLE:
+            _dns_addresses.clear()
         raise CurlError(cmd, proc.returncode, proc.stderr)
     return proc.stdout
 
@@ -502,6 +527,8 @@ def matrix_api(token: str, method: str, path: str, body=None) -> tuple[int, dict
         )  # fmt: skip
     except (CurlError, subprocess.TimeoutExpired):
         return 0, {}
+    if proc.returncode in CURL_UNREACHABLE:
+        _dns_addresses.clear()
     payload, _, status = proc.stdout.rpartition("\n")
     try:
         parsed = json.loads(payload) if payload.strip() else {}
