@@ -116,12 +116,9 @@ ensure_local_env_repo() {
   # password is honoured; otherwise the password exists only on this disk.
   LOCAL_REPO_PASSWORD="$(env_value BACKREST_LOCAL_REPO_PASSWORD)"
   if [ -z "${LOCAL_REPO_PASSWORD}" ]; then
-    if [ ! -s "${LOCAL_PW_FILE}" ]; then
-      if ! (umask 077; write_file_atomic "${LOCAL_PW_FILE}" generate_secret); then
-        log_warn "could not generate ${LOCAL_PW_FILE}; skipping the local .env repo"
-        return 0
-      fi
-      log "generated a repository password at ${LOCAL_PW_FILE}"
+    if ! ensure_secret_file "${LOCAL_PW_FILE}" "the local .env repository password"; then
+      log_warn "skipping the local .env repo"
+      return 0
     fi
     LOCAL_REPO_PASSWORD="$(tr -d '\r\n' < "${LOCAL_PW_FILE}")"
   fi
@@ -131,11 +128,9 @@ ensure_local_env_repo() {
     return 0
   fi
 
-  safe_chmod 600 "${LOCAL_PW_FILE}"
   write_file_atomic "${LOCAL_README}" write_local_restore_note \
     || log_warn "could not write ${LOCAL_README}"
   safe_chmod 600 "${LOCAL_README}"
-  fix_ownership "${LOCAL_PW_FILE}"
   fix_ownership "${LOCAL_README}"
 
   tmp_local="$(mktemp)" || return 0

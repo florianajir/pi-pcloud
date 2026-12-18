@@ -29,14 +29,7 @@ ensure_registration_shared_secret() {
 
     mkdir -p "$secret_dir"
     safe_chmod 700 "$secret_dir"
-    ensure_config_target_is_file "$secret_file" \
-        || die "Could not restore $secret_file as a file"
-    if [ ! -s "$secret_file" ]; then
-        generate_secret | write_secret_file "$secret_file" \
-            || die "Failed to generate Tuwunel's registration shared secret"
-        log "Generated Tuwunel's registration shared secret"
-    fi
-    safe_chmod 600 "$secret_file"
+    ensure_secret_file "$secret_file" "Tuwunel's registration shared secret"
     fix_ownership "$secret_dir"
 }
 
