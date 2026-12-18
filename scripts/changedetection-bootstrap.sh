@@ -35,7 +35,7 @@ ntfy_notification_url() {
 }
 
 seed_notification_url() {
-    local key="" url="" existing=""
+    local key="" url="" existing="" wanted=""
 
     url="$(ntfy_notification_url)" || {
         log_warn "no changedetection ntfy token/topic in $NTFY_ENV_FILE; leaving notifications unset"
@@ -57,22 +57,36 @@ seed_notification_url() {
         return 0
     }
 
-    if printf '%s' "$existing" | jq -e --arg u "$url" 'any(.notification_urls[]?; . == $u)' >/dev/null 2>&1; then
+    # The whole list, PUT: a POST only adds, so a rotated token would leave the
+    # revoked URL beside the new one. Other URLs stay; only one to the same
+    # route under another token goes. The URL holds the token: environment, not argv.
+    wanted="$(printf '%s' "$existing" | NTFY_URL="$url" jq -c '
+        $ENV.NTFY_URL as $url
+        | ($url | sub("^ntfy://[^@]*@"; "")) as $route
+        | (.notification_urls // []) as $have
+        | ([$have[] | select(startswith("ntfy://") and sub("^ntfy://[^@]*@"; "") == $route | not)]
+            + [$url]) as $want
+        | if ($have | sort) == ($want | sort) then empty else {notification_urls: $want} end
+    ' 2>/dev/null)" || {
+        log_warn "changedetection.io answered /api/v1/notifications with no notification list; retrying next start"
+        return 0
+    }
+    if [ -z "$wanted" ]; then
         log_debug "ntfy is already changedetection.io's default notification target"
         return 0
     fi
 
     # The one failure reported rather than swallowed: everything above can
-    # legitimately not be there yet, but a POST refused by a service that just
+    # legitimately not be there yet, but a PUT refused by a service that just
     # answered the GET is a bug. Tolerated on boot, fatal in CI.
-    jq -cn --arg u "$url" '{notification_urls: [$u]}' \
-        | docker_curl_stdin -X POST -H "x-api-key: $key" -H 'Content-Type: application/json' \
+    printf '%s' "$wanted" \
+        | docker_curl_stdin -X PUT -H "x-api-key: $key" -H 'Content-Type: application/json' \
             "$CHANGEDETECTION_URL/api/v1/notifications" >/dev/null 2>&1 || {
         log_error "/api/v1/notifications refused the ntfy notification URL"
         return 1
     }
 
-    log "Added ntfy as changedetection.io's default notification target"
+    log "Set ntfy as changedetection.io's default notification target"
 }
 
 main() {
