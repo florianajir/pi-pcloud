@@ -93,9 +93,9 @@ answer() {
 # --- the conventions ---------------------------------------------------------
 
 answer "a config tree names its own service"       "kavita" config/kavita/settings.json
-answer "so does a script prefix"                   "kavita" scripts/kavita-pre-start.sh
+answer "so does a script prefix"                   "kavita" scripts/kavita-oidc-bootstrap.sh
 answer "and both together name it once"            "kavita" \
-    config/kavita/settings.json scripts/kavita-pre-start.sh
+    config/kavita/settings.json scripts/kavita-oidc-bootstrap.sh
 
 # The longest prefix wins: beszel-agent-*.sh is not beszel's.
 answer "the longest service name owns a script"    "beszel-agent" \

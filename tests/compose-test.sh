@@ -105,6 +105,11 @@ none "every hook and systemd unit gate names each profile that starts its servic
 # Dependabot bumps compose files only.
 none "no script pins a compose service's image a second time" PIN
 
+# scripts/bind-sources.py creates every bind source compose may create, as a
+# directory owned by the user its writers declare: a rendered file has to opt
+# out, and writers have to agree.
+none "every bind source bind-sources.py creates has one owner and is a directory" BIND
+
 # Adding a Postgres-backed service means adding its role, or it silently uses
 # none and the password rotation misses it.
 none "every Postgres-backed service owns a role" POSTGRES
@@ -252,6 +257,15 @@ catches "a reservation as large as the limit it sits under" RESOURCE '{"services
   "image": "x:1", "mem_limit": "512m", "mem_reservation": "512m"
 }}}'
 
+catches "two users writing one directory" BIND '{"services": {
+  "a": {"image": "x:1", "user": "1000:1000", "volumes": [{"type": "bind", "source": "/srv/shared", "target": "/a"}]},
+  "b": {"image": "x:1", "environment": {"PUID": "33", "PGID": "33"},
+        "volumes": [{"type": "bind", "source": "/srv/shared/inbox", "target": "/b"}]}}}'
+
+catches "an untracked config file compose may create as a directory" BIND "{\"services\": {\"x\": {
+  \"image\": \"x:1\", \"volumes\": [{\"type\": \"bind\", \"source\": \"$REPO_DIR/config/x/rendered.conf\",
+  \"target\": \"/x\", \"read_only\": true}]}}}"
+
 catches "a memswap_limit that silently disables swap" RESOURCE '{"services": {"swapless": {
   "image": "x:1", "mem_limit": "512m", "memswap_limit": "512m"
 }}}'
@@ -272,7 +286,7 @@ typo_out="$(printf '%s' '{"services": {"a": {"image": "x:1", "profiles": ["a", "
 ok "a unit gate naming no profile at all is reported" \
     "$(printf '%s\n' "$typo_out" | grep -c "^GATE nextcloud-cron.service gates on nextcloud, which no service's profiles name")" 1
 ok "a hook gate naming no profile at all is reported" \
-    "$(printf '%s\n' "$typo_out" | grep -c "^GATE kavita-pre-start.sh gates on kavita, which no service's profiles name")" 1
+    "$(printf '%s\n' "$typo_out" | grep -c "^GATE kavita-oidc-bootstrap.sh gates on kavita, which no service's profiles name")" 1
 
 # An @ word run-hooks.sh does not define is a hook make enable, disable and
 # config never run, so a tree with one misspelt must be reported.

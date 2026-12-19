@@ -14,12 +14,20 @@ a shell variable.
 """
 
 import fnmatch
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+# The pre-start step itself, so BIND judges a render by the rules that apply it.
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+sys.path.insert(0, str(SCRIPTS_DIR))
+_bind_sources_spec = importlib.util.spec_from_file_location("bind_sources", SCRIPTS_DIR / "bind-sources.py")
+BIND_SOURCES = importlib.util.module_from_spec(_bind_sources_spec)
+_bind_sources_spec.loader.exec_module(BIND_SOURCES)
 
 # --- deliberate exceptions, each with the reason it is not a bug -------------
 
@@ -233,6 +241,19 @@ def project(service):
         "ipv4_addresses": {
             network: (spec or {}).get("ipv4_address")
             for network, spec in (service.get("networks") or {}).items()
+        },
+        # What scripts/bind-sources.py reads, in the render's shape: bind paths
+        # and modes, and the uid:gid a service declares - no other variable.
+        "bind_spec": {
+            "user": service.get("user"),
+            "environment": {
+                key: value for key, value in (service.get("environment") or {}).items() if key in ("PUID", "PGID")
+            },
+            "volumes": [
+                {key: volume[key] for key in ("type", "source", "read_only", "bind") if key in volume}
+                for volume in service.get("volumes") or []
+                if isinstance(volume, dict) and volume.get("type") == "bind"
+            ],
         },
     }
 
@@ -977,6 +998,32 @@ def script_image_pins(repo_dir, services):
     return messages
 
 
+def bind_gaps(repo_dir, services):
+    """What scripts/bind-sources.py cannot settle by itself.
+
+    Services writing into one directory as different users leave it to none of
+    them. And a path under config/ that git does not track is a file a hook
+    renders: unless its bind sets `create_host_path: false` (`<<: *generated-file`),
+    bind-sources.py creates a directory there before the hook runs.
+    """
+    binds = BIND_SOURCES.bind_mounts({name: service["bind_spec"] for name, service in services.items()})
+    messages = [f"{conflict}: declare one user for all of them" for conflict in BIND_SOURCES.owner_conflicts(binds)]
+    tracked = tracked_files(repo_dir)
+    if tracked is None:
+        return messages
+    known = set(tracked) | {str(parent) for path in tracked for parent in PurePosixPath(path).parents}
+    configs = BIND_SOURCES.roots_of(Path(repo_dir).absolute() / "config")
+    for bind in binds:
+        config = next((root for root in configs if root == bind.source or root in bind.source.parents), None)
+        if not bind.creatable or config is None:
+            continue
+        relative = bind.source.relative_to(config.parent).as_posix()
+        if relative not in known:
+            messages.append(f"{bind.service} binds {relative}, which git does not track: bind a file a hook "
+                            "writes with `<<: *generated-file`")  # fmt: skip
+    return messages
+
+
 def main():
     repo_dir = sys.argv[1]
     config = json.load(sys.stdin)
@@ -1000,6 +1047,9 @@ def main():
 
     for message in script_image_pins(repo_dir, services):
         report("PIN", message)
+
+    for message in bind_gaps(repo_dir, services):
+        report("BIND", message)
 
     if len(services) < MIN_SERVICES:
         report("FLOOR", f"rendered only {len(services)} services, expected at least {MIN_SERVICES}")

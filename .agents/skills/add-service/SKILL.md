@@ -94,7 +94,12 @@ replaced, and it is the only place these trade-offs are recorded.
 - `mem_limit` from the step 0 measurement, `cpu_shares: *cpu-prio-<tier>` and
   `oom_score_adj: *oom-score-<tier>`; never a `deploy:` block, which compose
   ignores outside swarm
-- state under `${DATA_LOCATION:-./data}/<service>`
+- state under `${DATA_LOCATION:-./data}/<service>`. No hook creates it:
+  `scripts/bind-sources.py` creates every missing bind source before the start,
+  owned by the `user:` (else `PUID`/`PGID`) the services writing into it
+  declare, else by the project owner. A file a hook renders is bound as
+  `- <<: *generated-file` with `source:` and `target:`, so `up` refuses to
+  start without it rather than mounting a directory there
 - `depends_on` with `condition: service_healthy` only against services that
   really do declare a healthcheck
 
@@ -261,7 +266,7 @@ are already there, mints only the missing ones, repairs the directory a bind
 mount leaves behind, writes 0600 and hands the file back to the project owner.
 See `scripts/n8n-pre-start.sh` for the whole shape. A secret mounted as a file of
 its own goes through `ensure_secret_file <file> <label> [mode [generator...]]`,
-which does the same for one file.
+which does the same for one file, bound with `<<: *generated-file` (step 1).
 
 Anything the hook generates on the host has to end with lib.sh `fix_ownership`:
 the unit runs it as root, and a root-owned `0600` file is one the next non-root
