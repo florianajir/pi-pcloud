@@ -1023,10 +1023,9 @@ ensure_authelia_oidc_materials() {
     pre_start_script="$PROJECT_DIR/scripts/authelia-pre-start.sh"
 
     # A container that started before this secret existed leaves a *directory*
-    # here, and every guard below then reads as success: `-r` is true for a
-    # directory, and generate_oidc_secret's `[ ! -s ]` is false because a
-    # directory has a size. The client is silently never given a secret and the
-    # service comes up healthy with an empty one.
+    # here, and the `-r` guard below is true for a directory. The client is
+    # silently never given a secret and the service comes up healthy with an
+    # empty one.
     ensure_config_target_is_file "$secret_file" || return 1
 
     if [ -r "$secret_file" ] && [ -f "$config_file" ] && grep -q "client_id: ${client_id}" "$config_file" 2>/dev/null; then

@@ -23,8 +23,12 @@ generate_oidc_secret() {
         hash_pbkdf2_of_file "$txt_file"
 }
 
+# Called inside write_file_atomic's `if`, where set -e is off: without the
+# guard, a failed read would hash an empty string into a hash never rebuilt.
 hash_pbkdf2_of_file() {
-    hash_pbkdf2 "$(cat "$1")"
+    local plaintext=""
+    plaintext="$(cat "$1")" && [ -n "$plaintext" ] || return 1
+    hash_pbkdf2 "$plaintext"
 }
 
 # openssl writes progress to stderr; only the key on stdout matters here.
