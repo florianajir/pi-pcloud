@@ -240,6 +240,9 @@ for var in $(sh "$REPO_DIR/scripts/check-env.sh" --list); do
     ok "  $var is present and non-empty" \
         "$([ -n "$(read_env_key "$ENV_FILE" "$var")" ] && echo yes || echo no)" yes
 done
+for var in $(sh "$REPO_DIR/scripts/check-env.sh" --lines); do
+    ok "  the $var line is present" "$(grep -c "^$var=" "$ENV_FILE")" 1
+done
 
 # --- select_services --------------------------------------------------------
 

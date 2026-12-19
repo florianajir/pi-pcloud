@@ -17,7 +17,7 @@ Everything is configured through `.env` at the root of the repository, created f
 | `CLOUDFLARE_DNS_API_TOKEN` | Cloudflare API token with `Zone → DNS → Edit` on your zone: dashboard → **API Tokens** → Create token | |
 | `CLOUDFLARE_ZONE_ID` | Your domain's zone ID, from the Cloudflare dashboard | |
 
-`sh scripts/check-env.sh --list` prints the list `make check-env` enforces.
+`make check-env` also requires the lines of `COMPOSE_PROFILES`, `HOST_LAN_SUBNET6` and `WAN_HAIRPIN_IP`, which may stay empty; `.env.dist` ships all three. `sh scripts/check-env.sh --list` prints the variables above, `--lines` those three.
 
 ## Optional variables
 
@@ -30,7 +30,7 @@ Everything is configured through `.env` at the root of the repository, created f
 | `POSTGRES_DATA_LOCATION` | *(empty: `DATA_LOCATION`)* | Root of the shared Postgres cluster, which lands in `<root>/postgres18`. Set it when `DATA_LOCATION` is a spinning or USB disk; moving an existing cluster is a manual copy |
 | `NEXTCLOUD_DEFAULT_PHONE_REGION` | `FR` | ISO country code Nextcloud assumes for phone numbers without a prefix |
 | `NEXTCLOUD_MAINTENANCE_WINDOW_START` | `2` | UTC hour at which Nextcloud runs its heavy background jobs |
-| `COMPOSE_PROFILES` | `all` | Which optional services run — see [below](#choosing-which-services-run) |
+| `COMPOSE_PROFILES` | `all` in `.env.dist` | Which optional services run; the line is required, and empty runs the core services only — see [below](#choosing-which-services-run) |
 
 ### Host swap
 
@@ -52,8 +52,8 @@ The installer detects the first four and puts the detected LAN into `ALLOW_IP_RA
 | `PIHOLE_IP` | `192.168.1.250` | Pi-hole's own LAN address: inside the subnet, outside the router's DHCP range |
 | `ALLOW_IP_RANGES` | `127.0.0.1/32,192.168.1.0/24,100.64.0.0/10,172.30.0.0/16,::1/128,fd7a:115c:a1e0::/48` | Sources Traefik's `lan` middleware admits ([Security](SECURITY.md#per-service-protection)): loopback, the LAN, the tailnet, the Docker networks, then loopback and the tailnet over IPv6 |
 | `PIHOLE_DNS_UPSTREAMS` | `172.30.53.53#5335;1.1.1.1;9.9.9.9` | Semicolon-separated. dnsmasq spreads queries across all of them, so keep only the Unbound entry if no third party should see any query ([why](NETWORKING.md#the-dns-pipeline)) |
-| `HOST_LAN_SUBNET6` | *(empty)* | The IPv6 prefix your ISP delegates to the LAN, appended to `ALLOW_IP_RANGES`. Kept current by `pi-pcloud-wan-allowlist.timer`; leave it to the timer ([IPv6](NETWORKING.md#ipv6)) |
-| `WAN_HAIRPIN_IP` | *(empty)* | The line's public IPv4 as a `/32`, appended to `ALLOW_IP_RANGES` so LAN clients a router hairpins are not refused ([why](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)). The same timer keeps it equal to the line's public IPv4 and never writes a CGNAT or private address; leave it to the timer |
+| `HOST_LAN_SUBNET6` | *(empty)* | The IPv6 prefix your ISP delegates to the LAN, appended to `ALLOW_IP_RANGES`. Kept current by `pi-pcloud-wan-allowlist.timer`; the line is required, its value left to the timer ([IPv6](NETWORKING.md#ipv6)) |
+| `WAN_HAIRPIN_IP` | *(empty)* | The line's public IPv4 as a `/32`, appended to `ALLOW_IP_RANGES` so LAN clients a router hairpins are not refused ([why](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)). The same timer keeps it equal to the line's public IPv4 and never writes a CGNAT or private address; the line is required, its value left to the timer |
 | `IPV6_PUBLIC_RECORDS` | *(empty)* | `1` publishes AAAA records for `<HOST_NAME>` and `*.<HOST_NAME>`. Set it only after allowing inbound `443/tcp` and `443/udp` to the Pi in the router's IPv6 firewall. Any non-empty value enables it, `0` and `false` included |
 
 The Docker networks have no IPv6 entry on purpose: the only IPv6 source that could appear from them is the bridge gateway, which `docker-proxy` substitutes when the IPv6 DNAT is missing, and allowlisting it would turn that failure into an open door.

@@ -22,13 +22,14 @@ cp "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/check-env.sh" "$APP/scripts/"
 . "$(dirname "$0")/testlib.sh"
 
 # Every required variable except PASSWORD, which each case below supplies, and
-# an empty COMPOSE_PROFILES.
+# every required line, empty.
 write_env() {
     for var in $(sh "$REPO_DIR/scripts/check-env.sh" --list); do
         [ "$var" != PASSWORD ] || continue
         printf '%s=placeholder-value\n' "$var"
     done >"$APP/.env"
-    printf 'COMPOSE_PROFILES=\nPASSWORD=%s\n' "$1" >>"$APP/.env"
+    sh "$REPO_DIR/scripts/check-env.sh" --lines | sed 's/$/=/' >>"$APP/.env"
+    printf 'PASSWORD=%s\n' "$1" >>"$APP/.env"
 }
 
 # run_check: accept or reject, with the command's output left in $WORK/out.
@@ -70,12 +71,14 @@ mv "$APP/.env.tmp" "$APP/.env"
 ok       "a missing variable is refused" "$(run_check)" reject
 contains "  by name"                     "$(cat "$WORK/out")" "HOST_NAME is not set or empty"
 
-# COMPOSE_PROFILES may be empty (the cases above), but not missing.
-write_env 'hunter2'
-grep -v '^COMPOSE_PROFILES=' "$APP/.env" >"$APP/.env.tmp"
-mv "$APP/.env.tmp" "$APP/.env"
-ok       "a missing COMPOSE_PROFILES is refused" "$(run_check)" reject
-contains "  by name"                             "$(cat "$WORK/out")" "COMPOSE_PROFILES is missing"
+# A required line may be empty (the cases above), but not missing.
+for key in $(sh "$REPO_DIR/scripts/check-env.sh" --lines); do
+    write_env 'hunter2'
+    grep -v "^$key=" "$APP/.env" >"$APP/.env.tmp"
+    mv "$APP/.env.tmp" "$APP/.env"
+    ok       "a missing $key line is refused" "$(run_check)" reject
+    contains "  by name"                       "$(cat "$WORK/out")" "$key is missing"
+done
 
 # check-env is useless if it cannot reach the rule it enforces.
 write_env 'hunter2'
