@@ -670,7 +670,7 @@ rotate_arr_download_client() {
 # --- Kapowarr: update the stored qBittorrent external client password ---
 
 rotate_kapowarr() {
-    local out=""
+    local out="" rc=0
     if ! container_is_running "pi-kapowarr"; then
         note "✘ SKIPPED Kapowarr (pi-kapowarr not running)"
         return 0
@@ -680,12 +680,14 @@ rotate_kapowarr() {
         return 0
     fi
 
-    # The bootstrap reads PASSWORD from .env, which already holds the new one.
-    if out="$(KAPOWARR_UPDATE_CLIENT=1 run_script kapowarr-bootstrap.sh 2>&1)"; then
-        note "✔ Rotated Kapowarr qBittorrent external client password"
-    else
-        note "✘ FAILED to rotate Kapowarr external client password ($(printf '%s\n' "$out" | tail -n1))"
-    fi
+    # The bootstrap reads PASSWORD from .env, which already holds the new one,
+    # and exits 3 (its NO_CLIENT) when Kapowarr has no client to rewrite.
+    out="$(KAPOWARR_UPDATE_CLIENT=1 run_script kapowarr-bootstrap.sh 2>&1)" || rc=$?
+    case "$rc" in
+        0) note "✔ Rotated Kapowarr qBittorrent external client password" ;;
+        3) note "… Skipped Kapowarr (no qBittorrent external client registered)" ;;
+        *) note "✘ FAILED to rotate Kapowarr external client password ($(printf '%s\n' "$out" | tail -n1))" ;;
+    esac
 }
 
 # --- Dockhand: authenticate with the OLD password, then update it ---

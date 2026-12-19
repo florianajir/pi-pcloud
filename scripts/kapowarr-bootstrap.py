@@ -22,6 +22,9 @@ PASS = os.environ.get("KAP_PASS") or None
 # credentials, and fail when that cannot be done, since a rotation must not
 # report a stale password as rotated.
 UPDATE_CLIENT = os.environ.get("KAPOWARR_UPDATE_CLIENT") == "1"
+# The rotation's status when there is no client to rewrite: rotate-password.sh
+# reports it skipped, as it does for Prowlarr and Lidarr.
+NO_CLIENT = 3
 
 
 def call(method, path, params=None, body=None):
@@ -123,6 +126,8 @@ def configure_settings(key):
 
 
 def configure_qbittorrent(key, update=False):
+    """Add or converge the qBittorrent client; with `update`, rewrite its
+    stored credentials. False when `update` finds no client to rewrite."""
     _, res = call("GET", "/externalclients", params={"api_key": key})
     clients = res.get("result") or []
     existing = next((c for c in clients if c.get("title") == "qBittorrent"), None)
@@ -134,6 +139,8 @@ def configure_qbittorrent(key, update=False):
         "api_token": None,
     }
     if existing is None:
+        if update:
+            return False
         call("POST", "/externalclients", params={"api_key": key}, body={"client_type": "qBittorrent", **body})
         log("Added qBittorrent external client")
     elif update or existing.get("base_url") != QB_BASE_URL:
@@ -143,6 +150,7 @@ def configure_qbittorrent(key, update=False):
         log("Updated qBittorrent external client")
     else:
         log_debug("qBittorrent external client already present")
+    return True
 
 
 def main():
@@ -168,7 +176,9 @@ def main():
         log(f"{failure}: ADMIN_USER/PASSWORD not set; skipping qBittorrent client")
         return int(UPDATE_CLIENT)
     try:
-        configure_qbittorrent(key, update=UPDATE_CLIENT)
+        if not configure_qbittorrent(key, update=UPDATE_CLIENT):
+            log("No qBittorrent external client registered; nothing to rotate")
+            return NO_CLIENT
     except Exception as e:
         log(f"{failure}: external client step failed: {e}")
         return int(UPDATE_CLIENT)

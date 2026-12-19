@@ -7,7 +7,9 @@ from testlib import check, finish, load_script
 
 bootstrap = load_script("kapowarr-bootstrap.py")
 bootstrap.log = lambda _msg: None
-bootstrap.wait_for_api_key = lambda _attempts: "key"
+wait_for_api_key = bootstrap.wait_for_api_key
+attempts = []
+bootstrap.wait_for_api_key = lambda n: attempts.append(n) or "key"
 bootstrap.configure_root_folders = bootstrap.configure_settings = lambda _key: None
 
 CURRENT = {"id": 3, "title": "qBittorrent", "base_url": bootstrap.QB_BASE_URL, "username": "admin", "password": "old"}
@@ -54,7 +56,7 @@ def main():
     check(rc == 0 and writes[0][2]["password"] == "new", "an update stores the new password")
 
     rc, writes = run([], update=True)
-    check(rc == 0 and requests(writes) == [("POST", "/externalclients")], f"an update adds a missing client: {writes}")
+    check(rc == bootstrap.NO_CLIENT and writes == [], f"an update with no client skips, adding none: {writes}")
 
     rc, _ = run([CURRENT], fail=True)
     check(rc == 0, "a start Kapowarr refuses only warns")
@@ -64,6 +66,17 @@ def main():
 
     rc, writes = run([CURRENT], update=True, user=None)
     check(rc == 1 and writes == [], "an update without credentials fails")
+
+    attempts.clear()
+    run([CURRENT])
+    run([CURRENT], update=True)
+    check(attempts == [60, 1], f"a start waits for the API, an update tries it once: {attempts}")
+
+    sleeps = []
+    bootstrap.time.sleep = sleeps.append
+    run([], fail=True)
+    check(wait_for_api_key(1) is None and sleeps == [], f"a single attempt never sleeps: {sleeps}")
+    check(wait_for_api_key(3) is None and len(sleeps) == 2, f"only between attempts: {sleeps}")
 
     finish()
 
