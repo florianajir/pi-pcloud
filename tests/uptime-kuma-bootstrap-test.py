@@ -23,7 +23,7 @@ class FakeClient:
 
 socketio = types.ModuleType("socketio")
 socketio.Client = FakeClient
-sys.modules.setdefault("socketio", socketio)
+sys.modules["socketio"] = socketio
 bootstrap = load_script("uptime-kuma-bootstrap.py")
 
 COMPOSE = """\
@@ -108,6 +108,15 @@ LOGIN_PATHS = [
 ]
 
 
+def check_login_wait():
+    bootstrap.LOGIN_WAIT_SECONDS = 0
+    status, logged = exit_and_stderr(announced_by()._wait_for_login_mode)
+    check(status == 1 and "neither autoLogin nor loginRequired" in logged,
+        f"silence past the ceiling fails the bootstrap, never guesses a mode: exit {status}, {logged}")
+    status, _ = exit_and_stderr(announced_by("autoLogin")._wait_for_login_mode)
+    check(status == 0, f"an announced mode ends the wait: exit {status}")
+
+
 def check_login_paths():
     check(announced_by().login_mode is None, "nothing announced yet is no mode, however long it takes")
     for event, need_setup, answer, expected, expected_status, hint, why in LOGIN_PATHS:
@@ -122,6 +131,7 @@ def check_login_paths():
 
 def main():
     check_container_services()
+    check_login_wait()
     check_login_paths()
     finish()
 

@@ -60,8 +60,7 @@ KEEP_DATA_PERIOD_DAYS = 90
 DOCKER_HOST = {"name": "Local Docker", "dockerType": "tcp", "dockerDaemon": "tcp://socket-proxy:2375"}
 
 # Ceiling on Kuma's afterLogin, which sends every monitor's heartbeats and stats
-# before it emits autoLogin or answers a login: over 15 s on an instance that
-# had just been recreated.
+# before it emits autoLogin or answers a login.
 LOGIN_WAIT_SECONDS = 120
 
 # ntfy notification tiers. All four publish to the same topic (the "monitoring"
@@ -516,12 +515,11 @@ class UptimeKumaBootstrap:
         lists reconciled here come between it and autoLogin.
         """
         deadline = time.time() + LOGIN_WAIT_SECONDS
-        while time.time() < deadline:
-            if self.login_mode:
-                return
+        while not self.login_mode:
+            if time.time() >= deadline:
+                log_error(f"Uptime Kuma sent neither autoLogin nor loginRequired within {LOGIN_WAIT_SECONDS}s")
+                sys.exit(1)
             time.sleep(0.2)
-        log_error(f"Uptime Kuma sent neither autoLogin nor loginRequired within {LOGIN_WAIT_SECONDS}s")
-        sys.exit(1)
 
     def disconnect(self):
         with contextlib.suppress(Exception):
