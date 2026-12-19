@@ -41,16 +41,19 @@ if ! command -v docker >/dev/null 2>&1; then
     exit 1
 fi
 
+# The service as compose.yaml declares it, projected straight out of one render:
+# its image on the first line, its healthcheck command on the second.
+TRILIUM_SPEC="$(DATA_LOCATION=/nonexistent/trilium-contract COMPOSE_PROFILES=trilium \
+    docker compose --env-file /dev/null -f "$REPO_DIR/compose.yaml" \
+    config --format json 2>/dev/null \
+    | jq -r '.services.trilium | (.image // ""), (.healthcheck.test // [] | .[1:] | join(" "))')"
+
 # The pinned reference, digest included, read from compose.yaml rather than
 # repeated here - a test that names its own tag stops testing what ships the
 # moment the two drift.
 # Overridable so a candidate image can be checked before the bump is committed:
 #   TRILIUM_CONTRACT_IMAGE=ghcr.io/triliumnext/trilium:v0.106.0 sh tests/trilium-api-contract.sh
-IMAGE="${TRILIUM_CONTRACT_IMAGE:-}"
-[ -n "$IMAGE" ] || IMAGE="$(DATA_LOCATION=/nonexistent/trilium-contract COMPOSE_PROFILES=trilium \
-    docker compose --env-file /dev/null -f "$REPO_DIR/compose.yaml" \
-    config --format json 2>/dev/null \
-    | jq -r '.services.trilium.image // empty')"
+IMAGE="${TRILIUM_CONTRACT_IMAGE:-$(printf '%s\n' "$TRILIUM_SPEC" | sed -n 1p)}"
 
 if [ -z "$IMAGE" ]; then
     printf 'trilium-api-contract.sh: could not read the trilium image from compose.yaml\n' >&2
@@ -67,7 +70,6 @@ fi
 
 NET="trilium-contract-net-$$"
 BOX="trilium-contract-$$"
-CURL_IMAGE="${CURL_IMAGE:-curlimages/curl:8.12.1}"
 PASSWORD="contract-test-password"
 
 cleanup() {
@@ -84,12 +86,19 @@ docker run -d --name "$BOX" --network "$NET" \
     "$IMAGE" >/dev/null
 
 BASE="http://$BOX:8080"
+# curl runs on the host, as lib.sh's docker_curl does: the host reaches a
+# container's unpublished port at its bridge address, and --resolve keeps the
+# URL and its Host header as a client on the network would send them.
+BOX_ADDRESS="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$BOX")"
+if [ -z "$BOX_ADDRESS" ]; then
+    printf 'trilium-api-contract.sh: %s has no address on %s\n' "$BOX" "$NET" >&2
+    exit 1
+fi
 
 # Never -f: the status codes are part of the contract, so curl must not
 # swallow them. `-i` where the cookies matter.
 probe() {
-    docker run --rm -i --network "$NET" "$CURL_IMAGE" \
-        -sS --connect-timeout 5 --max-time 30 "$@" 2>/dev/null || true
+    curl -sS --connect-timeout 5 --max-time 30 --resolve "$BOX:8080:$BOX_ADDRESS" "$@" 2>/dev/null || true
 }
 
 # Wait on the server, not a healthcheck: this container has none of the
@@ -120,10 +129,7 @@ printf 'trilium-api-contract.sh: %s\n' "$IMAGE"
 # fails on the other before reaching the server, and the container just sits
 # unhealthy. compose.yaml therefore drops the privilege step - this asserts
 # what it actually runs.
-hc="$(DATA_LOCATION=/nonexistent/trilium-contract COMPOSE_PROFILES=trilium \
-    docker compose --env-file /dev/null -f "$REPO_DIR/compose.yaml" \
-    config --format json 2>/dev/null \
-    | jq -r '.services.trilium.healthcheck.test | .[1:] | join(" ")')"
+hc="$(printf '%s\n' "$TRILIUM_SPEC" | sed -n 2p)"
 # The status captured through `if`, and the architecture resolved *before* the
 # call: run bare under `set -e` a failing probe aborts the whole file before any
 # FAIL is recorded, and a `$(...)` in an earlier argument of `ok` overwrites the

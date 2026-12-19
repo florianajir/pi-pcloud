@@ -12,42 +12,39 @@ RETRY_INTERVAL=5
 NEXTCLOUD_CONTAINER="${NEXTCLOUD_CONTAINER:-pi-nextcloud}"
 OIDC_PROVIDER_ID="${OIDC_PROVIDER_ID:-authelia}"
 OIDC_CLIENT_ID="${OIDC_CLIENT_ID:-nextcloud}"
+# A minute at most: this script is idempotent, so a slow upgrade is better
+# retried on the next start than waited out here.
+UPGRADE_WAIT_RETRIES=12
 
-wait_for_occ() {
+# 0 once occ answers with no upgrade pending, 1 when it never answers. An upgrade
+# still pending after UPGRADE_WAIT_RETRIES checks ends the script, successfully.
+wait_for_nextcloud() {
+    local attempt=0 upgrading=0 status_output=""
+
     log_debug "Waiting for Nextcloud OCC to be ready..."
-    if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" docker exec "$NEXTCLOUD_CONTAINER" php occ status; then
-        log_debug "Nextcloud OCC is ready"
-        return 0
-    fi
+    while [ "$attempt" -lt "$MAX_RETRIES" ]; do
+        attempt=$((attempt + 1))
+        if status_output="$(docker exec "$NEXTCLOUD_CONTAINER" php occ status 2>&1)"; then
+            case "$status_output" in
+                *"Nextcloud or one of the apps require upgrade"*)
+                    upgrading=$((upgrading + 1))
+                    if [ "$upgrading" -ge "$UPGRADE_WAIT_RETRIES" ]; then
+                        log_warn "Nextcloud is still upgrading; skipping OIDC configuration until the next start"
+                        exit 0
+                    fi
+                    log "Nextcloud is still upgrading, waiting... ($upgrading/$UPGRADE_WAIT_RETRIES)"
+                    ;;
+                *)
+                    log_debug "Nextcloud OCC is ready"
+                    return 0
+                    ;;
+            esac
+        fi
+        sleep "$RETRY_INTERVAL"
+    done
 
     log_error "Nextcloud OCC did not become ready in time"
     return 1
-}
-
-wait_for_nextcloud_upgrade() {
-    log_debug "Waiting for Nextcloud upgrade to complete..."
-    
-    # A minute at most: this script is idempotent, so a slow upgrade is better
-    # retried on the next start than waited out here.
-    local upgrade_wait_retries=12
-    local upgrade_check_interval=5
-    
-    for i in $(seq 1 $upgrade_wait_retries); do
-        local status_output
-        status_output="$(docker exec "$NEXTCLOUD_CONTAINER" php occ status 2>&1 || true)"
-        
-        if ! echo "$status_output" | grep -q "Nextcloud or one of the apps require upgrade"; then
-            log_debug "Nextcloud upgrade is complete"
-            return 0
-        fi
-        
-        log "Nextcloud is still upgrading, waiting... ($i/$upgrade_wait_retries)"
-        sleep "$upgrade_check_interval"
-    done
-
-    log_warn "Nextcloud upgrade still in progress after $(($upgrade_wait_retries * $upgrade_check_interval)) seconds"
-    log_warn "OIDC bootstrap will skip for now and retry on next service start"
-    return 0
 }
 
 ensure_user_oidc_app() {
@@ -111,8 +108,9 @@ configure_provider() {
     local end_session_uri
     end_session_uri="$(end_session_endpoint_uri)"
 
-    docker exec \
-        -e OIDC_CLIENT_SECRET="$client_secret" \
+    # The secret reaches occ through the environment: `-e NAME` with no value
+    # copies it from this one, so it is in no argv on the host.
+    OIDC_CLIENT_SECRET="$client_secret" docker exec -e OIDC_CLIENT_SECRET \
         "$NEXTCLOUD_CONTAINER" \
         php occ user_oidc:provider "$OIDC_PROVIDER_ID" \
         --clientid="$OIDC_CLIENT_ID" \
@@ -168,21 +166,7 @@ main() {
         exit 1
     fi
 
-    if ! wait_for_occ; then
-        exit 1
-    fi
-
-    wait_for_nextcloud_upgrade
-
-    # wait_for_nextcloud_upgrade returns 0 on timeout too, so re-check before
-    # touching the OIDC config.
-    local status_output
-    status_output="$(docker exec "$NEXTCLOUD_CONTAINER" php occ status 2>&1 || true)"
-    if echo "$status_output" | grep -q "Nextcloud or one of the apps require upgrade"; then
-        log "Nextcloud is still in upgrade mode, skipping OIDC configuration"
-        log "Bootstrap will retry on next service start"
-        exit 0
-    fi
+    wait_for_nextcloud || exit 1
 
     ensure_user_oidc_app || exit 1
 

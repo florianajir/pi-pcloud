@@ -635,6 +635,25 @@ resolve_compose_profiles() {
     export COMPOSE_PROFILES
 }
 
+# The services the selection runs, one per line - those it pulls in as
+# dependencies too, which service_enabled cannot see. Empty when compose could
+# not answer. Each render loads the whole project, so stack-up.sh renders once
+# and exports SELECTED_SERVICES to its hooks; a hook run on its own renders here.
+selected_services() {
+    if [ -n "${SELECTED_SERVICES:-}" ]; then
+        # shellcheck disable=SC2086 # one name per word, split on purpose
+        printf '%s\n' $SELECTED_SERVICES
+        return 0
+    fi
+    resolve_compose_profiles
+    compose config --services 2>/dev/null
+}
+
+# Usage: service_selected <service>
+service_selected() {
+    selected_services | grep -qx "$1"
+}
+
 # Silent generic retry loop; the caller logs around it.
 # Usage: wait_for_cmd <max_retries> <interval_seconds> <command...>
 wait_for_cmd() {
@@ -1104,14 +1123,21 @@ CURL_TIMEOUTS="--connect-timeout 5 --max-time 30"
 DOCKER_CURL_NETWORK="${DOCKER_CURL_NETWORK:-frontend}"
 
 # The address Docker's DNS gives <name> on DOCKER_CURL_NETWORK, empty when no
-# running container answers to that name there.
+# running container answers to that name there. The containers named <name> and
+# pi-<name> are asked first: only an alias is worth inspecting every container
+# on the network for. Mirrored in pilib.py.
 # Usage: docker_dns_address <name>
 docker_dns_address() {
-    docker ps -q --filter "network=$DOCKER_CURL_NETWORK" </dev/null 2>/dev/null \
-        | xargs -r docker inspect --format \
-            "{{with index .NetworkSettings.Networks \"$DOCKER_CURL_NETWORK\"}}{{.IPAddress}} {{join .DNSNames \" \"}}{{end}}" \
-            2>/dev/null \
-        | awk -v name="$1" '{ for (i = 2; i <= NF; i++) if ($i == name) { print $1; exit } }'
+    local _format="{{if .State.Running}}{{with index .NetworkSettings.Networks \"$DOCKER_CURL_NETWORK\"}}{{.IPAddress}} {{join .DNSNames \" \"}}{{end}}{{end}}"
+    local _answering='{ for (i = 2; i <= NF; i++) if ($i == name) { print $1; found = 1; exit } } END { exit !found }'
+
+    # A missing name fails the inspect, and the other's line is still the answer.
+    docker inspect --type container --format "$_format" "$1" "pi-$1" </dev/null 2>/dev/null \
+        | awk -v name="$1" "$_answering" ||
+        docker ps -q --filter "network=$DOCKER_CURL_NETWORK" </dev/null 2>/dev/null \
+        | xargs -r docker inspect --type container --format "$_format" 2>/dev/null \
+        | awk -v name="$1" "$_answering" ||
+        true
 }
 
 # A `--resolve` pin for each http(s) URL among curl's arguments, so the URL and

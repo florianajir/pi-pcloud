@@ -157,8 +157,9 @@ case "$DEFAULT_LANGUAGE" in
     *)   SUGGESTIONS="$(suggestions_en)" ;;
 esac
 
+# `docker exec`, not `compose exec`, which loads the whole project on every call.
 psql_owui() {
-    compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d open-webui "$@"
+    docker exec -i pi-postgres psql -v ON_ERROR_STOP=1 -U postgres -d open-webui "$@"
 }
 
 # Three states, not two. `absent` means Open WebUI has not persisted its
@@ -173,23 +174,24 @@ connection_state() {
     # Scalar subqueries inside a one-row derived table, not a join: both config
     # rows are absent on a fresh install, and any join of two empty sides
     # returns no row at all - which would read as "cannot query" and skip.
-    psql_owui -tAc \
-        "SELECT CASE
-             WHEN s.urls IS NULL THEN 'absent'
-             WHEN NOT (s.urls ? '$url') THEN 'missing'
-             WHEN coalesce(s.keys ->> (
-                 SELECT (ord - 1)::int
-                 FROM jsonb_array_elements_text(s.urls) WITH ORDINALITY AS t(val, ord)
-                 WHERE t.val = '$url'
-                 LIMIT 1
-             ), '') = '$key' THEN 'current'
-             ELSE 'stale'
-         END
-         FROM (SELECT
-                 (SELECT value::jsonb FROM config WHERE key = 'openai.api_base_urls') AS urls,
-                 (SELECT value::jsonb FROM config WHERE key = 'openai.api_keys') AS keys
-              ) s;" \
-        2>/dev/null | tr -d ' \r\n'
+    # On stdin rather than -c, which would put the key in the host's argv.
+    psql_owui -tA 2>/dev/null <<SQL | tr -d ' \r\n'
+SELECT CASE
+    WHEN s.urls IS NULL THEN 'absent'
+    WHEN NOT (s.urls ? '$url') THEN 'missing'
+    WHEN coalesce(s.keys ->> (
+        SELECT (ord - 1)::int
+        FROM jsonb_array_elements_text(s.urls) WITH ORDINALITY AS t(val, ord)
+        WHERE t.val = '$url'
+        LIMIT 1
+    ), '') = '$key' THEN 'current'
+    ELSE 'stale'
+END
+FROM (SELECT
+        (SELECT value::jsonb FROM config WHERE key = 'openai.api_base_urls') AS urls,
+        (SELECT value::jsonb FROM config WHERE key = 'openai.api_keys') AS keys
+     ) s;
+SQL
 }
 
 # The repair half of the above: overwrite the key at the URL's own index. The
@@ -460,11 +462,20 @@ admin_present() {
         | tr -d '[:space:]'
 }
 
-marker_present() {
-    psql_owui -tAc \
-        "SELECT EXISTS (
-             SELECT 1 FROM config WHERE key = '$1' AND value::text = '$2'
-         );" 2>/dev/null | tr -d ' \r\n'
+# Every marker row, as "<key> <value>" lines, so the checks below share one psql
+# round trip. Every marker key starts with pi-pcloud.
+read_markers() {
+    psql_owui -tA <<'SQL'
+SELECT key || ' ' || value::text FROM config WHERE key LIKE 'pi-pcloud.%';
+SQL
+}
+
+# Whether <marker> does not hold <version>, from what read_markers returned.
+# False when that read failed (MARKERS unset), which seeds nothing.
+# Usage: marker_missing <marker> <version>
+marker_missing() {
+    [ -n "${MARKERS+x}" ] || return 1
+    ! printf '%s\n' "$MARKERS" | grep -qxF "$1 $2"
 }
 
 # Seeded, not enforced: an engine has to be named for the read-aloud button to
@@ -730,7 +741,9 @@ main() {
         done
     fi
 
-    if [ "$(marker_present "$DEFAULTS_MARKER" "$DEFAULTS_VERSION")" = "f" ]; then
+    MARKERS="$(read_markers 2>/dev/null)" || unset MARKERS
+
+    if marker_missing "$DEFAULTS_MARKER" "$DEFAULTS_VERSION"; then
         log "Seeding low-latency defaults (title/tags/follow-up generation off)"
         if apply_task_defaults; then
             changed=1
@@ -739,7 +752,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$LOCALE_MARKER" "$LOCALE_VERSION")" = "f" ]; then
+    if marker_missing "$LOCALE_MARKER" "$LOCALE_VERSION"; then
         log "Setting the default interface language to $DEFAULT_LANGUAGE"
         if apply_locale_default; then
             changed=1
@@ -748,7 +761,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION")" = "f" ]; then
+    if marker_missing "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION"; then
         log "Removing the leftover Ollama-era model row ($STALE_MODEL_ID)"
         if drop_stale_ollama_model && mark_seeded "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION"; then
             changed=1
@@ -757,7 +770,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$TTS_MARKER" "$TTS_VERSION")" = "f" ]; then
+    if marker_missing "$TTS_MARKER" "$TTS_VERSION"; then
         log "Pointing text-to-speech at Piper ($TTS_VOICE)"
         if apply_tts_defaults; then
             changed=1
@@ -766,7 +779,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$STT_MARKER" "$STT_VERSION")" = "f" ]; then
+    if marker_missing "$STT_MARKER" "$STT_VERSION"; then
         log "Pointing speech-to-text at Parakeet ($STT_MODEL)"
         if apply_stt_defaults; then
             changed=1
@@ -775,7 +788,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$WEB_SEARCH_MARKER" "$WEB_SEARCH_VERSION")" = "f" ]; then
+    if marker_missing "$WEB_SEARCH_MARKER" "$WEB_SEARCH_VERSION"; then
         log "Pointing web search at SearXNG ($WEB_SEARCH_URL)"
         if apply_web_search_defaults; then
             changed=1
@@ -784,7 +797,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION")" = "f" ]; then
+    if marker_missing "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION"; then
         log "Built-in tools: web search only, on every model (the whole set is ~5000 prompt tokens a message)"
         if apply_global_model_metadata && mark_seeded "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION"; then
             changed=1
@@ -806,7 +819,7 @@ main() {
         return 0
     fi
 
-    if [ "$(marker_present "$TOOLS_MARKER" "$TOOLS_VERSION")" = "f" ]; then
+    if marker_missing "$TOOLS_MARKER" "$TOOLS_VERSION"; then
         log "Registering the system-status tool server and attaching it to $LLAMA_MODEL"
         if register_tool_server && attach_tool_server && mark_seeded "$TOOLS_MARKER" "$TOOLS_VERSION"; then
             changed=1
@@ -815,7 +828,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$ACCESS_MARKER" "$ACCESS_VERSION")" = "f" ]; then
+    if marker_missing "$ACCESS_MARKER" "$ACCESS_VERSION"; then
         log "Granting Open WebUI access to every SSO user (no admin approval)"
         if apply_open_access; then
             changed=1
@@ -824,7 +837,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION")" = "f" ]; then
+    if marker_missing "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
         log "Seeding the new-chat suggestions that exercise the status tool"
         if apply_prompt_suggestions && mark_seeded "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
             changed=1

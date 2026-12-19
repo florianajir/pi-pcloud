@@ -158,15 +158,6 @@ configure_oidc() {
          }'
 }
 
-# Whether gluetun is part of the current selection. Asked of compose rather
-# than of run-if-enabled.sh, because gluetun is usually pulled in transitively
-# by qbittorrent or kapowarr and never named in COMPOSE_PROFILES itself;
-# and asked of the selection rather than of the running container, so a gluetun
-# that is merely down does not flip the setting back and forth.
-gluetun_selected() {
-    compose config --services 2>/dev/null | grep -qx gluetun
-}
-
 # Shelfmark's outbound calls are plain HTTPS from this container, so unlike the
 # torrents they would leave on the residential IP. Routing them through
 # gluetun's proxy puts them back on the tunnel. Shelfmark applies this proxy to
@@ -175,7 +166,10 @@ gluetun_selected() {
 configure_proxy() {
     local host_name="" no_proxy=""
 
-    if ! gluetun_selected; then
+    # The selection, where gluetun appears when qbittorrent or kapowarr pulls it
+    # in, and not the running container: a gluetun merely down must not flip the
+    # setting back and forth.
+    if ! service_selected gluetun; then
         # Only ever unwind our own setting: a proxy someone configured by hand
         # is theirs to keep.
         log "gluetun is not enabled; Shelfmark's traffic will leave on this host's own IP"

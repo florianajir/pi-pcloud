@@ -174,16 +174,16 @@ ATTACHED="$TRAEFIK_CID"
 docker network connect "$OUTSIDE_NET" "$PROBER_CID" >/dev/null
 ATTACHED="$ATTACHED $PROBER_CID"
 
-# `docker compose exec` attaches stdin even under -T, and the loop below is
-# reading the record file on stdin — so an exec without this eats the rest of
-# it, and the whole file probes one router and reports a pass. </dev/null on
-# every exec is half the fix; the count after the loop is the other half.
+# `docker exec` on the prober's id, not `compose exec`, which loads the whole
+# project for every probe. And without -i: the loop below reads the record file
+# on stdin, and an exec that attached it would eat the rest, probing one router
+# and reporting a pass; the count after the loop catches that.
 #
 # probe <target> <host> <path> : the HTTP status, or 000 when nothing answered.
 probe() {
-    _code="$(compose exec -T "$PROBER" curl -sS -k -o /dev/null \
+    _code="$(docker exec "$PROBER_CID" curl -sS -k -o /dev/null \
         --max-time "$TIMEOUT" --connect-to "$2:443:$1:443" \
-        -w '%{http_code}' "https://$2$3" </dev/null 2>/dev/null | tr -d '\r\n')" || _code=""
+        -w '%{http_code}' "https://$2$3" 2>/dev/null | tr -d '\r\n')" || _code=""
     case "$_code" in
         [0-9][0-9][0-9]) printf '%s' "$_code" ;;
         *) printf '000' ;;
@@ -193,8 +193,8 @@ probe() {
 # Traefik's answer when no router matched is a 404 with this exact body. A
 # backend's own 404 is a different thing entirely and not this test's business.
 traefik_own_404() {
-    compose exec -T "$PROBER" curl -sS -k --max-time "$TIMEOUT" \
-        --connect-to "$2:443:$1:443" "https://$2$3" </dev/null 2>/dev/null \
+    docker exec "$PROBER_CID" curl -sS -k --max-time "$TIMEOUT" \
+        --connect-to "$2:443:$1:443" "https://$2$3" 2>/dev/null \
         | head -c 64 | grep -q '404 page not found'
 }
 
@@ -248,9 +248,9 @@ fi
 # neither.
 TLS_HOST="$(awk '$1 == "PROBE" { print $3; exit }' "$RECORDS")"
 tls12() {
-    compose exec -T "$PROBER" curl -sS -k -o /dev/null --http1.1 --max-time "$TIMEOUT" \
+    docker exec "$PROBER_CID" curl -sS -k -o /dev/null --http1.1 --max-time "$TIMEOUT" \
         --tls-max 1.2 --ciphers "$1" --connect-to "$TLS_HOST:443:traefik:443" \
-        "https://$TLS_HOST/" </dev/null 2>/dev/null
+        "https://$TLS_HOST/" 2>/dev/null
 }
 if tls12 ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256; then
     ok "TLS 1.2 accepts an AEAD suite"
@@ -274,9 +274,9 @@ fi
 IMMICH_HOST="$(awk '$1 == "HOST" && $2 == "immich-public" { print $3; exit }' "$RECORDS")"
 if [ -z "$IMMICH_HOST" ]; then
     printf '  immich-public is not in the render; its share-link surface is not probed\n'
-elif ! compose exec -T "$PROBER" curl -sS -k -f --max-time "$TIMEOUT" \
+elif ! docker exec "$PROBER_CID" curl -sS -k -f --max-time "$TIMEOUT" \
     --connect-to "$IMMICH_HOST:443:traefik:443" "https://$IMMICH_HOST/api/spec.json" \
-    </dev/null >"$WORK/immich-spec.json" 2>/dev/null; then
+    >"$WORK/immich-spec.json" 2>/dev/null; then
     no "immich: could not read /api/spec.json from the LAN"
 elif ! python3 "$TESTS_DIR/immich-share-surface.py" probes \
     <"$WORK/immich-spec.json" >"$WORK/immich-probes" 2>"$WORK/immich-findings"; then
@@ -285,7 +285,7 @@ elif ! python3 "$TESTS_DIR/immich-share-surface.py" probes \
 else
     # A short answer file is the verdict's to report, not set -e's.
     cut -d' ' -f2 "$WORK/immich-probes" \
-        | compose exec -T "$PROBER" sh -c '
+        | docker exec -i "$PROBER_CID" sh -c '
             while read -r path; do
                 answer="$(curl -s -k -g -I -o /dev/null --max-time "$1" \
                     --connect-to "$2:443:$3:443" \

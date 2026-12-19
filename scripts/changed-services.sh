@@ -232,7 +232,13 @@ with_coupled() {
 
 # --- resolve ----------------------------------------------------------------
 
-resolve_compose_profiles
+# No path in this repository contains whitespace, and git quotes one that did,
+# which would then match no rule and answer ALL - the safe direction.
+changed="$(git -C "$PROJECT_DIR" diff --name-only "$rev_a" "$rev_b" -- config/ scripts/)"
+
+# Before the renders below, each of which loads the whole project: a pull that
+# touches neither tree needs none.
+[ -n "$changed" ] || exit 0
 
 # Ownership is resolved against every declared service, enablement against the
 # selected ones. Two lists, because config/kavita belongs to kavita whether or
@@ -242,13 +248,9 @@ resolve_compose_profiles
 # this before check-env has necessarily been satisfied. An actual failure still
 # surfaces, as the empty list the guard below refuses.
 KNOWN="$(COMPOSE_PROFILES=all compose config --services 2>/dev/null | tr '\n' ' ')"
-ENABLED="$(compose config --services 2>/dev/null | tr '\n' ' ')"
+ENABLED="$(selected_services | tr '\n' ' ')"
 
 [ -n "$KNOWN" ] || die "docker compose config --services listed nothing"
-
-# No path in this repository contains whitespace, and git quotes one that did,
-# which would then match no rule and answer ALL - the safe direction.
-changed="$(git -C "$PROJECT_DIR" diff --name-only "$rev_a" "$rev_b" -- config/ scripts/)"
 
 targets=""
 for path in $changed; do

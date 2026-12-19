@@ -32,7 +32,8 @@ postgres tuwunel livekit agentgateway n8n openclaw freshrss'
 ENABLED_SERVICES='traefik kavita ntfy backrest uptime-kuma immich-server
 immich-machine-learning gluetun qbittorrent kapowarr beszel beszel-agent
 postgres tuwunel livekit agentgateway n8n openclaw'
-export ALL_SERVICES ENABLED_SERVICES
+RENDERS="$WORK/renders"
+export ALL_SERVICES ENABLED_SERVICES RENDERS
 
 mkdir -p "$WORK/scripts" "$WORK/bin"
 cp "$SCRIPT" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
@@ -40,6 +41,7 @@ cp "$SCRIPT" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 if [ "$1" = compose ] && [ "$2" = config ] && [ "$3" = --services ]; then
+    echo render >>"$RENDERS"
     case "${COMPOSE_PROFILES:-}" in
         all) printf '%s\n' $ALL_SERVICES ;;
         *) printf '%s\n' $ENABLED_SERVICES ;;
@@ -129,7 +131,10 @@ answer "host-side tooling touches no container"     "" scripts/lint.sh
 answer "nor a file install-system copies to /etc"   "" config/completion/pi-pcloud.bash
 answer "nor the sysctl drop-in"                     "" config/sysctl.d/pi-pcloud.conf
 answer "nor the journald drop-in"                   "" config/journald/pi-pcloud.conf
+: >"$RENDERS"
 answer "nor a path outside config/ and scripts/"    "" docs/COMMANDS.md
+# Each render loads the whole project, and such a pull needs none.
+ok "which is answered without a render"          "$(wc -l <"$RENDERS" | tr -d ' ')" 0
 answer "nor a disabled service's own config"        "" config/freshrss/x.php
 
 # /docker-entrypoint-initdb.d/ is read over an empty data directory and never

@@ -224,6 +224,67 @@ ok "an unknown level reads as info" "$(logged loud)" "[t] i|[t] WARNING: w|[t] E
 ok "a pipe gets no colour"          "$(logged '' | grep -c "$(printf '\033')")" 0
 ok "the journal gets a priority"    "$(logged '' journal)" "<6>[t] i|<4>[t] WARNING: w|<3>[t] ERROR: e|"
 
+# --- docker_dns_address --------------------------------------------------------
+#
+# Every docker_curl asks it, so the common case must not inspect every container
+# on the network: a service name or a container name is one inspect, and only an
+# alias falls back to the scan.
+
+mkdir -p "$WORK/bin"
+cat >"$WORK/bin/docker" <<'STUB'
+#!/bin/sh
+echo "$1" >>"$DOCKER_CALLS"
+case "$1" in
+    compose) printf 'traefik\nkavita\n' ;;
+    ps) printf 'c1\nc2\nc3\n' ;;
+    inspect)
+        # inspect --type container --format <format> <container>...
+        shift 5
+        rc=0
+        for ref in "$@"; do
+            case "$ref" in
+                c1 | pi-trilium) echo "192.0.2.14 pi-trilium trilium c1" ;;
+                # Stopped: the format's .State.Running guard prints nothing.
+                c2 | pi-old) echo "" ;;
+                c3 | pi-gluetun) echo "192.0.2.30 pi-gluetun gluetun proxy" ;;
+                *) rc=1 ;;
+            esac
+        done
+        exit "$rc"
+        ;;
+esac
+STUB
+chmod +x "$WORK/bin/docker"
+
+# Usage: traced <command> [args...] - its output, then the docker calls it took,
+# each on one line.
+traced() {
+    : >"$WORK/docker-calls"
+    printf '%s|%s' \
+        "$(PATH="$WORK/bin:$PATH" DOCKER_CALLS="$WORK/docker-calls" "$@" | tr '\n' ' ')" \
+        "$(tr '\n' ' ' <"$WORK/docker-calls")"
+}
+
+ok "a service name is one inspect"       "$(traced docker_dns_address trilium)" "192.0.2.14 |inspect "
+ok "so is a container name"              "$(traced docker_dns_address pi-trilium)" "192.0.2.14 |inspect "
+ok "an alias falls back to the scan"     "$(traced docker_dns_address proxy)" "192.0.2.30 |inspect ps inspect "
+ok "a stopped container answers nothing" "$(traced docker_dns_address old)" "|inspect ps inspect "
+ok "nor does an unknown name"            "$(traced docker_dns_address nosuch)" "|inspect ps inspect "
+
+# --- selected_services ---------------------------------------------------------
+#
+# Each render loads the whole project, so a hook reuses the one stack-up.sh
+# exports and renders only when run on its own.
+
+ok "the exported selection is reused" \
+    "$(SELECTED_SERVICES='traefik gluetun ' traced selected_services)" "traefik gluetun |"
+ok "a run on its own renders it" \
+    "$(SELECTED_SERVICES='' traced selected_services)" "traefik kavita |compose "
+ok "a selected service is found" \
+    "$(SELECTED_SERVICES='traefik gluetun' service_selected gluetun && echo yes)" yes
+ok "and only by its whole name" \
+    "$(SELECTED_SERVICES='traefik gluetun' service_selected glue || echo no)" no
+
 # --- docker_curl_resolve -------------------------------------------------------
 #
 # Every bootstrap request goes through these pins: a URL left unpinned makes the
