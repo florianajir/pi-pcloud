@@ -706,7 +706,8 @@ main() {
         return 0
     fi
 
-    wait_for_health_warning "pi-open-webui" 60 2 || true
+    wait_for_cmd 60 2 container_is_healthy pi-open-webui ||
+        log_warn "Timed out waiting for pi-open-webui to be healthy"
 
     _key="$(read_api_key "$GATEWAY_KEY_FILE")" || _key=""
     if [ -z "$_key" ]; then
@@ -815,7 +816,8 @@ main() {
         [ "$changed" = "1" ] || return 0
         log "Restarting open-webui to pick up the new configuration"
         compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
-        wait_for_health_warning "pi-open-webui" 90 2 || true
+        wait_for_cmd 90 2 container_is_healthy pi-open-webui ||
+            log_warn "Timed out waiting for pi-open-webui to be healthy"
         return 0
     fi
 
@@ -850,7 +852,8 @@ main() {
 
     log "Restarting open-webui to pick up the new configuration"
     compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
-    wait_for_health_warning "pi-open-webui" 90 2 || true
+    wait_for_cmd 90 2 container_is_healthy pi-open-webui ||
+        log_warn "Timed out waiting for pi-open-webui to be healthy"
 }
 
 main "$@"

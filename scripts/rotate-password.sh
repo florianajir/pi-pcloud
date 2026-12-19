@@ -280,7 +280,8 @@ rotate_authelia_ldap_secret() {
 
     if container_is_running "pi-authelia"; then
         if compose restart authelia >/dev/null 2>&1; then
-            wait_for_health_warning "pi-authelia" 60 2 || true
+            wait_for_cmd 60 2 container_is_healthy pi-authelia ||
+                log_warn "Timed out waiting for pi-authelia to be healthy"
             note "✔ Restarted Authelia to load new ldap_password"
         else
             note "✘ FAILED to restart Authelia (ldap_password written but not loaded - restart manually)"

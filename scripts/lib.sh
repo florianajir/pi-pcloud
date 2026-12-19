@@ -692,60 +692,51 @@ service_selected() {
 # Silent generic retry loop; the caller logs around it.
 # Usage: wait_for_cmd <max_retries> <interval_seconds> <command...>
 wait_for_cmd() {
-    local max_retries="$1"
-    local interval="$2"
+    local _tries="$1" _interval="$2"
     shift 2
 
-    for i in $(seq 1 "$max_retries"); do
+    while [ "$_tries" -gt 0 ]; do
         if "$@" >/dev/null 2>&1; then
             return 0
         fi
-        sleep "$interval"
+        _tries=$((_tries - 1))
+        sleep "$_interval"
     done
     return 1
 }
 
-# Usage: wait_for_container <name> [max_retries] [interval_seconds]
-wait_for_container() {
-    local name="$1"
-    local max_retries="${2:-120}"
-    local interval="${3:-2}"
-
-    log_debug "Waiting for $name container to appear..."
-    for i in $(seq 1 "$max_retries"); do
-        if docker ps --format '{{.Names}}' | grep -q "^${name}$"; then
-            log_debug "$name container is running"
-            return 0
-        fi
-        sleep "$interval"
-    done
-    log_error "$name container did not start in time"
-    return 1
-}
-
-# Usage: wait_for_health <name> [max_retries] [interval_seconds]
-wait_for_health() {
-    local name="$1"
-    local max_retries="${2:-120}"
-    local interval="${3:-2}"
-    local status
-
-    log_debug "Waiting for $name health status..."
-    for i in $(seq 1 "$max_retries"); do
-        status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || true)
-        if [ "$status" = "healthy" ]; then
-            log_debug "$name container is healthy"
-            return 0
-        fi
-        sleep "$interval"
-    done
-    log_error "$name container did not become healthy in time"
+# wait_for_cmd with the hooks' usual logging: the wait at debug, a timeout as
+# an error.
+# Usage: wait_until <what> <max_retries> <interval_seconds> <command...>
+wait_until() {
+    local _what="$1"
+    shift
+    log_debug "Waiting for $_what..."
+    if wait_for_cmd "$@"; then
+        log_debug "Done waiting for $_what"
+        return 0
+    fi
+    log_error "Timed out waiting for $_what"
     return 1
 }
 
 container_is_running() {
     local name="$1"
     docker ps --format '{{.Names}}' | grep -q "^${name}$"
+}
+
+container_is_healthy() {
+    [ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1" 2>/dev/null)" = healthy ]
+}
+
+# Usage: wait_for_container <name> [max_retries] [interval_seconds]
+wait_for_container() {
+    wait_until "the $1 container" "${2:-120}" "${3:-2}" container_is_running "$1"
+}
+
+# Usage: wait_for_health <name> [max_retries] [interval_seconds]
+wait_for_health() {
+    wait_until "$1 to be healthy" "${2:-120}" "${3:-2}" container_is_healthy "$1"
 }
 
 # Prowlarr's API key, from the host copy of its config.xml rather than through
@@ -816,8 +807,6 @@ expire_headscale_api_key() {
     fi
 }
 
-# Like wait_for_health, but a timeout is a warning rather than an error.
-# Usage: wait_for_health_warning <name> [max_retries] [interval_seconds]
 # Echo a Kavita admin's API key, or nothing. Read from kavita.db rather than the API
 # because our own OIDC config sets DisablePasswordAuthentication, so there is no
 # credential a script could log in with - and the one endpoint that works without a
@@ -966,25 +955,6 @@ audiobookshelf_token() {
     audiobookshelf_password_token "$base_url"
 }
 
-wait_for_health_warning() {
-    local name="$1"
-    local max_retries="${2:-120}"
-    local interval="${3:-2}"
-    local status
-
-    for i in $(seq 1 "$max_retries"); do
-        status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || true)
-        if [ "$status" = "healthy" ]; then
-            log_debug "$name container is healthy"
-            return 0
-        fi
-        sleep "$interval"
-    done
-
-    log_warn "Timed out waiting for $name health"
-    return 1
-}
-
 authelia_container_has_oidc_materials() {
     local client_id="$1"
 
@@ -1044,7 +1014,8 @@ ensure_authelia_oidc_materials() {
     if container_is_running "pi-authelia"; then
         log "Restarting Authelia to apply OIDC client updates"
         if compose restart authelia >/dev/null; then
-            wait_for_health_warning "pi-authelia" "$max_retries" "$interval" || true
+            wait_for_cmd "$max_retries" "$interval" container_is_healthy pi-authelia ||
+                log_warn "Timed out waiting for pi-authelia to be healthy"
         else
             log_warn "Failed to restart Authelia automatically"
         fi
@@ -1337,25 +1308,7 @@ ntfy_publish() {
 
 # Usage: wait_for_http_endpoint <url> <name> [max_retries] [interval_seconds]
 wait_for_http_endpoint() {
-    local url="$1"
-    local name="$2"
-    local max_retries="${3:-120}"
-    local interval="${4:-2}"
-
-    [ -n "$name" ] || name="$url"
-
-    log_debug "Waiting for $name..."
-    # shellcheck disable=SC2034 # a countdown, the body does not need the index
-    for i in $(seq 1 "$max_retries"); do
-        if docker_curl "$url" >/dev/null 2>&1; then
-            log_debug "$name is reachable"
-            return 0
-        fi
-        sleep "$interval"
-    done
-
-    log_error "$name did not become reachable"
-    return 1
+    wait_until "${2:-$1}" "${3:-120}" "${4:-2}" docker_curl "$1"
 }
 
 # Usage: api_get_with_cookie <base_url> <path> [cookie]

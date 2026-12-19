@@ -304,27 +304,30 @@ def container_env_value(container: str, key: str) -> str:
     return value
 
 
-def wait_for_container(name: str, max_retries: int = 120, interval: float = 2) -> bool:
-    log_debug(f"Waiting for {name} container to appear...")
+def container_is_healthy(name: str) -> bool:
+    fmt = "{{if .State.Health}}{{.State.Health.Status}}{{end}}"
+    return _docker_stdout(["inspect", "--format", fmt, name]).strip() == "healthy"
+
+
+def wait_until(what: str, ready, max_retries: int = 120, interval: float = 2) -> bool:
+    """lib.sh's wait_until: `ready()` retried, the wait logged at debug and a
+    timeout as an error."""
+    log_debug(f"Waiting for {what}...")
     for _ in range(max_retries):
-        if container_is_running(name):
-            log_debug(f"{name} container is running")
+        if ready():
+            log_debug(f"Done waiting for {what}")
             return True
         time.sleep(interval)
-    log_error(f"{name} container did not start in time")
+    log_error(f"Timed out waiting for {what}")
     return False
+
+
+def wait_for_container(name: str, max_retries: int = 120, interval: float = 2) -> bool:
+    return wait_until(f"the {name} container", lambda: container_is_running(name), max_retries, interval)
 
 
 def wait_for_health(name: str, max_retries: int = 120, interval: float = 2) -> bool:
-    log_debug(f"Waiting for {name} health status...")
-    fmt = "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}"
-    for _ in range(max_retries):
-        if _docker_stdout(["inspect", "--format", fmt, name]).strip() == "healthy":
-            log_debug(f"{name} container is healthy")
-            return True
-        time.sleep(interval)
-    log_error(f"{name} container did not become healthy in time")
-    return False
+    return wait_until(f"{name} to be healthy", lambda: container_is_healthy(name), max_retries, interval)
 
 
 def postgres_sql(database: str, sql: str, **variables: str) -> subprocess.CompletedProcess:

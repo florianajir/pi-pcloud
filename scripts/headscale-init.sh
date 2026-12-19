@@ -18,16 +18,6 @@ check_headscale_ready() {
     docker exec pi-headscale "$HEADSCALE_BIN" users list >/dev/null 2>&1
 }
 
-wait_for_headscale() {
-    log_debug "Waiting for Headscale to be ready..."
-    if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" check_headscale_ready; then
-        log_debug "Headscale is ready"
-        return 0
-    fi
-    log_error "Headscale did not become ready in time"
-    return 1
-}
-
 user_exists() {
     docker exec pi-headscale "$HEADSCALE_BIN" users list --output json 2>/dev/null | \
         grep -q "\"name\": \"${HEADSCALE_USER}\""
@@ -195,9 +185,8 @@ main() {
         die "Headscale container did not become ready"
     fi
 
-    if ! wait_for_headscale; then
+    wait_until Headscale "$MAX_RETRIES" "$RETRY_INTERVAL" check_headscale_ready ||
         die "Failed to connect to Headscale"
-    fi
 
     create_user
 

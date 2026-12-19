@@ -86,22 +86,6 @@ forgejo_can_reach() {
     ' sh "$1" >/dev/null 2>&1
 }
 
-# Usage: wait_for_forgejo_discovery <url>
-wait_for_forgejo_discovery() {
-    log_debug "Waiting for Authelia's discovery document, as Forgejo resolves it..."
-    _try=0
-    while [ "$_try" -lt "$MAX_RETRIES" ]; do
-        if forgejo_can_reach "$1"; then
-            log_debug "Authelia OIDC discovery is reachable from $FORGEJO_CONTAINER"
-            return 0
-        fi
-        _try=$((_try + 1))
-        sleep "$RETRY_INTERVAL"
-    done
-    log_error "Authelia OIDC discovery is not reachable from $FORGEJO_CONTAINER"
-    return 1
-}
-
 main() {
     if ! container_is_running "$FORGEJO_CONTAINER"; then
         log "Forgejo is not running; skipping OIDC bootstrap"
@@ -131,7 +115,8 @@ main() {
         log_warn "Forgejo did not become healthy; skipping OIDC bootstrap"
         return 0
     }
-    wait_for_forgejo_discovery "$discovery_url" || {
+    wait_until "Authelia's discovery document, as $FORGEJO_CONTAINER resolves it" \
+        "$MAX_RETRIES" "$RETRY_INTERVAL" forgejo_can_reach "$discovery_url" || {
         log_warn "Authelia discovery document is not reachable; skipping OIDC bootstrap"
         return 0
     }
