@@ -1,23 +1,18 @@
 #!/bin/sh
-# Unified PostgreSQL backup script.
+# Dumps one Postgres database, as a pre-snapshot hook of Backrest's s3-backup
+# plan: scripts/backrest-pre-start.sh adds one per service in
+# config/postgres/init-databases.sh's SERVICES.
 # Usage: db-backup.sh <service>
-#   e.g.: db-backup.sh authelia
-#         db-backup.sh lldap
-#         db-backup.sh nextcloud
 #
-# Per-service env vars (all optional with sensible defaults):
-#   ${SERVICE}_SQL_BACKUP_DIR   — backup directory
-#   ${SERVICE}_SQL_BACKUP_KEEP  — number of backups to retain
-#   ${SERVICE}_DB_NAME          — database name  (falls back to DB_NAME, then service name)
-#   ${SERVICE}_DB_USER          — database user   (falls back to DB_USER, then service name)
-#   ${SERVICE}_DB_PASSWORD      — database password (falls back to DB_PASSWORD)
-#   ${SERVICE}_DB_PASSWORD_FILE — a file holding it instead, for a role with a
-#                                 password of its own; never falls back
-#   DB_HOST                     — PostgreSQL host  (default: postgres)
+# The role and the database carry the service's name. The password is the
+# role's own file under ROLE_PASSWORD_DIR for a role in init-databases.sh's
+# OWN_PASSWORD_SERVICES, DB_PASSWORD for the others. Per-service env vars, both
+# optional:
+#   ${SERVICE}_SQL_BACKUP_DIR   — backup directory (default /userdata/<service>/backups)
+#   ${SERVICE}_SQL_BACKUP_KEEP  — number of backups to retain (default 7)
 #
-# Nextcloud-specific:
-#   NEXTCLOUD_CONFIG_FILE       — path to config.php (default: /nextcloud-config/config.php)
-#   Enables maintenance mode before dump and restores original state after.
+# Nextcloud is in maintenance mode for the length of its dump, set in its
+# config.php and restored after.
 
 set -eu
 
@@ -40,29 +35,37 @@ case "$SERVICE" in
         ;;
 esac
 
-# '-' must become '_' as well: compose exports OPEN_WEBUI_DB_PASSWORD for the
-# open-webui service, and a hyphen is not valid in a shell name — the eval
-# below would otherwise reparse ${OPEN-WEBUI_DB_PASSWORD:-...} as parameter
-# OPEN with a default word, yielding garbage that still passes the -z guard.
+# '-' must become '_' as well: a hyphen is not valid in a shell name, and the
+# evals below would otherwise reparse ${OPEN-WEBUI_SQL_BACKUP_DIR:-...} as
+# parameter OPEN with a default word.
 SERVICE_UPPER="$(printf '%s' "$SERVICE" | tr '[:lower:]-' '[:upper:]_')"
 
-# --- Per-service defaults ---
 eval "BACKUP_DIR=\"\${${SERVICE_UPPER}_SQL_BACKUP_DIR:-/userdata/${SERVICE}/backups}\""
 eval "KEEP_COUNT=\"\${${SERVICE_UPPER}_SQL_BACKUP_KEEP:-7}\""
-DB_HOST="${DB_HOST:-postgres}"
-eval "DB_NAME=\"\${${SERVICE_UPPER}_DB_NAME:-\${DB_NAME:-$SERVICE}}\""
-eval "DB_USER=\"\${${SERVICE_UPPER}_DB_USER:-\${DB_USER:-$SERVICE}}\""
-eval "DB_PASSWORD_FILE=\"\${${SERVICE_UPPER}_DB_PASSWORD_FILE:-}\""
-# A role with a password of its own must not fall back to DB_PASSWORD, the
-# shared one, which that role refuses.
-if [ -n "$DB_PASSWORD_FILE" ]; then
-    DB_PASSWORD="$(cat "$DB_PASSWORD_FILE")"
-else
-    eval "DB_PASSWORD=\"\${${SERVICE_UPPER}_DB_PASSWORD:-\${DB_PASSWORD:-}}\""
-fi
 
-if [ -z "$DB_PASSWORD" ]; then
-    echo "${SERVICE_UPPER}_DB_PASSWORD, ${SERVICE_UPPER}_DB_PASSWORD_FILE or DB_PASSWORD is required" >&2
+# A role in OWN_PASSWORD_SERVICES refuses DB_PASSWORD, the shared one, so a
+# missing file of its own (scripts/postgres-pre-start.sh writes it) must stop
+# here rather than end in an authentication failure. The list is read through
+# the project directory's mount.
+DATABASES_FILE=/pi-web-src/config/postgres/init-databases.sh
+ROLE_PASSWORD_DIR=/userdata/postgres-roles
+if [ ! -r "$DATABASES_FILE" ]; then
+    echo "$DATABASES_FILE is not readable: is the project directory mounted?" >&2
+    exit 1
+fi
+own_password_roles="$(sed -n 's/^OWN_PASSWORD_SERVICES="\([^"]*\)".*/\1/p' "$DATABASES_FILE")"
+case " $own_password_roles " in
+    *" $SERVICE "*)
+        if [ ! -s "$ROLE_PASSWORD_DIR/$SERVICE" ]; then
+            echo "The $SERVICE role keeps a password of its own, but $ROLE_PASSWORD_DIR/$SERVICE is missing or empty" >&2
+            exit 1
+        fi
+        DB_PASSWORD="$(cat "$ROLE_PASSWORD_DIR/$SERVICE")"
+        ;;
+esac
+
+if [ -z "${DB_PASSWORD:-}" ]; then
+    echo "No password for the $SERVICE role: DB_PASSWORD is not set" >&2
     exit 1
 fi
 
@@ -81,7 +84,7 @@ trap cleanup EXIT INT TERM
 
 # --- Nextcloud maintenance mode ---
 if [ "$SERVICE" = "nextcloud" ]; then
-    CONFIG_FILE="${NEXTCLOUD_CONFIG_FILE:-/nextcloud-config/config.php}"
+    CONFIG_FILE=/userdata/nextcloud-config/config.php
     if [ ! -f "$CONFIG_FILE" ]; then
         echo "Nextcloud config file not found: $CONFIG_FILE" >&2
         exit 1
@@ -120,7 +123,7 @@ tmp_file="$BACKUP_DIR/${SERVICE}-sqlbkp_${timestamp}.bak.tmp"
 out_file="$BACKUP_DIR/${SERVICE}-sqlbkp_${timestamp}.bak"
 
 export PGPASSWORD="$DB_PASSWORD"
-pg_dump -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" -f "$tmp_file"
+pg_dump -h postgres -U "$SERVICE" -d "$SERVICE" -f "$tmp_file"
 mv "$tmp_file" "$out_file"
 tmp_file=""
 unset PGPASSWORD

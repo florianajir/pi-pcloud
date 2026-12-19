@@ -577,22 +577,6 @@ ensure_env_secrets() {
     fi
 }
 
-# Hash a plaintext secret using PBKDF2-SHA512 (Authelia's default format).
-# Requires python3 with hashlib (stdlib).
-# Passed through the environment rather than argv: argv is world-readable in
-# the host's process table for the lifetime of the python3 call.
-hash_pbkdf2() {
-    PBKDF2_PLAINTEXT="$1" python3 -c "
-import hashlib, os, base64
-pw = os.environ['PBKDF2_PLAINTEXT'].encode()
-salt = os.urandom(16)
-dk = hashlib.pbkdf2_hmac('sha512', pw, salt, 310000)
-s = base64.b64encode(salt).rstrip(b'=').decode().replace('+','.')
-d = base64.b64encode(dk).rstrip(b'=').decode().replace('+','.')
-print(f'\$pbkdf2-sha512\$310000\${s}\${d}')
-"
-}
-
 # --- Running a sibling script ---
 
 # Run another script from scripts/ by file name, picking the interpreter from
