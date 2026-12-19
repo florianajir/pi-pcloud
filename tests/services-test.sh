@@ -652,6 +652,7 @@ authelia_hook_exiting() {
     cat >"$WORK/scripts/authelia-pre-start.sh" <<STUB
 #!/bin/sh
 echo "authelia hook ran as uid \$(id -u) with PROJECT_DIR=\$PROJECT_DIR"
+echo "authelia hook saw SELECTED_SERVICES=\${SELECTED_SERVICES-unset}"
 exit $1
 STUB
     chmod +x "$WORK/scripts/authelia-pre-start.sh"
@@ -671,6 +672,8 @@ authelia_hook_exiting 1
 run_live beszel enable kavita
 ok       "a failing pre-start hook fails the enable" "$rc" 1
 contains "  the hook is given the project paths"    "$out" "PROJECT_DIR=$WORK"
+contains "  and the services the selection runs, as stack-up.sh gives them" \
+    " $(printf '%s\n' "$out" | sed -n 's/^authelia hook saw SELECTED_SERVICES=//p')" " kavita "
 ok       "  and COMPOSE_PROFILES is put back"       "$(written_line)" "beszel"
 
 if [ "$(id -u)" = 0 ]; then

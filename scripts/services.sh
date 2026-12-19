@@ -170,8 +170,9 @@ run_compose_up_with() {
 #
 # Through `env`, because sudo resets the environment: a hook re-deriving
 # PROJECT_DIR and ENV_FILE from its own path would ignore the ENV_FILE this run
-# was given, and COMPOSE_PROFILES is the selection being applied. A dry run
-# needs no root, since it writes nothing.
+# was given, COMPOSE_PROFILES is the selection being applied, and
+# SELECTED_SERVICES what it runs, as stack-up.sh exports it. A dry run needs no
+# root, since it writes nothing.
 # Usage: run_elevated <script> [args...]
 run_elevated() {
     _script="$1"
@@ -179,6 +180,7 @@ run_elevated() {
     _sudo="$SUDO"
     ! is_dry_run || _sudo=""
     $_sudo env "PROJECT_DIR=$PROJECT_DIR" "ENV_FILE=$ENV_FILE" "COMPOSE_PROFILES=$new_profiles" \
+        "SELECTED_SERVICES=$(printf '%s\n' "$new_enabled" | tr '\n' ' ')" \
         "$(script_interpreter "$_script")" "$PROJECT_DIR/scripts/$_script" "$@"
 }
 

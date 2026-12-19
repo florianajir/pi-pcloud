@@ -650,8 +650,9 @@ resolve_compose_profiles() {
 
 # The services the selection runs, one per line - those it pulls in as
 # dependencies too, which service_enabled cannot see. Empty when compose could
-# not answer. Each render loads the whole project, so stack-up.sh renders once
-# and exports SELECTED_SERVICES to its hooks; a hook run on its own renders here.
+# not answer. Each render loads the whole project, so stack-up.sh and services.sh
+# render once and export SELECTED_SERVICES to their hooks; a hook run on its own
+# renders here.
 selected_services() {
     if [ -n "${SELECTED_SERVICES:-}" ]; then
         # shellcheck disable=SC2086 # one name per word, split on purpose
