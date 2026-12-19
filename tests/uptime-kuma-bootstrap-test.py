@@ -68,43 +68,52 @@ def announced_by(*events):
     return api
 
 
-def login_calls(api, refused):
-    """The calls setup_or_login makes, its exit status and its log."""
+REFUSED = {"ok": False, "msg": "authIncorrectCreds", "msgi18n": True}
+
+
+def login_calls(api, login_answer):
+    """The calls setup_or_login makes when Kuma answers the login with login_answer
+    (raised if it is an exception), its exit status and its log."""
     calls = []
 
-    def login(*_):
-        calls.append("login")
-        if refused:
-            raise Exception("authIncorrectCreds")
+    def call(event, *_, **__):
+        calls.append(event)
+        if event == "login" and isinstance(login_answer, Exception):
+            raise login_answer
+        return login_answer if event == "login" else {"ok": True}
 
-    api.setup = lambda *_: calls.append("setup")
-    api.login = login
+    api._call = call
     api.wait_ready = lambda: calls.append("wait_ready")
     status, logged = exit_and_stderr(lambda: api.setup_or_login("admin", "password"))
     return calls, status, logged
 
 
-# (events announced, password refused, mode, calls made, exit status, why)
+# (events announced, login answer, mode, calls made, exit status, reset hint, why)
 LOGIN_PATHS = [
-    (("autoLogin",), True, "auto", ["wait_ready"], 0,
+    (("autoLogin",), REFUSED, "auto", ["wait_ready"], 0, False,
         "auth disabled never tries the password, which may have drifted"),
-    (("setup", "loginRequired"), False, "setup", ["setup", "login", "wait_ready"], 0,
+    (("setup", "loginRequired"), {"ok": True}, "setup", ["setup", "login", "wait_ready"], 0, False,
         "a fresh instance gets its admin, then signs in on the same connection"),
-    (("loginRequired",), False, "login", ["login", "wait_ready"], 0, "auth enabled signs in"),
-    (("loginRequired",), True, "login", ["login"], 1, "a refused password stops the bootstrap"),
+    (("loginRequired",), {"ok": True}, "login", ["login", "wait_ready"], 0, False, "auth enabled signs in"),
+    (("loginRequired",), REFUSED, "login", ["login"], 1, True,
+        "a refused password stops the bootstrap, saying how to reset it"),
+    (("loginRequired",), {"ok": False, "msg": "Too frequently, try again later."}, "login", ["login"], 1, False,
+        "the rate limiter is no wrong password"),
+    (("loginRequired",), {"tokenRequired": True}, "login", ["login"], 1, False, "nor is a 2FA prompt"),
+    (("loginRequired",), TimeoutError("Timeout waiting for login response"), "login", ["login"], 1, False,
+        "nor a login that never answers"),
 ]
 
 
 def check_login_paths():
     check(announced_by().login_mode is None, "nothing announced yet is no mode, however long it takes")
-    for events, refused, mode, expected, expected_status, why in LOGIN_PATHS:
+    for events, answer, mode, expected, expected_status, hint, why in LOGIN_PATHS:
         api = announced_by(*events)
         check(api.login_mode == mode, f"{events}: mode {api.login_mode}, not {mode}")
         check(api.auth_already_disabled() == (mode == "auto"), f"{events}: auth disabled only after autoLogin")
-        calls, status, logged = login_calls(api, refused)
+        calls, status, logged = login_calls(api, answer)
         check(calls == expected and status == expected_status, f"{why}: {calls}, exit {status}")
-        if status:
-            check("reset-password" in logged, f"  and says how to recover: {logged}")
+        check(("reset-password" in logged) == hint, f"{why}: reset hint {not hint}: {logged}")
 
 
 def main():

@@ -575,14 +575,29 @@ class UptimeKumaBootstrap:
         return r
 
     def login(self, username, password):
-        """Login with username and password.
+        """Login with username and password, or exit saying why Kuma did not let us in.
         Server signature: login(data, callback) where data={username, password}
         """
-        r = self._call("login", {"username": username, "password": password}, timeout=LOGIN_WAIT_SECONDS)
-        if not r.get("ok"):
-            raise Exception(r.get("msg", "Login failed"))
-        log_debug(f"Logged in as {username}")
-        return r
+        try:
+            r = self._call("login", {"username": username, "password": password}, timeout=LOGIN_WAIT_SECONDS)
+        except Exception as e:
+            log_error(f"Login to Uptime Kuma failed: {e}")
+            sys.exit(1)
+        if r.get("ok"):
+            log_debug(f"Logged in as {username}")
+            return
+        if r.get("msg") == "authIncorrectCreds":
+            # Kuma's reset-password CLI cannot take the new password from a pipe
+            # (its second prompt finds readline closed), and its flag puts it on
+            # argv: a refused password is the operator's to reset.
+            log_error(f"Uptime Kuma's own sign-in is on and refuses {username} with "
+                "UPTIME_KUMA_ADMIN_PASSWORD, so auth cannot be turned off. Reset the "
+                "password to that value with `docker exec -it pi-uptime-kuma npm run "
+                "reset-password`, or sign in and use Settings > Security > Disable "
+                "Auth, then rerun scripts/uptime-kuma-bootstrap.sh.")
+        else:
+            log_error(f"Uptime Kuma did not let {username} in: {r}")
+        sys.exit(1)
 
     def setup_or_login(self, username, password):
         """Take the login path the server announced on connect."""
@@ -592,18 +607,7 @@ class UptimeKumaBootstrap:
             if self.login_mode == "setup":
                 log("Fresh instance detected, creating admin account")
                 self.setup(username, password)
-            # Kuma's reset-password CLI cannot take the new password from a pipe
-            # (its second prompt finds readline closed), and its flag puts it on
-            # argv: a refused password is the operator's to reset.
-            try:
-                self.login(username, password)
-            except Exception as e:
-                log_error(f"Uptime Kuma's own sign-in is on and refuses {username} with "
-                    f"UPTIME_KUMA_ADMIN_PASSWORD ({e}), so auth cannot be turned off. "
-                    "Reset the password to that value with `docker exec -it pi-uptime-kuma "
-                    "npm run reset-password`, or sign in and use Settings > Security > "
-                    "Disable Auth, then rerun scripts/uptime-kuma-bootstrap.sh.")
-                sys.exit(1)
+            self.login(username, password)
         self.wait_ready()
 
     def get_settings(self):
