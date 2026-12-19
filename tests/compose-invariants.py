@@ -70,6 +70,13 @@ IPV6_NETWORKS = {
     "egress_ddns": "ddns-updater alone, which has to observe its own public v6 address",
 }
 
+# Bind sources that look like a file a hook renders (a /run/secrets/ target, an
+# extension) but are directories, by service and target, and why.
+BIND_DIRECTORIES = {
+    ("postgres", "/run/secrets/postgres"): "postgres-pre-start.sh writes one password file per role in it",
+    ("paperless", "/run/secrets/paperless"): "paperless-pre-start.py writes the files its *_FILE variables read",
+}
+
 # Services that mount the Docker socket itself, and why socket-proxy cannot
 # stand in. The socket is root on the host whatever its :ro says; a service
 # that only lists containers and follows events joins docker_api instead.
@@ -250,7 +257,7 @@ def project(service):
                 key: value for key, value in (service.get("environment") or {}).items() if key in ("PUID", "PGID")
             },
             "volumes": [
-                {key: volume[key] for key in ("type", "source", "read_only", "bind") if key in volume}
+                {key: volume[key] for key in ("type", "source", "target", "read_only", "bind") if key in volume}
                 for volume in service.get("volumes") or []
                 if isinstance(volume, dict) and volume.get("type") == "bind"
             ],
@@ -998,29 +1005,44 @@ def script_image_pins(repo_dir, services):
     return messages
 
 
+def looks_like_a_file(bind):
+    return bind.target.startswith("/run/secrets/") or bool(bind.source.suffix)
+
+
 def bind_gaps(repo_dir, services):
     """What scripts/bind-sources.py cannot settle by itself.
 
     Services writing into one directory as different users leave it to none of
-    them. And a path under config/ that git does not track is a file a hook
-    renders: unless its bind sets `create_host_path: false` (`<<: *generated-file`),
-    bind-sources.py creates a directory there before the hook runs.
+    them. And a file a hook renders is bound with `create_host_path: false`
+    (`<<: *generated-file`), or bind-sources.py creates a directory there before
+    the hook runs. Untracked, such a file is any path under config/, and one
+    elsewhere under the project or DATA_LOCATION that looks like a file: a
+    /run/secrets/ target, or an extension.
     """
     binds = BIND_SOURCES.bind_mounts({name: service["bind_spec"] for name, service in services.items()})
     messages = [f"{conflict}: declare one user for all of them" for conflict in BIND_SOURCES.owner_conflicts(binds)]
+    for service, target in sorted(BIND_DIRECTORIES):
+        if service in services and not any(bind.service == service and bind.target == target for bind in binds):
+            messages.append(f"BIND_DIRECTORIES lists {service}'s {target}, which it no longer binds")
     tracked = tracked_files(repo_dir)
     if tracked is None:
         return messages
     known = set(tracked) | {str(parent) for path in tracked for parent in PurePosixPath(path).parents}
-    configs = BIND_SOURCES.roots_of(Path(repo_dir).absolute() / "config")
-    for bind in (bind for bind in binds if bind.creatable):
-        config = next((root for root in configs if bind.source.is_relative_to(root)), None)
-        if config is None:
+    project = BIND_SOURCES.roots_of(Path(repo_dir).absolute())
+    data = os.environ.get("DATA_LOCATION")
+    data_roots = BIND_SOURCES.roots_of(Path(repo_dir).absolute() / data) if data else set()
+    for bind in binds:
+        if not bind.creatable or (bind.service, bind.target) in BIND_DIRECTORIES:
             continue
-        relative = bind.source.relative_to(config.parent).as_posix()
-        if relative not in known:
-            messages.append(f"{bind.service} binds {relative}, which git does not track: bind a file a hook "
-                            "writes with `<<: *generated-file`")  # fmt: skip
+        root = next((root for root in project if bind.source.is_relative_to(root)), None)
+        relative = bind.source.relative_to(root).as_posix() if root else ""
+        if relative in known:
+            continue
+        in_reach = root or any(bind.source.is_relative_to(data_root) for data_root in data_roots)
+        if relative.startswith("config/") or (in_reach and looks_like_a_file(bind)):
+            messages.append(f"{bind.service} binds {relative or bind.source}, which git does not track and looks "
+                            "like a file a hook renders: bind it with `<<: *generated-file`, or list a "
+                            "directory in BIND_DIRECTORIES")  # fmt: skip
     return messages
 
 

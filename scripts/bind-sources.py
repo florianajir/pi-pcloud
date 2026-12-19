@@ -40,6 +40,7 @@ Owner = tuple[int, int]
 class Bind(NamedTuple):
     service: str
     source: PurePosixPath
+    target: str
     writes: bool
     creatable: bool
     owner: Owner | None
@@ -67,6 +68,7 @@ def bind_mounts(services: dict) -> list[Bind]:
                 Bind(
                     service=name,
                     source=PurePosixPath(volume["source"]),
+                    target=volume.get("target", ""),
                     writes=not volume.get("read_only", False),
                     creatable=(volume.get("bind") or {}).get("create_host_path", True) is not False,
                     owner=owner,

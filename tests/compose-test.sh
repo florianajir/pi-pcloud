@@ -31,15 +31,17 @@ trap 'rm -f "$render_errors"' EXIT
 # any machine, and one less place a password can come from. That leaves
 # ${DATA_LOCATION:-./data} to resolve, and a relative bind source makes
 # compose 2.38 (what ubuntu-latest ships) fail, so it gets an absolute value.
-# It is never created - `config` resolves paths, it does not touch them.
+# It is never created - `config` resolves paths, it does not touch them. The
+# checker gets it too, for BIND to tell what lies under DATA_LOCATION.
 #
 # --no-interpolate would have kept even more out, but the same compose reads
 # the `:-` of a literal ${DATA_LOCATION:-./data} as a volume separator and
 # rejects the file: "invalid spec ... too many colons".
-out="$(DATA_LOCATION=/nonexistent/compose-test COMPOSE_PROFILES="$PROFILES" \
+data_location=/nonexistent/compose-test
+out="$(DATA_LOCATION="$data_location" COMPOSE_PROFILES="$PROFILES" \
     docker compose --env-file /dev/null -f "$REPO_DIR/compose.yaml" \
     config --format json 2>"$render_errors" \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")" || {
+    | DATA_LOCATION="$data_location" python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")" || {
     printf 'compose-test.sh: could not render compose.yaml\n' >&2
     docker compose version >&2 || true
     sed 's/^/  /' "$render_errors" >&2
@@ -265,6 +267,16 @@ catches "two users writing one directory" BIND '{"services": {
 catches "an untracked config file compose may create as a directory" BIND "{\"services\": {\"x\": {
   \"image\": \"x:1\", \"volumes\": [{\"type\": \"bind\", \"source\": \"$REPO_DIR/config/x/rendered.conf\",
   \"target\": \"/x\", \"read_only\": true}]}}}"
+
+catches "an untracked file under the project, by its extension" BIND "{\"services\": {\"x\": {
+  \"image\": \"x:1\", \"volumes\": [{\"type\": \"bind\", \"source\": \"$REPO_DIR/data/x/client.txt\",
+  \"target\": \"/x\", \"read_only\": true}]}}}"
+
+data_out="$(printf '%s' '{"services": {"x": {"image": "x:1", "volumes": [
+  {"type": "bind", "source": "/srv/pi-data/x/token", "target": "/run/secrets/token", "read_only": true}]}}}' \
+    | DATA_LOCATION=/srv/pi-data python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")"
+ok "an untracked file under DATA_LOCATION, by its /run/secrets/ target, is reported" \
+    "$(printf '%s\n' "$data_out" | grep -c '^BIND x binds /srv/pi-data/x/token')" 1
 
 catches "a memswap_limit that silently disables swap" RESOURCE '{"services": {"swapless": {
   "image": "x:1", "mem_limit": "512m", "memswap_limit": "512m"

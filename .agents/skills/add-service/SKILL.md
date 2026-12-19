@@ -99,7 +99,10 @@ replaced, and it is the only place these trade-offs are recorded.
   owned by the `user:` (else `PUID`/`PGID`) the services writing into it
   declare, else by the project owner. A file a hook renders is bound as
   `- <<: *generated-file` with `source:` and `target:`, so `up` refuses to
-  start without it rather than mounting a directory there
+  start without it rather than mounting a directory there; the BIND check of
+  `tests/compose-invariants.py` fails on an untracked bind that looks like one
+  (under `config/`, a `/run/secrets/` target, an extension). A directory that
+  only looks like a file goes in its `BIND_DIRECTORIES`, with the reason
 - `depends_on` with `condition: service_healthy` only against services that
   really do declare a healthcheck
 

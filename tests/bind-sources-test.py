@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(PurePosixPath("/proc") not in planned, "nothing outside the project or DATA_LOCATION")
     check(PurePosixPath(data.parent / "elsewhere") not in planned, "not even next to DATA_LOCATION")
     check(step.owner_conflicts(binds) == [], "one writer per directory is no conflict")
-    clash = [*binds, step.Bind("other", PurePosixPath(data / "shared" / "inbox"), True, True, (33, 33))]
+    clash = [*binds, step.Bind("other", PurePosixPath(data / "shared" / "inbox"), "/x", True, True, (33, 33))]
     conflicts = step.owner_conflicts(clash)
     check(len(conflicts) == 1 and "writer as 4242:4343" in conflicts[0] and "other as 33:33" in conflicts[0],
           f"two users writing one directory are reported, both named: {conflicts}")  # fmt: skip
