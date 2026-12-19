@@ -19,7 +19,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/scripts" "$WORK/config/postgres" "$WORK/bin"
 cp "$REPO_DIR/scripts/postgres-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 cp "$REPO_DIR/config/postgres/init-databases.sh" "$WORK/config/postgres/"
-printf 'PASSWORD=shared\nDATA_LOCATION=%s/data\n' "$WORK" >"$WORK/.env"
+printf 'PASSWORD=stub-password\nDATA_LOCATION=%s/data\n' "$WORK" >"$WORK/.env"
 
 # EXISTING: the roles with a database; ROLSUPER: the answer about the role;
 # OUTDATED: outdated extensions before the first update pass, none after.

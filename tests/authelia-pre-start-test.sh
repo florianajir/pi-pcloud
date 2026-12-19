@@ -35,7 +35,7 @@ PATH="$WORK/bin:$PATH"
 printf 'DATA_LOCATION=%s/data\n' "$WORK" >"$WORK/settings"
 ENV_FILE="$WORK/settings"
 HOST_NAME=pi.example
-PASSWORD=admin-pw
+PASSWORD=test-placeholder-password
 export PATH ENV_FILE HOST_NAME PASSWORD
 
 run_hook() {

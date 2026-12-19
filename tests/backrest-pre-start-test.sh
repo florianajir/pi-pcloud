@@ -38,9 +38,9 @@ export PATH
 printf 'DATA_LOCATION=%s/data\nHOST_NAME=pi.example\n' "$WORK" >"$WORK/settings"
 ENV_FILE="$WORK/settings"
 BACKREST_S3_URI="s3:s3.example/bucket/restic"
-BACKREST_S3_REPO_PASSWORD="repo-pw"
-S3_ACCESS_KEY_ID="test-key-id"
-S3_SECRET_ACCESS_KEY="test-key"
+BACKREST_S3_REPO_PASSWORD="stub-password"
+S3_ACCESS_KEY_ID="stub-access-key-id"
+S3_SECRET_ACCESS_KEY="fake-test-secret-value"
 export ENV_FILE BACKREST_S3_URI BACKREST_S3_REPO_PASSWORD S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
 
 run_hook() {

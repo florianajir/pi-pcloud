@@ -45,7 +45,7 @@ chmod +x "$WORK/bin/docker"
 PATH="$WORK/bin:$PATH"
 export PATH
 
-printf 'ADMIN_USER=admin\nPASSWORD=s3cret\n' >"$WORK/.env"
+printf 'ADMIN_USER=admin\nPASSWORD=test-placeholder-password\n' >"$WORK/.env"
 
 run_hook() {
     : >"$WORK/calls"
@@ -79,7 +79,7 @@ credential_keys() {
 run_hook
 ok "a fresh install gets a credential for every publisher in the table" \
     "$(credential_keys | tr '\n' ' ')" "$(expected_keys | tr '\n' ' ')"
-contains "  and the admin's hash" "$(cat "$RENDERED")" 'NTFY_ADMIN_HASH=$$2y$$10$$s3cret'
+contains "  and the admin's hash" "$(cat "$RENDERED")" 'NTFY_ADMIN_HASH=$$2y$$10$$test-placeholder-password'
 ok "  readable by its owner only" "$(stat -c %a "$RENDERED")" 600
 ok "  from one compose render" "$(calls_matching 'compose config')" 1
 cp "$RENDERED" "$WORK/first"
@@ -95,14 +95,14 @@ ok "  and nothing is hashed, minted or rendered" "$(grep -c -v pi-backrest:local
 lacks "  nor logged at info" "$(cat "$WORK/log")" "Rendered"
 
 # A new PASSWORD in .env: the admin hash no longer verifies, the others do.
-printf 'ADMIN_USER=admin\nPASSWORD=n3w-secret\n' >"$WORK/.env"
+printf 'ADMIN_USER=admin\nPASSWORD=stub-password\n' >"$WORK/.env"
 run_hook
-ok "a changed PASSWORD re-hashes the admin" "$(value_of NTFY_ADMIN_HASH)" '$$2y$$10$$n3w-secret'
+ok "a changed PASSWORD re-hashes the admin" "$(value_of NTFY_ADMIN_HASH)" '$$2y$$10$$stub-password'
 ok "  and only the admin" "$(calls_matching 'ntfy user hash')" 1
 ok "  the publishers keep their hashes" "$(value_of NTFY_BACKREST_HASH)" \
     "$(grep '^NTFY_BACKREST_HASH=' "$WORK/first" | cut -d= -f2-)"
-contains "  the user table follows" "$(value_of NTFY_AUTH_USERS)" 'admin:$$2y$$10$$n3w-secret:admin,backrest:'
-printf 'ADMIN_USER=admin\nPASSWORD=s3cret\n' >"$WORK/.env"
+contains "  the user table follows" "$(value_of NTFY_AUTH_USERS)" 'admin:$$2y$$10$$stub-password:admin,backrest:'
+printf 'ADMIN_USER=admin\nPASSWORD=test-placeholder-password\n' >"$WORK/.env"
 
 # --- rotation --------------------------------------------------------------------
 
