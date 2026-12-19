@@ -378,7 +378,8 @@ def container_services_from_compose(project_dir):
                     continue
                 if not in_services:
                     continue
-                match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+                # An anchor or a comment may follow the service's key.
+                match = re.match(r"^  ([A-Za-z0-9_-]+):\s*(&\S+\s*)?(#.*)?$", line)
                 if match:
                     current = match.group(1)
                     continue
