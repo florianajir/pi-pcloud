@@ -395,7 +395,6 @@ services:
       # Provider keys. A placeholder rather than empty: an empty backendAuth key
       # exits 1. Here, not in the env file, which agentgateway-pre-start.sh
       # rewrites whole.
-      - GROQ_API_KEY=${GROQ_API_KEY:-unset}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-unset}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-unset}
       # No AGENT_API_KEY above: a placeholder for a client credential would be a

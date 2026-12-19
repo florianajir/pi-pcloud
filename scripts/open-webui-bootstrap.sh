@@ -33,9 +33,8 @@ case "$DEFAULT_LANGUAGE" in
 esac
 
 GATEWAY_URL="http://agentgateway:4000/v1"
-# Separate connections because they are separate base URLs, which is also why
-# nothing on them shows up under /v1. See docs/AI.md.
-GROQ_URL="http://agentgateway:4000/groq/v1"
+# A separate connection because it is a separate base URL, which is also why
+# nothing on it shows up under /v1. See docs/AI.md.
 OPENROUTER_URL="http://agentgateway:4000/openrouter/v1"
 # The same file compose exports the gateway's own key from, so this cannot
 # disagree with it. Hex, which is what makes it safe to splice into SQL.
@@ -667,8 +666,8 @@ SQL
 # either: get_builtin_tools() gates the pair on features.web_search too.
 #
 # Global, not per model: utils/models.py merges this into every model and lets a
-# workspace row override it, so it covers the path routes' catalogues as they
-# change. Open WebUI reads none of the capability metadata providers publish, so
+# workspace row override it, so it covers the OpenRouter route's catalogue as it
+# changes. Open WebUI reads none of the capability metadata providers publish, so
 # a default for all of them is the only lever there is.
 apply_global_model_metadata() {
     psql_owui -q <<SQL
@@ -727,22 +726,20 @@ main() {
         unset _rc
 
         # The gateway key, not AGENT_API_KEY: Open WebUI runs inside the stack,
-        # and both routes accept either. Storing the external-client key here
+        # and the route accepts either. Storing the external-client key here
         # would make revoking it 401 the chat as well - the opposite of why
         # there are two - and put it on display in Admin Settings.
         #
         # No model_ids filter, deliberately: naming models here would be the
-        # hardcoded list these routes exist to avoid. Groq's catalogue therefore
-        # arrives whole, transcription and speech models included. Filter in
-        # Admin Settings; this leaves what is set there alone.
-        for _route in "groq:$GROQ_URL" "openrouter:$OPENROUTER_URL"; do
-            ensure_connection "${_route#*:}" "$_key" "${_route%%:*}" || _rc=$?
-            _rc="${_rc:-0}"
-            if [ "$_rc" -eq 0 ]; then
-                changed=1
-            fi
-            unset _rc
-        done
+        # hardcoded list the route exists to avoid, so OpenRouter's catalogue
+        # arrives whole. Filter in Admin Settings; this leaves what is set there
+        # alone.
+        ensure_connection "$OPENROUTER_URL" "$_key" "openrouter" || _rc=$?
+        _rc="${_rc:-0}"
+        if [ "$_rc" -eq 0 ]; then
+            changed=1
+        fi
+        unset _rc
     fi
 
     MARKERS="$(read_markers 2>/dev/null)" || unset MARKERS

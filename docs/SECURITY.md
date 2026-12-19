@@ -300,8 +300,8 @@ The rendered Headscale and Headplane configs (each holding its OIDC client secre
 | File | Opens |
 |------|-------|
 | `cookie_secret` | Encrypts the UI's OIDC session cookie; regenerating it signs everyone out |
-| `llm_api_key` | `/v1`, `/groq/v1` and `/openrouter/v1`, for Open WebUI, which mounts this file alone: the cookie secret beside it signs admin sessions |
-| `agent_api_key` | `/groq/v1` and `/openrouter/v1` only, for tools on other machines, so revoking it leaves Open WebUI working |
+| `llm_api_key` | `/v1` and `/openrouter/v1`, for Open WebUI, which mounts this file alone: the cookie secret beside it signs admin sessions |
+| `agent_api_key` | `/openrouter/v1` only, for tools on other machines, so revoking it leaves Open WebUI working |
 | `trilium_llm_key`, `n8n_llm_key` | `/v1`, one key per consumer so revoking one leaves the others working |
 | `mcp_api_key` | `/mcp`, which reads and writes every note, so it is not a `/v1` key |
 | `openclaw_llm_key` | The assistant's `/assistant/v1` route only, so whatever a prompt talks the agent into, it reaches one model |

@@ -3,7 +3,7 @@
 The stack runs two assistants, for two different jobs:
 
 - **The family assistant**, `@assistant` in the Matrix chat at `chat.<HOST_NAME>`. It works in each person's own Nextcloud, Immich and Paperless-ngx and thinks on a cloud model, Gemini by default. See [below](#the-family-assistant-openclaw).
-- **Open WebUI** at `https://ai.<HOST_NAME>`: a chat with dictation, read-aloud and a tool that reports the server's health. Speech runs on the Pi; answers come from [the local model](#the-model) by default, or from Groq's and OpenRouter's catalogues once their keys are set and an admin offers those models ([how](#how-open-webui-is-wired)).
+- **Open WebUI** at `https://ai.<HOST_NAME>`: a chat with dictation, read-aloud and a tool that reports the server's health. Speech runs on the Pi; answers come from [the local model](#the-model) by default, or from OpenRouter's catalogue once its key is set and an admin offers those models ([how](#how-open-webui-is-wired)).
 
 Every chat model the stack wires goes through agentgateway at `llm.<HOST_NAME>`, so its config decides where an answer comes from; a connection an admin adds in Open WebUI itself bypasses it.
 
@@ -71,7 +71,7 @@ They share port 4000 and the `llm.<HOST_NAME>` router, which carries only `frame
 |---------|------|---------------|
 | `/ui` | `ui.policies.oidc`: Authelia's `agentgateway` client, `admin_only` (the `admin` group, 2FA) | — |
 | `/v1` | `llm.policies.apiKey`, `mode: strict` | Open WebUI's, Trilium's, n8n's, and keys created in the UI |
-| `/groq/v1`, `/openrouter/v1` | each route's own `apiKey`, strict | Open WebUI's and the agent key |
+| `/openrouter/v1` | the route's own `apiKey`, strict | Open WebUI's and the agent key |
 | `/assistant/v1` | its own `apiKey`, strict | OpenClaw's alone |
 | `/mcp` | `mcp.policies.apiKey`, strict | the MCP key alone |
 
@@ -85,8 +85,8 @@ The gateway runs the OIDC flow itself (authorization code with PKCE, callback `h
 
 | File | Held by | Opens |
 |------|---------|-------|
-| `llm_api_key` | Open WebUI, whose entrypoint reads the same file | `/v1`, `/groq/v1`, `/openrouter/v1` |
-| `agent_api_key` | Tools on other machines | `/groq/v1`, `/openrouter/v1` |
+| `llm_api_key` | Open WebUI, whose entrypoint reads the same file | `/v1`, `/openrouter/v1` |
+| `agent_api_key` | Tools on other machines | `/openrouter/v1` |
 | `trilium_llm_key` | Trilium's AI assistant | `/v1` |
 | `n8n_llm_key` | n8n's AI nodes | `/v1` |
 | `openclaw_llm_key` | OpenClaw | `/assistant/v1` |
@@ -94,13 +94,15 @@ The gateway runs the OIDC flow itself (authorization code with PKCE, callback `h
 
 The files hold the bare value; clients present it with an `sk-` prefix. `make api-keys` prints the client keys with the base URL each one opens, and how to rotate one. A key created in the UI lives in the database, which a route declared in the file cannot reference, so it works on `/v1` only. Provider credentials added through the UI are stored in the same SQLite database. Every gateway secret is listed in [Security](SECURITY.md).
 
-### Groq and OpenRouter
+### Cloud providers and OpenRouter
 
-Any OpenAI-compatible provider can be added in the UI as a `custom` provider (a `baseUrl` and a model name), stored in SQLite with no restart. But such a provider is reached by model *name*, and `/v1/models` then lists only what the gateway itself knows: a wildcard expands from its built-in catalogue, a list fixed at each release for Groq and empty for OpenRouter, never from the provider's live one. So these two are top-level routes in `config.yaml`, `/groq/v1` and `/openrouter/v1`, where `policies.ai.routes` keeps `/chat/completions` parsed (token counting and budgets apply) and passes `/models` through to the provider's own catalogue.
+A provider is added in the UI, stored in SQLite with no restart, and reached on `/v1` by model *name*. `/v1/models` lists only what the gateway itself knows: a wildcard such as `groq/*` expands from agentgateway's built-in catalogue, a list fixed at each release, never from the provider's live one. A provider agentgateway knows by name is declared with that name (`provider: groq`; `mistral` and `deepseek` are others), and its wildcard expands once the model entry also carries `transformation.model: "llmRequest.model.stripPrefix('groq/')"`, with its own prefix. Every key without `allowedModels`, Open WebUI's included, then sees the whole list.
 
-- The provider keys, `GROQ_API_KEY` and `OPENROUTER_API_KEY` ([Configuration](CONFIGURATION.md)), stay in the gateway; a client presents only its gateway key. Unset, compose passes the placeholder `unset`, since an empty key stops the gateway at startup.
+OpenRouter is missing from that catalogue, so `openrouter/*` lists itself and a client that builds its picker from `/v1/models` has nothing to pick. It is therefore a top-level route in `config.yaml`, `/openrouter/v1`, where `policies.ai.routes` keeps `/chat/completions` parsed (token counting and budgets apply) and passes `/models` through to OpenRouter's own catalogue.
+
+- The provider key, `OPENROUTER_API_KEY` ([Configuration](CONFIGURATION.md)), stays in the gateway; a client presents only its gateway key. Unset, compose passes the placeholder `unset`, since an empty key stops the gateway at startup.
 - `/openrouter/v1` sends `max_tokens: 8192` when the caller sets none: OpenRouter otherwise reserves the model's whole context window against the account's credit, and refuses a credit-limited account with a 402.
-- The UI shows these routes read-only, as "legacy LLM backend": upstream discourages an `ai` backend on a route in favour of `llm.models`, which cannot pass `/models` through. A third provider this way is a file edit and `docker compose up -d agentgateway`.
+- The UI shows the route read-only, as "legacy LLM backend": upstream discourages an `ai` backend on a route in favour of `llm.models`, which cannot pass `/models` through.
 
 ### Trilium, on both sides of the gateway
 
@@ -330,7 +332,7 @@ A 429 (quota) or 503 (overload) evicts a group for 10 minutes, and the route's `
 - **A provider plugin of our own**, `config/openclaw/plugins/agentgateway`, because OpenClaw otherwise rewrites the tool-call ids of an OpenAI-compatible provider no plugin owns to 40 letters and digits, cutting the signature off. Without the plugin in `plugins.allow` — or with a checkout owned by anyone but uid 1000 or root, which OpenClaw reports only as a "suspicious ownership" log line — every conversation that uses a tool ends in that 400.
 - **A 64k context window** (`contextWindow: 65536`), far below Flash-Lite's: compaction keeps a session under three quarters of it, which bounds every request within the free tier's tokens-per-minute quota, the family room's shared session included. Smaller would compact every few turns, each compaction a request.
 
-Whether Google may use free-tier prompts to improve its products depends on your region; check the Gemini API terms. OpenRouter is reached only while both Gemini groups are evicted; Zero Data Retention, in the OpenRouter account's privacy settings, restricts it and `/openrouter/v1` to providers that keep no prompt. The route sends the same `max_tokens: 8192` default as [`/openrouter/v1`](#groq-and-openrouter).
+Whether Google may use free-tier prompts to improve its products depends on your region; check the Gemini API terms. OpenRouter is reached only while both Gemini groups are evicted; Zero Data Retention, in the OpenRouter account's privacy settings, restricts it and `/openrouter/v1` to providers that keep no prompt. The route sends the same `max_tokens: 8192` default as [`/openrouter/v1`](#cloud-providers-and-openrouter).
 
 ### Memory and knowledge in Forgejo
 
@@ -369,7 +371,7 @@ The `open-webui` service's `OPENAI_API_*`, `AUDIO_*`, `DEFAULT_LOCALE`, `ENABLE_
 
 | Group | Marker | Seeds |
 |-------|--------|-------|
-| Connections | none, matched by URL | `http://agentgateway:4000/v1`, and `/groq/v1` and `/openrouter/v1` as separate connections with a `prefix_id` naming the provider, all with Open WebUI's gateway key. A connection switched off in Admin Settings stays off; a deleted one comes back |
+| Connections | none, matched by URL | `http://agentgateway:4000/v1`, and `/openrouter/v1` as a separate connection with the `prefix_id` `openrouter`, both with Open WebUI's gateway key. A connection switched off in Admin Settings stays off; a deleted one comes back |
 | Low-latency defaults | `pi-pcloud.local_ai_defaults` | Title, tag, follow-up, query and autocomplete generation off |
 | Built-in tools | `pi-pcloud.global_model_metadata` | Every category off but `web_search` (below) |
 | Interface language | `pi-pcloud.default_locale` | `ui.default_locale` from `DEFAULT_LANGUAGE` |
@@ -381,9 +383,9 @@ The `open-webui` service's `OPENAI_API_*`, `AUDIO_*`, `DEFAULT_LOCALE`, `ENABLE_
 
 The steps that write the model's workspace row — the status tool, the suggestions — need an admin account to own the row, which exists only after the first SSO sign-in. On a fresh install they are skipped and applied by the next run; run `sh scripts/open-webui-bootstrap.sh` by hand after the first sign-in, or after a database restore.
 
-**The connections carry no `model_ids` filter**: naming models there would be the hardcoded list the path routes exist to avoid, so Groq's whole catalogue arrives, transcription and speech models included. Filter in **Admin Settings → Connections**. The path routes use Open WebUI's own key rather than the agent key, so revoking the latter does not 401 the chat. A model without a workspace row is shown to admins only: users see none of the Groq or OpenRouter catalogue until an admin grants a model in **Admin Settings → Models**.
+**The connections carry no `model_ids` filter**: naming models there would be the hardcoded list the path route exists to avoid, so OpenRouter's whole catalogue arrives. Filter in **Admin Settings → Connections**. The path route uses Open WebUI's own key rather than the agent key, so revoking the latter does not 401 the chat. A model without a workspace row is shown to admins only: users see none of the OpenRouter catalogue until an admin grants a model in **Admin Settings → Models**.
 
-**Built-in tools** are turned off in `models.default_metadata`, which applies to every model without a workspace row of its own and so covers the path routes' catalogues as they change. Not through the master switch, which would take web search down with it: `capabilities.builtin_tools` stays `true`, and `meta.builtinTools` (`BUILTIN_TOOLS_MAP` in the hook) turns off every category but `web_search`. Every category defaults to on upstream, so that map has to stay complete when a release adds one. Open WebUI reads none of the capability metadata providers publish, so `vision` does not switch itself on for models that have it.
+**Built-in tools** are turned off in `models.default_metadata`, which applies to every model without a workspace row of its own and so covers the path route's catalogue as it changes. Not through the master switch, which would take web search down with it: `capabilities.builtin_tools` stays `true`, and `meta.builtinTools` (`BUILTIN_TOOLS_MAP` in the hook) turns off every category but `web_search`. Every category defaults to on upstream, so that map has to stay complete when a release adds one. Open WebUI reads none of the capability metadata providers publish, so `vision` does not switch itself on for models that have it.
 
 ### Who may use it
 

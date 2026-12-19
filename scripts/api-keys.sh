@@ -39,17 +39,14 @@ main() {
   Gateway API keys — treat these like passwords.
 
   These are what a client presents TO the gateway. They are not the provider
-  keys: GROQ_API_KEY, OPENROUTER_API_KEY and GEMINI_API_KEY stay in .env, are
-  held by the gateway, and are never sent by a client. One token therefore
-  opens every provider, and which models you get depends on the URL, not on
-  the token.
+  keys: OPENROUTER_API_KEY and GEMINI_API_KEY stay in .env, are held by the
+  gateway, and are never sent by a client.
 
   For tools on other machines
     Token     $agent_key
-    opens     https://llm.$host_name/groq/v1         Groq, full catalogue
-              https://llm.$host_name/openrouter/v1   OpenRouter, full catalogue
+    opens     https://llm.$host_name/openrouter/v1   OpenRouter, full catalogue
 
-  Open WebUI's own — also accepted on the two URLs above
+  Open WebUI's own — also accepted on the URL above
     Token     $llm_key
     opens     https://llm.$host_name/v1              the local model
 
