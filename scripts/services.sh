@@ -282,7 +282,10 @@ apply_selection() {
         write_profiles "$new_profiles"
     fi
 
-    new_enabled="$(services_for_profiles "$new_profiles")"
+    # A selection compose refuses would also fail the next boot's `up`, so it is
+    # put back rather than kept, even on a disable.
+    new_enabled="$(services_for_profiles "$new_profiles")" ||
+        die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was changed"
     newly_on=""
     newly_off=""
     for _svc in $known; do

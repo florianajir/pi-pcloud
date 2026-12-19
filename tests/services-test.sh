@@ -46,6 +46,8 @@ case "${1:-}" in
     up) echo "docker compose $*"; exit 0 ;;
     *) exit 1 ;;
 esac
+# A selection compose refuses, for the case that checks it is put back.
+[ "${COMPOSE_PROFILES-}" != refused ] || exit 1
 awk -v mode="${1:-}" -v selection="${COMPOSE_PROFILES-all}" '
     function flush() {
         if (svc == "") return
@@ -676,6 +678,13 @@ if [ "$(id -u)" = 0 ]; then
 else
     contains "  the hook is elevated"               "$out" "ELEVATED: env PROJECT_DIR=$WORK"
 fi
+
+# A selection compose refuses would fail the next boot's `up` as well, so even a
+# disable puts the old one back rather than stopping anything.
+run_live kavita,refused disable kavita
+ok       "a selection compose refuses fails the disable" "$rc" 1
+contains "  saying so"                              "$out" "docker compose refuses COMPOSE_PROFILES=refused"
+ok       "  with COMPOSE_PROFILES put back"         "$(written_line)" "kavita,refused"
 
 authelia_hook_exiting 0
 run_live beszel enable kavita
