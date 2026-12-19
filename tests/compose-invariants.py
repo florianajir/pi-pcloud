@@ -232,16 +232,25 @@ def project(service):
     }
 
 
-def authelia_rule_hosts(repo_dir):
-    """The hosts the Authelia template's access_control rules name, or None when
-    there is no template to read."""
+def authelia_rules(repo_dir):
+    """The Authelia template's access_control rules as (hosts, policy) pairs, or
+    None when there is no template to read."""
     path = Path(repo_dir, "config/authelia/configuration.yml.template")
     if not path.is_file():
         return None
     match = re.search(r"^access_control:\n(.*?)^\S", path.read_text(), re.M | re.S)
     if not match:
         return None
-    return set(re.findall(r"'([a-z0-9-]+)\.__HOST_NAME__'", match.group(1)))
+    rules = []
+    for block in re.split(r"^    - domain", match.group(1), flags=re.M)[1:]:
+        policy = re.search(r"^\s+policy: *'?(\w+)", block, re.M)
+        hosts = set(re.findall(r"'([a-z0-9-]+)\.__HOST_NAME__'", block))
+        rules.append((hosts, policy.group(1) if policy else None))
+    return rules
+
+
+def uses_forward_auth(spec):
+    return "authelia@docker" in [m.strip() for m in spec.get("middlewares", "").split(",")]
 
 
 def openclaw_proxy_address(repo_dir):
@@ -987,7 +996,8 @@ def main():
             report("IMAGE", f"{name} uses {image}, a moving tag")
 
     routers = routers_of(services)
-    authelia_hosts = authelia_rule_hosts(repo_dir)
+    rules = authelia_rules(repo_dir)
+    authelia_hosts = None if rules is None else {host for hosts, _ in rules for host in hosts}
     if len(routers) < MIN_ROUTERS:
         report("FLOOR", f"found only {len(routers)} Traefik routers, expected at least {MIN_ROUTERS}")
 
@@ -1012,13 +1022,26 @@ def main():
             report("TLS", f"{router} ({spec['_service']}) is routed publicly with no tls label")
         # Without a rule for its host, default_policy deny answers every request
         # with a bare 403, and routing-smoke cannot probe a host several routers share.
-        if "authelia@docker" in [m.strip() for m in spec.get("middlewares", "").split(",")]:
+        if uses_forward_auth(spec):
             host = re.search(r"Host\(`([a-z0-9-]+)\.", spec["rule"])
             if authelia_hosts is None:
                 report("AUTHELIA", "could not read access_control from config/authelia/configuration.yml.template")
             elif not host or host.group(1) not in authelia_hosts:
                 report("AUTHELIA", f"{router} ({spec['_service']}) uses authelia@docker, "
                                    "but no access_control rule names its host")
+
+    # The converse: a rule asking for a login that no router sends through
+    # forward-auth protects nothing, and reads as a gate that is not there.
+    forward_auth_hosts = set()
+    for spec in routers.values():
+        host = re.search(r"Host\(`([a-z0-9-]+)\.", spec.get("rule", ""))
+        if host and uses_forward_auth(spec):
+            forward_auth_hosts.add(host.group(1))
+    for hosts, policy in rules or []:
+        for host in sorted(hosts - forward_auth_hosts):
+            if policy != "bypass":
+                report("AUTHRULE", f"access_control gates {host}.<HOST_NAME> with {policy}, "
+                                   "but no authelia@docker router serves that host")
 
     # A renumbered Traefik would have the gateway refuse every Control UI
     # request as coming from an untrusted proxy, with nothing else failing.

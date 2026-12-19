@@ -52,7 +52,7 @@
       "type": "stat",
       "id": 2,
       "title": "LLM spend, selected range",
-      "description": "Empty for every model config.yaml declares: the built-in cost catalog prices by provider name, and their custom provider matches no entry. A native provider added through the UI may be priced. See docs/MONITORING.md.",
+      "description": "Empty for custom providers (the local model, the Groq and OpenRouter routes, OpenRouter in the assistant's failover): the built-in cost catalog prices by provider name, which a custom provider never matches. Native providers, such as the assistant's Gemini models, may be priced. See docs/MONITORING.md.",
       "datasource": {
         "type": "prometheus",
         "uid": "pi-prometheus"

@@ -82,6 +82,10 @@ none "every publicly routed router carries a tls label" TLS
 # everyone, which the routing smoke test misses on a host several routers share.
 none "every authelia@docker router's host has an access_control rule" AUTHELIA
 
+# A rule that gates a host no router sends through forward-auth reads as
+# protection that is not there.
+none "every gating access_control rule serves an authelia@docker router" AUTHRULE
+
 # OpenClaw believes Remote-User from one address only: a renumbered Traefik
 # would be refused as an untrusted proxy on every Control UI request.
 none "OpenClaw's trusted proxy is Traefik's openclaw_web address" OPENCLAW

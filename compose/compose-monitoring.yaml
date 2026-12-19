@@ -540,7 +540,7 @@ services:
       - DB_PASSWORD=${PASSWORD}
       - NEXTCLOUD_CONFIG_FILE=/userdata/nextcloud-config/config.php
       - NEXTCLOUD_SQL_BACKUP_DIR=/userdata/nextcloud-config/backups
-      - NEXTCLOUD_SQL_BACKUP_KEEP=${NEXTCLOUD_SQL_BACKUP_KEEP:-30}
+      - NEXTCLOUD_SQL_BACKUP_KEEP=${NEXTCLOUD_SQL_BACKUP_KEEP:-}
       - NEXTCLOUD_HOOK_STATE_FILE=/tmp/nextcloud-maintenance.state
       - AUTHELIA_DB_NAME=authelia
       - AUTHELIA_DB_USER=authelia

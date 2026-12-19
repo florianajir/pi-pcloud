@@ -1,28 +1,28 @@
 # VPN (Tailscale + Headscale)
 
-Headscale is a self-hosted Tailscale control plane. You get the official Tailscale clients on every platform and a private WireGuard mesh, but the coordination stays on your Pi instead of Tailscale's cloud — and logins are federated to Authelia, so joining the VPN means signing in with your LLDAP account.
+Headscale is a self-hosted Tailscale control plane: the official Tailscale clients and a private WireGuard mesh, coordinated from the Pi instead of Tailscale's cloud. Logins go through Authelia, so joining the VPN means signing in with an LLDAP account.
 
 | Component | Where | Access |
 |-----------|-------|--------|
-| **headscale** | `https://headscale.<HOST_NAME>` | Public by necessity — clients must reach it from anywhere. Runs an embedded DERP relay (STUN on `3478/udp`), which relays only for enrolled nodes (`derp.server.verify_clients`) |
-| **headplane** | `https://headscale.<HOST_NAME>/admin` | Admin web UI — LAN-only, `admin` group, 2FA, and out of reach through the tailnet from outside ([why](#remote-networks-numbered-like-yours)). Bare `https://headscale.<HOST_NAME>/` redirects here |
+| **headscale** | `https://headscale.<HOST_NAME>` | Public by necessity: clients must reach it from anywhere. Runs an embedded DERP relay (STUN on `3478/udp`) that relays only for enrolled nodes (`derp.server.verify_clients`) |
+| **headplane** | `https://headscale.<HOST_NAME>/admin` | Admin web UI: LAN-only, `admin` group, 2FA, and out of reach through the tailnet from outside ([why](#remote-networks-numbered-like-yours)). The bare `https://headscale.<HOST_NAME>/` redirects here |
 | **tailscale** | The Pi's own node, on the host network | WireGuard on `41641/udp` |
 
-The Pi's node starts with `--advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --ssh` (the tailscale service's `TS_EXTRA_ARGS`), so exit-node use, LAN access and Tailscale SSH need nothing extra on the Pi — only per-client enabling. `scripts/headscale-init.sh` runs on stack start: it creates the Headscale user, registers the Pi with a short-lived preauth key tagged `tag:router` and the flags of that same `TS_EXTRA_ARGS`, and provisions Headplane's API key. The policy's `autoApprovers` approve that tag's LAN and exit routes.
+The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --accept-routes --ssh`, so the exit node, LAN access and the Tailscale SSH server need nothing more on the Pi. On each start, `scripts/headscale-init.sh` does whatever is missing: it creates the Headscale user named after `EMAIL`, enrols the Pi with a 30-minute preauth key tagged `tag:router`, and provisions Headplane's API key and config, which holds a reusable one-year preauth key for Headplane's agent. The policy's `autoApprovers` approve `tag:router`'s LAN route and exit node.
 
 ## Connecting a device
 
-1. Install the official client — [tailscale.com/download](https://tailscale.com/download), or on Linux `curl -fsSL https://tailscale.com/install.sh | sh`.
-
-2. Point it at your own control plane:
+1. Install the official client from [tailscale.com/download](https://tailscale.com/download).
+2. Point it at your control plane:
 
    ```bash
    tailscale up --login-server https://headscale.<HOST_NAME>
    ```
 
-3. Open the URL it prints. It leads to Authelia — sign in with your LLDAP account and the device is registered. On mobile, set the login server in the Tailscale app's account settings and log in the same way.
+   On mobile, set the login server in the app's account settings.
+3. Open the URL it prints: it leads to Authelia, and signing in registers the device.
 
-If the browser flow isn't practical, register the node key on the Pi instead:
+If the browser flow is not practical, register the node key on the Pi instead:
 
 ```bash
 make headscale-register <key-from-the-url>
@@ -30,55 +30,55 @@ make headscale-register <key-from-the-url>
 
 ### Headless devices
 
-For anything that can't open a browser:
+For anything that cannot open a browser:
 
 ```bash
 docker compose exec headscale headscale preauthkeys create --user <user-id> --reusable
-tailscale up --login-server https://headscale.<HOST_NAME> --authkey <key>
+tailscale up --login-server https://headscale.<HOST_NAME> --auth-key <key>
 ```
 
-Revoke reusable keys if they leak — they allow registration with no interactive login at all.
+A reusable key registers devices with no login at all until it expires: expire it (`headscale preauthkeys expire --id <id>`) if it leaks.
 
 ## What you get on the VPN
 
-- **Every service, by name, with valid TLS.** `https://nextcloud.<HOST_NAME>` works from a hotel Wi-Fi exactly as it does at home.
-- **Ad blocking everywhere.** All DNS but one name ([below](#remote-networks-numbered-like-yours)) goes to `100.64.0.1` — the Pi's tailnet IP — through the tunnel, so Pi-hole filters the device wherever it is. The client must accept DNS for this (`tailscale up --accept-dns=true`, or "Use Tailscale DNS" in the app — the default).
+- **Every service, by name, with valid TLS**, exactly as at home.
+- **Ad blocking everywhere.** All DNS but one name ([below](#remote-networks-numbered-like-yours)) goes through the tunnel to Pi-hole at `100.64.0.1`, the Pi's tailnet address. The client must accept DNS (`--accept-dns=true`, or "Use Tailscale DNS" in the app — the default).
 - **MagicDNS names** under `tailnet.<HOST_NAME>`.
-- **The Pi as an exit node or LAN gateway.** It already advertises both and the policy approves them; per client:
+- **The Pi as an exit node or LAN gateway.** It advertises both and the policy approves them; enable them per client:
 
   ```bash
   tailscale set --exit-node <pi-tailnet-ip>   # route ALL traffic through home
   tailscale set --accept-routes=true          # or just reach the home LAN
   ```
 
-Details of the DNS side: [Networking → DNS on the VPN](NETWORKING.md#dns-on-the-vpn).
+The DNS settings Headscale pushes: [Networking → DNS on the VPN](NETWORKING.md#dns-on-the-vpn).
 
 ### Remote networks numbered like yours
 
-Many ISP routers number their LAN `192.168.1.0/24`, so a device often joins from a network that reuses `HOST_LAN_SUBNET`. Two settings keep it working there, and the first matters to every remote device:
+A device often joins from a network that reuses `HOST_LAN_SUBNET` (many routers default to `192.168.1.0/24`). Two settings keep it working, and the first matters to every remote device:
 
-- **Tailnet devices resolve `headscale.<HOST_NAME>` through public resolvers.** It names the control plane and the embedded DERP region, which clients dial outside the tunnel, while the tailnet's resolver (`100.64.0.1`) answers only through the tunnel: a device that can reach the Pi only through that relay would wait on itself, show online and stay unreachable, and one on a network that reuses `HOST_LAN_SUBNET` would also be handed an address of its own LAN. Headscale pushes a split-DNS route sending that one name to `1.1.1.1` and `9.9.9.9`; every other `*.<HOST_NAME>` still goes to Pi-hole.
-- **The Pi advertises `HOST_LAN_IP/32` next to `HOST_LAN_SUBNET`.** The client's own `/24` route can win over the tailnet's; the `/32` is more specific, so traffic to the Pi takes the tunnel whatever the client's local routes. Headscale approves a route that falls inside an auto-approved prefix, so the policy needs no entry for it. A Linux client must accept routes (`tailscale set --accept-routes=true`); the other platforms do by default.
+- **Tailnet devices resolve `headscale.<HOST_NAME>` through public resolvers.** The name covers the control plane and the embedded DERP region, which clients dial outside the tunnel, while `100.64.0.1` answers only through it: a device that can reach the Pi only through that relay would wait on itself, show online and stay unreachable, and one on a network reusing `HOST_LAN_SUBNET` would get an address of its own LAN. A split-DNS route sends that one name to `1.1.1.1` and `9.9.9.9`; every other `*.<HOST_NAME>` still goes to Pi-hole.
+- **The Pi advertises `HOST_LAN_IP/32` next to `HOST_LAN_SUBNET`.** The client's own `/24` route can win over the tailnet's; the `/32` is more specific, so traffic to the Pi takes the tunnel. Headscale approves it as part of the auto-approved subnet, so the policy needs no entry for it. A Linux client must accept routes (`tailscale set --accept-routes=true`); the other platforms do by default.
 
 What it costs:
 
-- **Through the tailnet, Headplane answers at home only.** A tailnet device resolves `headscale.<HOST_NAME>` to the public address, where `lan@docker` refuses a request from outside; at home the request hairpins through the router and passes on `WAN_HAIRPIN_IP` ([Networking](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)). LAN devices off the tailnet still get `HOST_LAN_IP` from Pi-hole.
+- **Headplane is out of reach through the tailnet from outside.** A tailnet device resolves `headscale.<HOST_NAME>` to the public address, where `lan@docker` refuses a remote source. At home the connection hairpins through the router, so it passes only with `WAN_HAIRPIN_IP` set ([Networking](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)); LAN devices off the tailnet get `HOST_LAN_IP` from Pi-hole.
 - **Cloudflare and Quad9 see each tailnet device look that name up**, from the device's own address.
 - **At home, a device that accepts routes reaches `HOST_LAN_IP` through the tunnel too**, over a direct path on the LAN.
 - **Only the Pi's own address is disambiguated.** For the rest of `HOST_LAN_SUBNET`, the client's OS decides between its own LAN and yours.
 
 ### The IPv6 half of the exit node
 
-`tailscaled` advertises `0.0.0.0/0` **and** `::/0`, but in this setup it installs its netfilter chains (`ts-input`, `ts-forward`, `ts-postrouting`) for IPv4 only. Nothing complains — `tailscale status` looks right and a client using the exit node reaches every IPv4 site — but IPv6-capable sites stall, because the client's packets leave the uplink with their `fd7a:115c:a1e0::/48` source and are dropped upstream.
+`tailscaled` advertises `0.0.0.0/0` **and** `::/0`, but here it installs its netfilter chains (`ts-input`, `ts-forward`, `ts-postrouting`) for IPv4 only. `tailscale status` looks right and IPv4 sites work through the exit node, but IPv6 sites stall: the client's packets leave the uplink with their `fd7a:115c:a1e0::/48` source and are dropped upstream.
 
-`scripts/tailscale-post-start.sh` (a post-start hook, so it runs on every boot and every `make update`) mirrors the four IPv4 rules into the same backend `tailscaled` chose (`-legacy` or `-nft`), with the address family translated and the WireGuard port read off the IPv4 rule. It compares before it writes, so a run that finds the chains in step changes nothing. To check:
+`scripts/tailscale-post-start.sh`, a post-start hook, mirrors those three chains into the IPv6 tables of whichever backend `tailscaled` chose (`-legacy` or `-nft`), with the WireGuard port read off the IPv4 rule. It rebuilds a chain only when it differs. To check, compare with the IPv4 chains:
 
 ```bash
-sudo ip6tables-legacy -t filter -S ts-forward   # should mirror the -S of the v4 chain
+sudo ip6tables-legacy -t filter -S ts-forward   # or ip6tables-nft, whichever holds the v4 chains
 sudo ip6tables-legacy -t nat    -S ts-postrouting
 ```
 
-The mirror is a hardcoded copy of the IPv4 rules, so a `tailscaled` that starts managing IPv6 itself would be overwritten rather than left alone: re-check the script whenever the `tailscale/tailscale` image is bumped.
+The mirror is a hardcoded copy of the IPv4 rules, so a `tailscaled` that starts managing IPv6 itself would be overwritten: re-check the script whenever the `tailscale/tailscale` image is bumped.
 
 ## Managing users and devices
 
@@ -91,7 +91,7 @@ docker compose exec headscale headscale nodes delete --identifier <node_id>
 make headscale-reset       # wipe ALL nodes, preauth keys and IP allocations — destructive
 ```
 
-ACLs use Headscale's HuJSON policy format, loaded from `config/headscale/policy.hujson` (`policy.mode: file`). That file is rendered from `config/headscale/policy.hujson.template` by `scripts/headscale-pre-start.sh` on every start, so edits to it are overwritten: restrict traffic between devices in the template, then run `make update`. The shipped policy accepts all traffic. Syntax: the [Headscale docs](https://headscale.net/).
+The ACL policy is HuJSON, loaded from `config/headscale/policy.hujson` (`policy.mode: file`). `scripts/headscale-pre-start.sh` renders it from `config/headscale/policy.hujson.template` on every start, so edit the template, then run `make update`. The shipped policy accepts all traffic between devices, the advertised LAN subnet included, and its `ssh` rule lets each user reach their own devices (`autogroup:self`) as root or any non-root account. Syntax: the [Headscale docs](https://headscale.net/).
 
 ---
 

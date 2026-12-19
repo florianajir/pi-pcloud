@@ -37,11 +37,10 @@ derp:
     # it. docs/TROUBLESHOOTING.md has the test that works.
     verify_clients: true
     # No ipv4/ipv6 on purpose: headscale copies them into the DERP map it serves
-    # every client and they must be public addresses. This used to say
-    # `ipv4: headscale`, a container name, so the relay was advertised and never
-    # once usable. Omitting both leaves the HostName alone, which clients
-    # resolve through ddns-updater's record and so survives a WAN address change
-    # where a literal would not. docs/TROUBLESHOOTING.md#vpn.
+    # every client and they must be public addresses: a container name there
+    # advertises a relay no client can use. Omitting both leaves the HostName
+    # alone, which clients resolve through ddns-updater's record and so survives
+    # a WAN address change where a literal would not. docs/TROUBLESHOOTING.md#vpn.
     private_key_path: /var/lib/headscale/derp_server_private.key
     automatically_add_embedded_derp_region: true
   urls:

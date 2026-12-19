@@ -43,7 +43,7 @@ generate_oidc_secret() {
     fi
 }
 
-# The two secrets that are not generated but copied from PASSWORD.
+# A secret that is not generated but copied from PASSWORD: ldap_password.
 # Usage: write_password_secret <name>
 #
 # Through write_file_atomic like everything else here: `printf > file` truncates

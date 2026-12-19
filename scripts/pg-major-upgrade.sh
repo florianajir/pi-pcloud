@@ -295,7 +295,7 @@ sort -o "$DUMP_DIR/counts.after" "$DUMP_DIR/counts.after"
 if ! counts_diff="$(diff "$DUMP_DIR/counts.before" "$DUMP_DIR/counts.after")"; then
     log "row counts differ (< before, > after):"
     printf '%s\n' "$counts_diff" | head -n 40 >&2
-    die "$NEW_DIR is suspect. The old cluster at $OLD_DIR is untouched: leave compose/compose-core.yaml as it is and 'make start' to bring the stopped services back on it."
+    die "$NEW_DIR is suspect. The old cluster at $OLD_DIR is untouched: point compose/compose-core.yaml back at it (git checkout main, or revert its image and volume lines) and 'make update-images' to bring the stopped services back."
 fi
 log "row counts match exactly: $(wc -l < "$DUMP_DIR/counts.after") tables across $(printf '%s' "$DATABASES" | wc -w) databases"
 
@@ -330,7 +330,7 @@ old_image_line="$(grep -n 'image: ghcr.io/immich-app/postgres:' "$PG_COMPOSE_FIL
 # prefixes the host path - today ${POSTGRES_DATA_LOCATION:-${DATA_LOCATION:-./data}},
 # which the older ${DATA_LOCATION:-./data} pattern silently no longer matched.
 # A silent miss here is the worst outcome available: compose would still point
-# at the old major's directory, and `make start` would initialise an empty
+# at the old major's directory, and the next start would initialise an empty
 # cluster over the top of a migration that had just succeeded.
 PG_VOLUME_RE='/postgres[0-9]*:/var/lib/postgresql\(/data\)\{0,1\}$'
 
@@ -345,7 +345,7 @@ if [ "$APPLY" = "1" ]; then
     grep -q "/postgres$TARGET_MAJOR:/var/lib/postgresql\$" "$PG_COMPOSE_FILE" \
         || die "$PG_COMPOSE_FILE rewrite did not take; check the postgres volume line before starting"
     git --no-pager diff --stat "$PG_COMPOSE_FILE" 2>/dev/null || true
-    log "$PG_COMPOSE_FILE updated; run 'make start' to bring the stack up on Postgres $TARGET_MAJOR"
+    log "$PG_COMPOSE_FILE updated; run 'make update-images' to bring the stack up on Postgres $TARGET_MAJOR"
 else
     cat <<EOF
 
@@ -355,7 +355,7 @@ Data is migrated. Two edits remain in compose/compose-core.yaml (postgres servic
   volumes:
     - \${POSTGRES_DATA_LOCATION:-\${DATA_LOCATION:-./data}}/postgres$TARGET_MAJOR:/var/lib/postgresql
 
-Then: make start
+Then: make update-images
 Re-run with --apply to have this script make both edits.
 EOF
 fi
@@ -369,7 +369,7 @@ Also update, in the same change:
                                dumps must restore into this server)
   compose.test.yaml            postgres_ci_data:/var/lib/postgresql
 
-Rollback: revert those edits and 'make start'. The Postgres $CURRENT_MAJOR
+Rollback: docs/POSTGRES-UPGRADE.md#rollback. The Postgres $CURRENT_MAJOR
 cluster at $OLD_DIR was never modified.
 EOF
 

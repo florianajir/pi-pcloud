@@ -14,9 +14,8 @@
 #
 # Lessons baked in from doing this rotation live on this exact stack once:
 #   - The LLDAP admin account's password is NOT "self-healing" on container
-#     recreate, despite docs/CONFIGURATION.md's old claim. Recreating lldap
-#     with a new LLDAP_LDAP_USER_PASS does nothing to the already-provisioned
-#     admin user. The only way to actually change it is the LDAP
+#     recreate: recreating lldap with a new LLDAP_LDAP_USER_PASS does nothing
+#     to the already-provisioned admin user. The only way to change it is the LDAP
 #     password-modify extended operation (ldappasswd), authenticated with the
 #     OLD password.
 #   - Nextcloud's DB password lives in config.php, written once at install.

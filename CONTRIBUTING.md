@@ -13,7 +13,7 @@ Found a security issue? Follow the [security policy](.github/SECURITY.md) — pr
 ```bash
 git clone https://github.com/florianajir/pi-pcloud.git
 cd pi-pcloud
-make test          # installer, CLI, check-env, service-selection, start-sequence, compose-invariant and Trilium-API-contract suites
+make test          # every test suite, against temporary copies
 make lint          # every static check CI runs: shell, YAML, Python, Dockerfiles, workflows, secrets, docs
 ```
 

@@ -12,9 +12,9 @@
 
 | | |
 |---|---|
-| **[Architecture](ARCHITECTURE.md)** | What each service is for, how they are isolated, where the data lives |
+| **[Architecture](ARCHITECTURE.md)** | What each service is for, where the data lives, how CPU and memory are rationed |
 | **[Security](SECURITY.md)** | Login flows, OIDC clients, per-service protection, secrets, sessions |
-| **[Networking](NETWORKING.md)** | The DNS pipeline, Docker networks, exposed ports, Cloudflare records |
+| **[Networking](NETWORKING.md)** | The DNS pipeline, Docker networks, exposed ports, IPv6, Cloudflare records |
 
 ## Using it
 
@@ -29,7 +29,7 @@
 
 ## When something breaks
 
-**[Troubleshooting](TROUBLESHOOTING.md)** — startup, access, DNS, VPN, email, monitoring and AI, in one place.
+**[Troubleshooting](TROUBLESHOOTING.md)** — startup, access, DNS, VPN, calls, streaming, books and audiobooks, music, email, monitoring and AI, in one place.
 
 ---
 

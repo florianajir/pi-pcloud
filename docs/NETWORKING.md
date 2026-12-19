@@ -2,385 +2,167 @@
 
 ## The DNS pipeline
 
-Pi-hole filters and Unbound resolves recursively from the root servers, so most queries reach no third party. The public resolvers in `PIHOLE_DNS_UPSTREAMS` are **not** failover-only: dnsmasq spreads queries across every upstream it is given and periodically re-probes the ones it considers slower, so Cloudflare and Quad9 do see a share of normal traffic. That is an accepted trade rather than an oversight - the alternative, `strict-order`, leaves a DNSSEC-bogus domain with no answer at all instead of a prompt SERVFAIL. Remove them from `PIHOLE_DNS_UPSTREAMS` if you want Unbound to be the only resolver, at the cost of having no fallback when it is down.
-
-```mermaid
-sequenceDiagram
-    participant C as Client (LAN / tailnet)
-    participant P as Pi-hole
-    participant U as Unbound
-    participant R as Root & TLD servers
-
-    C->>P: DNS query
-    alt Domain is blocked
-        P-->>C: Blocked (ad / tracker)
-    else Domain is allowed
-        P->>U: Forward
-        U->>R: Recursive resolution
-        R-->>U: Authoritative answer
-        U-->>P: Resolved IP
-        P-->>C: Response
-    end
-```
+Pi-hole filters, and Unbound resolves recursively from the root servers, so most queries reach no third party.
 
 | Container | Address | Networks | Role |
 |-----------|---------|----------|------|
-| **Pi-hole** | host `:53` + `${PIHOLE_IP}` (macvlan) + `172.30.11.241` (frontend) | `dns_internal`, `frontend`, `lan` | Filtering, local DNS; web UI bound to `127.0.0.1:8082` and `172.30.11.241:8082` only — never on the macvlan address |
-| **Unbound** | `172.30.53.53:5335` | `dns_internal` (no gateway), `egress_unbound` | Recursive resolution |
+| **Pi-hole** | host `:53`, `${PIHOLE_IP}` (macvlan), `172.30.11.241` (`frontend`) | `dns_internal`, `frontend`, `lan` | Filtering and local names. The web UI binds `127.0.0.1:8082` and `172.30.11.241:8082` only, never the macvlan address ([why](SECURITY.md#per-service-protection)) |
+| **Unbound** | `172.30.53.53:5335` | `dns_internal`, `egress_unbound` | Recursive resolution and DNSSEC validation, over IPv4 only (`do-ip6: no`) |
 
-`dns_internal` is an internal bridge with no gateway; Unbound's own internet access for root-server queries goes through the separate `egress_unbound` network, of which it is the only member. No other container can reach Unbound, so nothing can bypass Pi-hole's filtering.
+**The public upstreams are not a failover.** `PIHOLE_DNS_UPSTREAMS` defaults to `172.30.53.53#5335;1.1.1.1;9.9.9.9`, and dnsmasq spreads queries across every upstream and re-probes the ones it considers slower, so Cloudflare and Quad9 see a share of normal traffic. That is accepted: `strict-order` would leave a DNSSEC-bogus domain with no answer at all instead of a prompt SERVFAIL. Keep only the Unbound entry to make it the sole resolver, at the cost of no fallback when it is down.
 
-**Unbound validates DNSSEC.** The bind-mounted `config/unbound/unbound.conf` replaces the image's whole configuration, trust anchor included — without one Unbound does not validate at all and `harden-dnssec-stripped: yes` is inert. It sets `auto-trust-anchor-file` rather than a static `trust-anchor-file`, letting RFC 5011 roll the key: `/var/unbound` belongs to `unbound`, the user the daemon drops to, which can therefore rewrite the file. `val-clean-additional: yes` drops unvalidated additional-section records rather than passing them through. A bogus domain answers SERVFAIL with no address.
+**Only Pi-hole can query Unbound.** `dns_internal` is internal, Unbound's `access-control` admits `127.0.0.0/8` and `172.30.53.0/24` only, and Unbound reaches the root servers through `egress_unbound`, of which it is the sole member.
+
+**Unbound validates DNSSEC.** `config/unbound/unbound.conf` replaces the image's whole configuration, so it carries its own trust anchor (`auto-trust-anchor-file`, rolled over under RFC 5011); without one Unbound validates nothing. A bogus domain answers SERVFAIL. Unbound also drops private addresses from public answers (`private-address`), against DNS rebinding.
 
 ## Local names
 
-Pi-hole answers `<HOST_NAME>` and every `*.<HOST_NAME>` subdomain with the Pi's LAN IP (`FTLCONF_misc_dnsmasq_lines: address=/${HOST_NAME}/${HOST_LAN_IP}`). Traefik then routes by `Host` header. So on the LAN and on the VPN, `nextcloud.<HOST_NAME>` resolves to the Pi itself — never to a container IP, and always with a valid certificate.
+Pi-hole answers `<HOST_NAME>` and every `*.<HOST_NAME>` with the Pi's LAN address (`FTLCONF_misc_dnsmasq_lines: address=/${HOST_NAME}/${HOST_LAN_IP}`), and Traefik routes by `Host` header. On the LAN and the tailnet, every service therefore resolves to the Pi and presents the wildcard certificate. The rule covers the whole domain, so give the stack a name of its own: if `HOST_NAME` also serves a website or mail, Pi-hole's clients reach the Pi instead, `www` and MX lookups included.
 
-Tailnet devices are the exception for `headscale.<HOST_NAME>`, which they resolve through public resolvers — see [DNS on the VPN](#dns-on-the-vpn).
+Two exceptions:
 
-`make install` also writes a `headscale.<HOST_NAME> → ${HOST_LAN_IP}` record into the Pi's own `/etc/hosts`, so the local `tailscale` container reaches its control plane without hairpinning through the WAN.
+- Tailnet devices resolve `headscale.<HOST_NAME>` through public resolvers — see [DNS on the VPN](#dns-on-the-vpn).
+- Nothing points the Pi's own resolver at Pi-hole. `make install` writes `headscale.<HOST_NAME> → HOST_LAN_IP` into the host's `/etc/hosts`, the `tailscale` container pins the same name with `extra_hosts`, and a container that calls a stack hostname server-side pins it with `extra_hosts` too — mostly `auth.<HOST_NAME>` to Traefik's `172.30.11.250` — rather than rely on Docker's embedded resolver, which may answer with the WAN address.
 
 ## Pi-hole on the physical LAN
 
-Pi-hole gets its own address on your home network, so devices can point at it directly:
+Pi-hole has its own LAN address, `PIHOLE_IP` (default `192.168.1.250`, outside the router's DHCP range), on the `lan` macvlan over `HOST_LAN_PARENT`, which must be a wired interface. Set the router's DHCP DNS option to `PIHOLE_IP`, or set it on each device. Two macvlan consequences:
 
-```env
-HOST_LAN_PARENT=eth0                    # physical interface — must be wired
-HOST_LAN_SUBNET=192.168.1.0/24
-PIHOLE_IP=192.168.1.250                 # outside the DHCP range
-```
-
-Set your router's DHCP DNS option to `PIHOLE_IP`, or configure devices by hand — see below for the
-routers that expose no such setting. Two macvlan consequences, both load-bearing:
-
-- **The Docker host itself cannot reach a macvlan IP** over the parent interface. The Pi querying
-  its own `${HOST_LAN_IP}:53` therefore times out; query `127.0.0.1` instead. Note that nothing in
-  the installer points the Pi's own resolver at Pi-hole, so `/etc/resolv.conf` keeps whatever the
-  router handed out. Containers using Docker's embedded resolver inherit that, and therefore
-  resolve `*.<HOST_NAME>` to the **WAN** address — which is why several services carry an
-  `extra_hosts` entry pinning a stack hostname to an internal address instead.
-- **A LAN client must target `PIHOLE_IP`, never `${HOST_LAN_IP}`.** Docker DNATs the host's
-  published `:53` to Pi-hole's *frontend* address, but the container has a direct route to the LAN
-  subnet over the macvlan, so its reply leaves that way and never returns through the host's
-  conntrack — the DNAT is never undone and the client rejects a `reply from unexpected source`.
-  The host publish exists for the tailnet, where `100.64.0.0/10` has no direct route in the
-  container, so the reply goes back out the default gateway and the reverse NAT applies correctly.
-
-### Devices that cannot be pointed at Pi-hole
-
-Cast receivers and locked-down TVs often ignore the DHCP DNS option, or expose no DNS field at all.
-Left alone they resolve `<service>.<HOST_NAME>` through public DNS, get the WAN address, hairpin
-back through the router with a SNAT'd source, and are refused by `lan@docker`.
-
-The fix is a **specific** public A record pointing at the Pi's LAN address, unproxied:
-
-```
-<service>.<HOST_NAME>   A   <HOST_LAN_IP>    # DNS only
-```
-
-A specific record beats the `*.<HOST_NAME>` wildcard, and `ddns-updater` only manages `<HOST_NAME>`
-and the wildcard, so it never overwrites it. The answer is identical to Pi-hole's, so nothing
-diverges. Nothing new is exposed: `lan@docker` still refuses any non-LAN, non-tailnet source, and a
-private address is not routable from outside anyway.
-
-**Never do this on the wildcard.** `headscale.<HOST_NAME>` must keep resolving to the WAN address —
-it is how remote nodes reach the control plane to enrol and reconnect from outside the tailnet.
-
-**Nor on `aiostreams.<HOST_NAME>` or `aiometadata.<HOST_NAME>`.** Each has `lan@docker`-free
-routers for the addon protocol, the playback path and the catalogue and artwork paths (see
-[Security](SECURITY.md#per-service-protection)), so an addon installed on a Stremio account keeps
-resolving off-tailnet. A specific record aimed at `HOST_LAN_IP` hands the internet a private
-address and silently un-publishes them. A cast receiver does not need one anyway: hairpinned to the
-WAN address, it reaches the addon endpoints through those public routers, and only the configure,
-dashboard and admin paths stay LAN-only — none of which a TV opens. `stremthru.<HOST_NAME>` is not
-affected: its addon router keeps `lan@docker`, because only AIOStreams calls it, server-side over
-`frontend`.
-
-Verify the router does not strip private answers (some resolvers apply DNS rebinding protection):
-`dig @<router> <service>.<HOST_NAME> +short` must return `<HOST_LAN_IP>`.
+- **A LAN client must target `PIHOLE_IP`, never `HOST_LAN_IP`.** Docker DNATs the host's `:53` to Pi-hole's `frontend` address, but Pi-hole replies to a LAN source directly over the macvlan, so the DNAT is never undone and the client rejects a reply from an unexpected source. The host publish is for the tailnet: `100.64.0.0/10` has no direct route in the container, so those replies return through the host.
+- **The Pi cannot reach a macvlan address over its own parent interface.** From the Pi itself, query `127.0.0.1`; `HOST_LAN_IP:53` times out.
 
 ### Routers that cannot set the DHCP DNS option
 
-Some ISP routers expose no DHCP DNS field at all, so the whole LAN keeps resolving through the
-router. Every client then lands on the WAN address and is refused by `lan@docker`: a bare `403`
-with body `Forbidden`, no login redirect, on every gated service at once. The middleware runs
-before `authelia@docker`, so this looks nothing like an auth problem.
+A client that resolves through the router instead of Pi-hole — a router with no DHCP DNS field, a TV or cast receiver that ignores the option, browser DNS-over-HTTPS — gets the WAN address. The router hairpins the connection back inside with its WAN address as the source, and `lan@docker` answers a bare `403` on every gated service at once. [Troubleshooting → Access](TROUBLESHOOTING.md#access) shows how to confirm it.
 
-Two ways to tell it apart from a broken app, both from the Pi:
+**The fix is `WAN_HAIRPIN_IP`**, the line's public IPv4 as a `/32`, appended to the `lan` allowlist. It covers every device and resolver at once and admits nothing new as long as the address is the line's alone: only a connection that left the LAN is hairpinned. `scripts/wan-allowlist-sync.sh` refuses CGNAT and private addresses, and `pi-pcloud-wan-allowlist.timer` (every 15 minutes, installed by `make install`) keeps the value current from `tailscale netcheck` and recreates Traefik when it changes. It fills the value in on any line whose public IPv4 is not shared, but only through the host's own `tailscale` CLI, which the stack does not install: the container's CLI would see the embedded relay rather than the WAN. Without the host CLI, set `WAN_HAIRPIN_IP` by hand and update it when the line's address changes. The risk assessment is in [Security → Accepted risks](SECURITY.md#accepted-risks).
 
-- Traefik's access log is JSON. A rejected request carries `"DownstreamStatus":403` and a
-  `"ClientHost"` equal to your **public** IP. It never reaches the app, so the app's own log
-  stays silent — `docker logs pi-traefik` is the only place it appears.
-- Pi-hole's query database lists the clients that actually use it. No address from
-  `HOST_LAN_SUBNET` means nothing on the LAN resolves through it:
+Without it, each device needs its own path to `HOST_LAN_IP`: a `hosts` entry per gated hostname, or, on a device with no DNS setting, a specific DNS-only public `A` record for the one service it uses (ddns-updater manages only `<HOST_NAME>` and `*.<HOST_NAME>`; the router must not strip private answers). Never for `headscale.<HOST_NAME>`, which remote nodes must reach at the WAN address, and no private public record for a hostname with public routers (`nextcloud`, `immich`, `aiostreams`, `aiometadata`; see [Security](SECURITY.md#per-service-protection)): it would un-publish them.
 
-  ```sh
-  docker exec pi-pihole pihole-FTL sqlite3 /etc/pihole/pihole-FTL.db \
-    "select client, count(*) from queries where timestamp > strftime('%s','now')-86400 group by client;"
-  ```
-
-**The one-entry fix is `WAN_HAIRPIN_IP`.** Set it in `.env` to the line's public address as a
-`/32`; the `lan` middleware appends it to `ALLOW_IP_RANGES`, and every device, hostname and
-resolver is covered at once with nothing to configure per device:
-
-```
-WAN_HAIRPIN_IP=203.0.113.7/32
-```
-
-It admits LAN clients only, **provided the address is yours alone**: only a connection that left
-the LAN gets hairpinned, and a request that really comes from the internet arrives with its own
-source, which the allowlist still refuses. That fails on a CGNAT or otherwise shared line, so
-`scripts/wan-allowlist-sync.sh` refuses to allowlist anything in CGNAT or private space. The full
-risk assessment is in [Security → Accepted risks](SECURITY.md#accepted-risks).
-
-The entry expires with the line's address: once it moves, it keeps admitting whoever inherits the
-old one. So that script keeps the value current on a 15-minute `pi-pcloud-wan-allowlist.timer`
-installed by `make install`, reading the current address from `tailscale netcheck` and recreating
-Traefik when it changes (Traefik reads middleware definitions from container labels, which are
-fixed at creation). Leave the value to the timer rather than editing it by hand.
-
-If you would rather not allowlist the public address at all, the per-device fallback is a `hosts`
-entry per gated hostname — `/etc/hosts` on Linux and macOS, `%SystemRoot%\System32\drivers\etc\hosts` on Windows:
-
-```
-${HOST_LAN_IP}  nextcloud.<HOST_NAME>
-${HOST_LAN_IP}  immich.<HOST_NAME>
-...
-```
-
-`hosts` has no wildcard, so this is one line per gated hostname, to revisit whenever a service is
-added. Two things make it work better than it looks: the Let's Encrypt certificate is a wildcard
-for `*.<HOST_NAME>`, so aiming a name at the LAN address still presents a valid certificate; and
-because the Pi advertises `HOST_LAN_SUBNET` and `${HOST_LAN_IP}/32` as tailnet routes, `${HOST_LAN_IP}` stays reachable
-from outside as well, so one static entry serves both on and off the LAN.
-
-**Leave `headscale.<HOST_NAME>` out of it**, for the reason given above: pin it to a private
-address and a laptop that is off-LAN with the tunnel down can no longer reach its control plane to
-reconnect. `auth.<HOST_NAME>` is not gated and works either way; pinning it only keeps the Authelia
-redirect on the local path.
-
-**Correcting DNS is not enough on its own.** Because one certificate covers every hostname in the
-stack, an HTTP/2 client that already holds a connection to the WAN address *coalesces* new
-hostnames onto it and performs no DNS lookup at all. A dashboard left open keeps that connection
-warm indefinitely, so it never re-resolves and keeps getting `403` on every service. Quit the
-browser fully after editing `hosts`; closing the tab is not enough.
-
-### IPv6
-
-Traefik serves `80`, `443/tcp` and `443/udp` over IPv6, and it is the **only** container with an
-IPv6 address. That is the design: nothing else has one, so nothing else is reachable over IPv6
-whatever the router's firewall says.
-
-**Why one address rather than a dual-stack `frontend`.** A v6 subnet on `frontend` would hand a
-global-egress address to `gluetun`, whose namespace `qbittorrent` and `kapowarr` share —
-their traffic would leave outside the tunnel, on the residential address, and nothing here blocks
-that (`FIREWALL_OUTBOUND_SUBNETS` is unset). Two smaller regressions follow it: healthchecks that
-dial `localhost` can start resolving `::1` against a v4-only listener, and `internalapi-allow` and
-Nextcloud's `TRUSTED_PROXIES` are single `/32`s that would stop matching. So Traefik joins one extra
-network, `ingress6`, of which it is the sole member.
-
-**What that buys.** With a v6 subnet on the network, Docker programs an `ip6tables` DNAT rule and
-the client's real address reaches Traefik. Without one, a `[::]` publish falls back to userland
-`docker-proxy`, which presents every IPv6 client as a Docker gateway address — inside
-`ALLOW_IP_RANGES` (`172.30.0.0/16`), so every gated route would admit it and only the router's IPv6
-firewall would stand in the way. Hence every port is written out per family (`"0.0.0.0:443:443"`
-*and* `"[::]:443:443"`) rather than left bare.
-
-**One daemon key, and no sysctl.** Both IPv6 subnets are pinned, so no IPv6
-`default-address-pools` entry is needed. `install.sh` does write `"ip6tables": true`, because the
-`[::]` publishes rest on it — see [Security → Network segmentation](SECURITY.md#network-segmentation)
-for how it treats an existing `daemon.json`. `net.ipv6.conf.all.forwarding` is already set for
-Tailscale, and NetworkManager processes Router Advertisements in user space, so the RA-derived
-address is renewed regardless of the kernel's `accept_ra`.
-
-**Addressing.** Both subnets are ULAs (`fd00::/8` — the counterpart of `172.30.0.0/16`) mirroring
-the IPv4 numbering: `172.30.15.0/24` → `fd00:30:15::/64`, `172.31.242.0/24` → `fd00:31:242::/64`.
-Mnemonic numbering is chosen over RFC 4193's random Global ID because these prefixes have to be
-read in an allowlist. The asymmetry is preserved: `egress_*` sits in `fd00:31:*`, outside the
-allowlist, as its `172.31.*` sits outside `172.30.0.0/16`.
-
-**The allowlist gains two kinds of entry.** Two fixed members in `ALLOW_IP_RANGES` — `::1/128` and
-`fd7a:115c:a1e0::/48`, the counterparts of `127.0.0.1/32` and `100.64.0.0/10` — and
-`HOST_LAN_SUBNET6`, appended separately because the ISP owns it and it changes when the line
-reconnects. `wan-allowlist-sync.sh` reads it off the LAN interface's routing table on the same
-15-minute timer as `WAN_HAIRPIN_IP`, accepting only a global unicast (`2000::/3`) prefix between
-`/48` and `/64`. It admits what `192.168.1.0/24` admits: every device on your LAN.
-
-`172.30.0.0/16` gets **no** IPv6 counterpart, deliberately: the only source that could arrive from
-`fd00:30:15::/64` is the bridge gateway that `docker-proxy` substitutes when the IPv6 DNAT is
-missing, so allowlisting it would turn that failure into an open door rather than a `403`. The cost
-is that a request to `[::1]` is refused where `127.0.0.1` is admitted; nothing in the stack makes
-one. Both trade-offs are argued in [Security → Accepted risks](SECURITY.md#accepted-risks).
-
-**The hairpin problem does not exist here.** With no NAT a LAN client reaches the Pi's global
-address over the local link, so there is nothing to SNAT and no `403`. `WAN_HAIRPIN_IP` is IPv4 only.
-
-#### What stays IPv4, and why
-
-- **Pi-hole's `:53`.** `FTLCONF_dns_listeningMode` is `all`, so FTL answers any source it can see,
-  and IPv6 has no NAT in front of it: an open resolver as soon as the router's firewall is opened
-  past `:443`. Clients would rarely reach it anyway: the router typically advertises itself as the
-  IPv6 resolver (RDNSS), and Headscale pushes an IPv4 nameserver. Filtering ads over IPv6 on the
-  LAN is then a limitation of the router, not of this stack.
-- **Headscale's STUN `:3478`.** It has no IPv6 address, so a `[::]` publish would fall back to
-  docker-proxy and report a Docker gateway address to its own clients.
-- **LiveKit's media `:7881` and `:7882`.** It has no IPv6 address either, and it advertises
-  `HOST_LAN_IP` as its only ICE candidate, so an IPv6 listener would carry no call.
-- **Pi-hole's answers for `*.<HOST_NAME>`.** `address=/<HOST_NAME>/<lan-ip>` configures an A record
-  only, and dnsmasq then answers AAAA for those names from config with `NODATA-IPv6` rather than
-  forwarding. A LAN client using Pi-hole keeps the IPv4 path, which works; one the router took off
-  Pi-hole resolves publicly and, with AAAA published, reaches the Pi directly over the link instead
-  of hairpinning into a `403`.
-- **The `internal:` app segments and the `lan` macvlan.** East-west traffic already has an IPv4 path
-  to both ends, and a macvlan would need a subnet carved from the delegated prefix, which is not
-  stable.
-- **Unbound's upstream transport** (`do-ip6: no` in `config/unbound/unbound.conf`): it queries
-  authoritative servers over IPv4 only.
-
-#### Making it reachable from the internet
-
-Two steps, in this order — the reverse degrades remote access.
-
-1. **Allow inbound `443/tcp` (and `443/udp` for HTTP/3) to the Pi in the router's IPv6 firewall.**
-   A firewall rule, not a port forward: nothing is translated, so the rule names a device and a
-   port. **Name the port, never just the Pi** — `sshd` listens on `[::]:22` and `tailscaled` on
-   `41641/udp`, and with no NAT in front of them a wholesale rule publishes SSH to the internet.
-2. **Set `IPV6_PUBLIC_RECORDS=1`**, which adds the AAAA records to ddns-updater's configuration.
-
-Publishing before opening the pinhole makes every off-LAN client try IPv6 and fail. Left empty,
-public DNS keeps A records only while IPv6 still works from the LAN.
-
-#### A host with no IPv6 at all
-
-Having IPv6 but no delegated prefix needs nothing: `HOST_LAN_SUBNET6` stays empty, no IPv6 client is
-allowlisted, and everything runs over IPv4.
-
-A kernel with IPv6 compiled out or switched off (`ipv6.disable=1`, no `/proc/net/if_inet6`) is a
-different case: Docker cannot create a network with an IPv6 subnet, and `docker-proxy` cannot bind
-`[::]:443`. `make preflight` reports it. Three edits make the stack IPv4-only again:
-
-- the three `"[::]:…"` entries in traefik's `ports:`
-- the `ingress6:` attachment in traefik's `networks:`, and the `ingress6:` network definition
-- `enable_ipv6` and the `fd00:31:242::/64` subnet on `egress_ddns`
-
-Nothing else in the stack has an IPv6 address, so nothing else has to change.
-
-**If the line later loses IPv6, unset `IPV6_PUBLIC_RECORDS` again.** ddns-updater can only publish
-an address it can observe, so it leaves the AAAA records at their last value and nothing reports
-that as wrong — its healthcheck compares each record against a resolver, which still agrees.
-Off-LAN clients then pay a connection timeout against a dead address on every visit.
-`HOST_LAN_SUBNET6` emptying itself on the 15-minute timer is the signal to watch for.
+After any DNS fix, quit the browser fully: one certificate covers every hostname, so an HTTP/2 connection already open to the WAN address is reused for the others without a new lookup.
 
 ## DNS inside containers
 
-Containers use Docker's embedded resolver (`127.0.0.11`), which forwards to the host's configuration. Five services pin public resolvers instead (`dns: [1.1.1.1, 1.0.0.1]`); container names still resolve, because Docker keeps `127.0.0.11` and forwards only external names:
+Containers use Docker's embedded resolver (`127.0.0.11`), which forwards to the host's resolver. Four services pin public resolvers instead (`dns: [1.1.1.1, 1.0.0.1]`); container names still resolve, because `127.0.0.11` stays in front and forwards only external names.
 
-- **`prowlarr`, `shelfmark` and `aiostreams`**, because Pi-hole's block lists cover many indexer and release-source domains. A blocked name resolves to an unusable address and surfaces as a fetch failure or a timeout, not as anything mentioning DNS. Narrowing the exception to these containers keeps the filter intact for every device on the LAN and tailnet. A service that also needs a stack hostname pins it with `extra_hosts`, since a public resolver answers with the WAN address.
-- **`ddns-updater`**, because Pi-hole and Unbound are containers themselves: for the first minute or two of a cold boot the embedded resolver has no working upstream, and ddns-updater stays unhealthy after that failure until it is restarted. It also sets `RESOLVER_ADDRESS: 1.1.1.1:53` for its own lookups: it looks a name up *before* writing it, so resolving through the router would seed a `NODATA` into the router's negative cache on the first AAAA publication, and its healthcheck — which verifies each record by resolving it — would then report a mismatch on a correct record.
-
-When the public address or the IPv6 prefix genuinely changes, the old record stays cached for its TTL, so ddns-updater reads unhealthy for a few minutes. That is expected.
+| Service | Why |
+|---------|-----|
+| `prowlarr`, `shelfmark`, `aiostreams` | Pi-hole's block lists cover many indexer and release-source domains, and a blocked name surfaces as a fetch failure or a timeout, not as a DNS error. The exception stays per container, so the filter holds for every device. `shelfmark` and `aiostreams` pin the stack hostnames they call with `extra_hosts`, since a public resolver returns the WAN address |
+| `ddns-updater` | On a cold boot the embedded resolver has no working upstream until Pi-hole and Unbound are up, and ddns-updater stays unhealthy after that failure until restarted. It also sets `RESOLVER_ADDRESS: 1.1.1.1:53`: it looks each record up before writing it, and through the router the first AAAA would seed a cached `NODATA` that its healthcheck then reports as a mismatch. After a genuine address change it reads unhealthy for a few minutes, until the old record's TTL runs out |
 
 ## DNS on the VPN
 
-Headscale pushes DNS to every client (`config/headscale/config.yaml.template`):
+Headscale pushes this to every node (`dns:` in `config/headscale/config.yaml.template`, with `override_local_dns: true`):
 
-- **Global nameserver `100.64.0.1`** — the Pi's own tailnet IP, so a VPN client's queries travel the WireGuard tunnel to Pi-hole. Ad blocking follows the device everywhere.
-- **Split DNS** for `<HOST_NAME>` pointing at the same address, plus **MagicDNS** under `tailnet.<HOST_NAME>`.
-- **Split DNS for `headscale.<HOST_NAME>`** to `1.1.1.1` and `9.9.9.9`. Devices dial that name outside the tunnel — control plane and embedded DERP relay — so looking it up must not need the tunnel either: a device that can reach the Pi only through that relay would otherwise wait on itself. See [Tailscale → Remote networks numbered like yours](TAILSCALE.md#remote-networks-numbered-like-yours).
+| Setting | Value | Effect |
+|---------|-------|--------|
+| Global nameserver | `100.64.0.1` | The Pi's tailnet address — the first one Headscale allocates (`allocation: sequential`), taken by the Pi because it enrols first. Every query travels the tunnel to Pi-hole, so filtering follows the device |
+| Split DNS for `<HOST_NAME>` | `100.64.0.1` | Stack names resolve to `HOST_LAN_IP`, reached through the Pi's subnet routes with valid TLS |
+| Split DNS for `headscale.<HOST_NAME>` | `1.1.1.1`, `9.9.9.9` | Devices dial the control plane and the embedded DERP relay outside the tunnel, so the lookup must not need the tunnel ([why](TAILSCALE.md#remote-networks-numbered-like-yours)) |
+| MagicDNS | `tailnet.<HOST_NAME>` | Node names (`HEADSCALE_DNS_BASE_DOMAIN`) |
 
-Since Pi-hole resolves `*.<HOST_NAME>` to the Pi, every service works from the VPN with valid TLS. The Pi advertises `HOST_LAN_IP/32` next to `HOST_LAN_SUBNET`, so that address goes through the tunnel even from a network that reuses the same subnet. See [Tailscale](TAILSCALE.md).
+The Pi advertises `HOST_LAN_IP/32` next to `HOST_LAN_SUBNET`, so its address goes through the tunnel even from a network that reuses the same subnet. See [Tailscale](TAILSCALE.md).
 
 ## Network isolation
 
+Every network, its subnet when pinned, and its members. Hand-pinned subnets sit inside `172.30.0.0/16`, which `ALLOW_IP_RANGES` admits, because Traefik may answer a published port from any of its networks and a gateway outside the allowlist would get a bare `403` from `lan@docker`. The `egress_*` networks sit outside it on purpose. Unpinned networks get a `/24` from the daemon's `172.30.128.0/17` pool ([Security → Network segmentation](SECURITY.md#network-segmentation)).
+
 | Network | Subnet | Members | Purpose |
 |---------|--------|---------|---------|
-| `frontend` | `172.30.11.0/24` (Traefik `.250`, Homepage `.240`, Pi-hole `.241`; everything else dynamic) | Traefik + every routed service except Backrest, Dockhand, Vaultwarden and OpenClaw | The network Traefik proxies to by default (`--providers.docker.network`). The three static addresses exist because something binds to or allowlists them by number: Pi-hole's `FTLCONF_webserver_port`, Traefik's `internalapi-allow` ipallowlist, and Homepage's Traefik widget URL. They are high in the range because Docker allocates dynamically from `.2` upwards |
-| `backup` | `172.30.12.0/24` | Traefik, Homepage, Backrest | Backrest's `:9898` returns the restic key and the S3 credentials to any authenticated caller, so it is kept off the shared `frontend`. Not internal: restic reaches S3 through it. A service opts in with `traefik.docker.network=backup`. The subnet is pinned inside `172.30.0.0/16`: from an address outside `ALLOW_IP_RANGES`, any request Traefik answered over `backup` would be refused by `lan@docker` with a bare `403` |
-| `auth` | internal | Authelia, LLDAP, Postgres, Redis, Backrest | LDAP and auth traffic never crosses an app network. Backrest is there only to `pg_dump` the `authelia` and `lldap` databases |
-| `nextcloud`, `immich`, `ai`, `vault`, `ntfy`, `rss`, `forge`, `paperless`, `aiometadata` | internal | each app + its own backends | Per-app isolation; `vault` deliberately has no path to LLDAP, and `aiometadata` exists for the same reason — it needs the shared Redis and nothing else, and `auth` would give a media addon a route to the directory. Backrest also joins `nextcloud` and `immich` for their dumps, and `ntfy` to push a failed run |
-| `assistant` | internal | openclaw, tuwunel, forgejo, nextcloud, maigret, immich-server, paperless (and `openclaw-sync`'s throwaway container) | The family assistant reaches its homeserver, its repositories, each person's Nextcloud, maigret, Immich and Paperless-ngx by name. It sits on this, `ai` and `openclaw_web` only — all internal — so the agent has no route to the internet at all: its web search asks SearXNG on `ai`, and its username search asks maigret, which also sits on `frontend`; they make the outbound requests. See [AI](AI.md#web-search-and-prompt-injection) and [Maigret](AI.md#maigret) |
-| `dns_internal` | `172.30.53.0/24`, no gateway | Pi-hole, Unbound | Nothing else can query Unbound |
-| `dockhand` | `172.30.13.0/24` (Traefik `.250`) | Traefik, Dockhand | Dockhand reads the Docker socket, so `:3000` is a path to every container on the host; it is kept off the shared `frontend`. Also on `ntfy`, for its OOM notifications |
-| `docker_api` | internal | socket-proxy, Traefik, Homepage, Uptime Kuma | The Docker API, read-only, for the containers that only list containers and follow events — see [Security → The Docker socket](SECURITY.md#the-docker-socket) |
-| `vaultwarden_web` | `172.30.14.0/24` (Traefik `.250`) | Traefik, Vaultwarden | The vault has no east-west consumer at all. Traefik's address is static here because Vaultwarden's `extra_hosts` names it by number, so the OIDC discovery call resolves |
-| `openclaw_web` | `172.30.16.0/24`, internal (Traefik `.250`) | Traefik, OpenClaw | The Control UI. Internal, so the assistant keeps no route out. Traefik's address is static because the gateway believes the `Remote-User` header from that address alone (`gateway.trustedProxies`) — see [AI → The Control UI](AI.md#the-control-ui) |
-| `egress_unbound`, `egress_immich`, `egress_ddns` | `172.31.240-242.0/24`; `egress_ddns` also `fd00:31:242::/64` | one container each | Outbound-only internet access, one network per container so that, for example, Immich's model downloader cannot reach Unbound. Pinned outside `172.30.0.0/16` on purpose: these have unrestricted egress and no peer, and an address inside `ALLOW_IP_RANGES` would be a hairpin route to every LAN-only service; the IPv6 numbering keeps that asymmetry. `egress_ddns` has IPv6 because ddns-updater has to observe its own public v6 address to publish an AAAA |
-| `lan` | macvlan on `HOST_LAN_PARENT` | Pi-hole | Direct LAN presence for DNS |
-| `n8n_runners` | bridge | n8n, n8n-runners | Task-runner traffic |
-| `ingress6` | `172.30.15.0/24` + `fd00:30:15::/64` (Traefik `.250` / `::250`) | Traefik only | The IPv6 ingress, and the stack's only IPv6 address — so the IPv6 DNAT can only ever target it, Docker programming those rules per address family. Which network serves the *v4* publishes is an unpinned tie-break, which is why the `/24` is pinned inside `172.30.0.0/16` too. See [IPv6](#ipv6) |
+| `frontend` | `172.30.11.0/24` (Traefik `.250`, Homepage `.240`, Pi-hole `.241`) | Traefik; every routed service except Backrest, Dockhand, Vaultwarden and OpenClaw (`gluetun` carries qBittorrent and Kapowarr); `system-tools` and Prometheus | Traefik's default backend network (`--providers.docker.network=frontend`) and the apps' route to the internet. No isolation inside it. The static addresses are named by number elsewhere: Traefik by the `extra_hosts` entries and Homepage's Traefik widget, Homepage by `internalapi-allow`, Pi-hole by `FTLCONF_webserver_port` |
+| `backup` | `172.30.12.0/24` | Traefik, Homepage, Backrest | Backrest's `:9898` returns the restic key and the S3 credentials to any authenticated caller, so it stays off `frontend`. Not internal: restic reaches S3 through it |
+| `dockhand` | `172.30.13.0/24` (Traefik `.250`) | Traefik, Dockhand | Dockhand holds the Docker socket, so its `:3000` stays off `frontend` |
+| `vaultwarden_web` | `172.30.14.0/24` (Traefik `.250`) | Traefik, Vaultwarden | The vault has no east-west consumer. Traefik is static because Vaultwarden's `extra_hosts` names it for OIDC discovery |
+| `ingress6` | `172.30.15.0/24`, `fd00:30:15::/64` (Traefik `.250`, `::250`) | Traefik | The stack's only IPv6 address, target of the `[::]` publishes — see [IPv6](#ipv6) |
+| `openclaw_web` | `172.30.16.0/24`, internal (Traefik `.250`) | Traefik, OpenClaw | The Control UI. Internal, so the assistant keeps no route out; Traefik is static because OpenClaw trusts `Remote-User` from that address alone ([AI → The Control UI](AI.md#the-control-ui)) |
+| `dns_internal` | `172.30.53.0/24`, internal (Unbound `.53`) | Pi-hole, Unbound | Only Pi-hole can query Unbound |
+| `egress_unbound` | `172.31.240.0/24` | Unbound | Internet egress for one container each, so no two egress users share a segment. Outside `172.30.0.0/16`: with unrestricted egress, an address inside the allowlist would be a hairpin route to every LAN-only service |
+| `egress_immich` | `172.31.241.0/24` | `immich-machine-learning` | Same, for model downloads |
+| `egress_ddns` | `172.31.242.0/24`, `fd00:31:242::/64` | `ddns-updater` | Same; IPv6 so ddns-updater can observe the address it publishes as AAAA |
+| `lan` | macvlan on `HOST_LAN_PARENT`, `HOST_LAN_SUBNET` via `HOST_LAN_GATEWAY` | Pi-hole (`PIHOLE_IP`) | Pi-hole's own address on the LAN |
+| `auth` | internal | Authelia, LLDAP, Postgres, Redis, Backrest | Directory and session traffic never crosses an app network. Backrest dumps the `authelia` and `lldap` databases |
+| `nextcloud` | internal | Nextcloud, Postgres, Redis, Backrest | One app and its datastores; Backrest takes the dumps |
+| `immich` | internal | `immich-server`, `immich-machine-learning`, Postgres, Redis, Backrest | Same |
+| `vault` | internal | Vaultwarden, Postgres | Not `auth`, so the vault has no path to LLDAP |
+| `rss`, `forge`, `paperless` | internal | FreshRSS / Forgejo / Paperless-ngx, with Postgres (and Redis for Paperless-ngx) | One app and its datastores |
+| `aiometadata` | internal | AIOMetadata, Redis | Redis only: on `auth`, a media addon would have a route to the directory |
+| `ai` | internal | llama.cpp, Piper, Parakeet, agentgateway, Open WebUI, OpenClaw, SearXNG, `system-tools`, Prometheus, Postgres | The model servers and their clients |
+| `assistant` | internal | OpenClaw, Tuwunel, Forgejo, Nextcloud, `immich-server`, Paperless-ngx, maigret, `openclaw-sync`'s helper container | OpenClaw reaches each by name. It sits on `ai`, `assistant` and `openclaw_web` only, all internal, so it has no route to the internet: SearXNG and maigret, also on `frontend`, make the outbound requests ([AI](AI.md#web-search-and-prompt-injection)) |
+| `ntfy` | internal | ntfy, Uptime Kuma, Dockhand, Backrest | Notifications to ntfy |
+| `docker_api` | internal | `socket-proxy`, Traefik, Homepage, Uptime Kuma | The read-only Docker API ([Security → The Docker socket](SECURITY.md#the-docker-socket)) |
+| `n8n_runners` | bridge | n8n, `n8n-runners` | Task-runner traffic. Not internal: a Code node can reach the internet |
+
+qBittorrent and Kapowarr join no network of their own (`network_mode: service:gluetun`); `tailscale` and `beszel-agent` use the host network.
 
 ## Ports
 
 | Port | Protocol | Family | Service | Scope |
 |------|----------|--------|---------|-------|
-| 80 | TCP | IPv4 + IPv6 | Traefik | HTTP → HTTPS redirect only |
+| 80 | TCP | IPv4 + IPv6 | Traefik | Redirect to HTTPS only |
 | 443 | TCP | IPv4 + IPv6 | Traefik | HTTPS for every web service |
-| 443 | UDP | IPv4 + IPv6 | Traefik | HTTP/3 (QUIC). `--entrypoints.websecure.http3=true` advertises it via `Alt-Svc`, which browsers cache for ~30 days; without a UDP listener every connection would retry QUIC, time out and fall back |
-| 53 | TCP/UDP | IPv4 only | Pi-hole | Host + macvlan IP, for LAN and VPN clients. IPv6 would be an open resolver — see [IPv6](#what-stays-ipv4-and-why) |
-| 3478 | UDP | IPv4 only | Headscale | STUN, via the embedded DERP relay. IPv6 would report a Docker address to its own clients. Only STUN is v4-only: the relay itself is reached over Traefik's `443`, which listens in both families. The DERP node advertises no literal address, so clients resolve `headscale.<HOST_NAME>` — over IPv6 only where an `AAAA` exists for it, i.e. with `IPV6_PUBLIC_RECORDS` set, and never from `pi-tailscale`, whose `extra_hosts` pins the name to `HOST_LAN_IP` |
-| 7881 | TCP | IPv4 only | LiveKit | Call media over ICE-TCP, the fallback when UDP is blocked. Media cannot go through Traefik: LiveKit advertises `HOST_LAN_IP` as its only address, which tailnet clients reach through the Pi's `/32` route. With no public address advertised, calls work on the LAN and the tailnet only |
-| 7882 | UDP | IPv4 only | LiveKit | Call media, every participant multiplexed on one port. Same scope as `7881` |
-| 41641 | UDP | IPv4 + IPv6 | Tailscale (host network) | WireGuard. `tailscaled` binds a socket in each family; unlike the rows above this is the host's own listener, not a Docker publish |
+| 443 | UDP | IPv4 + IPv6 | Traefik | HTTP/3. `--entrypoints.websecure.http3=true` advertises it in `Alt-Svc`, which browsers cache for ~30 days; without a UDP listener they would retry QUIC, time out and fall back |
+| 53 | TCP/UDP | IPv4 | Pi-hole | The host publish, for tailnet clients; LAN clients use `PIHOLE_IP` |
+| 3478 | UDP | IPv4 | Headscale | STUN for the embedded DERP region, also LiveKit's STUN server. Relaying itself goes through Traefik's `443` |
+| 7881 | TCP | IPv4 | LiveKit | Call media over ICE-TCP, when UDP is blocked |
+| 7882 | UDP | IPv4 | LiveKit | Call media, every participant on one port. LiveKit advertises `HOST_LAN_IP` as its only address, so calls work on the LAN and the tailnet (through the Pi's `/32` route), not from the internet |
+| 41641 | UDP | IPv4 + IPv6 | Tailscale | WireGuard. The host's own listener (host network), not a Docker publish |
 
-Each is written out per family (`"0.0.0.0:443:443"`, `"[::]:443:443"`) rather than left as a bare `"443:443"`, which binds both: an IPv6 listener is only safe once the container behind it has an IPv6 address to DNAT to, and only Traefik has one. See [IPv6](#ipv6).
+Everything else — Postgres, Redis, LDAP, every app port — is reachable only inside its Docker networks.
 
-Everything else — Postgres `5432`, Redis `6379`, LDAP `3890`, every app port — is `expose`-only inside Docker networks and never published on the host.
+**On your router,** forward `443/tcp`. Port 80 need not be reachable: certificates use the Cloudflare DNS challenge. Optionally forward `443/udp` for HTTP/3 (without it, remote browsers waste a QUIC timeout first, since `Alt-Svc` is advertised regardless), and `41641/udp` and `3478/udp` for direct VPN connections instead of the relay. Forward nothing else: `53` would make Pi-hole an open resolver, and LiveKit advertises no public address.
 
-**On your router,** only `443/tcp` has to be forwarded: certificates use the Cloudflare DNS challenge, so port 80 need not be reachable from outside. Forward `443/udp` too if you want HTTP/3 from the internet — without it, remote browsers still connect over TCP, but each one wastes a QUIC timeout first because `Alt-Svc` is advertised regardless. Forward `41641/udp` and `3478/udp` as well for direct VPN connections; without them, traffic still works but rides the relay.
+## IPv6
 
-## Why there is no Cloudflare Tunnel
+Traefik is the only container with an IPv6 address (`fd00:30:15::250` on `ingress6`, its sole member), so no other container is reachable over IPv6 whatever the router allows.
 
-A tunnel is the obvious way to stop forwarding `443/tcp` and keep your public IP out of DNS.
-The blocker is where TLS gets terminated. A tunnel only works on a **proxied** record, so
-Cloudflare terminates TLS at its edge with *its own* certificate, and the default Universal
-SSL certificate covers the zone apex and one label below it (`example.com`, `*.example.com`).
-With the layout this project suggests — `HOST_NAME=pi.example.com`, services at
-`<svc>.pi.example.com` — every hostname is one level too deep, and the edge fails the TLS
-handshake before the tunnel is reached; covering deeper names takes one of Cloudflare's paid
-certificate options. Traefik's own Let's Encrypt wildcard cannot substitute for it: that
-certificate protects the `cloudflared → Traefik` leg, which no visitor ever sees.
+- **Not a dual-stack `frontend`:** that would hand `gluetun` a global-egress address, and qBittorrent and Kapowarr, which share its namespace, would leave outside the VPN tunnel.
+- **Every publish names its family** (`"0.0.0.0:443:443"` and `"[::]:443:443"`, never a bare `"443:443"`). An IPv6 publish to a container without an IPv6 address falls back to `docker-proxy`, which presents every client as a Docker gateway address inside `ALLOW_IP_RANGES`; with one, Docker programs an `ip6tables` DNAT that keeps the client's address. `install.sh` sets `"ip6tables": true` for it ([Security → Network segmentation](SECURITY.md#network-segmentation)).
+- **Addressing:** both IPv6 subnets are ULAs mirroring the IPv4 numbering (`172.30.15.0/24` → `fd00:30:15::/64`, `172.31.242.0/24` → `fd00:31:242::/64`), so `egress_ddns` stays outside the allowlist in both families. Both are pinned, so Docker needs no IPv6 address pool.
+- **Allowlist:** `ALLOW_IP_RANGES` holds `::1/128` and the tailnet's `fd7a:115c:a1e0::/48`; `HOST_LAN_SUBNET6` adds the LAN prefix the ISP delegates. `wan-allowlist-sync.sh` reads it off `HOST_LAN_PARENT`'s routes on the same 15-minute timer, accepting only global unicast prefixes from `/48` to `/64`. `172.30.0.0/16` gets no IPv6 counterpart: the only source that could arrive from `fd00:30:15::/64` is the gateway `docker-proxy` substitutes when the DNAT is missing, and admitting it would turn that failure into an open door. The cost: a request the Pi sends to `[::1]` arrives from that gateway and is refused, where one to `127.0.0.1` is admitted; nothing in the stack makes one.
+- **No hairpin:** with no NAT, a LAN client reaches the Pi's global address over the local link, so `WAN_HAIRPIN_IP` is IPv4 only.
 
-**If you want a tunnel, set `HOST_NAME` one level up** so services land at
-`<svc>.example.com`, which the default certificate does cover. Use a domain dedicated to the
-stack: pointing `HOST_NAME` at one that also serves a website or mail backfires, because
-Pi-hole's `address=/$HOST_NAME/<lan-ip>` would resolve that entire domain to the Pi for every
-LAN client, `www` and MX lookups included.
+### What stays IPv4, and why
 
-Two things to know before adding one. `cloudflared` must sit on its own Docker network
-*outside* `ALLOW_IP_RANGES` — on `frontend` its address satisfies `lan@docker`, which would
-quietly publish every LAN-only service. That network has to pin its subnet by hand, to a range
-outside `172.30.0.0/16`: the daemon's address pool is deliberately configured to allocate
-*inside* that range (see [Security → Network segmentation](SECURITY.md#network-segmentation)),
-so a `cloudflared` network left to allocate itself would land in the allowlist, silently. And a
-wildcard hostname must never point at the tunnel, for the same reason. `ALLOW_IP_RANGES` itself
-cannot be narrowed instead: Uptime Kuma probes the gated routers from whatever address Docker
-hands it on `frontend`, and tailnet traffic arrives SNATed as that network's gateway,
-`172.30.11.1`.
+| What | Why |
+|------|-----|
+| Pi-hole's `:53` | FTL answers any source it sees (`FTLCONF_dns_listeningMode: all`), and nothing translates IPv6: it would be an open resolver as soon as the router's firewall opens past `443`. Headscale pushes an IPv4 nameserver anyway |
+| Pi-hole's answers for `*.<HOST_NAME>` | `address=/<HOST_NAME>/<HOST_LAN_IP>` sets an A record only, and dnsmasq answers AAAA for those names with `NODATA`. Pi-hole's clients keep the IPv4 path |
+| Headscale's STUN `3478/udp` | Headscale has no IPv6 address, so a `[::]` publish would fall back to `docker-proxy` and report a Docker address to its clients |
+| LiveKit's `7881/tcp`, `7882/udp` | No IPv6 address either, and LiveKit advertises `HOST_LAN_IP` as its only ICE candidate |
+| The internal segments and the `lan` macvlan | East-west traffic already has an IPv4 path, and a macvlan would need a subnet from the delegated prefix, which is not stable |
+| Unbound's queries to authoritative servers | `do-ip6: no` |
+
+### Making it reachable from the internet
+
+1. In the router's IPv6 firewall, allow inbound `443/tcp` (and `443/udp` for HTTP/3) to the Pi. **Name the ports, never the whole host:** nothing translates IPv6, so the host's own listeners on `[::]` — `tailscaled` on `41641/udp`, typically SSH — would be published too.
+2. Then set `IPV6_PUBLIC_RECORDS=1`, which adds the AAAA records. In the other order, every off-LAN client tries IPv6 first and fails.
+
+If the line later loses IPv6, unset `IPV6_PUBLIC_RECORDS` again: ddns-updater can only publish an address it observes, so the AAAA records keep their last value and its healthcheck still agrees with them, while off-LAN clients time out against a dead address. `HOST_LAN_SUBNET6` emptying itself is the signal.
+
+### A host with no IPv6 at all
+
+IPv6 without a delegated prefix needs nothing: `HOST_LAN_SUBNET6` stays empty and everything runs over IPv4. A kernel with IPv6 disabled (`ipv6.disable=1`, no `/proc/net/if_inet6`, reported by `make preflight`) cannot create an IPv6 subnet nor bind `[::]:443`. Three edits make the stack IPv4-only:
+
+- the three `"[::]:…"` entries in Traefik's `ports:`;
+- Traefik's `ingress6` attachment, and the `ingress6` network definition;
+- `enable_ipv6` and the `fd00:31:242::/64` subnet on `egress_ddns`.
 
 ## Cloudflare records
 
-ddns-updater maintains exactly two records against your zone, pointed at your current public IP.
+ddns-updater keeps two unproxied records pointed at the line's public IPv4:
 
 ```
-<HOST_NAME>      A   <your-public-ipv4>
-*.<HOST_NAME>    A   <your-public-ipv4>
+<HOST_NAME>      A   <public-ipv4>
+*.<HOST_NAME>    A   <public-ipv4>
 ```
 
-With `IPV6_PUBLIC_RECORDS=1` it maintains four, the same two names in both families:
+With `IPV6_PUBLIC_RECORDS` set, it adds the same two names as `AAAA` records pointing at the Pi's own global address — with no NAT there is no router address to publish. Set it only after the firewall step in [Making it reachable from the internet](#making-it-reachable-from-the-internet).
 
-```
-<HOST_NAME>      AAAA   <the-pi's-global-ipv6>
-*.<HOST_NAME>    AAAA   <the-pi's-global-ipv6>
-```
+Traefik's DNS challenge adds and removes `_acme-challenge` TXT records when it renews the certificate. Nothing else is created, and a record you add by hand for one subdomain is never touched.
 
-Note what the AAAA points at: the Pi itself, not the router. With no NAT there is no WAN address to
-publish — which is also why a LAN client resolving publicly still reaches it over the local link.
-Only set this once the router permits inbound `443`; see
-[IPv6](#making-it-reachable-from-the-internet).
+### Why there is no Cloudflare Tunnel
 
-Nothing else is created automatically. The one case for adding a record by hand is a device that
-cannot be pointed at Pi-hole — see [above](#devices-that-cannot-be-pointed-at-pi-hole). Because
-ddns-updater only ever touches those two names, a specific record for a subdomain is safe from it.
+A tunnel would remove the `443/tcp` forward and keep the public IP out of DNS, but it needs proxied records, so Cloudflare terminates TLS at its edge with its own certificate, and the default one covers the zone apex and one label below it. With `HOST_NAME` a subdomain (`pi.example.com`), every service (`<svc>.pi.example.com`) is one label too deep and the handshake fails before the tunnel is reached; Traefik's wildcard certificate only protects the `cloudflared → Traefik` leg. A tunnel therefore needs `HOST_NAME` at the apex of a domain dedicated to the stack, and `cloudflared` on its own network, pinned outside `172.30.0.0/16`: on `frontend`, its address would pass `lan@docker` and publish every LAN-only service.
 
 ---
 

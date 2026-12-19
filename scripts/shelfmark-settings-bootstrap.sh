@@ -160,7 +160,7 @@ configure_oidc() {
 
 # Whether gluetun is part of the current selection. Asked of compose rather
 # than of run-if-enabled.sh, because gluetun is usually pulled in transitively
-# by qbittorrent/stremio/kapowarr and never named in COMPOSE_PROFILES itself;
+# by qbittorrent or kapowarr and never named in COMPOSE_PROFILES itself;
 # and asked of the selection rather than of the running container, so a gluetun
 # that is merely down does not flip the setting back and forth.
 gluetun_selected() {
