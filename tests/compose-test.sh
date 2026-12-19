@@ -96,10 +96,10 @@ none "OpenClaw's trusted proxy is Traefik's openclaw_web address" OPENCLAW
 # avoid, so the gap is caught here rather than paid on the host forever.
 none "every config tree and script resolves to the services reading it" RECREATE
 
-# A timer whose gate leaves out a profile that also starts its container is
-# skipped, not failed, on those hosts: the Matrix backup never ran where only
-# openclaw brought tuwunel up.
-none "every systemd unit's gate names each profile that starts its service" GATE
+# A hook or timer whose gate leaves out a profile that also starts its container
+# is skipped, not failed, on those hosts: the Matrix backup never ran where only
+# openclaw brought tuwunel up, nor n8n's hooks where n8n-runners did.
+none "every hook and systemd unit gate names each profile that starts its service" GATE
 
 # A hook that pins a compose image a second time keeps that tag forever:
 # Dependabot bumps compose files only.
@@ -256,17 +256,38 @@ catches "a memswap_limit that silently disables swap" RESOURCE '{"services": {"s
   "image": "x:1", "mem_limit": "512m", "memswap_limit": "512m"
 }}}'
 
-# GATE reads the real units, so the render names a third profile starting
-# tuwunel. Narrowed to that message: every other unit's gate is unknown here.
-gate_hits="$(printf '%s' '{"services": {"tuwunel": {"image": "x:1",
-  "profiles": ["tuwunel", "openclaw", "matrix", "all"]}}}' \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" \
-    | grep -c '^GATE tuwunel-backup.service gates on tuwunel, which matrix starts too' || true)"
-ok "a gate that leaves out a profile starting its service is reported" "$gate_hits" 1
-typo_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "profiles": ["a", "all"]}}}' \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" \
-    | grep -c "^GATE nextcloud-cron.service gates on nextcloud, which no service's profiles name" || true)"
-ok "a gate naming no profile at all is reported" "$typo_hits" 1
+# GATE reads the real units and run-hooks.sh, so the render names a third
+# profile starting tuwunel and n8n. Each count is narrowed to one source's
+# message: every other gate names profiles unknown here.
+gate_out="$(printf '%s' '{"services": {
+  "tuwunel": {"image": "x:1", "profiles": ["tuwunel", "openclaw", "matrix", "all"]},
+  "n8n": {"image": "x:1", "profiles": ["n8n", "n8n-runners", "n8n-extra", "all"]}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")"
+ok "a unit gate that leaves out a profile starting its service is reported" \
+    "$(printf '%s\n' "$gate_out" | grep -c '^GATE tuwunel-backup.service gates on .*, but matrix starts tuwunel too')" 1
+ok "a hook gate that leaves out a profile starting its service is reported" \
+    "$(printf '%s\n' "$gate_out" | grep -c '^GATE n8n-pre-start.sh gates on .*, but n8n-extra starts n8n too')" 1
+typo_out="$(printf '%s' '{"services": {"a": {"image": "x:1", "profiles": ["a", "all"]}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")"
+ok "a unit gate naming no profile at all is reported" \
+    "$(printf '%s\n' "$typo_out" | grep -c "^GATE nextcloud-cron.service gates on nextcloud, which no service's profiles name")" 1
+ok "a hook gate naming no profile at all is reported" \
+    "$(printf '%s\n' "$typo_out" | grep -c "^GATE kavita-pre-start.sh gates on kavita, which no service's profiles name")" 1
+
+# An @ word run-hooks.sh does not define is a hook make enable, disable and
+# config never run, so a tree with one misspelt must be reported.
+marked="$(mktemp -d)"
+mkdir -p "$marked/compose" "$marked/config/postgres" "$marked/scripts"
+cp "$REPO_DIR/compose.yaml" "$marked/compose.yaml"
+cp "$REPO_DIR"/compose/*.yaml "$marked/compose/"
+cp "$REPO_DIR/config/postgres/init-databases.sh" "$marked/config/postgres/"
+sed 's/^@change:homepage-widgets-bootstrap\.sh$/@chnage:homepage-widgets-bootstrap.sh/' \
+    "$REPO_DIR/scripts/run-hooks.sh" >"$marked/scripts/run-hooks.sh"
+ok "a hook gate with an unknown @ word is reported" \
+    "$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
+        | python3 "$TESTS_DIR/compose-invariants.py" "$marked" \
+        | grep -c '^GATE homepage-widgets-bootstrap.sh gates on @chnage, which is not one of @change, @enable' || true)" 1
+rm -rf "$marked"
 
 # PIN reads scripts/, so it takes a tree holding one hook with a copied pin and
 # a usage comment naming the same image, which must not count.
@@ -275,6 +296,7 @@ mkdir -p "$pinned/compose" "$pinned/config/postgres" "$pinned/scripts"
 cp "$REPO_DIR/compose.yaml" "$pinned/compose.yaml"
 cp "$REPO_DIR"/compose/*.yaml "$pinned/compose/"
 cp "$REPO_DIR/config/postgres/init-databases.sh" "$pinned/config/postgres/"
+cp "$REPO_DIR/scripts/run-hooks.sh" "$pinned/scripts/"
 printf '%s\n' '# e.g. somewhere/thing:0.9' 'IMAGE="${IMAGE:-somewhere/thing:1.0}"' >"$pinned/scripts/thing-pre-start.sh"
 pin_out="$(printf '%s' '{"services": {"thing": {"image": "somewhere/thing:1.2@sha256:00"}}}' \
     | python3 "$TESTS_DIR/compose-invariants.py" "$pinned" | grep '^PIN ' || true)"
@@ -286,10 +308,11 @@ ok "a hook that copies a compose pin is reported, its comments are not" \
 # repository rather than a broken JSON document: one anchor edited in one domain
 # file, which is exactly the drift the duplicated preamble invites.
 drifted="$(mktemp -d)"
-mkdir -p "$drifted/compose" "$drifted/config/postgres"
+mkdir -p "$drifted/compose" "$drifted/config/postgres" "$drifted/scripts"
 cp "$REPO_DIR/compose.yaml" "$drifted/compose.yaml"
 cp "$REPO_DIR"/compose/*.yaml "$drifted/compose/"
 cp "$REPO_DIR/config/postgres/init-databases.sh" "$drifted/config/postgres/"
+cp "$REPO_DIR/scripts/run-hooks.sh" "$drifted/scripts/"
 sed -i 's/^x-cpu-prio-batch: &cpu-prio-batch .*$/x-cpu-prio-batch: \&cpu-prio-batch 999/' \
     "$drifted/compose/compose-media.yaml"
 drift_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
@@ -304,10 +327,11 @@ fi
 
 # Same, for a profile list that leaves out the catch-all.
 outside="$(mktemp -d)"
-mkdir -p "$outside/compose" "$outside/config/postgres"
+mkdir -p "$outside/compose" "$outside/config/postgres" "$outside/scripts"
 cp "$REPO_DIR/compose.yaml" "$outside/compose.yaml"
 cp "$REPO_DIR"/compose/*.yaml "$outside/compose/"
 cp "$REPO_DIR/config/postgres/init-databases.sh" "$outside/config/postgres/"
+cp "$REPO_DIR/scripts/run-hooks.sh" "$outside/scripts/"
 sed -i 's/profiles: \["kapowarr", "all"\]/profiles: ["kapowarr"]/' "$outside/compose/compose-media.yaml"
 outside_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
     | python3 "$TESTS_DIR/compose-invariants.py" "$outside" | grep -c '^LAYOUT .*without "all"' || true)"
@@ -331,6 +355,7 @@ cp "$REPO_DIR/compose.yaml" "$unowned/compose.yaml"
 cp "$REPO_DIR"/compose/*.yaml "$unowned/compose/"
 cp "$REPO_DIR/scripts/changed-services.sh" "$unowned/scripts/"
 cp "$REPO_DIR/config/postgres/init-databases.sh" "$unowned/config/postgres/"
+cp "$REPO_DIR/scripts/run-hooks.sh" "$unowned/scripts/"
 touch "$unowned/config/notaservice/settings.yaml"
 # A checkout, because the convention half of RECREATE reads `git ls-files`:
 # outside one, tracked_files() returns None and the check returns before it has
@@ -357,10 +382,11 @@ fi
 # makes the reverse check fire on every tree and every fixture vacuous.
 dependabot_tree() {
     _tree="$1"
-    mkdir -p "$_tree/compose" "$_tree/.github" "$_tree/config/postgres"
-    # The other categories read these two and would stop on a tree without them.
+    mkdir -p "$_tree/compose" "$_tree/.github" "$_tree/config/postgres" "$_tree/scripts"
+    # The other categories read these three and would stop on a tree without them.
     cp "$REPO_DIR/compose.yaml" "$_tree/compose.yaml"
     cp "$REPO_DIR/config/postgres/init-databases.sh" "$_tree/config/postgres/"
+    cp "$REPO_DIR/scripts/run-hooks.sh" "$_tree/scripts/"
     for _f in "$REPO_DIR"/config/*/Dockerfile; do
         _d="$_tree/config/$(basename "$(dirname "$_f")")"
         mkdir -p "$_d" && cp "$_f" "$_d/"

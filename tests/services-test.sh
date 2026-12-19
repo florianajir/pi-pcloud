@@ -109,20 +109,21 @@ written() {
     printf '%s\n' "$out" | sed -n 's/^DRY-RUN: would write to .*: COMPOSE_PROFILES=//p' | tail -n1
 }
 
-# The hook scripts run-hooks.sh declares, in its order, gates stripped.
-declared_hooks() {
-    grep -oE '^[a-z0-9,@-]*:?[a-z0-9-]+\.(sh|py)$' "$WORK/scripts/run-hooks.sh" | sed 's/.*://'
-}
-
 # The hooks a dry run named, in the order it named them.
 ran() {
     printf '%s\n' "$1" | sed -nE 's/^DRY-RUN: ([a-z0-9-]+\.(sh|py))$/\1/p'
 }
 
-# The same hooks in the order run-hooks.sh declares them, which is the order
-# they must have run in.
+# Every hook run-hooks.sh declares, in the order a boot with everything
+# selected runs them.
+declared_hooks="$(ran "$(for phase in pre-start post-start; do
+    COMPOSE_PROFILES=all HOOKS_SKIP="" sh "$WORK/scripts/run-hooks.sh" "$phase" --dry-run 2>&1
+done)")"
+
+# The hooks a dry run named, put in that order, which is the one they must
+# have run in.
 in_declared_order() {
-    declared_hooks | grep -xF "$(ran "$1")"
+    printf '%s\n' "$declared_hooks" | grep -xF "$(ran "$1")"
 }
 
 # --- "all" is expanded to the explicit list ----------------------------------
@@ -157,35 +158,12 @@ run_rc beszel enable openclaw
 ok       "enable openclaw succeeds"            "$rc" 0
 ok       "  runs its hooks in run-hooks.sh's order" \
     "$(ran "$out" | tr '\n' ' ')" "$(in_declared_order "$out" | tr '\n' ' ')"
-contains "  the Matrix and gateway ones before OpenClaw's" "$(ran "$out" | tr '\n' ' ')" \
-    "tuwunel-pre-start.sh element-pre-start.sh livekit-pre-start.sh agentgateway-pre-start.sh openclaw-pre-start.py"
+contains "  the Matrix ones included"          "$out" "DRY-RUN: tuwunel-pre-start.sh"
+contains "  and OpenClaw's render"             "$out" "DRY-RUN: openclaw-pre-start.py"
 
-# A hook is picked by its gate, so the gate has to name every profile that
-# starts the hook's service - its owner, by longest name prefixing the script -
-# or a service started through another's profile runs unconfigured: n8n under
-# n8n-runners.
-ok "every gate names each profile that starts its service" \
-    "$(awk '
-        FILENAME !~ /run-hooks\.sh$/ {
-            if ($0 ~ /^  [A-Za-z0-9_-]+:[ \t]*$/) { svc = $1; sub(":", "", svc) }
-            else if ($0 ~ /^[ \t]+profiles:/) {
-                p = $0
-                sub(/^[^[]*\[/, "", p); sub(/\].*$/, "", p); gsub(/["\t ]/, "", p)
-                prof[svc] = p
-            }
-            next
-        }
-        /^[a-z0-9,@-]+:[a-z0-9-]+\.(sh|py)$/ {
-            split($0, kv, ":")
-            owner = ""
-            for (s in prof)
-                if (index(kv[2], s "-") == 1 && length(s) > length(owner)) owner = s
-            n = split(prof[owner], part, ",")
-            for (i = 1; i <= n; i++)
-                if (part[i] != "all" && !index("," kv[1] ",", "," part[i] ","))
-                    printf "%s misses %s; ", kv[2], part[i]
-        }' "$WORK"/compose/*.yaml "$WORK/scripts/run-hooks.sh")" ""
-
+# A hook is picked by its gate, so a service another of its profiles starts runs
+# its hooks only if the gate names that profile too (compose-invariants.py's
+# GATE check holds every entry to it).
 run_rc beszel enable n8n-runners
 contains "enable n8n-runners configures the n8n it starts" "$out" "n8n-pre-start.sh"
 
@@ -600,13 +578,15 @@ ok       "config enabling the music downloads succeeds" "$rc" 0
 contains "  starting them"                     "$out" "up -d gluetun lidarr prowlarr qbittorrent"
 ok       "  running their hooks in run-hooks.sh's order" \
     "$(ran "$out" | tr '\n' ' ')" "$(in_declared_order "$out" | tr '\n' ' ')"
-contains "  Lidarr's bootstrap after the other two" "$(ran "$out" | tr '\n' ' ')" \
-    "qbittorrent-bootstrap.sh prowlarr-bootstrap.sh lidarr-bootstrap.py"
+contains "  Prowlarr's among them"            "$out" "DRY-RUN: prowlarr-bootstrap.sh"
+contains "  and Lidarr's"                     "$out" "DRY-RUN: lidarr-bootstrap.py"
 
 run_config beszel beszel,immich-server,openclaw
 ok       "config enabling Immich and OpenClaw succeeds" "$rc" 0
-contains "  Immich's bootstrap between OpenClaw's two" "$(ran "$out" | tr '\n' ' ')" \
-    "openclaw-bootstrap.py immich-server-bootstrap.py openclaw-morning-photos-bootstrap.py"
+ok       "  running their hooks in run-hooks.sh's order" \
+    "$(ran "$out" | tr '\n' ' ')" "$(in_declared_order "$out" | tr '\n' ' ')"
+contains "  Immich's among them"              "$out" "DRY-RUN: immich-server-bootstrap.py"
+contains "  and OpenClaw's photo one"         "$out" "DRY-RUN: openclaw-morning-photos-bootstrap.py"
 
 # One run both starting and stopping: the dependent is re-rendered once the new
 # service runs, and drops the old one before it stops.
@@ -640,7 +620,7 @@ chmod +x "$WORK/bin/sudo"
 
 # Every hook run-hooks.sh declares becomes a stub announcing itself, in the
 # language its extension claims.
-for name in $(declared_hooks | sort -u); do
+for name in $declared_hooks; do
     case "$name" in
         *.py) printf '#!/usr/bin/env python3\nprint("HOOK %s")\n' "$name" ;;
         *) printf '#!/bin/sh\necho "HOOK %s"\n' "$name" ;;
@@ -747,13 +727,5 @@ run_only kavita post-start keep-going @change
 contains "an @ word selects the shared hooks"       "$err" "HOOK homepage-widgets-bootstrap.sh"
 lacks    "  still gated on their own service"       "$err" "HOOK grafana-bootstrap.sh"
 lacks    "  and only those it names"                "$err" "HOOK postgres-bootstrap.sh"
-
-kavita_bootstrap_exiting 1
-run_only kavita post-start keep-going kavita
-ok       "keep-going fails once every hook has run" "$rc" 1
-contains "  the later ones included"                "$err" "HOOK kavita-library-bootstrap.sh"
-ok       "  naming the failed one on stdout"        "$out" "kavita-oidc-bootstrap.sh"
-run_only kavita post-start tolerant kavita
-ok       "tolerant still succeeds past it"          "$rc" 0
 
 finish

@@ -114,6 +114,9 @@ DEPENDABOT_DEFAULT_REGISTRIES = {"docker.io", "ghcr.io", "lscr.io"}
 # gitignored DATA_LOCATION default, neither of which can hold a build context.
 SKIP_DIRS = {".git", "data", "node_modules", "__pycache__"}
 
+# The words a run-hooks.sh gate may carry besides profiles: the shared hooks
+# scripts/services.sh runs on an enable or on any change.
+HOOK_MARKS = {"@enable", "@change"}
 
 def yaml_files(base):
     """Every YAML file directly in one directory, both spellings of the suffix.
@@ -883,8 +886,6 @@ def recreate_mapping_gaps(repo_dir, services):
     classified = (lists["SHARED_START_PATH"] | lists["HOST_ONLY"]
                   | {entry.partition(":")[0] for entry in lists["SCRIPT_ALIASES"]})
     for script in sorted(scripts):
-        # Longest service name prefixing it, the rule changed-services.sh's
-        # script_owner applies so beszel-agent-* does not also read as beszel's.
         if any(script.startswith(f"{service}-") for service in services):
             continue
         if script in classified:
@@ -900,32 +901,47 @@ def recreate_mapping_gaps(repo_dir, services):
     return messages
 
 
-def unit_gate_gaps(repo_dir, services):
-    """Every systemd ExecCondition gate names each profile that starts its service.
+def gate_gaps(repo_dir, services):
+    """Every gate names each profile that starts its service, and only profiles.
 
-    COMPOSE_PROFILES records what was asked for, and compose starts more:
-    tuwunel runs under openclaw too. A gate naming tuwunel alone skips the unit
-    on exactly the hosts where openclaw brought it up (run-if-enabled.sh's
-    header). A gate name no profile carries is a typo that skips it everywhere.
+    A gate is what a run-hooks.sh entry or a systemd ExecCondition checks
+    COMPOSE_PROFILES against, and COMPOSE_PROFILES records what was asked for
+    while compose starts more: tuwunel runs under openclaw too, n8n under
+    n8n-runners. A gate naming one of those profiles skips its hook or unit on
+    exactly the hosts where the other brought the service up, and a name no
+    profile carries is a typo that skips it everywhere. A run-hooks.sh entry is
+    for the service its script is named after (the longest prefix), a unit for
+    the services its gate names; an unknown @ word drops a hook from every
+    enable and change.
     """
     messages = []
-    known = {profile for service in services.values() for profile in service["profiles"]}
+    gates = []
+    source = Path(repo_dir, "scripts/run-hooks.sh").read_text()
+    for gate, script in re.findall(r"^([a-z0-9,@-]+):([a-z0-9-]+\.(?:sh|py))$", source, re.M):
+        words = gate.split(",")
+        for mark in sorted({word for word in words if word.startswith("@")} - HOOK_MARKS):
+            messages.append(f"{script} gates on {mark}, which is not one of {', '.join(sorted(HOOK_MARKS))}")
+        profiles = [word for word in words if not word.startswith("@")]
+        owners = [name for name in services if script.startswith(f"{name}-")]
+        gates.append((script, profiles, [max(owners, key=len)] if owners and profiles else []))
     for unit in sorted(Path(repo_dir, "config/systemd/system").glob("*.service")):
         for line in unit.read_text().splitlines():
             match = re.match(r"ExecCondition=.*run-if-enabled\.sh\s+(\S+)\s*$", line)
-            if not match:
-                continue
-            gate = set(match.group(1).split(","))
-            for name in sorted(gate):
-                if name not in known:
-                    messages.append(f"{unit.name} gates on {name}, which no service's profiles name")
-                elif name in services:
-                    missing = set(services[name]["profiles"]) - gate - {"all"}
-                    if missing:
-                        messages.append(
-                            f"{unit.name} gates on {name}, which {', '.join(sorted(missing))} "
-                            "starts too: name every profile that starts it"
-                        )
+            if match:
+                profiles = match.group(1).split(",")
+                gates.append((unit.name, profiles, [name for name in profiles if name in services]))
+
+    known = {profile for service in services.values() for profile in service["profiles"]}
+    for where, profiles, owners in gates:
+        for name in sorted(set(profiles) - known):
+            messages.append(f"{where} gates on {name}, which no service's profiles name")
+        for owner in owners:
+            missing = set(services[owner]["profiles"]) - set(profiles) - {"all"}
+            if missing:
+                messages.append(
+                    f"{where} gates on {','.join(profiles)}, but {', '.join(sorted(missing))} "
+                    f"starts {owner} too: name every profile that starts it"
+                )
     return messages
 
 
@@ -979,7 +995,7 @@ def main():
     for message in recreate_mapping_gaps(repo_dir, services):
         report("RECREATE", message)
 
-    for message in unit_gate_gaps(repo_dir, services):
+    for message in gate_gaps(repo_dir, services):
         report("GATE", message)
 
     for message in script_image_pins(repo_dir, services):
