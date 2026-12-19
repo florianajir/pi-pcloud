@@ -36,16 +36,8 @@ yn() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
 # The snippet is eval'd in a subshell so it sees the functions sourced above
 # and its die() cannot take this script down with it.
 expect_die() {
-    desc="$1"
-    needle="$2"
     out="$( ( eval "$3" ) 2>&1 || true )"
-    case "$out" in
-        *"$needle"*) pass=$((pass + 1)) ;;
-        *)
-            fail=$((fail + 1))
-            printf 'FAIL %s\n  wanted substring [%s]\n  got [%s]\n' "$desc" "$needle" "$out"
-            ;;
-    esac
+    contains "$1" "$out" "$2"
 }
 
 # --- the .env value rule, as install.sh sees it through scripts/lib.sh -------

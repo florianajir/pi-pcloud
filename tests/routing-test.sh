@@ -25,14 +25,7 @@ project() {
 
 # refuses <label> <needle> <outside-ip> <render-json>
 refuses() {
-    _got="$(printf '%s' "$4" | python3 "$TESTS_DIR/traefik-routers.py" "$3" 2>&1 >/dev/null || true)"
-    case "$_got" in
-        *"$2"*) pass=$((pass + 1)) ;;
-        *)
-            fail=$((fail + 1))
-            printf 'FAIL %s\n  got  [%s]\n  want [*%s*]\n' "$1" "$_got" "$2"
-            ;;
-    esac
+    contains "$1" "$(printf '%s' "$4" | python3 "$TESTS_DIR/traefik-routers.py" "$3" 2>&1 >/dev/null || true)" "$2"
 }
 
 # The parts of a render that are not about any one router: the two ip

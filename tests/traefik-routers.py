@@ -25,6 +25,8 @@ import json
 import re
 import sys
 
+from testlib import labels_of
+
 # Entrypoints that are not published to the LAN, so a router there is reachable
 # by nothing a probe can be: `traefik` serves api@internal to Homepage's widget.
 INTERNAL_ENTRYPOINTS = {"traefik"}
@@ -50,13 +52,6 @@ MATCHER = re.compile(r"(!\s*)?(Host|PathPrefix|Path)\(\s*`([^`]+)`")
 
 ROUTER_LABEL = re.compile(r"traefik\.http\.routers\.([^.]+)\.(rule|entrypoints|middlewares)$")
 ALLOWLIST_LABEL = re.compile(r"traefik\.http\.middlewares\.([^.]+)\.ipallowlist\.sourcerange$")
-
-
-def labels_of(service):
-    labels = service.get("labels") or {}
-    if isinstance(labels, list):
-        return dict(item.split("=", 1) for item in labels if "=" in item)
-    return labels
 
 
 def pinned_addresses(service):

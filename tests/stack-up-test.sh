@@ -62,13 +62,10 @@ for path in "$REPO_DIR"/scripts/*-pre-start.sh "$REPO_DIR"/scripts/*-pre-start.p
         *) wrapper="" ;;
     esac
 
-    if printf '%s\n' "$declared" | grep -qx "$name"; then
-        pass=$((pass + 1))
-    elif [ -n "$wrapper" ] && printf '%s\n' "$declared" | grep -qx "$wrapper"; then
-        pass=$((pass + 1))
+    if printf '%s\n' "$declared" | grep -qxF -e "$name" ${wrapper:+-e "$wrapper"}; then
+        passed
     else
-        fail=$((fail + 1))
-        printf 'FAIL %s is in scripts/ but run-hooks.sh never runs it\n' "$name"
+        failed "$name is in scripts/ but run-hooks.sh never runs it"
     fi
 done
 
@@ -87,13 +84,7 @@ done
 for path in "$REPO_DIR"/scripts/*-pre-start.sh "$REPO_DIR"/scripts/*-pre-start.py \
              "$REPO_DIR"/scripts/*bootstrap.sh "$REPO_DIR"/scripts/*bootstrap.py; do
     grep -qE 'safe_chmod[ (](0o)?6[0-7][0-7]' "$path" || continue
-    name="$(basename "$path")"
-    if grep -q 'fix_ownership' "$path"; then
-        pass=$((pass + 1))
-    else
-        fail=$((fail + 1))
-        printf 'FAIL %s writes a 0600 file and never calls fix_ownership\n' "$name"
-    fi
+    check "$(basename "$path") writes a 0600 file and never calls fix_ownership" grep -q 'fix_ownership' "$path"
 done
 
 # The agentgateway LLM key is stored bare - 64 hex characters, no prefix - and

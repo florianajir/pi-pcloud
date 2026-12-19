@@ -21,7 +21,6 @@ image or the plugin changes.
 """
 
 import json
-import os
 import re
 import secrets
 import subprocess
@@ -31,6 +30,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from testlib import ensure_image, pinned_image
 
 ROOT = Path(__file__).resolve().parent.parent
 # The same pattern the plugin reads the token with.
@@ -53,31 +54,6 @@ def check(label, ok, got=""):
         failed += 1
         print(f"FAIL {label}" + (f"\n  got [{got}]" if got != "" else ""))
     return ok
-
-
-def pinned_image():
-    image = os.environ.get("MAIGRET_CONTRACT_IMAGE", "")
-    if image:
-        return image
-    compose = ["docker", "compose", "--env-file", "/dev/null", "-f", str(ROOT / "compose.yaml")]
-    rendered = subprocess.run(
-        [*compose, "config", "--format", "json"],
-        env={**os.environ, "COMPOSE_PROFILES": "maigret", "DATA_LOCATION": "/nonexistent/maigret-contract"},
-        capture_output=True,
-        text=True,
-    )
-    try:
-        return json.loads(rendered.stdout)["services"]["maigret"]["image"]
-    except (json.JSONDecodeError, KeyError):
-        sys.exit("maigret-api-contract: could not read the maigret image from compose.yaml")
-
-
-def ensure_image(image):
-    if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0:
-        return
-    print(f"pulling {image}")
-    if subprocess.run(["docker", "pull", "-q", image], capture_output=True).returncode != 0:
-        sys.exit(f"maigret-api-contract: could not pull {image}")
 
 
 def start_container(image, name, network):
@@ -220,7 +196,7 @@ def run(base):
 
 
 def main():
-    image = pinned_image()
+    image = pinned_image("maigret", "MAIGRET_CONTRACT_IMAGE")
     ensure_image(image)
     print(f"maigret-api-contract: {image}")
     suffix = secrets.token_hex(4)

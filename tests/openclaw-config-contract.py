@@ -65,6 +65,8 @@ import urllib.parse
 from datetime import UTC, datetime
 from pathlib import Path
 
+from testlib import ensure_image, pinned_image
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 _spec = importlib.util.spec_from_file_location("openclaw_pre_start", ROOT / "scripts" / "openclaw-pre-start.py")
@@ -161,31 +163,6 @@ FIXTURES = {
         },
     ),
 }
-
-
-def pinned_image():
-    image = os.environ.get("OPENCLAW_CONTRACT_IMAGE", "")
-    if image:
-        return image
-    compose = ["docker", "compose", "--env-file", "/dev/null", "-f", str(ROOT / "compose.yaml")]
-    rendered = subprocess.run(
-        [*compose, "config", "--format", "json"],
-        env={**os.environ, "COMPOSE_PROFILES": "openclaw", "DATA_LOCATION": "/nonexistent/openclaw-contract"},
-        capture_output=True,
-        text=True,
-    )
-    try:
-        return json.loads(rendered.stdout)["services"]["openclaw"]["image"]
-    except (json.JSONDecodeError, KeyError):
-        sys.exit("openclaw-config-contract: could not read the openclaw image from compose.yaml")
-
-
-def ensure_image(image):
-    if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0:
-        return
-    print(f"pulling {image}")
-    if subprocess.run(["docker", "pull", "-q", image], capture_output=True).returncode != 0:
-        sys.exit(f"openclaw-config-contract: could not pull {image}")
 
 
 def docker_args(env=(), entrypoint="node", mounts=MOUNTS, network="none"):
@@ -1494,7 +1471,7 @@ def check_voice_replies(image):
     return False
 
 def main():
-    image = pinned_image()
+    image = pinned_image("openclaw", "OPENCLAW_CONTRACT_IMAGE")
     ensure_image(image)
     print(f"checking against {image}; doctor takes about a minute per config", flush=True)
     imports_ok = check_image_imports(image)

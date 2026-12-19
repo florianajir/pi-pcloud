@@ -49,15 +49,12 @@ out="$(DATA_LOCATION=/nonexistent/compose-test COMPOSE_PROFILES="$PROFILES" \
 # Each category is a class of drift, so a failure names every instance rather
 # than only the first.
 none() {
-    _label="$1"
-    _prefix="$2"
-    _hits="$(printf '%s\n' "$out" | grep "^$_prefix " || true)"
+    _hits="$(printf '%s\n' "$out" | grep "^$2 " || true)"
     if [ -z "$_hits" ]; then
-        pass=$((pass + 1))
+        passed
     else
-        fail=$((fail + 1))
-        printf 'FAIL %s\n' "$_label"
-        printf '%s\n' "$_hits" | sed "s/^$_prefix /  /"
+        failed "$1"
+        printf '%s\n' "$_hits" | sed "s/^$2 /  /"
     fi
 }
 
@@ -162,17 +159,9 @@ none "every image pin and Dockerfile sits where Dependabot will look for it" DEP
 # that is broken on purpose, one category at a time.
 
 catches() {
-    _label="$1"
-    _prefix="$2"
-    _json="$3"
-    _got="$(printf '%s' "$_json" | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" \
-        | grep -c "^$_prefix " || true)"
-    if [ "$_got" -gt 0 ]; then
-        pass=$((pass + 1))
-    else
-        fail=$((fail + 1))
-        printf 'FAIL %s (the checker reported nothing)\n' "$_label"
-    fi
+    _got="$(printf '%s' "$3" | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" \
+        | grep -c "^$2 " || true)"
+    check "$1 (the checker reported nothing)" [ "$_got" -gt 0 ]
 }
 
 catches "a service_healthy wait on a service with no healthcheck" HEALTH '{"services":{
@@ -274,29 +263,40 @@ ok "a unit gate naming no profile at all is reported" \
 ok "a hook gate naming no profile at all is reported" \
     "$(printf '%s\n' "$typo_out" | grep -c "^GATE kavita-pre-start.sh gates on kavita, which no service's profiles name")" 1
 
+# The categories below read the repository, not the render, so each takes a
+# copy of what every category reads, with one thing broken in it.
+# Usage: fixture_tree -> the copy's directory
+fixture_tree() {
+    _tree="$(mktemp -d)"
+    mkdir -p "$_tree/compose" "$_tree/config/postgres" "$_tree/scripts"
+    cp "$REPO_DIR/compose.yaml" "$_tree/compose.yaml"
+    cp "$REPO_DIR"/compose/*.yaml "$_tree/compose/"
+    cp "$REPO_DIR/config/postgres/init-databases.sh" "$_tree/config/postgres/"
+    cp "$REPO_DIR/scripts/run-hooks.sh" "$_tree/scripts/"
+    printf '%s\n' "$_tree"
+}
+
+# The checker's findings on a tree, for a render whose one service breaks
+# nothing: whatever it reports comes from the tree.
+# Usage: tree_findings <tree>
+tree_findings() {
+    printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
+        | python3 "$TESTS_DIR/compose-invariants.py" "$1"
+}
+
 # An @ word run-hooks.sh does not define is a hook make enable, disable and
 # config never run, so a tree with one misspelt must be reported.
-marked="$(mktemp -d)"
-mkdir -p "$marked/compose" "$marked/config/postgres" "$marked/scripts"
-cp "$REPO_DIR/compose.yaml" "$marked/compose.yaml"
-cp "$REPO_DIR"/compose/*.yaml "$marked/compose/"
-cp "$REPO_DIR/config/postgres/init-databases.sh" "$marked/config/postgres/"
+marked="$(fixture_tree)"
 sed 's/^@change:homepage-widgets-bootstrap\.sh$/@chnage:homepage-widgets-bootstrap.sh/' \
     "$REPO_DIR/scripts/run-hooks.sh" >"$marked/scripts/run-hooks.sh"
 ok "a hook gate with an unknown @ word is reported" \
-    "$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
-        | python3 "$TESTS_DIR/compose-invariants.py" "$marked" \
+    "$(tree_findings "$marked" \
         | grep -c '^GATE homepage-widgets-bootstrap.sh gates on @chnage, which is not one of @change, @enable' || true)" 1
 rm -rf "$marked"
 
 # PIN reads scripts/, so it takes a tree holding one hook with a copied pin and
 # a usage comment naming the same image, which must not count.
-pinned="$(mktemp -d)"
-mkdir -p "$pinned/compose" "$pinned/config/postgres" "$pinned/scripts"
-cp "$REPO_DIR/compose.yaml" "$pinned/compose.yaml"
-cp "$REPO_DIR"/compose/*.yaml "$pinned/compose/"
-cp "$REPO_DIR/config/postgres/init-databases.sh" "$pinned/config/postgres/"
-cp "$REPO_DIR/scripts/run-hooks.sh" "$pinned/scripts/"
+pinned="$(fixture_tree)"
 printf '%s\n' '# e.g. somewhere/thing:0.9' 'IMAGE="${IMAGE:-somewhere/thing:1.0}"' >"$pinned/scripts/thing-pre-start.sh"
 pin_out="$(printf '%s' '{"services": {"thing": {"image": "somewhere/thing:1.2@sha256:00"}}}' \
     | python3 "$TESTS_DIR/compose-invariants.py" "$pinned" | grep '^PIN ' || true)"
@@ -304,58 +304,28 @@ rm -rf "$pinned"
 ok "a hook that copies a compose pin is reported, its comments are not" \
     "$pin_out" "PIN scripts/thing-pre-start.sh:2 pins somewhere/thing:1.0 a second time, where no image bump reaches it: read compose's pin with lib.sh compose_service_image"
 
-# LAYOUT reads the repository, not the render, so it takes a broken copy of the
-# repository rather than a broken JSON document: one anchor edited in one domain
-# file, which is exactly the drift the duplicated preamble invites.
-drifted="$(mktemp -d)"
-mkdir -p "$drifted/compose" "$drifted/config/postgres" "$drifted/scripts"
-cp "$REPO_DIR/compose.yaml" "$drifted/compose.yaml"
-cp "$REPO_DIR"/compose/*.yaml "$drifted/compose/"
-cp "$REPO_DIR/config/postgres/init-databases.sh" "$drifted/config/postgres/"
-cp "$REPO_DIR/scripts/run-hooks.sh" "$drifted/scripts/"
+# LAYOUT: one anchor edited in one domain file, which is exactly the drift the
+# duplicated preamble invites.
+drifted="$(fixture_tree)"
 sed -i 's/^x-cpu-prio-batch: &cpu-prio-batch .*$/x-cpu-prio-batch: \&cpu-prio-batch 999/' \
     "$drifted/compose/compose-media.yaml"
-drift_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$drifted" | grep -c '^LAYOUT ' || true)"
+drift_hits="$(tree_findings "$drifted" | grep -c '^LAYOUT ' || true)"
 rm -rf "$drifted"
-if [ "$drift_hits" -gt 0 ]; then
-    pass=$((pass + 1))
-else
-    fail=$((fail + 1))
-    printf 'FAIL a preamble copy that drifted from compose.yaml (the checker reported nothing)\n'
-fi
+check "a preamble copy that drifted from compose.yaml (the checker reported nothing)" [ "$drift_hits" -gt 0 ]
 
 # Same, for a profile list that leaves out the catch-all.
-outside="$(mktemp -d)"
-mkdir -p "$outside/compose" "$outside/config/postgres" "$outside/scripts"
-cp "$REPO_DIR/compose.yaml" "$outside/compose.yaml"
-cp "$REPO_DIR"/compose/*.yaml "$outside/compose/"
-cp "$REPO_DIR/config/postgres/init-databases.sh" "$outside/config/postgres/"
-cp "$REPO_DIR/scripts/run-hooks.sh" "$outside/scripts/"
+outside="$(fixture_tree)"
 sed -i 's/profiles: \["kapowarr", "all"\]/profiles: ["kapowarr"]/' "$outside/compose/compose-media.yaml"
-outside_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$outside" | grep -c '^LAYOUT .*without "all"' || true)"
+outside_hits="$(tree_findings "$outside" | grep -c '^LAYOUT .*without "all"' || true)"
 rm -rf "$outside"
-if [ "$outside_hits" -gt 0 ]; then
-    pass=$((pass + 1))
-else
-    fail=$((fail + 1))
-    printf 'FAIL a profiles list without "all" (the checker reported nothing)\n'
-fi
+check 'a profiles list without "all" (the checker reported nothing)' [ "$outside_hits" -gt 0 ]
 
-# RECREATE reads the repository as well. The fixture is the real tree with one
-# unowned file added, because the check's whole job is to notice a *new* path
-# that follows no convention - and a `none` assertion above passing could
-# equally mean the checker never looked.
-unowned="$(mktemp -d)"
-mkdir -p "$unowned/compose" "$unowned/scripts" "$unowned/config/postgres" "$unowned/config/notaservice"
-# The compose files come along because LAYOUT reads them unconditionally; this
-# fixture is about RECREATE, and it only greps for that category.
-cp "$REPO_DIR/compose.yaml" "$unowned/compose.yaml"
-cp "$REPO_DIR"/compose/*.yaml "$unowned/compose/"
+# RECREATE: the real tree with one unowned file added, because the check's
+# whole job is to notice a *new* path that follows no convention - and a `none`
+# assertion above passing could equally mean the checker never looked.
+unowned="$(fixture_tree)"
+mkdir -p "$unowned/config/notaservice"
 cp "$REPO_DIR/scripts/changed-services.sh" "$unowned/scripts/"
-cp "$REPO_DIR/config/postgres/init-databases.sh" "$unowned/config/postgres/"
-cp "$REPO_DIR/scripts/run-hooks.sh" "$unowned/scripts/"
 touch "$unowned/config/notaservice/settings.yaml"
 # A checkout, because the convention half of RECREATE reads `git ls-files`:
 # outside one, tracked_files() returns None and the check returns before it has
@@ -364,15 +334,9 @@ touch "$unowned/config/notaservice/settings.yaml"
 # exactly the wrong reason, so the count below is narrowed to the added file.
 git -C "$unowned" init -q >/dev/null 2>&1
 git -C "$unowned" add -A >/dev/null 2>&1
-unowned_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$unowned" | grep -c '^RECREATE .*notaservice' || true)"
+unowned_hits="$(tree_findings "$unowned" | grep -c '^RECREATE .*notaservice' || true)"
 rm -rf "$unowned"
-if [ "$unowned_hits" -gt 0 ]; then
-    pass=$((pass + 1))
-else
-    fail=$((fail + 1))
-    printf 'FAIL a config tree no service reads (the checker reported nothing)\n'
-fi
+check "a config tree no service reads (the checker reported nothing)" [ "$unowned_hits" -gt 0 ]
 
 # DEPENDABOT reads the repository too, so it takes the same treatment: a tree
 # holding one image pin, broken once per way the fetcher can be blinded.
@@ -398,19 +362,9 @@ dependabot_tree() {
 # reports unconditionally - which is exactly how the three fixtures below were
 # silently neutered when the Dockerfile half was added.
 dependabot_says() {
-    _label="$1"
-    _tree="$2"
-    _expect="$3"
-    _hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
-        | python3 "$TESTS_DIR/compose-invariants.py" "$_tree" \
-        | grep -cF -e "DEPENDABOT $_expect" || true)"
-    rm -rf "$_tree"
-    if [ "$_hits" -gt 0 ]; then
-        pass=$((pass + 1))
-    else
-        fail=$((fail + 1))
-        printf 'FAIL %s (no finding said: %s)\n' "$_label" "$_expect"
-    fi
+    _hits="$(tree_findings "$2" | grep -cF -e "DEPENDABOT $3" || true)"
+    rm -rf "$2"
+    check "$1 (no finding said: $3)" [ "$_hits" -gt 0 ]
 }
 
 blind() {
@@ -461,8 +415,7 @@ control="$(mktemp -d)"
 dependabot_tree "$control"
 cp "$REPO_DIR"/compose/*.yaml "$control/compose/"
 cp "$REPO_DIR/.github/dependabot.yml" "$control/.github/dependabot.yml"
-control_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$control" | grep -c '^DEPENDABOT ' || true)"
+control_hits="$(tree_findings "$control" | grep -c '^DEPENDABOT ' || true)"
 rm -rf "$control"
 ok "the tree the DEPENDABOT fixtures start from is itself clean" "$control_hits" 0
 
@@ -524,10 +477,9 @@ ci_profiles="$(DATA_LOCATION=/nonexistent/compose-test COMPOSE_PROFILES=all,ci-e
     | python3 "$TESTS_DIR/ci-profiles.py" 2>"$ci_errors")" || true
 
 if [ -n "$ci_profiles" ]; then
-    pass=$((pass + 1))
+    passed
 else
-    fail=$((fail + 1))
-    printf 'FAIL the profile list CI starts could not be computed\n'
+    failed "the profile list CI starts could not be computed"
     sed 's/^/  /' "$ci_errors"
     sed 's/^/  /' "$render_errors"
 fi
@@ -550,17 +502,7 @@ ok "and never for the catch-all, which would re-enable them" \
 # clean stack. So hand it renderings that are wrong on purpose.
 
 refuses() {
-    _label="$1"
-    _needle="$2"
-    _json="$3"
-    _got="$(printf '%s' "$_json" | python3 "$TESTS_DIR/ci-profiles.py" 2>&1 >/dev/null || true)"
-    case "$_got" in
-        *"$_needle"*) pass=$((pass + 1)) ;;
-        *)
-            fail=$((fail + 1))
-            printf 'FAIL %s\n  got  [%s]\n  want [*%s*]\n' "$_label" "$_got" "$_needle"
-            ;;
-    esac
+    contains "$1" "$(printf '%s' "$3" | python3 "$TESTS_DIR/ci-profiles.py" 2>&1 >/dev/null || true)" "$2"
 }
 
 # The failure this pays for: gluetun once listed `shelfmark` among its profiles,

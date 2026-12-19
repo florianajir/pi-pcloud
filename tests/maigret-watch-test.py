@@ -9,19 +9,13 @@ import json
 import sys
 from pathlib import Path
 
+from testlib import check, finish
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 spec = importlib.util.spec_from_file_location("maigret_watch", ROOT / "scripts" / "maigret-watch.py")
 watch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(watch)
-
-failures = []
-
-
-def check(condition, message):
-    if not condition:
-        failures.append(message)
-        print(f"  FAIL {message}")
 
 
 def ndjson_line(site, url, username, status="Claimed", similar=False, ids=None):
@@ -155,10 +149,7 @@ def main():
     for test in (test_household, test_parse_breaches, test_claimed_accounts, test_merge_and_news,
                  test_false_positive_memory, test_message):  # fmt: skip
         test()
-    if failures:
-        print(f"maigret-watch-test: {len(failures)} failed")
-        sys.exit(1)
-    print("maigret-watch-test: all passed")
+    finish()
 
 
 if __name__ == "__main__":
