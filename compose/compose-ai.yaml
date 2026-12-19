@@ -438,8 +438,7 @@ services:
       - "traefik.http.routers.agentgateway.tls=true"
       - "traefik.http.services.agentgateway.loadbalancer.server.port=4000"
     cpu_shares: *cpu-prio-idle
-    # The LLM route buffers whole request bodies, up to the 32 MiB
-    # frontendPolicies limit.
+    # LLM requests buffer whole bodies, up to agentgateway's 32 MiB default.
     mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize
 

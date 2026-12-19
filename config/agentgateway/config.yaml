@@ -81,15 +81,17 @@ llm:
   providers: []
   virtualModels: []
 # Groq and OpenRouter on their own paths, because the llm: section matches on
-# model *name*: its /v1/models never lists a provider's live catalogue, only
-# what the gateway itself knows of a wildcard (docs/AI.md). A top-level route
-# can, because policies.ai.routes maps a URL suffix to a handler -
+# model *name*: its /v1/models expands a wildcard from the gateway's built-in
+# catalogue - a list fixed at each release for Groq, nothing for OpenRouter -
+# never from the provider's live one (docs/AI.md). A top-level route can,
+# because policies.ai.routes maps a URL suffix to a handler -
 # /chat/completions stays `completions` (parsed, so tokenisation and budgets
 # still apply) while /models is `passthrough`. The `models` handler would
 # synthesise the list locally, but answers `501 Route 'Models' not implemented`.
 #
-# The cost: these routes are invisible to the UI, which lists only providers and
-# models. A third one is a file edit, not a form. See docs/AI.md.
+# The cost: upstream discourages an `ai` backend on a route in favour of
+# llm.models, and the UI shows these routes read-only as "legacy LLM backend".
+# A third one is a file edit, not a form. See docs/AI.md.
 routes:
   - name: groq
     gateways: default
@@ -192,8 +194,10 @@ routes:
               formats:
                 - type: completions
   # The family assistant's model chain (compose/compose-ai.yaml, openclaw). A
-  # route of its own rather than an llm: virtualModel: every llm: model is
-  # listed on /v1/models, so Open WebUI would offer it to everyone. The key
+  # route of its own rather than an llm: virtualModel: a virtual model is listed
+  # on /v1/models to every key without `allowedModels`, an allow-list with no
+  # exclusion, so hiding it from Open WebUI, Trilium and n8n would mean listing
+  # here every model their keys may use, UI-added ones included. The key
   # below is valid here and nowhere else, and each provider names its own model,
   # so OpenClaw asks for `assistant` and never learns which one answered.
   #
@@ -317,11 +321,6 @@ mcp:
             # agentgateway-pre-start.sh writes a placeholder until
             # trilium-bootstrap.sh mints the real token; Trilium 401s it.
             Authorization: "${TRILIUM_ETAPI_TOKEN}"
-# Written by the UI alongside the LLM section above; the LLM path buffers whole
-# request bodies, and this is the default it would have set (32 MiB).
-frontendPolicies:
-  http:
-    maxBufferSize: 33554432
 ui:
   gateways: default
   policies:
