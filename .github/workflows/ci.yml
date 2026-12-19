@@ -313,6 +313,7 @@ jobs:
           # `create_host_path: false`: headscale binds their directory, and
           # headplane does not start in CI.
           test -f ./config/headplane/config.yaml
+          test -f ./config/headplane/headscale_api_key
           # Authelia mounts its whole secrets directory: no Vaultwarden secret belongs there.
           test -z "$(find /tmp/pi-pcloud-ci-data/authelia-config/secrets -name 'vaultwarden_admin_token*')"
           test -f ./config/headscale/config.yaml
