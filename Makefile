@@ -122,6 +122,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/install-system-test.sh
 	@sh tests/operator-commands-test.sh
 	@sh tests/uptime-kuma-watchdog-test.sh
+	@sh tests/ntfy-pre-start-test.sh
 	@sh tests/compose-test.sh
 	@sh tests/trilium-api-contract.sh
 	@python3 tests/shelfmark-epub-hook-test.py

@@ -181,7 +181,14 @@ network — add it to `redis`'s `networks` list if none matches.
 
 ## 6. ntfy
 
-For services that can push notifications:
+For services that can push notifications, add one line to `NTFY_PUBLISHERS` in
+`scripts/ntfy-pre-start.sh`: the account, the topic matching the alert class
+(monitoring / downloads / security / watches), and a token label if the service
+signs in with a token rather than a password. That line is the account, its
+access rule, and its place in `make rotate-secret TARGET=ntfy`, which re-runs the
+service's hooks. Its hook reads `NTFY_<SERVICE>_PASSWORD` (or `_TOKEN`) and
+`NTFY_<TOPIC>_TOPIC` from `config/ntfy/ntfy.env`; a service that takes them from
+its environment instead loads the file whole:
 
 ```yaml
 networks: [..., ntfy]
@@ -191,8 +198,6 @@ env_file:
 extra_hosts:
   - "ntfy.${HOST_NAME:-pi.lan}:172.30.11.1"
 ```
-
-Send to the topic matching the alert class (monitoring / downloads / security).
 
 ## 7. Uptime Kuma
 

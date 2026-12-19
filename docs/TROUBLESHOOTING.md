@@ -205,7 +205,7 @@ docker compose logs nextcloud | grep -i mail
 
 **Beszel agent not reporting.** `docker compose logs beszel-agent`; `WebSocket connected` is the positive signal. The agent reaches the hub through Traefik from `HOST_LAN_IP` ([Monitoring → Beszel](MONITORING.md#beszel--the-hardware)), so a wrong `HOST_LAN_IP`, or a `lan` allowlist that no longer covers the host, leaves it unconnected. Restarting `beszel-agent` usually brings back a system the hub shows offline.
 
-**ntfy pushes nothing.** The topics are the constants at the top of `scripts/ntfy-pre-start.sh`. Publish a test as `ADMIN_USER`, since anonymous access is `deny-all` (curl prompts for the password):
+**ntfy pushes nothing.** Each publisher's topic is in the `NTFY_PUBLISHERS` table at the top of `scripts/ntfy-pre-start.sh`. Publish a test as `ADMIN_USER`, since anonymous access is `deny-all` (curl prompts for the password):
 
 ```bash
 curl -u "<ADMIN_USER>" -d "test alert" https://ntfy.<HOST_NAME>/monitoring
