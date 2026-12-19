@@ -8,7 +8,7 @@ Headscale is a self-hosted Tailscale control plane: the official Tailscale clien
 | **headplane** | `https://headscale.<HOST_NAME>/admin` | Admin web UI: LAN-only, `admin` group, 2FA, and out of reach through the tailnet from outside ([why](#remote-networks-numbered-like-yours)). The bare `https://headscale.<HOST_NAME>/` redirects here |
 | **tailscale** | The Pi's own node, on the host network | WireGuard on `41641/udp` |
 
-The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --accept-routes --ssh`, so the exit node, LAN access and the Tailscale SSH server need nothing more on the Pi. On each start, `scripts/headscale-init.sh` does whatever is missing: it creates the Headscale user named after `EMAIL`, enrols the Pi with a 30-minute preauth key tagged `tag:router`, and provisions Headplane's API key and config, which holds a reusable one-year preauth key for Headplane's agent. The policy's `autoApprovers` approve `tag:router`'s LAN route and exit node.
+The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --accept-routes`, so the exit node and LAN access need nothing more on the Pi. On each start, `scripts/headscale-init.sh` does whatever is missing: it creates the Headscale user named after `EMAIL`, enrols the Pi with a 30-minute preauth key tagged `tag:router`, and provisions Headplane's API key and config, which holds a reusable one-year preauth key for Headplane's agent. The policy's `autoApprovers` approve `tag:router`'s LAN route and exit node.
 
 ## Connecting a device
 
@@ -91,7 +91,7 @@ docker compose exec headscale headscale nodes delete --identifier <node_id>
 make headscale-reset       # wipe ALL nodes, preauth keys and IP allocations — destructive
 ```
 
-The ACL policy is HuJSON, loaded from `config/headscale/policy.hujson` (`policy.mode: file`). `scripts/headscale-pre-start.sh` renders it from `config/headscale/policy.hujson.template` on every start, so edit the template, then run `make update`. The shipped policy accepts all traffic between devices, the advertised LAN subnet included, and its `ssh` rule lets each user reach their own devices (`autogroup:self`) as root or any non-root account. Syntax: the [Headscale docs](https://headscale.net/).
+The ACL policy is HuJSON, loaded from `config/headscale/policy.hujson` (`policy.mode: file`). `scripts/headscale-pre-start.sh` renders it from `config/headscale/policy.hujson.template` on every start, so edit the template, then run `make update`. The shipped policy accepts all traffic between devices, the advertised LAN subnet included. It has no `ssh` rule, so no node accepts a Tailscale SSH session, and Headplane's browser SSH console has nothing to open: reach the Pi with plain SSH. Syntax: the [Headscale docs](https://headscale.net/).
 
 ---
 
