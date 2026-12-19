@@ -71,12 +71,14 @@ A second, independent layer for the monitoring history: SQLite snapshots on
 ### PostgreSQL dumps
 
 `scripts/db-backup.sh` runs as a pre-snapshot hook and writes a plain-SQL `pg_dump` of
-each database as `<service>-sqlbkp_<timestamp>.bak`. `scripts/backrest-pre-start.sh`
-adds one such hook to the `s3-backup` plan for every database in `SERVICES`
-(`config/postgres/init-databases.sh`) that lacks one, on every start, and leaves the
-hooks already there as they are, edits made in the Backrest UI included. A failed
-`nextcloud` or `vaultwarden` dump fails the run; a failure of the others does not stop
-it. Nextcloud is in maintenance mode for the length of its dump.
+each database as `<service>-sqlbkp_<timestamp>.bak`. On every start,
+`scripts/backrest-pre-start.sh` adds one such hook to the `s3-backup` plan for every
+database in `SERVICES` (`config/postgres/init-databases.sh`) that has none. Any hook
+that runs `db-backup.sh <database>` counts, so one edited in the Backrest UI (another
+shell, an extra argument, a different error policy) is kept as it is. A hook deleted in
+the UI comes back on the next start; a dump stops for good only once its database is
+removed from `SERVICES` and its hook deleted. A failed `nextcloud` or `vaultwarden` dump fails the run; a failure of the
+others does not stop it. Nextcloud is in maintenance mode for the length of its dump.
 
 | Database | Dumps under `DATA_LOCATION` | Kept |
 |----------|-----------------------------|------|

@@ -3,8 +3,8 @@
 # s3-backup plan, one per service in init-databases.sh's SERVICES. The config is
 # rendered from the template in a scratch project, never read from the live
 # install: a fresh render gets every hook, an unchanged config is left in place,
-# an operator's edits survive, and a service added later gets its hook and
-# nothing else changes. A stub `docker` answers `ps` and records the restart.
+# an operator's edits survive, a deleted hook comes back, and a service added
+# later gets its hook and nothing else changes. A stub `docker` answers `ps` and records the restart.
 # Run with `make test`.
 set -eu
 
@@ -94,15 +94,29 @@ ok "  and Backrest is not restarted" "$(cat "$WORK/calls")" ""
 jq '(.plans[] | select(.id == "s3-backup")) |= (
         .retention.policyTimeBucketed.daily = 3
         | .hooks |= map(if .actionCommand.command == "/bin/sh /hooks/db-backup.sh nextcloud"
-                        then .onError = "ON_ERROR_IGNORE" else . end)
+                        then .onError = "ON_ERROR_IGNORE"
+                        elif .actionCommand.command == "/bin/sh /hooks/db-backup.sh paperless"
+                        then .actionCommand.command = "sh  /hooks/db-backup.sh paperless --verbose"
+                        else . end)
         | .hooks = [{conditions: ["CONDITION_SNAPSHOT_END"], onError: "ON_ERROR_IGNORE",
                      actionCommand: {command: "/bin/sh /hooks/db-backup.sh retired"}}] + .hooks)
     | .auth.disabled = false' "$CONFIG" >"$WORK/edited.json"
 cp "$WORK/edited.json" "$CONFIG"
 before="$(inode)"
 RUNNING=pi-backrest run_hook
-ok "an operator's edits are kept, a dump of a retired database included" "$(inode)" "$before"
+ok "an operator's edits are kept: policy, spelling, a retired database's dump" "$(inode)" "$before"
 ok "  untouched" "$(cmp -s "$CONFIG" "$WORK/edited.json" && echo same)" same
+ok "  and Backrest is not restarted" "$(cat "$WORK/calls")" ""
+
+# --- A deleted dump hook comes back on the next start ---
+jq '(.plans[] | select(.id == "s3-backup") | .hooks) |=
+        map(select(.actionCommand.command != "/bin/sh /hooks/db-backup.sh vaultwarden"))' \
+    "$WORK/edited.json" >"$CONFIG"
+RUNNING=pi-backrest run_hook
+ok "a deleted dump hook is added back" "$(dump_hooks | grep vaultwarden)" \
+    "ON_ERROR_FATAL /bin/sh /hooks/db-backup.sh vaultwarden"
+ok "  and Backrest restarts to load it" "$(cat "$WORK/calls")" "compose restart backrest"
+cp "$WORK/edited.json" "$CONFIG"
 
 # --- A service added to SERVICES later gets its hook, and only that ---
 sed -i 's/^SERVICES="\([^"]*\)"/SERVICES="\1 newdb"/' "$WORK/config/postgres/init-databases.sh"

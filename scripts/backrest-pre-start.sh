@@ -214,9 +214,11 @@ ensure_local_env_repo() {
 # One db-backup.sh hook in the s3-backup plan per Postgres-backed service, read
 # from init-databases.sh's SERVICES on every start: a service added there later
 # is dumped on an existing install too, whose config.json the template never
-# reaches again. Only a missing hook is added, before the error notification;
-# one the operator edited in the UI, or that dumps a database no longer listed
-# (its data is still in the cluster), stays as it is.
+# reaches again. A hook counts as the service's when it runs db-backup.sh with
+# the service as first argument, however the UI spelled the rest, and is kept
+# as it is. A deleted hook comes back on the next start; one for a database no
+# longer in SERVICES stays. A dump stops once its database leaves SERVICES and
+# its hook is deleted.
 #
 # A failed dump of these fails the snapshot rather than only being reported:
 # Vaultwarden's vault and Nextcloud's file index exist nowhere else.
@@ -231,10 +233,13 @@ ensure_db_dump_hooks() {
   [ -n "${services}" ] || die "no SERVICES list in config/postgres/init-databases.sh"
 
   # shellcheck disable=SC2086 # one database per argument
-  missing="$(jq -r --arg prefix "${DUMP_COMMAND} " '
-      [.plans[]? | select(.id == "s3-backup") | .hooks[]?.actionCommand.command] as $have
+  missing="$(jq -r '
+      [.plans[]? | select(.id == "s3-backup") | .hooks[]?.actionCommand.command // ""
+       | [splits("\\s+") | select(. != "")] as $words
+       | range(0; ($words | length) - 1) as $i
+       | select($words[$i] | endswith("db-backup.sh")) | $words[$i + 1]] as $dumped
       | if any(.plans[]?; .id == "s3-backup") then
-          [$ARGS.positional[] | select(($prefix + .) as $command | any($have[]; . == $command) | not)]
+          [$ARGS.positional[] | select(. as $service | any($dumped[]; . == $service) | not)]
           | join(" ")
         else "" end' "${CONFIG_FILE}" --args ${services})" ||
     die "could not read the s3-backup plan's hooks from ${CONFIG_FILE}"
