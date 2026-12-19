@@ -94,9 +94,9 @@ done
 
 # redis-pre-start.sh before authelia-pre-start.sh: the latter restarts Authelia
 # when configuration.yml changes, and that config carries the Redis password.
-# homepage-pre-start.sh after it too: homepage mounts the OIDC client secret
-# that one generates. postgres-pre-start.sh before lldap-pre-start.sh and
-# vaultwarden-pre-start.sh, which build their connection strings from the role
+# homepage-pre-start.sh and immich-server-pre-start.sh after it too: each
+# reads the OIDC client secret that one generates. postgres-pre-start.sh before
+# lldap-pre-start.sh and vaultwarden-pre-start.sh, which build their connection strings from the role
 # passwords the former writes, and before paperless-pre-start.py, which copies
 # one. paperless-pre-start.py before nextcloud-pre-start.sh: it creates the
 # directories Nextcloud binds and grants an ACL on.
@@ -106,6 +106,7 @@ PRE_START_HOOKS='
 redis-pre-start.sh
 @enable:authelia-pre-start.sh
 homepage-pre-start.sh
+immich-server:immich-server-pre-start.sh
 headscale-pre-start.sh
 postgres-pre-start.sh
 lldap-pre-start.sh

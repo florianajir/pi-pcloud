@@ -139,8 +139,11 @@ render, and never build a custom image for it.
 1. Declare the client in the template by copying an existing stanza: `__HOST_NAME__`,
    `{{ secret "/config/secrets/oidc_<id>_secret_hash" }}` and the service's real
    redirect URI.
-2. Add the client id to the `for client in` loop of `scripts/authelia-pre-start.sh`,
-   which mints the plaintext secret and its PBKDF2 hash on a fresh install.
+2. `scripts/authelia-pre-start.sh` reads that `client_secret` line and mints the
+   plaintext secret and its PBKDF2 hash. If a non-root uid in the container reads
+   the plaintext (Grafana's `$__file{}`), add the id to `WORLD_READABLE_CLIENTS`
+   there. Add the client to `docs/SECURITY.md`'s client table too: `make lint`
+   fails until you do.
 3. Mount `${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_<id>_secret.txt`
    read-only at `/run/secrets/oidc_<id>_secret` and hand it over in the first way
    the service supports:

@@ -125,6 +125,8 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/ntfy-pre-start-test.sh
 	@sh tests/backrest-pre-start-test.sh
 	@sh tests/postgres-bootstrap-test.sh
+	@sh tests/authelia-pre-start-test.sh
+	@sh tests/immich-server-pre-start-test.sh
 	@sh tests/compose-test.sh
 	@sh tests/trilium-api-contract.sh
 	@python3 tests/shelfmark-epub-hook-test.py

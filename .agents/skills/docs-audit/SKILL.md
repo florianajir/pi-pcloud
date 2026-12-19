@@ -39,8 +39,9 @@ never quote keys, secrets or tokens into a doc.
 
 - **Enumerations complete**: every compose service appears in README's stack table,
   ARCHITECTURE's roles table, and SECURITY's per-service table; every
-  `client_id` in the Authelia template appears in SECURITY's OIDC table with its
-  real scopes and `authorization_policy`.
+  `client_id` in the Authelia template appears in SECURITY's OIDC table
+  (`tests/docs-invariants.py` checks the list) with its real scopes and
+  `authorization_policy`.
 - **No invented values**: every IP, subnet, port, path, volume name, group name and
   timeout in a doc must exist in a config file. Grep the doc's literals against the
   repo; a value with no source is a fabrication to delete or fix.
