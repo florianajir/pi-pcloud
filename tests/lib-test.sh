@@ -95,19 +95,20 @@ ok "and the secret lands in it"         "$([ -n "$(value_of "$STRAY" STRAY_TOKEN
 # Under systemd it runs as root, and a directory it creates under config/ must
 # not stay root's. Recorded rather than observed: a non-root test cannot chown.
 
-# Usage: handed_back <file> - the paths given to fix_ownership, one per line.
+# Usage: handed_back <command> [args...] - the paths it gives fix_ownership, one per line.
 handed_back() {
     (
         fix_ownership() { printf '%s\n' "$1" >> "$WORK/handed"; }
         rm -f "$WORK/handed"
-        ensure_env_secrets "$1" OWNED_TOKEN >/dev/null 2>&1
+        "$@" >/dev/null 2>&1
         cat "$WORK/handed"
     )
 }
 
-ok "a new directory goes back with the file" "$(handed_back "$WORK/four/deeper/service.env")" "$WORK/four
-$WORK/four/deeper/service.env"
-ok "an existing one is left as it is"        "$(handed_back "$WORK/four/deeper/service.env")" "$WORK/four/deeper/service.env"
+OWNED="$WORK/four/deeper/service.env"
+ok "a new directory goes back with the file" "$(handed_back ensure_env_secrets "$OWNED" OWNED_TOKEN)" "$WORK/four
+$OWNED"
+ok "an existing one is left as it is"        "$(handed_back ensure_env_secrets "$OWNED" OWNED_TOKEN)" "$OWNED"
 
 # --- refusals ---------------------------------------------------------------
 
@@ -188,6 +189,57 @@ ok "and writes nothing"                "$([ -f "$WORK/six.env" ] && echo yes || 
 rc=0
 ensure_env_secrets "$WORK/seven.env" REAL 'ODD={RE.L}' >/dev/null 2>&1 || rc=$?
 ok "a source that is no key name is an error" "$rc" 1
+
+# --- ensure_secret_file ---------------------------------------------------------
+#
+# Every hook-generated secret file goes through it, so a rewrite here would hand
+# every consumer that froze the old value a secret it no longer matches.
+
+SECRET="$WORK/secrets/one"
+mkdir -p "$WORK/secrets"
+ensure_secret_file "$SECRET" "a test secret" >/dev/null 2>&1
+
+ok "a secret file is created"         "$(printf '%s' "$(cat "$SECRET")" | wc -c)" 64
+ok "  as hex"                         "$(tr -d '0-9a-f\n' < "$SECRET" | wc -c)" 0
+ok "  at 600 by default"              "$(stat -c %a "$SECRET")" 600
+
+BEFORE="$(cat "$SECRET")"
+ensure_secret_file "$SECRET" "a test secret" 600 printf other >/dev/null 2>&1
+ok "an existing secret is never rewritten" "$(cat "$SECRET")" "$BEFORE"
+
+ensure_secret_file "$SECRET" "a test secret" 644 >/dev/null 2>&1
+ok "its mode is re-applied every run" "$(stat -c %a "$SECRET")" 644
+
+: > "$SECRET"
+ensure_secret_file "$SECRET" "a test secret" 600 printf '%s-%s' left right >/dev/null 2>&1
+ok "an empty one is regenerated, by the given generator" "$(cat "$SECRET")" "left-right"
+
+STRAY_SECRET="$WORK/secrets/mounted"
+mkdir -p "$STRAY_SECRET"
+ensure_secret_file "$STRAY_SECRET" "a test secret" >/dev/null 2>&1
+ok "a bind-mount directory is repaired" "$([ -f "$STRAY_SECRET" ] && [ -s "$STRAY_SECRET" ] && echo yes)" yes
+
+rc=0
+ensure_secret_file "$WORK/secrets/failing" "a test secret" 600 false >/dev/null 2>&1 || rc=$?
+ok "a failing generator is an error"  "$rc" 1
+ok "  and leaves nothing behind"      "$(find "$WORK/secrets" -name 'failing*' | wc -l)" 0
+
+# A kept file too: one a root-run start left behind is handed back on the next run.
+OWNED="$WORK/secrets/owned"
+ok "a new secret goes back to the project owner" "$(handed_back ensure_secret_file "$OWNED" "a test secret")" "$OWNED"
+ok "  and so does a kept one"                    "$(handed_back ensure_secret_file "$OWNED" "a test secret")" "$OWNED"
+
+# Root reads any file, so only an unprivileged run can see the refusal.
+if [ "$(id -u)" != 0 ]; then
+    LOCKED="$WORK/secrets/locked"
+    printf 'keep' > "$LOCKED"
+    chmod 000 "$LOCKED"
+    rc=0
+    ensure_secret_file "$LOCKED" "a test secret" >/dev/null 2>&1 || rc=$?
+    chmod 600 "$LOCKED"
+    ok "an unreadable secret is refused" "$rc" 1
+    ok "  and left as it was"            "$(cat "$LOCKED")" keep
+fi
 
 # --- confirm_or_abort ----------------------------------------------------------
 

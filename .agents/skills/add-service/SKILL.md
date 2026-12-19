@@ -254,7 +254,9 @@ If all the hook does is put one or more generated secrets in an env file, do not
 write it — call lib.sh `ensure_env_secrets <file> <KEY>...`. It keeps values that
 are already there, mints only the missing ones, repairs the directory a bind
 mount leaves behind, writes 0600 and hands the file back to the project owner.
-See `scripts/n8n-pre-start.sh` for the whole shape.
+See `scripts/n8n-pre-start.sh` for the whole shape. A secret mounted as a file of
+its own goes through `ensure_secret_file <file> <label> [mode [generator...]]`,
+which does the same for one file.
 
 Anything the hook generates on the host has to end with lib.sh `fix_ownership`:
 the unit runs it as root, and a root-owned `0600` file is one the next non-root

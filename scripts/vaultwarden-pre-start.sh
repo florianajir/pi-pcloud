@@ -50,13 +50,11 @@ safe_chmod 700 "$SECRETS_DIR"
 
 # A regenerated token invalidates any existing digest, so the two are kept in
 # step here rather than each being tested for existence independently.
-_token_is_new=0
-if [ ! -s "$TOKEN_FILE" ]; then
-    generate_secret >"$TOKEN_FILE"
-    safe_chmod 600 "$TOKEN_FILE"
-    _token_is_new=1
-    log "Generated Vaultwarden admin token"
+_token_is_new=1
+if [ -f "$TOKEN_FILE" ] && [ -s "$TOKEN_FILE" ]; then
+    _token_is_new=0
 fi
+ensure_secret_file "$TOKEN_FILE" "the Vaultwarden admin token"
 
 if [ ! -s "$HASH_FILE" ] || [ "$_token_is_new" = "1" ]; then
     _token="$(cat "$TOKEN_FILE")"
@@ -68,8 +66,8 @@ if [ ! -s "$HASH_FILE" ] || [ "$_token_is_new" = "1" ]; then
         *) die "Could not generate an Argon2id digest for the Vaultwarden admin token (is Authelia's image pullable?)" ;;
     esac
 
-    printf '%s\n' "$_digest" >"$HASH_FILE"
-    safe_chmod 600 "$HASH_FILE"
+    write_file_atomic "$HASH_FILE" printf '%s\n' "$_digest" ||
+        die "could not write $HASH_FILE"
     log "Generated Vaultwarden admin token hash"
 fi
 

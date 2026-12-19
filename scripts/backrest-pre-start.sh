@@ -116,12 +116,9 @@ ensure_local_env_repo() {
   # password is honoured; otherwise the password exists only on this disk.
   LOCAL_REPO_PASSWORD="$(env_value BACKREST_LOCAL_REPO_PASSWORD)"
   if [ -z "${LOCAL_REPO_PASSWORD}" ]; then
-    if [ ! -s "${LOCAL_PW_FILE}" ]; then
-      if ! (umask 077; write_file_atomic "${LOCAL_PW_FILE}" generate_secret); then
-        log_warn "could not generate ${LOCAL_PW_FILE}; skipping the local .env repo"
-        return 0
-      fi
-      log "generated a repository password at ${LOCAL_PW_FILE}"
+    if ! ensure_secret_file "${LOCAL_PW_FILE}" "the local .env repository password"; then
+      log_warn "skipping the local .env repo"
+      return 0
     fi
     LOCAL_REPO_PASSWORD="$(tr -d '\r\n' < "${LOCAL_PW_FILE}")"
   fi
@@ -131,11 +128,9 @@ ensure_local_env_repo() {
     return 0
   fi
 
-  safe_chmod 600 "${LOCAL_PW_FILE}"
   write_file_atomic "${LOCAL_README}" write_local_restore_note \
     || log_warn "could not write ${LOCAL_README}"
   safe_chmod 600 "${LOCAL_README}"
-  fix_ownership "${LOCAL_PW_FILE}"
   fix_ownership "${LOCAL_README}"
 
   tmp_local="$(mktemp)" || return 0
@@ -221,13 +216,7 @@ ensure_local_env_repo() {
 # Deliberately above every early return below: an install whose config.json already
 # exists must still get the file, and config/backrest/auth-entrypoint.sh re-hashes
 # whatever it finds here on each start, so a rotation is picked up by itself.
-AUTH_ENV_FILE="${CONFIG_DIR}/backrest.env"
-AUTH_PASSWORD_VALUE="$(read_env_value_from_file "$AUTH_ENV_FILE" BACKREST_AUTH_PASSWORD)"
-
-if [ -z "$AUTH_PASSWORD_VALUE" ]; then
-  AUTH_PASSWORD_VALUE="$(generate_secret)"
-  log "Generated BACKREST_AUTH_PASSWORD for the Backrest API"
-fi
+ensure_env_secrets "${CONFIG_DIR}/backrest.env" BACKREST_AUTH_PASSWORD
 
 # Docker materialises a bind-mount source it cannot find, as root:root. backrest
 # is a core service and mounts one data directory per *optional* service, so on a
@@ -260,17 +249,6 @@ ensure_backrest_mount_dirs() {
 }
 
 ensure_backrest_mount_dirs
-
-mkdir -p "${CONFIG_DIR}"
-
-# generate_secret emits hex, so no value here needs Compose's $$ escaping.
-# write_secret_file, not `> file` + chmod: the redirect creates the file 0644 with
-# the password already in it, and only the next line narrows it.
-{
-  printf '# Managed by scripts/backrest-pre-start.sh\n'
-  printf 'BACKREST_AUTH_PASSWORD=%s\n' "$AUTH_PASSWORD_VALUE"
-} | write_secret_file "$AUTH_ENV_FILE" || die "could not write $AUTH_ENV_FILE"
-fix_ownership "$AUTH_ENV_FILE"
 
 if [ ! -f "${TEMPLATE_FILE}" ]; then
   die "template not found at ${TEMPLATE_FILE}"

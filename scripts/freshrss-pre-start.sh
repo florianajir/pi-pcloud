@@ -35,21 +35,9 @@ main() {
     # and would otherwise have the daemon create it as root.
     ensure_dir "$data_dir/freshrss/backups"
 
-    if [ ! -s "$crypto_key" ]; then
-        write_file_atomic "$crypto_key" generate_secret \
-            || die "Failed to generate the FreshRSS OIDC crypto passphrase"
-        safe_chmod 600 "$crypto_key"
-        log "Generated the FreshRSS OIDC crypto passphrase"
-    fi
+    ensure_secret_file "$crypto_key" "the FreshRSS OIDC crypto passphrase"
 
-    # Unconditional on the passphrase, unlike the directories above: the unit
-    # runs this as root, and a root-owned 0600 file is one the next non-root
-    # `make update` cannot read (tests/stack-up-test.sh enforces this). It is a
-    # single file this hook alone writes, so nothing in the container has an
-    # opinion about who owns it.
-    fix_ownership "$crypto_key"
-
-    log_debug "Ensured FreshRSS directories and OIDC crypto passphrase"
+    log_debug "Ensured FreshRSS directories"
 }
 
 main "$@"

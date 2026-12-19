@@ -64,33 +64,8 @@ main() {
     mkdir -p "$secrets_dir"
     safe_chmod 700 "$secrets_dir"
 
-    # Before the -s test, not after: a directory has a non-zero size, so
-    # `[ ! -s ]` is FALSE for one and the generate block would be skipped - the
-    # hook logging success forever while homepage read an empty secret and 500'd
-    # its auth stack. write_file_atomic refuses a directory, but never gets
-    # called. Same removal headscale-pre-start.sh does for its own mounts.
-    if [ -d "$auth_secret" ]; then
-        log_warn "$auth_secret is a directory (Docker bind-mount artifact). Removing..."
-        rm -rf "$auth_secret"
-    fi
-
-    # -s, not -f, like the hooks this is copied from: write_file_atomic stops
-    # NEW empty files, but a zero-byte leftover from an interrupted run must be
-    # regenerated, not accepted forever.
-    if [ ! -s "$auth_secret" ]; then
-        # `openssl rand -hex 32` - 64 chars, over NextAuth's 32 minimum.
-        write_file_atomic "$auth_secret" generate_secret \
-            || die "Failed to generate the Homepage auth secret"
-        safe_chmod 600 "$auth_secret"
-        log "Generated the Homepage auth secret"
-    fi
-
-    # Unconditional: the unit runs this as root, and a root-owned 0600 file is
-    # one the next non-root `make update` cannot read (tests/stack-up-test.sh
-    # enforces this).
-    fix_ownership "$auth_secret"
-
-    log_debug "Ensured the Homepage auth secret"
+    # generate_secret's 64 hex characters clear NextAuth's 32 minimum.
+    ensure_secret_file "$auth_secret" "the Homepage auth secret"
 }
 
 main "$@"

@@ -42,70 +42,34 @@ main() {
     # AES-256-GCM: agentgateway refuses to start unless this is exactly 64 hex
     # characters, which generate_secret produces. Persisted, or every start
     # would log everyone out.
-    if [ ! -s "$cookie_file" ]; then
-        write_file_atomic "$cookie_file" generate_secret \
-            || die "Failed to generate the agentgateway cookie secret"
-        safe_chmod 600 "$cookie_file"
-        log "Generated the agentgateway session cookie secret"
-    fi
+    ensure_secret_file "$cookie_file" "the agentgateway session cookie secret"
     # The credential every /v1 caller presents, open-webui included. Not derived
     # from PASSWORD: llm.<HOST_NAME> carries no forward-auth on /v1, so a
     # PASSWORD leak would otherwise be a free pass to the models. It also has to
     # outlive a rotation - OPENAI_API_KEY is PersistentConfig in Open WebUI, so
     # whatever that container starts with is copied into its database.
-    if [ ! -s "$key_file" ]; then
-        write_file_atomic "$key_file" generate_secret \
-            || die "Failed to generate the agentgateway LLM API key"
-        safe_chmod 600 "$key_file"
-        log "Generated the agentgateway LLM API key"
-    fi
+    ensure_secret_file "$key_file" "the agentgateway LLM API key"
     # What tools on other machines present to the path routes. Separate from the
     # key above so revoking one does not lock the other out. Generated, not taken
     # from .env: empty exits at startup and a placeholder would be a password
     # readable off a tracked file, so Compose can supply no safe default.
-    if [ ! -s "$agent_key_file" ]; then
-        write_file_atomic "$agent_key_file" generate_secret \
-            || die "Failed to generate the agentgateway agent API key"
-        safe_chmod 600 "$agent_key_file"
-        log "Generated the agentgateway agent API key"
-    fi
+    ensure_secret_file "$agent_key_file" "the agentgateway agent API key"
     # Trilium's own /v1 credential, separate for the same reason agent_api_key
     # is: revoking the notes' access to the models must not log the chat out.
-    if [ ! -s "$trilium_key_file" ]; then
-        write_file_atomic "$trilium_key_file" generate_secret \
-            || die "Failed to generate the Trilium LLM API key"
-        safe_chmod 600 "$trilium_key_file"
-        log "Generated the Trilium LLM API key"
-    fi
+    ensure_secret_file "$trilium_key_file" "the Trilium LLM API key"
     # The inbound credential for /mcp, a different surface from /v1 with no
     # gate of its own by default (docs/AI.md). Everything behind it reads and
     # writes every note, so it is nobody else's key.
-    if [ ! -s "$mcp_key_file" ]; then
-        write_file_atomic "$mcp_key_file" generate_secret \
-            || die "Failed to generate the agentgateway MCP API key"
-        safe_chmod 600 "$mcp_key_file"
-        log "Generated the agentgateway MCP API key"
-    fi
+    ensure_secret_file "$mcp_key_file" "the agentgateway MCP API key"
     # The assistant's credential, valid on its /assistant/v1 route and nowhere
     # else: whatever a prompt talks the agent into, this key reaches one model.
     # scripts/openclaw-pre-start.py hands it to OpenClaw.
-    if [ ! -s "$openclaw_key_file" ]; then
-        write_file_atomic "$openclaw_key_file" generate_secret \
-            || die "Failed to generate the OpenClaw LLM API key"
-        safe_chmod 600 "$openclaw_key_file"
-        log "Generated the OpenClaw LLM API key"
-    fi
+    ensure_secret_file "$openclaw_key_file" "the OpenClaw LLM API key"
     # n8n's AI nodes. Its own key, so revoking the workflows' access to the
     # models leaves the chat alone. scripts/n8n-pre-start.sh hands it to n8n.
-    if [ ! -s "$n8n_key_file" ]; then
-        write_file_atomic "$n8n_key_file" generate_secret \
-            || die "Failed to generate the n8n LLM API key"
-        safe_chmod 600 "$n8n_key_file"
-        log "Generated the n8n LLM API key"
-    fi
-    # -R, and after the writes: a root-run systemd boot leaves both a 0700
-    # directory the next non-root run cannot mktemp in and 0600 files it cannot
-    # read, and this is a blocking pre-start hook.
+    ensure_secret_file "$n8n_key_file" "the n8n LLM API key"
+    # The directory too: a root-run systemd boot leaves a 0700 directory the
+    # next non-root run cannot mktemp in, and this is a blocking pre-start hook.
     fix_ownership "$secrets_dir"
 
     cookie_secret="$(cat "$cookie_file")"

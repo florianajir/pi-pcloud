@@ -28,13 +28,7 @@ for role in $(postgres_own_password_roles); do
     case "$role" in
         *[!a-z0-9-]*) die "unexpected role name '$role' in OWN_PASSWORD_SERVICES" ;;
     esac
-    # -s, not -f: an empty leftover would become the role's password.
-    if [ ! -s "$ROLE_DIR/$role" ]; then
-        write_file_atomic "$ROLE_DIR/$role" generate_secret ||
-            die "could not generate the Postgres password of the $role role"
-        log "Generated the Postgres password of the $role role"
-    fi
-    safe_chmod 644 "$ROLE_DIR/$role"
+    ensure_secret_file "$ROLE_DIR/$role" "the Postgres password of the $role role" 644
 done
 
 fix_ownership "$GUARD_DIR"

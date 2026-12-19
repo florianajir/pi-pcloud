@@ -322,8 +322,8 @@ file_digest() {
 # Run a generator and put its output at $1 only if it succeeded and produced
 # something. `cmd > "$file"` truncates the target *before* cmd runs, so a
 # generator that fails (missing python3, missing openssl, full disk) leaves an
-# empty file behind — and every `[ ! -f "$file" ]` guard in this repo then
-# treats that empty file as already generated, forever. The temp file is made
+# empty file behind — and a `[ ! -f "$file" ]` guard then treats that empty
+# file as already generated, forever. The temp file is made
 # next to the destination so the mv is atomic and inherits its directory mode.
 # Usage: write_file_atomic <dest> <cmd> [args...]
 write_file_atomic() {
@@ -374,23 +374,12 @@ ensure_config_target_is_file() {
     log "Moved directory $target to $backup_dir to restore file path"
 }
 
-# Same idea for a *rendered* file that carries a secret. `cmd > "$file"` creates
-# it under the caller's umask, world-readable until a chmod that may never come;
-# mktemp is 0600 from creation and mv preserves that.
+# Same idea for a *rendered* file that carries a secret, piped in. `cmd > "$file"`
+# creates it under the caller's umask, world-readable until a chmod that may
+# never come; write_file_atomic's mktemp is 0600 from creation.
 # Usage: <producer> | write_secret_file <dest>
 write_secret_file() {
-    local dest="$1"
-    local tmp=""
-    if [ -d "$dest" ]; then
-        log_error "$dest is a directory (created by a bind mount?) - refusing to write a file there"
-        return 1
-    fi
-    tmp="$(mktemp "${dest}.XXXXXX")" || return 1
-    if cat > "$tmp" && [ -s "$tmp" ] && mv "$tmp" "$dest"; then
-        return 0
-    fi
-    rm -f "$tmp"
-    return 1
+    write_file_atomic "$1" cat
 }
 
 generate_secret() {
@@ -400,6 +389,38 @@ generate_secret() {
         log_warn "openssl not found; falling back to /dev/urandom"
         head -c 32 /dev/urandom | od -A n -t x1 | tr -d ' \n'
     fi
+}
+
+# The whole of what a hook does for a secret it generates once and keeps in a
+# file of its own: create it when missing or empty, never rewrite one that holds
+# a value, and re-apply its mode and owner on every run. The generator defaults
+# to generate_secret, the mode to 600.
+# Usage: ensure_secret_file <file> <label> [mode [generator [args...]]]
+ensure_secret_file() {
+    local file="$1" label="$2" mode="${3:-600}"
+
+    shift 2
+    [ "$#" -eq 0 ] || shift
+    [ "$#" -gt 0 ] || set -- generate_secret
+
+    # A directory has a size, so the -s test below would keep it as the secret.
+    ensure_config_target_is_file "$file" || return 1
+    # Not missing, just someone else's: see ensure_env_secrets.
+    if [ -e "$file" ] && [ ! -r "$file" ]; then
+        log_error "$file exists but is not readable - refusing to touch $label"
+        return 1
+    fi
+
+    if [ -s "$file" ]; then
+        log_debug "Kept $label"
+    elif write_file_atomic "$file" "$@"; then
+        log "Generated $label"
+    else
+        log_error "could not generate $label at $file"
+        return 1
+    fi
+    safe_chmod "$mode" "$file"
+    fix_ownership "$file"
 }
 
 # The whole of what a pre-start hook does when its service just needs one or
@@ -1002,10 +1023,9 @@ ensure_authelia_oidc_materials() {
     pre_start_script="$PROJECT_DIR/scripts/authelia-pre-start.sh"
 
     # A container that started before this secret existed leaves a *directory*
-    # here, and every guard below then reads as success: `-r` is true for a
-    # directory, and generate_oidc_secret's `[ ! -s ]` is false because a
-    # directory has a size. The client is silently never given a secret and the
-    # service comes up healthy with an empty one.
+    # here, and the `-r` guard below is true for a directory. The client is
+    # silently never given a secret and the service comes up healthy with an
+    # empty one.
     ensure_config_target_is_file "$secret_file" || return 1
 
     if [ -r "$secret_file" ] && [ -f "$config_file" ] && grep -q "client_id: ${client_id}" "$config_file" 2>/dev/null; then
