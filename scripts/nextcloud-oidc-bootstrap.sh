@@ -15,9 +15,6 @@ OIDC_CLIENT_ID="${OIDC_CLIENT_ID:-nextcloud}"
 # A minute at most: this script is idempotent, so a slow upgrade is better
 # retried on the next start than waited out here.
 UPGRADE_WAIT_RETRIES=12
-# The hash of the last provider write, kept beside Nextcloud's own config and
-# read through the container, whoever owns that directory on the host.
-PROVIDER_FINGERPRINT_FILE=/var/www/html/config/.oidc-provider-fingerprint
 
 # 0 once occ answers with no upgrade pending, 1 when it never answers. An upgrade
 # still pending after UPGRADE_WAIT_RETRIES checks ends the script, successfully.
@@ -76,6 +73,16 @@ ensure_user_oidc_app() {
     return 1
 }
 
+# Unconditional, and it has to stay that way. `occ user_oidc:provider <id>
+# --output=json` returns id, identifier, clientId, discoveryEndpoint, scope and
+# settings - and no client secret, because Nextcloud does not hand it back. So
+# there is no way to compare the one field most likely to have changed, and
+# skipping the write when everything readable matches would leave a regenerated
+# Authelia client secret sitting in authelia-config/secrets/ while Nextcloud
+# kept the old one. SSO would break with nothing to say why.
+#
+# Rewriting every boot is the propagation path, not an oversight: it looks like
+# a missing idempotence check in the log and it is load-bearing.
 # Authelia's portal logout route, not an end_session_endpoint - see
 # docs/SECURITY.md.
 #
@@ -95,22 +102,21 @@ end_session_endpoint_uri() {
     printf 'https://auth.%s/logout?rd=%s&ignored=' "$HOST_NAME" "$return_to"
 }
 
-verify_provider() {
-    docker exec "$NEXTCLOUD_CONTAINER" php occ user_oidc:provider "$OIDC_PROVIDER_ID" --output=json >/dev/null 2>&1
-}
-
-# `occ user_oidc:provider <id> --output=json` returns no client secret, so the
-# field most likely to change - a regenerated Authelia secret - cannot be read
-# back. The write is skipped only when the hash of everything it would apply,
-# secret included, matches the last write's and the provider still exists.
 configure_provider() {
-    local client_secret="$1" fingerprint=""
+    local client_secret="$1"
+    local discovery_uri="https://auth.${HOST_NAME}/.well-known/openid-configuration"
+    local end_session_uri
+    end_session_uri="$(end_session_endpoint_uri)"
 
-    set -- user_oidc:provider "$OIDC_PROVIDER_ID" \
+    # The secret reaches occ through the environment: `-e NAME` with no value
+    # copies it from this one, so it is in no argv on the host.
+    OIDC_CLIENT_SECRET="$client_secret" docker exec -e OIDC_CLIENT_SECRET \
+        "$NEXTCLOUD_CONTAINER" \
+        php occ user_oidc:provider "$OIDC_PROVIDER_ID" \
         --clientid="$OIDC_CLIENT_ID" \
         --clientsecret-env=OIDC_CLIENT_SECRET \
-        --discoveryuri="https://auth.${HOST_NAME}/.well-known/openid-configuration" \
-        --endsessionendpointuri="$(end_session_endpoint_uri)" \
+        --discoveryuri="$discovery_uri" \
+        --endsessionendpointuri="$end_session_uri" \
         --scope="openid email profile groups" \
         --mapping-uid="email" \
         --mapping-display-name="name" \
@@ -121,29 +127,14 @@ configure_provider() {
         --unique-uid=0 \
         --resolve-nested-claims=1 \
         --check-bearer=0 \
-        --bearer-provisioning=0
+        --bearer-provisioning=0 \
+        >/dev/null
 
-    fingerprint="$(printf '%s\n' "$@" "$client_secret" | sha256sum | cut -d' ' -f1)"
-    [ -n "$fingerprint" ] || die "could not hash the OIDC provider settings"
+    log_debug "OIDC provider '$OIDC_PROVIDER_ID' reasserted (the client secret cannot be read back to compare)"
+}
 
-    if [ "$(docker exec "$NEXTCLOUD_CONTAINER" cat "$PROVIDER_FINGERPRINT_FILE" 2>/dev/null || true)" = "$fingerprint" ] &&
-        verify_provider; then
-        log_debug "OIDC provider '$OIDC_PROVIDER_ID' is already up to date"
-        return 0
-    fi
-
-    ensure_user_oidc_app || exit 1
-
-    # The secret reaches occ through the environment: `-e NAME` with no value
-    # copies it from this one, so it is in no argv on the host.
-    OIDC_CLIENT_SECRET="$client_secret" docker exec -e OIDC_CLIENT_SECRET \
-        "$NEXTCLOUD_CONTAINER" php occ "$@" >/dev/null
-    verify_provider || die "OIDC provider verification failed"
-
-    printf '%s\n' "$fingerprint" |
-        docker exec -i -u www-data "$NEXTCLOUD_CONTAINER" sh -c 'cat > "$1"' sh "$PROVIDER_FINGERPRINT_FILE" ||
-        log_warn "could not record the OIDC provider's fingerprint; the next start writes the provider again"
-    log "Configured OIDC provider '$OIDC_PROVIDER_ID'"
+verify_provider() {
+    docker exec "$NEXTCLOUD_CONTAINER" php occ user_oidc:provider "$OIDC_PROVIDER_ID" --output=json >/dev/null 2>&1
 }
 
 configure_oidc_only_login() {
@@ -177,6 +168,8 @@ main() {
 
     wait_for_nextcloud || exit 1
 
+    ensure_user_oidc_app || exit 1
+
     OIDC_CLIENT_SECRET="$(get_oidc_secret "nextcloud" "NEXTCLOUD_OIDC_CLIENT_SECRET")" || {
         die "Could not read Nextcloud OIDC client secret"
     }
@@ -186,6 +179,10 @@ main() {
     fi
 
     configure_provider "$OIDC_CLIENT_SECRET"
+
+    if ! verify_provider; then
+        die "OIDC provider verification failed"
+    fi
 
     if verify_oidc_only_login; then
         log_debug "Nextcloud already redirects to OIDC only"
