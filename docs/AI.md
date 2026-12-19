@@ -55,7 +55,7 @@ To change the model, edit `DOWNLOADS` in `config/llama-cpp/fetch-models.sh` and 
 
 ## The gateway (Agentgateway)
 
-`https://llm.<HOST_NAME>` is [agentgateway](https://agentgateway.dev), on port 4000: an OpenAI-compatible `/v1` in front of `llama-cpp`, an MCP endpoint at `/mcp` that federates tool servers, and its admin UI at `/ui`. Every client — Open WebUI, Trilium, n8n, OpenClaw, a script on a laptop — calls the gateway with a key of its own that can be revoked alone; provider credentials live in the gateway only; and a new model or provider is one entry there, not a change in every client. A token rate limit per key keeps a free-tier quota safe from a runaway agent loop.
+`https://llm.<HOST_NAME>` is [agentgateway](https://agentgateway.dev), on port 4000: an OpenAI-compatible `/v1` in front of `llama-cpp`, an MCP endpoint at `/mcp` that federates tool servers, and its admin UI at `/ui`. Every client — Open WebUI, Trilium, n8n, OpenClaw, a script on a laptop — calls the gateway with a key of its own that can be revoked alone; provider credentials live in the gateway only; and a new model or provider is one entry there, not a change in every client.
 
 ### Configuration is split in two on purpose
 
@@ -96,11 +96,11 @@ The files hold the bare value; clients present it with an `sk-` prefix. `make ap
 
 ### Groq and OpenRouter
 
-Any OpenAI-compatible provider can be added in the UI as a `custom` provider (a `baseUrl` and a model name), stored in SQLite with no restart. But such a provider is reached by model *name*, and `/v1/models` then lists only what the gateway itself knows, which for Groq and OpenRouter is nothing usable: a client that builds its picker from that list has nothing to pick. So these two are top-level routes in `config.yaml`, `/groq/v1` and `/openrouter/v1`, where `policies.ai.routes` keeps `/chat/completions` parsed (token counting and budgets apply) and passes `/models` through to the provider's own catalogue.
+Any OpenAI-compatible provider can be added in the UI as a `custom` provider (a `baseUrl` and a model name), stored in SQLite with no restart. But such a provider is reached by model *name*, and `/v1/models` then lists only what the gateway itself knows: a wildcard expands from its built-in catalogue, a list fixed at each release for Groq and empty for OpenRouter, never from the provider's live one. So these two are top-level routes in `config.yaml`, `/groq/v1` and `/openrouter/v1`, where `policies.ai.routes` keeps `/chat/completions` parsed (token counting and budgets apply) and passes `/models` through to the provider's own catalogue.
 
 - The provider keys, `GROQ_API_KEY` and `OPENROUTER_API_KEY` ([Configuration](CONFIGURATION.md)), stay in the gateway; a client presents only its gateway key. Unset, compose passes the placeholder `unset`, since an empty key stops the gateway at startup.
 - `/openrouter/v1` sends `max_tokens: 8192` when the caller sets none: OpenRouter otherwise reserves the model's whole context window against the account's credit, and refuses a credit-limited account with a 402.
-- The UI does not list these routes. A third provider this way is a file edit and `docker compose up -d agentgateway`.
+- The UI shows these routes read-only, as "legacy LLM backend": upstream discourages an `ai` backend on a route in favour of `llm.models`, which cannot pass `/models` through. A third provider this way is a file edit and `docker compose up -d agentgateway`.
 
 ### Trilium, on both sides of the gateway
 
@@ -314,7 +314,7 @@ When Paperless-ngx runs, `paperless_search` finds a person's documents by the wo
 
 ### The model behind `assistant`
 
-OpenClaw asks agentgateway's `/assistant/v1` route for a model called `assistant`. The route accepts OpenClaw's key alone and each provider behind it names its own model, so changing the chain is an edit to that block of `config/agentgateway/config.yaml` and `docker compose up -d agentgateway`. It is a route rather than an `llm:` virtual model because every `llm:` model is listed on `/v1/models`, and Open WebUI would offer it to everyone.
+OpenClaw asks agentgateway's `/assistant/v1` route for a model called `assistant`. The route accepts OpenClaw's key alone and each provider behind it names its own model, so changing the chain is an edit to that block of `config/agentgateway/config.yaml` and `docker compose up -d agentgateway`. It is a route rather than an `llm:` virtual model because a virtual model is listed on `/v1/models` to every key without `allowedModels`, and that list only allows: hiding it from Open WebUI, Trilium and n8n would mean listing in the file every model their keys may use, those added in the UI included.
 
 | Priority | Model | Provider |
 |----------|-------|----------|

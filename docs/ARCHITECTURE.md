@@ -94,7 +94,7 @@ Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for 
 | **changedetection.io** | Watches web pages and notifies the ntfy `watches` topic of changes; keeps a snapshot history and an RSS feed of the diffs | users |
 | **Maigret** | Username search across thousands of sites; results live on a tmpfs, gone after a restart. Also a weekly check of each chat user's email address ([AI](AI.md#the-weekly-check)) | admins, and the assistant |
 | **Open WebUI** | AI chat frontend, on the local model by default ([AI](AI.md)) | users |
-| **Agentgateway** | LLM and MCP gateway in front of llama.cpp and the cloud providers (Gemini, Groq, OpenRouter): one OpenAI-compatible endpoint, virtual keys, token rate limits | Open WebUI, OpenClaw, n8n, API and MCP clients |
+| **Agentgateway** | LLM and MCP gateway in front of llama.cpp and the cloud providers (Gemini, Groq, OpenRouter): one OpenAI-compatible endpoint, virtual keys | Open WebUI, OpenClaw, n8n, API and MCP clients |
 | **OpenClaw** | The family assistant, `@assistant` in the chat: one agent per LLDAP account plus a family-room agent, through agentgateway's `/assistant/v1`. No tool that executes or fetches, no network out ([AI](AI.md#the-family-assistant-openclaw)) | family members; admins in its Control UI |
 | **llama.cpp / Piper / Parakeet / system-tools** | Local inference, text-to-speech, speech-to-text, and the host-status tool | Agentgateway, Open WebUI, OpenClaw |
 | **Homepage** | Dashboard with live widgets | users |
