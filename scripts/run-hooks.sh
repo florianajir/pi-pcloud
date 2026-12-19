@@ -21,12 +21,13 @@
 # a failure like tolerant, then exits 1 and prints the failed hooks on stdout,
 # for scripts/services.sh to end its report on; hooks write to stderr.
 #
-# --only runs just the entries whose gate names one of the words given, still in
-# this file's order: services.sh passes the services `make enable`, `make
-# disable` and `make config` start or reconfigure. --dry-run, which services.sh
-# passes under its own DRY_RUN=1, names each hook that would run instead of
-# running it; an option rather than the variable, so a runner that lost it
-# refuses the call instead of running the hooks.
+# --only runs just the entries whose gate or script is one of the words given,
+# still in this file's order and still gated: services.sh passes the services
+# `make enable`, `make disable` and `make config` start or reconfigure,
+# rotate-secret.sh the scripts that hand a rotated credential over. --dry-run,
+# which services.sh passes under its own DRY_RUN=1, names each hook that would
+# run instead of running it; an option rather than the variable, so a runner
+# that lost it refuses the call instead of running the hooks.
 #
 # HOOKS_SKIP is a space-separated list of script names to leave out entirely,
 # for a caller that cannot satisfy one at all — CI has no headscale container to
@@ -92,20 +93,23 @@ done
 
 # --- The sequence ---
 
+# bind-sources.py first: the hooks after it write into the directories it
+# creates, and nextcloud-pre-start.sh grants an ACL on them.
 # redis-pre-start.sh before authelia-pre-start.sh: the latter restarts Authelia
 # when configuration.yml changes, and that config carries the Redis password.
-# homepage-pre-start.sh after it too: homepage mounts the OIDC client secret
-# that one generates. postgres-pre-start.sh before lldap-pre-start.sh and
-# vaultwarden-pre-start.sh, which build their connection strings from the role
+# homepage-pre-start.sh and immich-server-pre-start.sh after it too: each
+# reads the OIDC client secret that one generates. postgres-pre-start.sh before
+# lldap-pre-start.sh and vaultwarden-pre-start.sh, which build their connection strings from the role
 # passwords the former writes, and before paperless-pre-start.py, which copies
-# one. paperless-pre-start.py before nextcloud-pre-start.sh: it creates the
-# directories Nextcloud binds and grants an ACL on.
+# one.
 # No comments inside the list - it is word-split, so a '#' there is an entry,
 # not a comment.
 PRE_START_HOOKS='
+@enable:bind-sources.py
 redis-pre-start.sh
 @enable:authelia-pre-start.sh
 homepage-pre-start.sh
+immich-server:immich-server-pre-start.sh
 headscale-pre-start.sh
 postgres-pre-start.sh
 lldap-pre-start.sh
@@ -120,13 +124,8 @@ element,tuwunel,openclaw:element-pre-start.sh
 livekit,tuwunel,openclaw:livekit-pre-start.sh
 qbittorrent:qbittorrent-pre-start.sh
 prowlarr:prowlarr-pre-start.sh
-kapowarr:kapowarr-pre-start.sh
-kavita:kavita-pre-start.sh
 shelfmark:shelfmark-pre-start.sh
-audiobookshelf:audiobookshelf-pre-start.sh
 lidarr:lidarr-pre-start.sh
-navidrome:navidrome-pre-start.sh
-yubal:yubal-pre-start.sh
 paperless:paperless-pre-start.py
 nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh
@@ -218,9 +217,13 @@ for entry in $list; do
             ;;
     esac
     # gated_on: the services the gate names, comma-separated as
-    # run-if-enabled.sh takes them; picked: whether --only names a gate word.
+    # run-if-enabled.sh takes them; picked: whether --only names the script or
+    # a gate word.
     gated_on=""
     picked=no
+    case " $only " in
+        *" $script "*) picked=yes ;;
+    esac
     IFS=,
     for word in $gate; do
         case " $only " in

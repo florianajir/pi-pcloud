@@ -191,13 +191,88 @@ ensure_local_env_repo() {
              }]
            end)' \
       "${CONFIG_FILE}" > "${tmp_local}" && [ -s "${tmp_local}" ]; then
-    mv "${tmp_local}" "${CONFIG_FILE}"
-    safe_chmod 600 "${CONFIG_FILE}"
+    # Compared by meaning: Backrest writes the file in its own layout.
+    if [ "$(jq -n --slurpfile a "${tmp_local}" --slurpfile b "${CONFIG_FILE}" '$a == $b')" = true ]; then
+      rm -f "${tmp_local}"
+    else
+      mv "${tmp_local}" "${CONFIG_FILE}"
+      safe_chmod 600 "${CONFIG_FILE}"
+    fi
     log_debug "local .env repo '${LOCAL_REPO_ID}' and plan '${LOCAL_PLAN_ID}' present in ${CONFIG_FILE}"
   else
     rm -f "${tmp_local}"
     log_warn "failed to patch the local .env repo into ${CONFIG_FILE}; leaving it unchanged"
   fi
+}
+
+# --- Database dumps ---
+#
+# One db-backup.sh hook in the s3-backup plan per Postgres-backed service, read
+# from init-databases.sh's SERVICES on every start: a service added there later
+# is dumped on an existing install too, whose config.json the template never
+# reaches again. A hook counts as the service's when it runs db-backup.sh with
+# the service as first argument, however the UI spelled the rest, and is kept
+# as it is. A deleted hook comes back on the next start; one for a database no
+# longer in SERVICES stays. A dump stops once its database leaves SERVICES and
+# its hook is deleted.
+#
+# A failed dump of these fails the snapshot rather than only being reported:
+# Vaultwarden's vault and Nextcloud's file index exist nowhere else.
+FATAL_DUMPS="nextcloud vaultwarden"
+DUMP_COMMAND="/bin/sh /hooks/db-backup.sh"
+
+ensure_db_dump_hooks() {
+  local services="" missing=""
+
+  [ -f "${CONFIG_FILE}" ] || return 0
+  services="$(postgres_backed_services)"
+  [ -n "${services}" ] || die "no SERVICES list in config/postgres/init-databases.sh"
+
+  # shellcheck disable=SC2086 # one database per argument
+  missing="$(jq -r '
+      [.plans[]? | select(.id == "s3-backup") | .hooks[]?.actionCommand.command // ""
+       | [splits("\\s+") | select(. != "")] as $words
+       | range(0; ($words | length) - 1) as $i
+       | select($words[$i] | endswith("db-backup.sh")) | $words[$i + 1]] as $dumped
+      | if any(.plans[]?; .id == "s3-backup") then
+          [$ARGS.positional[] | select(. as $service | any($dumped[]; . == $service) | not)]
+          | join(" ")
+        else "" end' "${CONFIG_FILE}" --args ${services})" ||
+    die "could not read the s3-backup plan's hooks from ${CONFIG_FILE}"
+  if [ -z "${missing}" ]; then
+    log_debug "every Postgres database has its dump hook in ${CONFIG_FILE}"
+    return 0
+  fi
+
+  # shellcheck disable=SC2086 # one database per argument
+  write_file_atomic "${CONFIG_FILE}" jq --arg prefix "${DUMP_COMMAND} " --arg fatal " ${FATAL_DUMPS} " '
+      (.plans[] | select(.id == "s3-backup") | .hooks) |= (
+          (. // []) as $hooks
+          | (([$hooks | to_entries[] | select(any(.value.conditions[]?; . == "CONDITION_ANY_ERROR")) | .key] | first)
+             // ($hooks | length)) as $at
+          | $hooks[:$at]
+            + [$ARGS.positional[] as $service | {
+                conditions: ["CONDITION_SNAPSHOT_START"],
+                onError: (if $fatal | contains(" " + $service + " ") then "ON_ERROR_FATAL" else "ON_ERROR_IGNORE" end),
+                actionCommand: { command: ($prefix + $service) }
+              }]
+            + $hooks[$at:])' "${CONFIG_FILE}" --args ${missing} ||
+    die "could not add the dump hooks of ${missing} to ${CONFIG_FILE}"
+  safe_chmod 600 "${CONFIG_FILE}"
+  log "Added the db-backup.sh hooks of ${missing} to the s3-backup plan"
+
+  # Backrest reads config.json at start only, and writes its own copy back on
+  # the next change made in its UI, which would drop these hooks.
+  if container_is_running pi-backrest; then
+    log "Restarting Backrest to load the new dump hooks"
+    compose restart backrest >/dev/null ||
+      log_warn "could not restart Backrest; it runs without the new dump hooks until its next start"
+  fi
+}
+
+converge_config() {
+  ensure_local_env_repo
+  ensure_db_dump_hooks
 }
 
 # --- The API credential ---
@@ -214,38 +289,6 @@ ensure_local_env_repo() {
 # whatever it finds here on each start, so a rotation is picked up by itself.
 ensure_env_secrets "${CONFIG_DIR}/backrest.env" BACKREST_AUTH_PASSWORD
 
-# Docker materialises a bind-mount source it cannot find, as root:root. backrest
-# is a core service and mounts one data directory per *optional* service, so on a
-# host where that service is not enabled yet, `up -d` creates its data directory
-# before its own hook has ever run - and enabling it later dies with "mkdir:
-# cannot create directory: Permission denied" inside a blocking pre-start hook.
-# Which is a supported workflow: `make enable` and `make config` exist for it.
-#
-# Created here instead, where the hook always runs and before any `up -d`. The
-# list is read out of compose/*.yaml rather than kept here, because a copy of it
-# would be the one nobody updates. Only backrest mounts into /userdata, so the
-# glob would still be right if it ever moved to another domain file.
-ensure_backrest_mount_dirs() {
-  local data_root=""
-  local dir=""
-  data_root="$(resolve_data_location_path)"
-
-  grep -hoE '\$\{DATA_LOCATION[^}]*\}/[a-z0-9/-]+:/userdata/' "$PROJECT_DIR"/compose/*.yaml |
-    sed -E 's|.*\}/([a-z0-9/-]+):/userdata/|\1|' | sort -u |
-    while read -r name; do
-      [ -n "$name" ] || continue
-      dir="$data_root/$name"
-      [ -d "$dir" ] && continue
-      if mkdir -p "$dir" 2>/dev/null; then
-        fix_ownership "$dir"
-      else
-        log_warn "could not create $dir; Docker will create it as root:root"
-      fi
-    done
-}
-
-ensure_backrest_mount_dirs
-
 if [ ! -f "${TEMPLATE_FILE}" ]; then
   die "template not found at ${TEMPLATE_FILE}"
 fi
@@ -254,7 +297,7 @@ if [ -f "${CONFIG_FILE}" ]; then
   if [ -s "${CONFIG_FILE}" ]; then
     if jq -e 'has("instance") and (.instance | type == "string") and (.instance | length > 0)' "${CONFIG_FILE}" >/dev/null 2>&1; then
       log_debug "config already exists at ${CONFIG_FILE}; skipping initialization"
-      ensure_local_env_repo
+      converge_config
       fix_ownership "${CONFIG_DIR}"
       exit 0
     fi
@@ -265,7 +308,7 @@ if [ -f "${CONFIG_FILE}" ]; then
       die "failed to patch missing instance in existing config"
     fi
     mv "${tmp_patch}" "${CONFIG_FILE}"
-    ensure_local_env_repo
+    converge_config
     fix_ownership "${CONFIG_DIR}"
     log "patched existing config with instance=${BACKREST_INSTANCE}"
     exit 0
@@ -333,6 +376,6 @@ if [ "${S3_CONFIGURED}" -eq 0 ]; then
 fi
 
 mv "${tmp_file}" "${CONFIG_FILE}"
-ensure_local_env_repo
+converge_config
 fix_ownership "${CONFIG_DIR}"
 log "Backrest config initialized at ${CONFIG_FILE}"

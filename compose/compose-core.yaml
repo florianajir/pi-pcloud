@@ -43,6 +43,12 @@ x-healthcheck-fast: &healthcheck-fast
   retries: 3
   start_period: *healthcheck-start-period
 
+x-generated-file: &generated-file
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   traefik:
     <<: *service-defaults
@@ -286,9 +292,13 @@ services:
     command: ["valkey-server", "/etc/valkey/valkey.conf"]
     volumes:
       - ./config/redis/valkey.conf:/etc/valkey/valkey.conf:ro
-      - ${DATA_LOCATION:-./data}/redis/redis-auth.conf:/run/secrets/redis-auth.conf:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/redis/redis-auth.conf
+        target: /run/secrets/redis-auth.conf
       # The same secret, bare, for the healthcheck.
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/redis_password:/run/secrets/redis_password:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/redis_password
+        target: /run/secrets/redis_password
       - redis_data:/data
     networks:
       - immich

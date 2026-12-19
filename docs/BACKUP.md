@@ -57,6 +57,8 @@ credentials, the `s3` repository and the `s3-backup` plan are left out: nothing 
 `scripts/backrest-pre-start.sh` renders `config/backrest/config.json` from the template
 **only when it does not exist yet**, so a later template change, or S3 credentials added
 afterwards, reach an existing install only once that file is deleted and the hook re-run.
+The database dump hooks are the exception: the hook adds a missing one on every start
+([PostgreSQL dumps](#postgresql-dumps)).
 
 ### Beszel PocketBase snapshots
 
@@ -69,15 +71,20 @@ A second, independent layer for the monitoring history: SQLite snapshots on
 ### PostgreSQL dumps
 
 `scripts/db-backup.sh` runs as a pre-snapshot hook and writes a plain-SQL `pg_dump` of
-each database as `<service>-sqlbkp_<timestamp>.bak`. A failed `nextcloud` or
-`vaultwarden` dump fails the run; a failure of the others does not stop it. Nextcloud is in maintenance
-mode for the length of its dump.
+each database as `<service>-sqlbkp_<timestamp>.bak`. On every start,
+`scripts/backrest-pre-start.sh` adds one such hook to the `s3-backup` plan for every
+database in `SERVICES` (`config/postgres/init-databases.sh`) that has none. Any hook
+that runs `db-backup.sh <database>` counts, so one edited in the Backrest UI (another
+shell, an extra argument, a different error policy) is kept as it is. A hook deleted in
+the UI comes back on the next start; a dump stops for good only once its database is
+removed from `SERVICES` and its hook deleted. A failed `nextcloud` or `vaultwarden` dump fails the run; a failure of the
+others does not stop it. Nextcloud is in maintenance mode for the length of its dump.
 
 | Database | Dumps under `DATA_LOCATION` | Kept |
 |----------|-----------------------------|------|
 | `nextcloud` | `nextcloud-config/backups/` | `NEXTCLOUD_SQL_BACKUP_KEEP` (default 7) |
 | `authelia` | `authelia-config/backups/` | 7 |
-| `immich`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo`, `paperless` | `<name>/backups/` | 7 |
+| every other database in `SERVICES` | `<name>/backups/` | 7 |
 
 They sit on the data disk as well as in the snapshot, so a lost root disk does not take
 them.

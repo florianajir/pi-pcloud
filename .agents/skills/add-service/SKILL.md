@@ -94,7 +94,15 @@ replaced, and it is the only place these trade-offs are recorded.
 - `mem_limit` from the step 0 measurement, `cpu_shares: *cpu-prio-<tier>` and
   `oom_score_adj: *oom-score-<tier>`; never a `deploy:` block, which compose
   ignores outside swarm
-- state under `${DATA_LOCATION:-./data}/<service>`
+- state under `${DATA_LOCATION:-./data}/<service>`. No hook creates it:
+  `scripts/bind-sources.py` creates every missing bind source before the start,
+  owned by the `user:` (else `PUID`/`PGID`) the services writing into it
+  declare, else by the project owner. A file a hook renders is bound as
+  `- <<: *generated-file` with `source:` and `target:`, so `up` refuses to
+  start without it rather than mounting a directory there; the BIND check of
+  `tests/compose-invariants.py` fails on an untracked bind that looks like one
+  (under `config/`, a `/run/secrets/` target, an extension). A directory that
+  only looks like a file goes in its `BIND_DIRECTORIES`, with the reason
 - `depends_on` with `condition: service_healthy` only against services that
   really do declare a healthcheck
 
@@ -139,8 +147,11 @@ render, and never build a custom image for it.
 1. Declare the client in the template by copying an existing stanza: `__HOST_NAME__`,
    `{{ secret "/config/secrets/oidc_<id>_secret_hash" }}` and the service's real
    redirect URI.
-2. Add the client id to the `for client in` loop of `scripts/authelia-pre-start.sh`,
-   which mints the plaintext secret and its PBKDF2 hash on a fresh install.
+2. `scripts/authelia-pre-start.sh` reads that `client_secret` line and mints the
+   plaintext secret and its PBKDF2 hash. If a non-root uid in the container reads
+   the plaintext (Grafana's `$__file{}`), add the id to `WORLD_READABLE_CLIENTS`
+   there. Add the client to `docs/SECURITY.md`'s client table too: `make lint`
+   fails until you do.
 3. Mount `${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_<id>_secret.txt`
    read-only at `/run/secrets/oidc_<id>_secret` and hand it over in the first way
    the service supports:
@@ -156,22 +167,24 @@ render, and never build a custom image for it.
 
 ## 4. Postgres
 
-Prefer the shared `postgres` over a per-service database container: add the database
-to `config/postgres/init-databases.sh` (idempotent `SELECT 'CREATE DATABASE ...'`
-pattern), join the matching internal network, and depend on `postgres` being healthy.
+Prefer the shared `postgres` over a per-service database container: add the service
+to `SERVICES` in `config/postgres/init-databases.sh` (a role and a database of its
+name, and its Backrest dump, step 8), join the matching internal network, and depend
+on `postgres` being healthy. An extension only a superuser can create goes in
+`SUPERUSER_EXTENSIONS` there; `scripts/postgres-bootstrap.sh` keeps it updated.
 
 Password rotation must follow the role, or `make rotate-password-full` leaves the
 service on the old password: add it to `rotate_postgres_roles()` in
-`scripts/rotate-password.sh` with its own `*_ROLE_OK` flag, and gate both the
-container restart and the Backrest dump credentials on that flag. Step 8's dump hook
-needs the same `<SERVICE>_DB_*` and `_SQL_BACKUP_DIR` variables on `backrest`.
+`scripts/rotate-password.sh` with its own `*_ROLE_OK` flag, gate the container
+restart on that flag, and list the role in the stale-dump warning after
+`recreate backrest`.
 
 A database no other container should be able to open (Vaultwarden's, Authelia's, LLDAP's) takes a
 password of its own instead: list the role in `OWN_PASSWORD_SERVICES` as well, hand
 the service its file from `postgres_role_password_dir` (that one file mounted alone, a
-`*_FILE` variable, or a URL its pre-start hook renders), give `backrest` `<SERVICE>_DB_PASSWORD_FILE`, and keep
-the role out of `rotate-password.sh`: `make rotate-secret TARGET=postgres-roles`
-rotates it.
+`*_FILE` variable, or a URL its pre-start hook renders), and keep the role out of
+`rotate-password.sh`: `make rotate-secret TARGET=postgres-roles` rotates it.
+`db-backup.sh` finds the role's file by itself.
 
 ## 5. Redis
 
@@ -181,7 +194,16 @@ network — add it to `redis`'s `networks` list if none matches.
 
 ## 6. ntfy
 
-For services that can push notifications:
+For services that can push notifications, add one line to `NTFY_PUBLISHERS` in
+`scripts/ntfy-pre-start.sh`: the account, the topic matching the alert class
+(monitoring / downloads / security / watches), the hooks that hand the credential
+over, and a token label if the service signs in with a token rather than a
+password. That line is the account, its access rule, and its place in
+`make rotate-secret TARGET=ntfy`, which re-runs the hooks it names and recreates
+the services loading an env file that changed. Its hook reads
+`NTFY_<SERVICE>_PASSWORD` (or `_TOKEN`) and `NTFY_<TOPIC>_TOPIC` from
+`config/ntfy/ntfy.env`; a service that takes them from its environment instead
+loads the file whole:
 
 ```yaml
 networks: [..., ntfy]
@@ -192,8 +214,6 @@ extra_hosts:
   - "ntfy.${HOST_NAME:-pi.lan}:172.30.11.1"
 ```
 
-Send to the topic matching the alert class (monitoring / downloads / security).
-
 ## 7. Uptime Kuma
 
 Add the container name to the right group in `GROUPS` in
@@ -203,7 +223,9 @@ Add the container name to the right group in `GROUPS` in
 
 If the service holds state worth keeping, mount its data read-only into backrest as
 `/userdata/<service>` in `compose/compose-monitoring.yaml`. Databases are dumped
-instead, via a `db-backup.sh` hook in `config/backrest/config.json.template`. Add
+instead: `scripts/backrest-pre-start.sh` adds a `db-backup.sh` hook for every service
+in `SERVICES` (step 4), which writes to `/userdata/<service>/backups`, so mount
+`${DATA_LOCATION}/<service>/backups` there writable. Add
 large regenerable data (thumbnails, transcodes, model caches) to the plan `excludes`.
 
 ## 9. Homepage
@@ -241,10 +263,12 @@ disable (a widget key, a monitor).
 
 The `<service>-` prefix is not cosmetic: `scripts/changed-services.sh` reads it
 to decide which containers `make update` has to recreate when a pull rewrites
-the script. Same for the config tree — call it `config/<service>/`. A file
-matching neither is answered with "recreate everything", a full-stack down/up on
-every update that touches it, and `tests/compose-invariants.py` fails the build
-rather than let that ship.
+the script. Same for the config tree — call it `config/<service>/`. Another
+service that reads it through an `env_file`, a bind mount or `network_mode:
+service:` is recreated with it, read off the compose render; a coupling compose
+cannot show goes in `ALSO_RECREATE` there. A file matching neither is answered
+with "recreate everything", a full-stack down/up on every update that touches
+it, and `tests/compose-invariants.py` fails the build rather than let that ship.
 If what a hook writes depends on whether another optional service runs (OpenClaw
 renders maigret's tool only while maigret does), label the service
 `pi-pcloud.reconfigure-on=<other>`: `make enable` and `make disable` on the
@@ -261,7 +285,7 @@ are already there, mints only the missing ones, repairs the directory a bind
 mount leaves behind, writes 0600 and hands the file back to the project owner.
 See `scripts/n8n-pre-start.sh` for the whole shape. A secret mounted as a file of
 its own goes through `ensure_secret_file <file> <label> [mode [generator...]]`,
-which does the same for one file.
+which does the same for one file, bound with `<<: *generated-file` (step 1).
 
 Anything the hook generates on the host has to end with lib.sh `fix_ownership`:
 the unit runs it as root, and a root-owned `0600` file is one the next non-root

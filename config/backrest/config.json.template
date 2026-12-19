@@ -128,69 +128,6 @@
           }
         },
         {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_FATAL",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh nextcloud"
-          }
-        },
-        {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_IGNORE",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh authelia"
-          }
-        },
-        {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_IGNORE",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh lldap"
-          }
-        },
-        {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_IGNORE",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh open-webui"
-          }
-        },
-        {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_IGNORE",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh immich"
-          }
-        },
-        {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_FATAL",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh vaultwarden"
-          }
-        },
-        {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_IGNORE",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh freshrss"
-          }
-        },
-        {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_IGNORE",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh forgejo"
-          }
-        },
-        {
-          "conditions": ["CONDITION_SNAPSHOT_START"],
-          "onError": "ON_ERROR_IGNORE",
-          "actionCommand": {
-            "command": "/bin/sh /hooks/db-backup.sh paperless"
-          }
-        },
-        {
           "conditions": ["CONDITION_ANY_ERROR"],
           "onError": "ON_ERROR_IGNORE",
           "actionCommand": {

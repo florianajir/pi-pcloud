@@ -211,7 +211,7 @@ contains "a python hook runs under python3"   "$out" "HOOK beszel-agent-bootstra
 # on its own name alone was skipped on exactly the boots that start it.
 out="$(run open-webui)"
 contains "a hook gated on two profiles runs on either" "$out" "HOOK agentgateway-pre-start.sh"
-lacks    "and still gates an unrelated service"        "$out" "HOOK kavita-pre-start.sh"
+lacks    "and still gates an unrelated service"        "$out" "HOOK kavita-oidc-bootstrap.sh"
 
 # No COMPOSE_PROFILES line is core-only too, as in docker compose.
 out="$(run none)"
@@ -254,7 +254,7 @@ HEALTH_TIMEOUT=2 HEALTH_INTERVAL=1 run_rc all
 ok       "an unhealthy container does not fail the start" "$rc" 0
 contains "and it is named"                                "$out" "still not healthy"
 # The warning line on its own, not the whole transcript: every hook stub
-# announces itself, so "kavita" is in $out through HOOK kavita-pre-start.sh
+# announces itself, so "kavita" is in $out through HOOK kavita-oidc-bootstrap.sh
 # whether or not await_healthy ever named it.
 warned="$(printf '%s\n' "$out" | grep 'still not healthy' || true)"
 contains "by service"                                     "$warned" "kavita"
@@ -432,10 +432,10 @@ printf '#!/bin/sh\necho "HOOK pihole-bootstrap.sh"\n' >"$WORK/scripts/pihole-boo
 # A start with nothing to report prints nothing per hook: the hooks a profile
 # leaves out and the time each one took are debug, and LOG_LEVEL brings them back.
 run_hooks qbittorrent pre-start
-lacks    "a disabled hook's skip is debug"       "$out" "kavita-pre-start.sh skipped"
+lacks    "a disabled hook's skip is debug"       "$out" "prowlarr-pre-start.sh skipped"
 lacks    "and so is a hook's duration"           "$out" "qbittorrent-pre-start.sh took"
 LOG_LEVEL=debug run_hooks qbittorrent pre-start
-contains "LOG_LEVEL=debug shows the skip"        "$out" "kavita-pre-start.sh skipped (kavita disabled)"
+contains "LOG_LEVEL=debug shows the skip"        "$out" "prowlarr-pre-start.sh skipped (prowlarr disabled)"
 contains "  and the duration"                    "$out" "qbittorrent-pre-start.sh took"
 
 # --- the roles a later enable needs are read from one list -------------------

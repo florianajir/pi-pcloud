@@ -43,7 +43,6 @@ main() {
     data_dir="$(resolve_data_location_path)/element"
     config_file="$data_dir/config.json"
     mkdir -p "$data_dir"
-    ensure_config_target_is_file "$config_file" || die "Could not restore $config_file as a file"
 
     rendered="$(render_config "$server")" || die "Failed to render $TEMPLATE"
     [ -n "$rendered" ] || die "Rendering $TEMPLATE produced nothing"

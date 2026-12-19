@@ -755,11 +755,6 @@ def main():
 
     people = assistant_people()
     config_file = data_dir / "openclaw.json"
-    if config_file.is_dir():
-        try:
-            config_file.rmdir()
-        except OSError:
-            die(f"{config_file} is a non-empty directory; remove it by hand")
     family_room = read_family_room(data_dir)
     config = render_config(
         people,

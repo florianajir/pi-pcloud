@@ -12,6 +12,9 @@
   libraries a user points them at is theirs to choose, and naming them turns a
   tool into a recommendation. Only comments are read in code, so an identifier
   that has to match an upstream definition stays possible.
+- docs/SECURITY.md's registered-clients table lists exactly the OIDC clients the
+  Authelia template declares: it is the one place a reader learns what each
+  client may do, and a client added without its row is one nobody reviewed.
 """
 
 import re
@@ -49,6 +52,11 @@ INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 REFERENCE_LINK = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)")
 DOC_REFERENCE = re.compile(r"(?<![\w/.-])(docs/[A-Za-z0-9_-]+\.md)(?:#([A-Za-z0-9_-]+))?")
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
+AUTHELIA_TEMPLATE = "config/authelia/configuration.yml.template"
+CLIENTS_PAGE = "docs/SECURITY.md"
+CLIENTS_MARKER = "**Registered clients**"
+CLIENT_ID = re.compile(r"^\s*- client_id:\s*([a-z0-9-]+)\s*$", re.MULTILINE)
+CLIENT_ROW = re.compile(r"^\| `([a-z0-9-]+)` \|")
 
 findings = []
 
@@ -177,6 +185,28 @@ def check_comments(rel, text):
             report("piracy-source", rel, lineno, f"comment names {name!r}; describe it generically")
 
 
+def check_oidc_clients():
+    declared = set(CLIENT_ID.findall(read_text(AUTHELIA_TEMPLATE) or ""))
+    if not declared:
+        report("oidc-clients", AUTHELIA_TEMPLATE, 1, "no client_id found; did the template's layout change?")
+        return
+    lines = (read_text(CLIENTS_PAGE) or "").splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith(CLIENTS_MARKER)), None)
+    if start is None:
+        report("oidc-clients", CLIENTS_PAGE, 1, f"no paragraph starting {CLIENTS_MARKER}")
+        return
+    documented = set()
+    for line in lines[start + 1 :]:
+        if line.startswith("#"):
+            break
+        documented.update(CLIENT_ROW.findall(line))
+    lineno = start + 1
+    for client in sorted(declared - documented):
+        report("oidc-clients", CLIENTS_PAGE, lineno, f"no row for the {client!r} client of {AUTHELIA_TEMPLATE}")
+    for client in sorted(documented - declared):
+        report("oidc-clients", CLIENTS_PAGE, lineno, f"a row for {client!r}, not declared in {AUTHELIA_TEMPLATE}")
+
+
 def main():
     tracked = set(tracked_files())
     tracked_dirs = {str(parent) for path in tracked for parent in Path(path).parents if str(parent) != "."}
@@ -195,6 +225,7 @@ def main():
         check_doc_references(rel, text, tracked, tracked_dirs)
         check_prose(rel, text)
         check_comments(rel, text)
+    check_oidc_clients()
     for finding in findings:
         print(finding)
     return 1 if findings else 0

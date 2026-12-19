@@ -43,6 +43,12 @@ x-healthcheck-fast: &healthcheck-fast
   retries: 3
   start_period: *healthcheck-start-period
 
+x-generated-file: &generated-file
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   # Inference backend for open-webui: Gemma 4 E2B on the CPU. llama.cpp's own
   # server rather than Ollama, which wraps the same engine in a model registry
@@ -230,8 +236,9 @@ services:
       # first run, and Docker would create a directory in its place.
       - ${DATA_LOCATION:-./data}/backrest/data:/run/backrest:ro
       # The key Homepage's widget uses, so both break together when it expires.
-      # scripts/homepage-pre-start.sh keeps the path a file.
-      - ./config/homepage/secrets/headscale_api_key:/run/secrets/headscale_api_key:ro
+      - <<: *generated-file
+        source: ./config/homepage/secrets/headscale_api_key
+        target: /run/secrets/headscale_api_key
     healthcheck:
       <<: *healthcheck-relaxed
       test: ["CMD", "python3", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health').read()"]
@@ -316,10 +323,14 @@ services:
       - WEB_SEARCH_CONCURRENT_REQUESTS=2
     volumes:
       - open_webui_data:/app/backend/data
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_open-webui_secret.txt:/run/secrets/oidc_open-webui_secret:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_open-webui_secret.txt
+        target: /run/secrets/oidc_open-webui_secret
       # The file, not its directory: the sibling cookie_secret signs the
       # gateway's admin session cookie.
-      - ${DATA_LOCATION:-./data}/agentgateway/secrets/llm_api_key:/run/secrets/agentgateway_llm_key:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/agentgateway/secrets/llm_api_key
+        target: /run/secrets/agentgateway_llm_key
     depends_on:
       postgres:
         condition: service_healthy
@@ -485,7 +496,9 @@ services:
         required: false
     volumes:
       - openclaw_state:/home/node/.openclaw
-      - ${DATA_LOCATION:-./data}/openclaw/openclaw.json:/home/node/.openclaw/openclaw.json:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/openclaw/openclaw.json
+        target: /home/node/.openclaw/openclaw.json
       - ./config/openclaw/skills:/opt/household-skills:ro
       # The stack's own plugins and the per-person secrets the Nextcloud,
       # Immich and Paperless ones act with, outside every workspace so no

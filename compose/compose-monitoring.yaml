@@ -43,6 +43,12 @@ x-healthcheck-fast: &healthcheck-fast
   retries: 3
   start_period: *healthcheck-start-period
 
+x-generated-file: &generated-file
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   beszel:
     <<: *service-defaults
@@ -303,14 +309,26 @@ services:
       # file; downloaded from grafana.com into grafana_data on the first start.
       - GF_PLUGINS_PREINSTALL_SYNC=yesoreyeram-infinity-datasource@4.1.9
     volumes:
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_grafana_secret.txt:/run/secrets/oidc_grafana_secret:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_grafana_secret.txt
+        target: /run/secrets/oidc_grafana_secret
       # The keys Homepage's widgets use, for infinity.yml: one key per service
-      # for both dashboards. scripts/homepage-pre-start.sh keeps them files.
-      - ./config/homepage/secrets/headscale_api_key:/run/secrets/headscale_api_key:ro
-      - ./config/homepage/secrets/immich_api_key:/run/secrets/immich_api_key:ro
-      - ./config/homepage/secrets/kavita_api_key:/run/secrets/kavita_api_key:ro
-      - ./config/homepage/secrets/audiobookshelf_api_key:/run/secrets/audiobookshelf_api_key:ro
-      - ./config/homepage/secrets/paperless_api_key:/run/secrets/paperless_api_key:ro
+      # for both dashboards, from scripts/homepage-pre-start.sh.
+      - <<: *generated-file
+        source: ./config/homepage/secrets/headscale_api_key
+        target: /run/secrets/headscale_api_key
+      - <<: *generated-file
+        source: ./config/homepage/secrets/immich_api_key
+        target: /run/secrets/immich_api_key
+      - <<: *generated-file
+        source: ./config/homepage/secrets/kavita_api_key
+        target: /run/secrets/kavita_api_key
+      - <<: *generated-file
+        source: ./config/homepage/secrets/audiobookshelf_api_key
+        target: /run/secrets/audiobookshelf_api_key
+      - <<: *generated-file
+        source: ./config/homepage/secrets/paperless_api_key
+        target: /run/secrets/paperless_api_key
       # Provisioned by file so the database below stays disposable.
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -478,9 +496,13 @@ services:
       - ./config/homepage/icons/android-chrome-512x512.png:/app/public/android-chrome-512x512.png:ro
       - /sys:/sys:ro
       # Not under ./config/homepage, which is the container's whole /app/config.
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_homepage_secret.txt:/run/secrets/oidc_homepage_secret:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_homepage_secret.txt
+        target: /run/secrets/oidc_homepage_secret
       # Signs the session cookie; from scripts/homepage-pre-start.sh.
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/homepage_auth_secret:/run/secrets/homepage_auth_secret:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/homepage_auth_secret
+        target: /run/secrets/homepage_auth_secret
     tmpfs:
       - /app/config/logs
     labels:
@@ -534,55 +556,11 @@ services:
       - TMPDIR=/tmp
       - TZ=${TIMEZONE:-Europe/Paris}
       - HOST_NAME=${HOST_NAME:-pi.lan}
-      - DB_HOST=postgres
-      - DB_NAME=nextcloud
-      - DB_USER=nextcloud
+      # db-backup.sh's password for a role without one of its own.
       - DB_PASSWORD=${PASSWORD}
-      - NEXTCLOUD_CONFIG_FILE=/userdata/nextcloud-config/config.php
       - NEXTCLOUD_SQL_BACKUP_DIR=/userdata/nextcloud-config/backups
       - NEXTCLOUD_SQL_BACKUP_KEEP=${NEXTCLOUD_SQL_BACKUP_KEEP:-}
-      - NEXTCLOUD_HOOK_STATE_FILE=/tmp/nextcloud-maintenance.state
-      - AUTHELIA_DB_NAME=authelia
-      - AUTHELIA_DB_USER=authelia
-      - AUTHELIA_DB_PASSWORD_FILE=/userdata/postgres-roles/authelia
       - AUTHELIA_SQL_BACKUP_DIR=/userdata/authelia-config/backups
-      - AUTHELIA_SQL_BACKUP_KEEP=7
-      - LLDAP_DB_NAME=lldap
-      - LLDAP_DB_USER=lldap
-      - LLDAP_DB_PASSWORD_FILE=/userdata/postgres-roles/lldap
-      - LLDAP_SQL_BACKUP_DIR=/userdata/lldap/backups
-      - LLDAP_SQL_BACKUP_KEEP=7
-      - OPEN_WEBUI_DB_NAME=open-webui
-      - OPEN_WEBUI_DB_USER=open-webui
-      - OPEN_WEBUI_DB_PASSWORD=${PASSWORD}
-      - OPEN_WEBUI_SQL_BACKUP_DIR=/userdata/open-webui/backups
-      - OPEN_WEBUI_SQL_BACKUP_KEEP=7
-      - IMMICH_DB_NAME=immich
-      - IMMICH_DB_USER=immich
-      - IMMICH_DB_PASSWORD=${PASSWORD}
-      - IMMICH_SQL_BACKUP_DIR=/userdata/immich/backups
-      - IMMICH_SQL_BACKUP_KEEP=7
-      - VAULTWARDEN_DB_NAME=vaultwarden
-      - VAULTWARDEN_DB_USER=vaultwarden
-      # The role's own password, from scripts/postgres-pre-start.sh.
-      - VAULTWARDEN_DB_PASSWORD_FILE=/userdata/postgres-roles/vaultwarden
-      - VAULTWARDEN_SQL_BACKUP_DIR=/userdata/vaultwarden/backups
-      - VAULTWARDEN_SQL_BACKUP_KEEP=7
-      - FRESHRSS_DB_NAME=freshrss
-      - FRESHRSS_DB_USER=freshrss
-      - FRESHRSS_DB_PASSWORD=${PASSWORD}
-      - FRESHRSS_SQL_BACKUP_DIR=/userdata/freshrss/backups
-      - FRESHRSS_SQL_BACKUP_KEEP=7
-      - FORGEJO_DB_NAME=forgejo
-      - FORGEJO_DB_USER=forgejo
-      - FORGEJO_DB_PASSWORD=${PASSWORD}
-      - FORGEJO_SQL_BACKUP_DIR=/userdata/forgejo/backups
-      - FORGEJO_SQL_BACKUP_KEEP=7
-      - PAPERLESS_DB_NAME=paperless
-      - PAPERLESS_DB_USER=paperless
-      - PAPERLESS_DB_PASSWORD_FILE=/userdata/postgres-roles/paperless
-      - PAPERLESS_SQL_BACKUP_DIR=/userdata/paperless/backups
-      - PAPERLESS_SQL_BACKUP_KEEP=7
       - RESTIC_PACK_SIZE=32
       - GOMEMLIMIT=1200MiB
       # The image entrypoint turns this and the env file's password into the
@@ -684,8 +662,10 @@ services:
       - ${DATA_LOCATION:-./data}/yubal:/userdata/yubal:ro
       # Read by backrest-env-snapshot.sh for two plans: s3-backup, and usb-env,
       # whose password sits beside it so the env file can be restored from the
-      # data disk alone (docs/BACKUP.md). The project directory, not the
-      # file: a file bind pins the inode, and every writer replaces the file.
+      # data disk alone (docs/BACKUP.md). db-backup.sh reads
+      # OWN_PASSWORD_SERVICES in config/postgres/ through it. The project
+      # directory, not the file: a file bind pins the inode, and every writer
+      # replaces the file.
       - ./:/pi-web-src:ro
       - ${DATA_LOCATION:-./data}/backrest/env-snapshot:/userdata/pi-web-env
       # sqlite-backup.sh's consistent copies of the live databases mounted

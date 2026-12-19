@@ -154,7 +154,7 @@ docker exec pi-qbittorrent curl -sS -H "Referer: http://127.0.0.1:8080" \
 
 **Shelfmark finds no audiobook for a title an indexer carries.** Shelfmark asks Prowlarr for category `3030`, and `PROWLARR_AUTO_EXPAND=true` retries an empty query without it, but a release filed under `7000` (Books) only shows up in an **ebook** search. Grabbing it there fails with *"format not supported (.m4b)"*: do not add `m4b` to the formats, which would file it into Kavita's Book library; add it in qBittorrent with the `audiobooks` category. A **manual query** helps when the release is named differently from the metadata record.
 
-**Shelfmark downloads an audiobook and nothing appears.** `download/audiobooks/` is root-owned, so Shelfmark (uid 1000) cannot write there. `scripts/audiobookshelf-pre-start.sh` hands it back when it runs as root, and otherwise warns `is root-owned and could not be chowned`: run `sudo sh scripts/audiobookshelf-pre-start.sh`.
+**Shelfmark downloads an audiobook and nothing appears.** `download/audiobooks/` belongs to another user, so Shelfmark (uid 1000) cannot write there. `scripts/bind-sources.py` hands each bind source to the user its writers declare when it runs as root, and otherwise warns `could not hand … (needs root)`: run `sudo python3 scripts/bind-sources.py`.
 
 **One audiobook shows up as dozens of one-track books.** Audiobookshelf counts each subfolder of the library, and each loose file at its root, as a book. Shelfmark's grabs get their own folder (`FILE_ORGANIZATION_AUDIOBOOK=organize`); a release dropped flat does not. Move its tracks into a subfolder (through qBittorrent if a torrent seeds them from there), rescan the library, and remove the items the scan reports missing.
 
@@ -186,7 +186,7 @@ docker exec pi-qbittorrent curl -sS -H "Referer: http://127.0.0.1:8080" \
 
 **The start log warns `Cannot point <person> at Lidarr … is their 'API and command line' unticked?`** That person's Trackhop refuses commands, so the hook cannot save Lidarr's key there. Tick their **API and command line** permission in Trackhop, then `make enable trackhop` re-runs the hook.
 
-**Lidarr imports nothing into `download/music/`.** The same root-owned folder as for audiobooks above: `sudo sh scripts/lidarr-pre-start.sh`.
+**Lidarr imports nothing into `download/music/`.** The same ownership problem as for audiobooks above, and the same fix while Navidrome, which binds the folder, is enabled; otherwise `sudo chown 1000:1000` it.
 
 ## Email
 
@@ -205,7 +205,7 @@ docker compose logs nextcloud | grep -i mail
 
 **Beszel agent not reporting.** `docker compose logs beszel-agent`; `WebSocket connected` is the positive signal. The agent reaches the hub through Traefik from `HOST_LAN_IP` ([Monitoring → Beszel](MONITORING.md#beszel--the-hardware)), so a wrong `HOST_LAN_IP`, or a `lan` allowlist that no longer covers the host, leaves it unconnected. Restarting `beszel-agent` usually brings back a system the hub shows offline.
 
-**ntfy pushes nothing.** The topics are the constants at the top of `scripts/ntfy-pre-start.sh`. Publish a test as `ADMIN_USER`, since anonymous access is `deny-all` (curl prompts for the password):
+**ntfy pushes nothing.** Each publisher's topic is in the `NTFY_PUBLISHERS` table at the top of `scripts/ntfy-pre-start.sh`. Publish a test as `ADMIN_USER`, since anonymous access is `deny-all` (curl prompts for the password):
 
 ```bash
 curl -u "<ADMIN_USER>" -d "test alert" https://ntfy.<HOST_NAME>/monitoring

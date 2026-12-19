@@ -31,15 +31,17 @@ trap 'rm -f "$render_errors"' EXIT
 # any machine, and one less place a password can come from. That leaves
 # ${DATA_LOCATION:-./data} to resolve, and a relative bind source makes
 # compose 2.38 (what ubuntu-latest ships) fail, so it gets an absolute value.
-# It is never created - `config` resolves paths, it does not touch them.
+# It is never created - `config` resolves paths, it does not touch them. The
+# checker gets it too, for BIND to tell what lies under DATA_LOCATION.
 #
 # --no-interpolate would have kept even more out, but the same compose reads
 # the `:-` of a literal ${DATA_LOCATION:-./data} as a volume separator and
 # rejects the file: "invalid spec ... too many colons".
-out="$(DATA_LOCATION=/nonexistent/compose-test COMPOSE_PROFILES="$PROFILES" \
+data_location=/nonexistent/compose-test
+out="$(DATA_LOCATION="$data_location" COMPOSE_PROFILES="$PROFILES" \
     docker compose --env-file /dev/null -f "$REPO_DIR/compose.yaml" \
     config --format json 2>"$render_errors" \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")" || {
+    | DATA_LOCATION="$data_location" python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")" || {
     printf 'compose-test.sh: could not render compose.yaml\n' >&2
     docker compose version >&2 || true
     sed 's/^/  /' "$render_errors" >&2
@@ -102,9 +104,15 @@ none "every hook and systemd unit gate names each profile that starts its servic
 # Dependabot bumps compose files only.
 none "no script pins a compose service's image a second time" PIN
 
+# scripts/bind-sources.py creates every bind source compose may create, as a
+# directory owned by the user its writers declare: a rendered file has to opt
+# out, and writers have to agree.
+none "every bind source bind-sources.py creates has one owner and is a directory" BIND
+
 # Adding a Postgres-backed service means adding its role, or it silently uses
-# none and the password rotation misses it.
-none "every Postgres-backed service owns a role" POSTGRES
+# none and the password rotation misses it, and a writable Backrest bind for
+# its dumps, or its nightly dump fails.
+none "every Postgres-backed service owns a role and a dump directory" POSTGRES
 
 # Homepage opens every HOMEPAGE_FILE_* on each render, so one that no run
 # creates throws ENOENT out of the dashboard page itself - which is what an
@@ -218,6 +226,25 @@ catches "a Postgres-backed service with no role" POSTGRES '{"services":{
   "newthing": {"image": "x:1", "depends_on": {"postgres": {"condition": "service_started"}}}
 }}'
 
+# dump_findings <role> <ro|none>: the dump-directory findings for a backrest
+# that binds every database's directory writable, except <role>'s.
+dump_findings() {
+    for _role in $(sed -n 's/^SERVICES="\([^"]*\)".*/\1/p' "$REPO_DIR/config/postgres/init-databases.sh"); do
+        case "$_role:$2" in
+            "$1:none") continue ;;
+            "$1:ro") _ro=true ;;
+            *) _ro=false ;;
+        esac
+        printf '{"type": "bind", "source": "/x", "target": "/userdata/%s/backups", "read_only": %s}\n' "$_role" "$_ro"
+    done | jq -sc '{services: {backrest: {image: "x:1", volumes: .}}}' |
+        python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^POSTGRES .*db-backup.sh' || true
+}
+ok "a writable bind at every database's dump directory passes" "$(dump_findings - -)" ""
+ok "a database whose dump directory nothing binds is reported" "$(dump_findings paperless none)" \
+    "POSTGRES backrest binds nothing at /userdata/paperless/backups, where db-backup.sh dumps paperless"
+ok "one bound read-only is reported" "$(dump_findings forgejo ro)" \
+    "POSTGRES backrest binds /userdata/forgejo/backups, where db-backup.sh dumps forgejo, read-only"
+
 catches "a homepage.* label on a service with no tile" DASHBOARD '{"services": {"sidecar": {
   "image": "x:1", "labels": {"homepage.description": "a worker with no dashboard entry"}
 }}}'
@@ -241,6 +268,31 @@ catches "a reservation as large as the limit it sits under" RESOURCE '{"services
   "image": "x:1", "mem_limit": "512m", "mem_reservation": "512m"
 }}}'
 
+catches "two users writing one directory" BIND '{"services": {
+  "a": {"image": "x:1", "user": "1000:1000", "volumes": [{"type": "bind", "source": "/srv/shared", "target": "/a"}]},
+  "b": {"image": "x:1", "environment": {"PUID": "33", "PGID": "33"},
+        "volumes": [{"type": "bind", "source": "/srv/shared/inbox", "target": "/b"}]}}}'
+
+catches "a user: that is not uid:gid" BIND '{"services": {"x": {"image": "x:1", "user": "node",
+  "volumes": [{"type": "bind", "source": "/srv/x", "target": "/x"}]}}}'
+
+catches "a PUID without its PGID" BIND '{"services": {"x": {"image": "x:1", "environment": {"PUID": "1000"},
+  "volumes": [{"type": "bind", "source": "/srv/x", "target": "/x"}]}}}'
+
+catches "an untracked config file compose may create as a directory" BIND "{\"services\": {\"x\": {
+  \"image\": \"x:1\", \"volumes\": [{\"type\": \"bind\", \"source\": \"$REPO_DIR/config/x/rendered.conf\",
+  \"target\": \"/x\", \"read_only\": true}]}}}"
+
+catches "an untracked file under the project, by its extension" BIND "{\"services\": {\"x\": {
+  \"image\": \"x:1\", \"volumes\": [{\"type\": \"bind\", \"source\": \"$REPO_DIR/data/x/client.txt\",
+  \"target\": \"/x\", \"read_only\": true}]}}}"
+
+data_out="$(printf '%s' '{"services": {"x": {"image": "x:1", "volumes": [
+  {"type": "bind", "source": "/srv/pi-data/x/token", "target": "/run/secrets/token", "read_only": true}]}}}' \
+    | DATA_LOCATION=/srv/pi-data python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")"
+ok "an untracked file under DATA_LOCATION, by its /run/secrets/ target, is reported" \
+    "$(printf '%s\n' "$data_out" | grep -c '^BIND x binds /srv/pi-data/x/token')" 1
+
 catches "a memswap_limit that silently disables swap" RESOURCE '{"services": {"swapless": {
   "image": "x:1", "mem_limit": "512m", "memswap_limit": "512m"
 }}}'
@@ -261,7 +313,7 @@ typo_out="$(printf '%s' '{"services": {"a": {"image": "x:1", "profiles": ["a", "
 ok "a unit gate naming no profile at all is reported" \
     "$(printf '%s\n' "$typo_out" | grep -c "^GATE nextcloud-cron.service gates on nextcloud, which no service's profiles name")" 1
 ok "a hook gate naming no profile at all is reported" \
-    "$(printf '%s\n' "$typo_out" | grep -c "^GATE kavita-pre-start.sh gates on kavita, which no service's profiles name")" 1
+    "$(printf '%s\n' "$typo_out" | grep -c "^GATE kavita-oidc-bootstrap.sh gates on kavita, which no service's profiles name")" 1
 
 # The categories below read the repository, not the render, so each takes a
 # copy of what they read, with one thing broken in it. Every category stops on

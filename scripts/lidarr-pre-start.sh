@@ -5,9 +5,9 @@
 # Lidarr's config.xml, so lidarr-bootstrap.py, the Homepage widget and the
 # Prowlarr registration all read it before Lidarr has ever started.
 #
-# download/music is a handoff: Lidarr (PUID 1000) writes it and Navidrome reads
-# it. Left root-owned, by a Docker daemon that created it before either hook
-# existed, Lidarr cannot import into it.
+# download/music is Lidarr's root folder, which it refuses to register before
+# the folder exists, and bind-sources.py creates it only while Navidrome binds
+# it: Lidarr binds download/ whole, so that an import can hardlink.
 #
 # A pre-start hook (scripts/stack-up.sh). Idempotent.
 
@@ -16,18 +16,19 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 
 main() {
-    local data_location=""
+    local root_folder=""
 
     ensure_env_secrets "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY
 
-    data_location="$(resolve_data_location_path)"
-    ensure_dir "$data_location/lidarr"
-    # Both levels: mkdir -p would create download/ as root too under systemd.
-    ensure_dir "$data_location/download"
-    ensure_dir "$data_location/download/music"
-    repair_handoff_ownership "$data_location/download/music" Lidarr
+    root_folder="$(resolve_data_location_path)/download/music"
+    if [ ! -d "$root_folder" ]; then
+        mkdir "$root_folder"
+        log "Created $root_folder"
+        chown --reference="${root_folder%/*}" "$root_folder" 2>/dev/null ||
+            log_warn "could not give $root_folder the owner of download/ (needs root): Lidarr cannot import into it"
+    fi
 
-    log_debug "Ensured Lidarr's API key and directories"
+    log_debug "Ensured Lidarr's API key and root folder"
 }
 
 main "$@"

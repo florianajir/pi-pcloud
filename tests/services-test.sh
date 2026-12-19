@@ -180,10 +180,9 @@ contains "enable n8n-runners configures the n8n it starts" "$out" "n8n-pre-start
 
 # Grafana's OIDC client secret is written by authelia-pre-start.sh, not by a
 # hook of its own, and compose bind-mounts that one file straight into the
-# container. Without the always-on hooks running here, enabling grafana left the
-# file missing, Docker created a directory at the bind source, and Grafana
-# crash-looped on "is a directory" - so this asserts the hook runs, and runs
-# before the container is created rather than after.
+# container with `create_host_path: false`: until the hook has written it, `up`
+# refuses to create Grafana. So this asserts the hook runs, and runs before the
+# container is created rather than after.
 run_rc beszel enable grafana
 ok       "enable grafana succeeds"             "$rc" 0
 contains "  runs the authelia hook"            "$out" "authelia-pre-start.sh"
@@ -191,8 +190,8 @@ contains "  pulling prometheus in with it"     "$out" "grafana"
 ok       "  before the container is created" \
     "$(printf '%s\n' "$out" | grep -nE 'authelia-pre-start\.sh|docker compose up -d' \
         | head -n1 | grep -c 'authelia-pre-start')" 1
-ok       "  first of all the hooks" \
-    "$(ran "$out" | head -n1)" "authelia-pre-start.sh"
+ok       "  first of all the hooks but the bind sources" \
+    "$(ran "$out" | head -n2 | tr '\n' ' ')" "bind-sources.py authelia-pre-start.sh "
 
 # Every optional service's Homepage widget key is minted by homepage's own
 # bootstrap rather than the service's, so enabling changedetection without
@@ -751,5 +750,12 @@ run_only kavita post-start keep-going @change
 contains "an @ word selects the shared hooks"       "$err" "HOOK homepage-widgets-bootstrap.sh"
 lacks    "  still gated on their own service"       "$err" "HOOK grafana-bootstrap.sh"
 lacks    "  and only those it names"                "$err" "HOOK postgres-bootstrap.sh"
+
+run_only kavita post-start keep-going "kavita-oidc-bootstrap.sh pihole-bootstrap.sh"
+contains "a script name selects that hook"          "$err" "kavita bootstrap ran"
+contains "  an ungated one too"                     "$err" "HOOK pihole-bootstrap.sh"
+lacks    "  and not its service's others"           "$err" "HOOK kavita-library-bootstrap.sh"
+run_only "" post-start keep-going kavita-oidc-bootstrap.sh
+lacks    "  still gated on its service"             "$err" "kavita bootstrap ran"
 
 finish

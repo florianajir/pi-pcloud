@@ -124,15 +124,6 @@ def main() -> None:
         changed.append(name)
     fix_ownership(secrets_dir)
 
-    # Every bind source of Paperless, Nextcloud and Backrest, which the daemon
-    # would otherwise create root-owned. Parents first, so each mkdir has one.
-    paperless_dir = data_dir / "paperless"
-    subdirs = ("data", "media", "media/documents", "media/documents/originals", "consume", "backups")
-    for path in [paperless_dir, *(paperless_dir / name for name in subdirs)]:
-        if not path.exists():
-            path.mkdir()
-            fix_ownership(path)
-
     if not changed:
         log_debug("Paperless secrets already in place")
         return

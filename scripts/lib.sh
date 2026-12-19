@@ -276,41 +276,6 @@ fix_ownership() {
     fi
 }
 
-# Create $1 if missing and hand it to the project owner. Only what this call
-# created: an entrypoint may own an existing tree (FreshRSS leaves root:www-data
-# at 0770), which fix_ownership's chown -R would undo.
-ensure_dir() {
-    [ -d "$1" ] && return 0
-    mkdir -p "$1"
-    fix_ownership "$1"
-}
-
-# The uid/gid compose runs writers as (every PUID/PGID, agentgateway's user:).
-# Not fix_ownership's project owner: where the two differ, that chown succeeds
-# and the container still cannot write.
-WRITER_UID="${WRITER_UID:-1000}"
-WRITER_GID="${WRITER_GID:-1000}"
-
-# Hand a folder one container writes and another reads to WRITER_UID when the
-# Docker daemon created it root-owned for a reader that started first. Only the
-# directory itself, and only away from root:root.
-# Usage: repair_handoff_ownership <dir> <writer>
-repair_handoff_ownership() {
-    local dir="$1" writer="$2" current=""
-
-    [ -d "$dir" ] || return 0
-
-    current="$(stat -c '%u:%g' "$dir" 2>/dev/null || echo unknown)"
-    [ "$current" = "${WRITER_UID}:${WRITER_GID}" ] && return 0
-    [ "$current" = "0:0" ] || return 0
-
-    if chown "${WRITER_UID}:${WRITER_GID}" "$dir" 2>/dev/null; then
-        log "Handed $dir to ${WRITER_UID}:${WRITER_GID} (it was root-owned, so $writer could not write into it)"
-    else
-        log_warn "$dir is root-owned and could not be chowned (needs root); $writer cannot write into it"
-    fi
-}
-
 # A file's content hash, empty when it is missing. A hook that rewrites a file on
 # every start compares it before and after, and reports only a real change.
 file_digest() {
@@ -573,22 +538,6 @@ ensure_env_secrets() {
     if [ -n "$_generated" ]; then
         log "Generated${_generated} in $_file"
     fi
-}
-
-# Hash a plaintext secret using PBKDF2-SHA512 (Authelia's default format).
-# Requires python3 with hashlib (stdlib).
-# Passed through the environment rather than argv: argv is world-readable in
-# the host's process table for the lifetime of the python3 call.
-hash_pbkdf2() {
-    PBKDF2_PLAINTEXT="$1" python3 -c "
-import hashlib, os, base64
-pw = os.environ['PBKDF2_PLAINTEXT'].encode()
-salt = os.urandom(16)
-dk = hashlib.pbkdf2_hmac('sha512', pw, salt, 310000)
-s = base64.b64encode(salt).rstrip(b'=').decode().replace('+','.')
-d = base64.b64encode(dk).rstrip(b'=').decode().replace('+','.')
-print(f'\$pbkdf2-sha512\$310000\${s}\${d}')
-"
 }
 
 # --- Running a sibling script ---
