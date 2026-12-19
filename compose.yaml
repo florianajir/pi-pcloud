@@ -65,6 +65,15 @@ x-healthcheck-fast: &healthcheck-fast
   retries: 3
   start_period: *healthcheck-start-period
 
+# A single file a pre-start hook writes, bound read-only. Without
+# create_host_path: false, a missing one would be mounted as an empty directory
+# instead of stopping `up`; scripts/bind-sources.py creates every other source.
+x-generated-file: &generated-file
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
 include:
   - path: ./compose/compose-core.yaml
     project_directory: .

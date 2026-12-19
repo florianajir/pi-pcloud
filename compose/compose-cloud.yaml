@@ -43,6 +43,12 @@ x-healthcheck-fast: &healthcheck-fast
   retries: 3
   start_period: *healthcheck-start-period
 
+x-generated-file: &generated-file
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   nextcloud:
     <<: *service-defaults
@@ -106,7 +112,9 @@ services:
       - ./config/nextcloud/hooks/post-installation:/docker-entrypoint-hooks.d/post-installation:ro
       # The 0644 copy, not the 0600 original: redis.config.php keeps the
       # `_FILE` branch and re-reads it per request, so www-data needs it too.
-      - ${DATA_LOCATION:-./data}/redis/redis-password:/run/secrets/redis_password:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/redis/redis-password
+        target: /run/secrets/redis_password
     extra_hosts:
       - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     networks:
@@ -163,8 +171,12 @@ services:
     image: ghcr.io/immich-app/immich-server:v3.4.3
     volumes:
       - ${DATA_LOCATION:-./data}/immich:/data
-      - ${DATA_LOCATION:-./data}/authelia-config/immich-oauth-config.yaml:/immich-oauth-config.yaml:ro
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/redis_password:/run/secrets/redis_password:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/immich-oauth-config.yaml
+        target: /immich-oauth-config.yaml
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/redis_password
+        target: /run/secrets/redis_password
       - /etc/localtime:/etc/localtime:ro
     environment:
       DB_HOSTNAME: postgres
@@ -359,9 +371,15 @@ services:
       - TZ=${TIMEZONE:-Europe/Paris}
     volumes:
       - ${DATA_LOCATION:-./data}/vaultwarden:/data
-      - ${DATA_LOCATION:-./data}/vaultwarden-secrets/sso_client_secret:/run/secrets/sso_client_secret:ro
-      - ${DATA_LOCATION:-./data}/vaultwarden-secrets/vaultwarden_admin_token_hash:/run/secrets/admin_token_hash:ro
-      - ${DATA_LOCATION:-./data}/vaultwarden-secrets/database_url:/run/secrets/database_url:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/vaultwarden-secrets/sso_client_secret
+        target: /run/secrets/sso_client_secret
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/vaultwarden-secrets/vaultwarden_admin_token_hash
+        target: /run/secrets/admin_token_hash
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/vaultwarden-secrets/database_url
+        target: /run/secrets/database_url
     depends_on:
       postgres:
         condition: service_healthy
@@ -705,8 +723,12 @@ services:
       - tuwunel_data:/var/lib/tuwunel
       - tuwunel_media:/var/lib/tuwunel-media
       - tuwunel_backups:/var/lib/tuwunel-backups
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_tuwunel_secret.txt:/run/secrets/oidc_tuwunel_secret:ro
-      - ${DATA_LOCATION:-./data}/tuwunel-secrets/registration_shared_secret:/run/secrets/registration_shared_secret:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_tuwunel_secret.txt
+        target: /run/secrets/oidc_tuwunel_secret
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/tuwunel-secrets/registration_shared_secret
+        target: /run/secrets/registration_shared_secret
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "tuwunel", "--health-check"]
@@ -763,7 +785,9 @@ services:
       - ELEMENT_WEB_PORT=8080
     volumes:
       # Rendered by scripts/element-pre-start.sh from config/element/.
-      - ${DATA_LOCATION:-./data}/element/config.json:/app/config.json:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/element/config.json
+        target: /app/config.json
     healthcheck:
       <<: *healthcheck-light
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/config.json"]

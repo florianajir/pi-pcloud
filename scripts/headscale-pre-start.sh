@@ -11,13 +11,10 @@ CONFIG_TEMPLATE_FILE="$PROJECT_DIR/config/headscale/config.yaml.template"
 CONFIG_FILE="$PROJECT_DIR/config/headscale/config.yaml"
 
 main() {
-    # These paths must exist as files before `docker compose up`: Docker creates a
-    # directory at a missing bind-mount source, and headplane then dies on EISDIR.
+    # headplane binds both files, and `docker compose up` refuses to start it
+    # without them, but headscale-init.sh writes them only once headscale runs.
     HEADPLANE_CONFIG="$PROJECT_DIR/config/headplane/config.yaml"
     HEADPLANE_API_KEY_FILE="$PROJECT_DIR/config/headplane/headscale_api_key"
-    mkdir -p "$(dirname "$HEADPLANE_CONFIG")"
-    ensure_config_target_is_file "$HEADPLANE_CONFIG" ||
-        die "could not restore $HEADPLANE_CONFIG as a file"
     if [ ! -e "$HEADPLANE_CONFIG" ]; then
         touch "$HEADPLANE_CONFIG"
         log "Created placeholder $HEADPLANE_CONFIG (will be populated by headscale-init.sh)"

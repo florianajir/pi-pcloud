@@ -1,7 +1,6 @@
 #!/bin/sh
-# Pre-start: the paths compose binds that nothing else creates before
-# `docker compose up`, where a bind source the daemon does not find becomes a
-# *directory*.
+# Pre-start: the files compose binds that nothing else creates before
+# `docker compose up`, which refuses to start a service without them.
 #
 # HOMEPAGE_AUTH_SECRET is the key NextAuth signs its session cookie with; the
 # entrypoint's `cat` would hand homepage an empty one, which it rejects at
@@ -41,7 +40,6 @@ ensure_widget_secret_files() {
     safe_chmod 700 "$WIDGET_SECRETS_DIR"
     for name in $WIDGET_SECRET_FILES; do
         file="$WIDGET_SECRETS_DIR/$name"
-        ensure_config_target_is_file "$file"
         if [ ! -e "$file" ]; then
             : > "$file"
             log "Created empty $file - its widget stays unauthenticated until it is filled"
