@@ -190,7 +190,7 @@ def missing_plugins(image, volume, version):
 def ensure_plugins():
     image, volume = gateway_image_and_volume(CONTAINER)
     version_label = '{{index .Config.Labels "org.opencontainers.image.version"}}'
-    version = docker_inspect(image, version_label)
+    version = docker("image", "inspect", "--format", version_label, image).stdout.strip()
     if not version:
         die(f"cannot read the version of {image}")
 

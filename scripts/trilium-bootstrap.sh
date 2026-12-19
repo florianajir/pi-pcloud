@@ -126,7 +126,7 @@ apply_options() {
                 '{aiEnabled: "true", mcpEnabled: "true", llmProviders: ($p | tostring)}')"
         fi
     else
-        log "NOTE: agentgateway is not part of this stack; enabling MCP only"
+        log "NOTE: agentgateway is not running, or its Trilium key is unreadable; enabling MCP only"
     fi
 
     # Only write when something actually differs: every PUT is an entity change
