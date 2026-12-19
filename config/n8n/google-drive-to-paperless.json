@@ -60,7 +60,65 @@
           "id": null,
           "name": "Paperless API token"
         }
-      }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3c8f3616-46b9-5f5e-812e-2c4e24fe7648",
+              "leftValue": "={{ ['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ETIMEDOUT', 'ECONNABORTED'].includes($json.error?.code) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9c091010-60da-5be9-934e-67138f70383b",
+      "name": "Paperless unreachable?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        520
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "e14d3f99-c5f8-5966-9aa7-f44e34bc60a3",
+      "name": "Paperless unavailable: skip this poll",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        660,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'Paperless: ' + ($json.error.message ?? $json.error) }}"
+      },
+      "id": "e07edf4e-be91-540e-9126-f156f6bcc82d",
+      "name": "Fail on any other error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        660,
+        620
+      ]
     },
     {
       "parameters": {
@@ -892,6 +950,31 @@
         [
           {
             "node": "Paperless documents",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Paperless unreachable?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paperless unreachable?": {
+      "main": [
+        [
+          {
+            "node": "Paperless unavailable: skip this poll",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail on any other error",
             "type": "main",
             "index": 0
           }

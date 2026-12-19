@@ -249,6 +249,7 @@ How it behaves:
 - **Every 15 minutes** it compares the SHA-256 Drive reports for each file with the checksum of every Paperless document version, so only content Paperless lacks is downloaded. A run starts no new file after 10 minutes. Successful executions are not saved.
 - **Only PDFs, images, plain text and CSV** are imported: e-mails and Office files need Tika and Gotenberg, which the stack does not run (the list is in the workflow's `Plan` node). Subfolders and Google Docs, Sheets and Slides are left out.
 - **A file that cannot be imported or trashed stays in Drive and fails the execution** at every poll until someone acts, with the reason in the error.
+- **A poll that cannot reach Paperless is skipped, not failed**, as while Paperless restarts: a refused, unresolved or timed-out connection on its first request ends the execution at `Paperless unavailable: skip this poll`. An HTTP error from Paperless, or any failure later in the poll, still fails it.
 - A document deleted in Paperless while its file stays in a `keep` folder comes back once Paperless empties its trash: remove the file from the folder too.
 
 **Setup, once:**
