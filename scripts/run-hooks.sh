@@ -23,8 +23,10 @@
 #
 # --only runs just the entries whose gate names one of the words given, still in
 # this file's order: services.sh passes the services `make enable`, `make
-# disable` and `make config` start or reconfigure. --dry-run names each hook
-# that would run instead of running it.
+# disable` and `make config` start or reconfigure. --dry-run, which services.sh
+# passes under its own DRY_RUN=1, names each hook that would run instead of
+# running it; an option rather than the variable, so a runner that lost it
+# refuses the call instead of running the hooks.
 #
 # HOOKS_SKIP is a space-separated list of script names to leave out entirely,
 # for a caller that cannot satisfy one at all — CI has no headscale container to
@@ -72,14 +74,12 @@ case "${1:-}" in
 esac
 
 only=""
-filtered=no
 dry_run=no
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --only)
-            [ "$#" -ge 2 ] || die "--only takes the words to run the hooks of"
+            [ -n "${2:-}" ] || die "--only takes the words to run the hooks of"
             only="$2"
-            filtered=yes
             shift 2
             ;;
         --dry-run)
@@ -201,30 +201,6 @@ hook_skipped() {
     return 1
 }
 
-# Sets gated_on to the services <gate> names, comma-separated as
-# run-if-enabled.sh takes them, and picked to whether --only names any of its
-# words.
-# Usage: read_gate <gate>
-read_gate() {
-    gated_on=""
-    picked=no
-    _rest="$1"
-    while [ -n "$_rest" ]; do
-        _word="${_rest%%,*}"
-        case "$_rest" in
-            *,*) _rest="${_rest#*,}" ;;
-            *) _rest="" ;;
-        esac
-        case " $only " in
-            *" $_word "*) picked=yes ;;
-        esac
-        case "$_word" in
-            @*) ;;
-            *) gated_on="${gated_on:+$gated_on,}$_word" ;;
-        esac
-    done
-}
-
 case "$phase" in
     pre-start) list="$PRE_START_HOOKS" ;;
     post-start) list="$POST_START_HOOKS" ;;
@@ -241,8 +217,22 @@ for entry in $list; do
             script="${entry#*:}"
             ;;
     esac
-    read_gate "$gate"
-    [ "$filtered" = no ] || [ "$picked" = yes ] || continue
+    # gated_on: the services the gate names, comma-separated as
+    # run-if-enabled.sh takes them; picked: whether --only names a gate word.
+    gated_on=""
+    picked=no
+    IFS=,
+    for word in $gate; do
+        case " $only " in
+            *" $word "*) picked=yes ;;
+        esac
+        case "$word" in
+            @*) ;;
+            *) gated_on="${gated_on:+$gated_on,}$word" ;;
+        esac
+    done
+    unset IFS
+    [ -z "$only" ] || [ "$picked" = yes ] || continue
 
     if hook_skipped "$script"; then
         log "$script skipped (HOOKS_SKIP)"

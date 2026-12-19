@@ -170,37 +170,32 @@ run_compose_up_with() {
 #
 # Through `env`, because sudo resets the environment: a hook re-deriving
 # PROJECT_DIR and ENV_FILE from its own path would ignore the ENV_FILE this run
-# was given, and COMPOSE_PROFILES is the selection being applied.
+# was given, and COMPOSE_PROFILES is the selection being applied. A dry run
+# needs no root, since it writes nothing.
 # Usage: run_elevated <script> [args...]
 run_elevated() {
     _script="$1"
     shift
-    $SUDO env "PROJECT_DIR=$PROJECT_DIR" "ENV_FILE=$ENV_FILE" "COMPOSE_PROFILES=$new_profiles" \
+    _sudo="$SUDO"
+    ! is_dry_run || _sudo=""
+    $_sudo env "PROJECT_DIR=$PROJECT_DIR" "ENV_FILE=$ENV_FILE" "COMPOSE_PROFILES=$new_profiles" \
         "$(script_interpreter "$_script")" "$PROJECT_DIR/scripts/$_script" "$@"
 }
 
-# run-hooks.sh over the entries gated on the words given, in its order. A dry
-# run asks it to name them instead, unelevated, since it writes nothing.
-# Usage: run_hooks <phase> <mode> <word>...
+# run-hooks.sh over the entries gated on <words>, in its order; a dry run asks
+# it to name them instead.
+# Usage: run_hooks <phase> <mode> <words>
 run_hooks() {
-    _phase="$1"
-    _mode="$2"
-    shift 2
-    if is_dry_run; then
-        COMPOSE_PROFILES="$new_profiles" sh "$PROJECT_DIR/scripts/run-hooks.sh" \
-            "$_phase" "$_mode" --only "$*" --dry-run
-    else
-        run_elevated run-hooks.sh "$_phase" "$_mode" --only "$*"
-    fi
+    set -- "$1" "$2" --only "$3"
+    ! is_dry_run || set -- "$@" --dry-run
+    run_elevated run-hooks.sh "$@"
 }
 
 # Runs past a failed hook, as the boot does after the start, and keeps the
 # names of the failed ones for report_failed_hooks.
-# Usage: run_hooks_keep_going <phase> <word>...
+# Usage: run_hooks_keep_going <phase> <words>
 run_hooks_keep_going() {
-    _phase="$1"
-    shift
-    _failed="$(run_hooks "$_phase" keep-going "$@")" ||
+    _failed="$(run_hooks "$1" keep-going "$2")" ||
         failed_hooks="$failed_hooks ${_failed:-run-hooks.sh}"
 }
 
@@ -286,15 +281,8 @@ apply_selection() {
     # put back rather than kept, even on a disable.
     new_enabled="$(services_for_profiles "$new_profiles")" ||
         die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was changed"
-    newly_on=""
-    newly_off=""
-    for _svc in $known; do
-        if in_lines "$new_enabled" "$_svc"; then
-            in_lines "$2" "$_svc" || newly_on="$newly_on $_svc"
-        elif in_lines "$2" "$_svc"; then
-            newly_off="$newly_off $_svc"
-        fi
-    done
+    newly_on="$(printf '%s\n' "$known" | grep -xF "$new_enabled" | grep -vxF "$2" | sed 's/^/ /' | tr -d '\n')"
+    newly_off="$(printf '%s\n' "$known" | grep -xF "$2" | grep -vxF "$new_enabled" | sed 's/^/ /' | tr -d '\n')"
     [ -n "$newly_on$newly_off" ] || newly_on="${3:+ $3}"
 
     if [ -n "$newly_on" ]; then
