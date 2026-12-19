@@ -108,7 +108,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | What | Goes to | When |
 |------|---------|------|
 | DNS records for your domain, and the certificate challenge | Cloudflare (DNS only, never proxied), Let's Encrypt | Always |
-| A lookup of the public address every five minutes, for those records | The services ddns-updater rotates through: ipify, icanhazip, ident.me, nnev.de, wtfismyip, SeeIP, and Cloudflare's and OpenDNS's resolvers | Always |
+| A lookup of the public address, every five minutes for those records and every 15 for the LAN allowlist | The services ddns-updater rotates through: ipify, icanhazip, ident.me, nnev.de, wtfismyip, SeeIP, and Cloudflare's and OpenDNS's resolvers; ipify and icanhazip for the allowlist | Always |
 | A share of DNS queries | Cloudflare and Quad9, Pi-hole's fallback upstreams; remove them in `PIHOLE_DNS_UPSTREAMS` ([why](docs/NETWORKING.md#the-dns-pipeline)) | By default |
 | `headscale.<HOST_NAME>` lookups from tailnet devices | Cloudflare and Quad9, from the device ([why](docs/TAILSCALE.md#remote-networks-numbered-like-yours)) | Always |
 | VPN traffic between two devices that cannot connect directly | Tailscale's public DERP relays, end-to-end encrypted | When a direct link fails |
