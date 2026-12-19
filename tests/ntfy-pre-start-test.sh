@@ -119,4 +119,13 @@ ok "  and every token" "$(value_of NTFY_AUTH_TOKENS | grep -o 'tk_minted' | wc -
 ok "  from one compose render" "$(calls_matching 'compose config')" 1
 ok "  and leaves the topics as they were" "$(grep '_TOPIC=' "$RENDERED")" "$(grep '_TOPIC=' "$WORK/first")"
 
+# --- a TOPIC_KEYS entry for no publisher -------------------------------------------
+
+sed -i "s/^TOPIC_KEYS='/TOPIC_KEYS='NTFY_GHOST_TOPIC=ghost /" "$WORK/scripts/ntfy-pre-start.sh"
+cp "$RENDERED" "$WORK/before-ghost"
+if run_hook; then status=0; else status=$?; fi
+ok "a TOPIC_KEYS entry naming no publisher fails the hook" "$status" 1
+contains "  and says which" "$(cat "$WORK/log")" "TOPIC_KEYS names ghost, which is no ntfy publisher"
+ok "  leaving the file as it was" "$(cmp -s "$RENDERED" "$WORK/before-ghost" && echo same)" same
+
 finish

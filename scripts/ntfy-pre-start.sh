@@ -194,9 +194,12 @@ render() {
         env_line "NTFY_$(key_of "$topic")_TOPIC" "$topic"
     done
     for entry in $TOPIC_KEYS; do
-        topic="$(var "TOPIC_$(key_of "${entry#*=}")")"
-        [ -n "$topic" ] || die "TOPIC_KEYS names ${entry#*=}, which is no ntfy publisher"
-        env_line "${entry%%=*}" "$topic"
+        user="${entry#*=}"
+        case " $PUBLISHERS " in
+            *" $user:"*) ;;
+            *) die "TOPIC_KEYS names $user, which is no ntfy publisher" ;;
+        esac
+        env_line "${entry%%=*}" "$(var "TOPIC_$(key_of "$user")")"
     done
     for key in $HASHED_KEYS; do
         env_line "NTFY_${key}_HASH" "$(var "NTFY_${key}_HASH")"
