@@ -285,7 +285,7 @@ ok "a key far from expiry is kept"         "$(to_replace hskey-api-fixtureKeyA1-
 ok "one inside the margin is replaced"     "$(to_replace hskey-api-fixtureKeyB2-secret)" "0 4"
 ok "a legacy key is matched too"           "$(to_replace legacy1.secret)" "0 5"
 ok "a key with no expiry is kept"          "$(to_replace hskey-api-fixtureKeyC3-secret)" "0 "
-ok "an RFC 3339 expiry is read as well"    "$(to_replace hskey-api-fixtureKeyD4-secret)" "0 7"
+ok "an expiry of another shape fails"      "$(to_replace hskey-api-fixtureKeyD4-secret)" "1 "
 ok "a key Headscale no longer lists fails" "$(to_replace hskey-api-fixtureKeyZ9-secret)" "1 "
 HEADSCALE_LIST='{"api_keys": [{"id": 4, "prefix": "hskey-api-fixtureKeyB2-***"}]}'
 ok "a list of another shape fails"         "$(to_replace hskey-api-fixtureKeyB2-secret)" "1 "

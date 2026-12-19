@@ -744,13 +744,11 @@ create_headscale_api_key() {
 # Days before its expiry a stored Headscale API key is replaced.
 HEADSCALE_API_KEY_RENEW_DAYS=30
 
-# The id of a stored Headscale API key that has to be replaced (expired, or
-# within HEADSCALE_API_KEY_RENEW_DAYS of it); nothing while it is still good.
-# Headscale lists a key's prefix, never the key (hskey-api-<12 chars>-***, or
-# <7 chars>*** for a legacy one), so the stored copy is matched on that. Fails
-# when the list cannot be read or holds no such key: minting a key on a match
-# that broke would add one on every start. The key reaches jq through its
-# environment, never argv.
+# The id of a stored Headscale API key that is expired or within
+# HEADSCALE_API_KEY_RENEW_DAYS of it; nothing while it is still good. Matched on
+# the prefix Headscale lists (hskey-api-<12>-***, legacy <7>***), never the key,
+# which reaches jq through its environment rather than argv. Fails when no listed
+# key matches: minting on a broken match would add a key on every start.
 # Usage: headscale_api_key_to_replace <key>
 headscale_api_key_to_replace() {
     local _list=""
@@ -764,9 +762,7 @@ headscale_api_key_to_replace() {
         [(. // [])[] | select((.prefix // "" | rtrimstr("***")) as $prefix
             | $prefix != "" and ($ENV.HEADSCALE_API_KEY | startswith($prefix)))]
         | if length == 1 then .[0] else error("no single key matches") end
-        | (.expiration | if . == null then null
-            elif type == "object" then (.seconds // 0 | tonumber)
-            else sub("\\.[0-9]+"; "") | fromdateiso8601 end) as $expires
+        | .expiration.seconds as $expires
         | if $expires != null and $expires <= $now + $margin then .id else empty end
     ' 2>/dev/null || {
         log_error "no key in Headscale's API key list matches the stored one (deleted, or the list changed shape)"
