@@ -27,17 +27,18 @@ Idempotent.
 
 import json
 import secrets
-import subprocess
 
 from pilib import (
     container_is_running,
     die,
+    docker,
     fix_ownership,
     get_env_value,
     get_oidc_secret,
     log,
     log_debug,
     log_warn,
+    read_stripped,
     resolve_data_location_path,
     write_file_atomic,
 )
@@ -49,13 +50,6 @@ REDIS_DATABASE = 2
 PROVIDER_ID = "authelia"
 # DEFAULT_LANGUAGE's primary subtag -> the Tesseract model the image ships for it.
 TESSERACT_LANGUAGES = {"en": "eng", "fr": "fra", "de": "deu", "it": "ita", "es": "spa"}
-
-
-def read_stripped(path) -> str:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
 
 
 def providers_json(host_name: str, client_secret: str) -> str:
@@ -144,7 +138,7 @@ def main() -> None:
         return
     log(f"Rendered Paperless {', '.join(changed)}")
     if container_is_running(CONTAINER):
-        if subprocess.run(["docker", "restart", CONTAINER], capture_output=True).returncode != 0:
+        if docker("restart", CONTAINER).returncode != 0:
             die(f"could not restart {CONTAINER} to apply the new {', '.join(changed)}")
         log(f"Restarted {CONTAINER} to apply them")
 

@@ -216,6 +216,14 @@ def write_file_atomic(path, content: str) -> None:
         raise
 
 
+def read_stripped(path) -> str:
+    """A file's content, stripped; "" when it is missing or unreadable."""
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def safe_chmod(mode: int, path) -> None:
     try:
         os.chmod(path, mode)
@@ -275,14 +283,29 @@ def has_secret_file(path) -> bool:
 # --- Docker ---
 
 
+def docker(
+    *args: str, input: str | None = None, env: dict | None = None, timeout: float | None = 600
+) -> subprocess.CompletedProcess:
+    """One docker CLI call, its output captured as text and its status left to
+    the caller. Raises subprocess.TimeoutExpired past `timeout`: the hooks run
+    under a oneshot unit with no TimeoutStartSec, where a call that never
+    returns would hang the whole start."""
+    return subprocess.run(
+        ["docker", *args], input=input, capture_output=True, text=True, env=env, timeout=timeout, check=False
+    )
+
+
 def _docker_stdout(args: list[str]) -> str:
     try:
-        proc = subprocess.run(
-            ["docker", *args], capture_output=True, text=True, check=False
-        )
+        proc = docker(*args)
     except OSError:
         return ""
     return proc.stdout if proc.returncode == 0 else ""
+
+
+def docker_inspect(target: str, fmt: str) -> str:
+    """One field of `docker inspect`, "" when the target does not exist."""
+    return _docker_stdout(["inspect", "--format", fmt, target]).strip()
 
 
 def container_is_running(name: str) -> bool:
@@ -305,8 +328,7 @@ def container_env_value(container: str, key: str) -> str:
 
 
 def container_is_healthy(name: str) -> bool:
-    fmt = "{{if .State.Health}}{{.State.Health.Status}}{{end}}"
-    return _docker_stdout(["inspect", "--format", fmt, name]).strip() == "healthy"
+    return docker_inspect(name, "{{if .State.Health}}{{.State.Health.Status}}{{end}}") == "healthy"
 
 
 def wait_until(what: str, ready, max_retries: int = 120, interval: float = 2) -> bool:
@@ -337,20 +359,20 @@ def postgres_sql(database: str, sql: str, **variables: str) -> subprocess.Comple
     args = [arg for name, value in variables.items() for arg in ("-v", f"{name}={value}")]
     # `docker exec`, not `docker compose exec`, which loads the whole project
     # on every call.
-    return subprocess.run(
-        ["docker", "exec", "-i", "pi-postgres", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1",
-         *args, "-U", "postgres", "-d", database],
-        input=sql, capture_output=True, text=True, check=False,
+    return docker(
+        "exec", "-i", "pi-postgres", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1",
+        *args, "-U", "postgres", "-d", database, input=sql,
     )  # fmt: skip
 
 
-def compose(*args: str, check: bool = False) -> subprocess.CompletedProcess:
+def compose(*args: str, check: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["docker", "compose", *args],
         cwd=str(PROJECT_DIR),
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
+        timeout=timeout,
         check=check,
     )
 
@@ -396,16 +418,10 @@ def _address_answering(name: str, *containers: str) -> str:
     # Not _docker_stdout: one missing or stopped container fails the whole
     # inspect, and the others' lines are still the answer.
     try:
-        out = subprocess.run(
-            ["docker", "inspect", "--type", "container", "--format", fmt % DOCKER_CURL_NETWORK, *containers],
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        ).stdout
+        proc = docker("inspect", "--type", "container", "--format", fmt % DOCKER_CURL_NETWORK, *containers, input="")
     except OSError:
         return ""
-    for line in out.splitlines():
+    for line in proc.stdout.splitlines():
         address, *names = line.split() or [""]
         if name in names:
             return address

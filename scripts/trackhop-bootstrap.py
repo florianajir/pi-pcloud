@@ -52,14 +52,7 @@ class TrackhopError(Exception):
 
 def in_container(*args: str, stdin: str = "") -> str:
     try:
-        proc = subprocess.run(
-            ["docker", "exec", "-i", TRACKHOP_CONTAINER, *args],
-            input=stdin,
-            capture_output=True,
-            text=True,
-            timeout=CALL_TIMEOUT,
-            check=False,
-        )
+        proc = pilib.docker("exec", "-i", TRACKHOP_CONTAINER, *args, input=stdin, timeout=CALL_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
         raise TrackhopError(f"{args[0]} did not answer within {CALL_TIMEOUT} s", -1) from exc
     if proc.returncode != 0:

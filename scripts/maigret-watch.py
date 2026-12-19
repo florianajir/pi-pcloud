@@ -49,6 +49,7 @@ from pilib import (
     PROJECT_DIR,
     container_is_running,
     die,
+    docker,
     fix_ownership,
     get_env_value,
     log,
@@ -166,10 +167,6 @@ def breaches_of(email: str) -> dict[str, dict] | None:
 
 
 # --- Accounts ---
-
-
-def docker(*args: str, timeout: float = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
 
 
 def claimed_accounts(ndjson: str) -> dict[str, dict]:
