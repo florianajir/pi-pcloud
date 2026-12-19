@@ -166,16 +166,8 @@ def boot_window(repo_dir):
 
 
 def bind_sources(service):
-    """The host paths a service reads: its env_file entries and its bind mounts.
-
-    Paths only, never a value. `docker compose config` inlines the *contents* of
-    every env_file, which is the whole reason project() is an allowlist - but the
-    path is the one part of an env_file that is safe to keep, and the only part
-    recreate_mapping_gaps needs to see who reads whose config tree.
-    """
+    """The host paths a service bind-mounts. Paths only, never a value."""
     found = set()
-    for entry in service.get("env_file") or []:
-        found.add(entry.get("path") if isinstance(entry, dict) else entry)
     for volume in service.get("volumes") or []:
         if isinstance(volume, dict):
             if volume.get("type") == "bind":
@@ -212,11 +204,7 @@ def project(service):
         "has_healthcheck": bool(healthcheck.get("test")),
         # A duration, never a credential. None when nothing is probed.
         "start_period": healthcheck.get("start_period", "0s") if probed else None,
-        # A service name, never a credential - and the one thing that says which
-        # containers a recreate cannot leave behind. See recreate_mapping_gaps.
-        "network_mode": service.get("network_mode"),
-        # Paths, never values - see bind_sources. The other half of what says
-        # which containers a recreate cannot leave behind.
+        # Paths, never values - see bind_sources.
         "bind_sources": sorted(bind_sources(service)),
         "depends_on": {
             target: spec.get("condition")
@@ -679,8 +667,7 @@ def recreate_exceptions(repo_dir):
         # tracked_files() returning None outside a checkout.
         return None
     names = ("HOST_CONFIG_DIRS", "ALWAYS_ALL_CONFIG_DIRS", "SHARED_START_PATH",
-             "HOST_ONLY", "FIRST_INIT_CONFIG", "CONFIG_DIR_ALIASES", "SCRIPT_ALIASES",
-             "ALSO_RECREATE")
+             "HOST_ONLY", "FIRST_INIT_CONFIG", "CONFIG_DIR_ALIASES", "ALSO_RECREATE")
     found = {}
     for name in names:
         match = re.search(rf"^{name}='([^']*)'", source, re.M | re.S)
@@ -693,11 +680,11 @@ def recreate_mapping_gaps(repo_dir, services):
 
     `compose up -d` compares a container's image and spec, never the contents of
     the files bind-mounted into it, so something has to name which services a
-    changed file obliges `make update` to recreate. That something is a naming
-    convention already in the tree - config/<service>/ and
-    scripts/<service>-*.sh - which scripts/changed-services.sh reads.
+    changed file obliges `make update` to recreate. scripts/changed-services.sh
+    answers with a naming convention already in the tree - config/<service>/ and
+    scripts/<service>-*.sh - and with who binds what in the compose render.
 
-    A path the convention does not cover is answered with ALL, a full-stack
+    A path neither covers is answered with ALL, a full-stack
     restart: correct, and the cost the targeted recreate exists to avoid. So the
     gap is reported here instead of being paid on the host, once per update,
     forever.
@@ -729,106 +716,33 @@ def recreate_mapping_gaps(repo_dir, services):
             messages.append(f"CONFIG_DIR_ALIASES maps config/{directory}, which does not exist")
         for reader in aliased[directory]:
             if reader not in services:
-                messages.append(f"CONFIG_DIR_ALIASES says {reader} reads config/{directory}, "
+                messages.append(f"CONFIG_DIR_ALIASES gives config/{directory} to {reader}, "
                                 "but no such service is declared")
 
-    script_aliased = {}
-    for entry in sorted(lists["SCRIPT_ALIASES"]):
-        script, _, readers = entry.partition(":")
-        if not readers:
-            messages.append(f"SCRIPT_ALIASES entry {entry} names no reader; "
-                            "the spelling is <script>:<service>[,<service>]")
-            continue
-        script_aliased[script] = readers.split(",")
-        for reader in script_aliased[script]:
-            if reader not in services:
-                messages.append(f"SCRIPT_ALIASES says {reader} reads scripts/{script}, "
-                                "but no such service is declared")
-
-    # Which containers each service drags along when it is recreated. A name that
-    # stopped being a service is a recreate that silently stops happening, and
-    # nothing on the host would say so.
-    coupled = {}
+    # A name that stopped being a service is a recreate that silently stops
+    # happening, and nothing on the host would say so.
     for entry in sorted(lists["ALSO_RECREATE"]):
         owner, _, others = entry.partition(":")
         if not others:
             messages.append(f"ALSO_RECREATE entry {entry} names nothing to recreate with it; "
                             "the spelling is <service>:<service>[,<service>]")
             continue
-        coupled[owner] = others.split(",")
-        for name in [owner, *coupled[owner]]:
+        for name in [owner, *others.split(",")]:
             if name not in services:
                 messages.append(f"ALSO_RECREATE names {name}, which is not a declared service")
 
-    # The check that matters: not that the table is well-formed, but that it is
-    # complete. `network_mode: service:X` is resolved to a container *id* when
-    # the container is created, so recreating X alone leaves every sharer
-    # running, healthy-looking, and with no network at all - the exact silent
-    # failure this table exists to prevent, and one a fourth sharer added later
-    # would reintroduce with CI green.
-    for name, service in sorted(services.items()):
-        mode = service.get("network_mode") or ""
-        if not mode.startswith("service:"):
-            continue
-        target = mode[len("service:"):]
-        if name not in coupled.get(target, []):
-            messages.append(
-                f"{name} runs in {target}'s network namespace but is not in ALSO_RECREATE under {target}, "
-                f"so recreating {target} alone would leave it running with no network"
-            )
-
-    # ALSO_RECREATE's *other* shape, and the quieter one: a service reading a
-    # config/ tree the convention gives to somebody else. changed-services.sh
-    # resolves such a change to the owner and recreates only that, so the reader
-    # keeps the file it replaced - and for an env_file, forever, because those
-    # values are frozen at container creation and even a `restart` keeps the old
-    # ones. Without this, a service added later with
-    # `env_file: ./config/ntfy/ntfy.env` ships that hole with CI green.
+    # changed-services.sh reads who binds what off the render, and answers ALL
+    # to every change when no bind lands under config/: say so here rather than
+    # on every update.
     config_root = f"{Path(repo_dir).resolve()}/config/"
-    matched = 0
-    for name, service in sorted(services.items()):
-        for source in service.get("bind_sources") or []:
-            if not source.startswith(config_root):
-                continue
-            matched += 1
-            directory = source[len(config_root):].split("/")[0]
-            owners = aliased.get(directory, [directory])
-            if name == directory or name in owners:
-                continue
-            if any(name in coupled.get(owner, []) for owner in owners):
-                continue
-            messages.append(
-                f"{name} reads config/{directory}/, which the naming convention gives to "
-                f"{'/'.join(owners)}; add it to ALSO_RECREATE under {'/'.join(owners)} (or to "
-                f"CONFIG_DIR_ALIASES), or a pull rewriting that tree recreates {'/'.join(owners)} "
-                f"and leaves {name} on the file it replaced"
-            )
-    # The same hole for scripts/: a file bound into a service that neither its
-    # <service>- prefix nor SCRIPT_ALIASES names is recreated for somebody else,
-    # or for nobody, and a single-file bind keeps the replaced inode until then.
     scripts_root = f"{Path(repo_dir).resolve()}/scripts/"
-    for name, service in sorted(services.items()):
-        for source in service.get("bind_sources") or []:
-            script = source[len(scripts_root):] if source.startswith(scripts_root) else ""
-            if not script or "/" in script:
-                continue
-            owner = max((s for s in services if script.startswith(f"{s}-")), key=len, default=None)
-            readers = script_aliased.get(script, [owner] if owner else [])
-            if name in readers or any(name in coupled.get(reader, []) for reader in readers):
-                continue
-            messages.append(
-                f"{name} binds scripts/{script}, which changed-services.sh resolves to "
-                f"{'/'.join(readers) or 'no service'}; add {script}:{name} to SCRIPT_ALIASES, "
-                f"or a pull rewriting it leaves {name} running the old file"
-            )
-
-    # A path shape this never recognises reads as "nobody shares a config tree",
-    # which is the same green as a stack that genuinely does not - so say when
-    # the render produced host paths and not one of them landed under config/.
-    if not matched and any(service.get("bind_sources") for service in services.values()):
+    sources = {source for service in services.values() for source in service.get("bind_sources") or []}
+    bound_dirs = {source[len(config_root):].split("/")[0] for source in sources if source.startswith(config_root)}
+    bound_scripts = {source[len(scripts_root):] for source in sources if source.startswith(scripts_root)}
+    if not bound_dirs and sources:
         messages.append(
-            f"no service binds anything under {config_root}, so the ALSO_RECREATE completeness "
-            "check above looked at nothing; the render's paths are not relative to this repo_dir"
+            f"no service binds anything under {config_root}, so changed-services.sh would answer "
+            "ALL to every change; the render's paths are not relative to this repo_dir"
         )
 
     tracked = tracked_files(repo_dir)
@@ -838,7 +752,7 @@ def recreate_mapping_gaps(repo_dir, services):
     config_dirs = {path.split("/")[1] for path in tracked
                    if path.startswith("config/") and path.count("/") >= 2}
     for directory in sorted(config_dirs):
-        if directory in services or directory in aliased:
+        if directory in services or directory in aliased or directory in bound_dirs:
             continue
         if directory in lists["HOST_CONFIG_DIRS"] or directory in lists["ALWAYS_ALL_CONFIG_DIRS"]:
             continue
@@ -846,7 +760,7 @@ def recreate_mapping_gaps(repo_dir, services):
             f"config/{directory} matches no service, so every change under it restarts the whole stack; "
             "rename it after the service that reads it, or add it to HOST_CONFIG_DIRS "
             "(applied without a container), ALWAYS_ALL_CONFIG_DIRS (only a restart applies it) "
-            "(host files) or CONFIG_DIR_ALIASES (read by a differently-named service) "
+            "or CONFIG_DIR_ALIASES (owned by a differently-named service) "
             "in scripts/changed-services.sh"
         )
     for name in ("HOST_CONFIG_DIRS", "ALWAYS_ALL_CONFIG_DIRS"):
@@ -883,17 +797,16 @@ def recreate_mapping_gaps(repo_dir, services):
     # boot path runs, and the convention says nothing about its name.
     scripts = {path[len("scripts/"):] for path in tracked
                if path.startswith("scripts/") and path.count("/") == 1}
-    classified = (lists["SHARED_START_PATH"] | lists["HOST_ONLY"]
-                  | {entry.partition(":")[0] for entry in lists["SCRIPT_ALIASES"]})
+    classified = lists["SHARED_START_PATH"] | lists["HOST_ONLY"]
     for script in sorted(scripts):
         if any(script.startswith(f"{service}-") for service in services):
             continue
-        if script in classified:
+        if script in classified or script in bound_scripts:
             continue
         messages.append(
-            f"scripts/{script} is prefixed by no service name, so every change to it restarts the whole "
-            "stack; rename it <service>-*, or classify it in SHARED_START_PATH / HOST_ONLY / "
-            "SCRIPT_ALIASES in scripts/changed-services.sh"
+            f"scripts/{script} is prefixed by no service name and bound into none, so every change to "
+            "it restarts the whole stack; rename it <service>-*, or classify it in SHARED_START_PATH / "
+            "HOST_ONLY in scripts/changed-services.sh"
         )
     for script in sorted(classified):
         if script not in scripts:

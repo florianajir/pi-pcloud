@@ -253,10 +253,12 @@ disable (a widget key, a monitor).
 
 The `<service>-` prefix is not cosmetic: `scripts/changed-services.sh` reads it
 to decide which containers `make update` has to recreate when a pull rewrites
-the script. Same for the config tree — call it `config/<service>/`. A file
-matching neither is answered with "recreate everything", a full-stack down/up on
-every update that touches it, and `tests/compose-invariants.py` fails the build
-rather than let that ship.
+the script. Same for the config tree — call it `config/<service>/`. Another
+service that reads it through an `env_file`, a bind mount or `network_mode:
+service:` is recreated with it, read off the compose render; a coupling compose
+cannot show goes in `ALSO_RECREATE` there. A file matching neither is answered
+with "recreate everything", a full-stack down/up on every update that touches
+it, and `tests/compose-invariants.py` fails the build rather than let that ship.
 If what a hook writes depends on whether another optional service runs (OpenClaw
 renders maigret's tool only while maigret does), label the service
 `pi-pcloud.reconfigure-on=<other>`: `make enable` and `make disable` on the

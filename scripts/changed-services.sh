@@ -4,17 +4,14 @@
 # `docker compose up -d` compares a container's image and its spec, never the
 # *contents* of the files bind-mounted into it. So a pull that rewrites
 # config/authelia/configuration.yml leaves the running Authelia reading the old
-# one, and something has to say so. `make update` used to answer with
-# `systemctl restart pi-pcloud.service`, whose ExecStop is `compose down`: one
-# changed config file took all 46 containers down, Traefik and Postgres
-# included. Measured 2026-09-14, 134 of the 258 commits in the preceding 30 days
-# touched config/ or scripts/ - more than half of all updates paid that price.
+# one, and something has to say so, without taking the whole stack down for one
+# changed file.
 #
-# The mapping this needs was already in the tree, as a naming convention: 24 of
-# the 28 config/ directories carry a service's name, and 47 of the 66 scripts
-# are prefixed with one. Nothing here invents metadata; it reads that
-# convention, and tests/compose-invariants.py fails the build when a file stops
-# following it. Silence would be the dangerous outcome - a config nothing
+# Two sources, and no metadata of its own: the naming convention says who owns
+# a path (config/<service>/, scripts/<service>-*), and the compose render says
+# who else reads it (an env_file, a bind mount, a shared network namespace).
+# tests/compose-invariants.py fails the build when a file stops following the
+# convention. Silence would be the dangerous outcome - a config nothing
 # recreates is a config nothing reads - so every unrecognised path answers ALL.
 #
 # Usage: changed-services.sh <rev-a> <rev-b>
@@ -107,55 +104,24 @@ update.sh wan-allowlist-sync.sh openclaw-sync.py uptime-kuma-watchdog.sh'
 # later must still recreate postgres, so only the one file is exempt.
 FIRST_INIT_CONFIG='postgres/init-databases.sh'
 
-# config/<dir> trees read by services not named after the directory, spelled
-# <dir>:<service>[,<service>]. One tree, two containers: both immich services
-# mount config/immich. Kept in the same greppable shape as the lists above so
-# tests/compose-invariants.py can read every exception from one place.
-CONFIG_DIR_ALIASES='immich:immich-server,immich-machine-learning'
+# config/<dir> trees owned by a service not named after the directory, spelled
+# <dir>:<service>[,<service>]: immich-server-pre-start.sh renders config/immich
+# into the file Immich reads. Kept in the same greppable shape as the lists
+# above so tests/compose-invariants.py can read every exception from one place.
+CONFIG_DIR_ALIASES='immich:immich-server'
 
-# Scripts a service reads without carrying its name, spelled like the line
-# above. backrest runs these two as pre-snapshot hooks through single-file
-# binds, and a single-file bind pins the inode the file had when the container
-# was created: git replaces a changed file with a new inode, so only a recreate
-# shows backrest the pulled version - until then it runs the old hook.
-SCRIPT_ALIASES='db-backup.sh:backrest sqlite-backup.sh:backrest'
-
-# Containers a recreate has to drag along, spelled <service>:<also>[,<also>].
-# The name resolved above is the one that *owns* the file; these are the ones
-# that would be left reading the old one. Two shapes, both invisible to the
-# naming convention:
+# Containers a recreate has to drag along that the render cannot show, spelled
+# <service>:<also>[,<also>]. The ones it can show are read off it below.
 #
-#   - a file one service's hook writes and another mounts. config/ntfy/ntfy.env
-#     is an env_file for backrest and uptime-kuma, and env_file values are
-#     frozen at container creation - `restart` keeps the old token, only a
-#     recreate picks it up. config/n8n/n8n.env is the same for n8n-runners,
-#     config/livekit/'s key pair for tuwunel, and the keys
-#     agentgateway-pre-start.sh mints for n8n and openclaw, which their own
-#     pre-start hooks copy into their env_files.
-#     headplane mounts config/headscale and reads what headscale-pre-start.sh
-#     renders there; system-tools and grafana read secrets out of
-#     config/homepage. Those could be spelled as CONFIG_DIR_ALIASES, but the
-#     generated files are gitignored, so the only thing a pull ever shows is
-#     the hook that writes them - and an alias keyed on config/ never sees it.
-#
-#   - a shared network namespace. qbittorrent and kapowarr run with
-#     network_mode: service:gluetun, which docker resolves to the container id
-#     at create time: recreating gluetun alone leaves both running,
-#     healthy-looking and with no network at all.
-#
+#   - agentgateway-pre-start.sh mints keys that n8n's and openclaw's own
+#     pre-start hooks copy into their env_files: neither reads config/agentgateway.
 #   - a client that does not reconnect. Authelia, Immich and Nextcloud rebuild
 #     their Redis connection when the server comes back; aiometadata's does
 #     not, and /health/live never touches the cache - so recreating redis alone
 #     leaves it healthy with no cache and no sign-in sessions, which is SSO
 #     down with nothing pointing at the pull.
-ALSO_RECREATE='ntfy:backrest,uptime-kuma
-n8n:n8n-runners
-livekit:tuwunel
-agentgateway:n8n,openclaw
-headscale:headplane
-homepage:system-tools,grafana
-redis:aiometadata
-gluetun:qbittorrent,kapowarr'
+ALSO_RECREATE='agentgateway:n8n,openclaw
+redis:aiometadata'
 
 # --- helpers ----------------------------------------------------------------
 
@@ -210,23 +176,28 @@ script_owner() {
     printf '%s' "$_owner"
 }
 
-# The services a script belongs to: an alias when it has one, its prefix
-# otherwise.
-script_readers() {
-    alias_readers "$1" "$SCRIPT_ALIASES" && return 0
-    script_owner "$1"
+# The services the render shows reading <path> or anything under it, through
+# an env_file or a bind mount, or joining the network namespace service:<name>.
+# A file bound on its own pins the inode it had when the container was created,
+# and git replaces a changed file with a new one, so only a recreate shows the
+# reader the pulled version.
+readers_of() {
+    printf '%s\n' "$READS" | awk -v path="$1" '
+        $2 == path || index($2, path "/") == 1 { printf " %s", $1 }'
 }
 
-# A service plus everything ALSO_RECREATE couples to it. Applied to the owner
-# rather than to the path, so a coupling holds however the change arrived -
-# through the config tree or through the hook that renders into it.
+# A service plus every container that keeps reading what it wrote when it is
+# recreated alone: the readers of its config/ tree (env_file values are frozen
+# at creation, so even a restart keeps the old ones), those in its network
+# namespace (resolved to a container id at creation), and its ALSO_RECREATE
+# entry. Applied to the owner rather than to the path, so a coupling holds
+# however the change arrived - through the config tree or through the hook
+# that renders into it, whose output is gitignored.
 with_coupled() {
     printf '%s' "$1"
-    for _entry in $ALSO_RECREATE; do
-        case "$_entry" in
-            "$1":*) printf ' %s' "$(printf '%s' "${_entry#*:}" | tr ',' ' ')" ;;
-        esac
-    done
+    readers_of "config/$1"
+    readers_of "service:$1"
+    printf ' %s' "$(alias_readers "$1" "$ALSO_RECREATE" || true)"
 }
 
 # --- resolve ----------------------------------------------------------------
@@ -243,17 +214,45 @@ changed="$(git -C "$PROJECT_DIR" diff --name-only "$rev_a" "$rev_b" -- config/ s
 # selected ones. Two lists, because config/kavita belongs to kavita whether or
 # not kavita is running: with one list, disabling a service would silently turn
 # its config changes into ALL.
+#
+# One render of every service, which jq reduces to names and paths before
+# anything keeps it: `service <name>`, `<reader> <path>` for a config/ or
+# scripts/ file it reads, `<reader> service:<target>` for a network namespace
+# it joins. --no-env-resolution, or compose inlines each env_file's values and
+# drops its path.
 # stderr dropped: compose warns once per unset variable, and `make update` calls
 # this before check-env has necessarily been satisfied. An actual failure still
 # surfaces, as the empty list the guard below refuses.
-KNOWN="$(COMPOSE_PROFILES=all compose config --services 2>/dev/null | tr '\n' ' ')"
+# shellcheck disable=SC2016 # a jq program, not a shell expansion
+RENDER="$(COMPOSE_PROFILES=all compose config --format json --no-env-resolution 2>/dev/null |
+    jq -r --arg root "$PROJECT_DIR/" '
+        .services // {} | to_entries[] | .key as $name | .value as $service
+        | "service \($name)",
+          ([($service.env_file // [])[] | if type == "object" then .path else . end]
+           + [($service.volumes // [])[] | select(type == "object" and .type == "bind") | .source]
+           | .[] | strings | select(startswith($root)) | .[($root | length):]
+           | select(startswith("config/") or startswith("scripts/"))
+           | "\($name) \(.)"),
+          ($service.network_mode // "" | select(startswith("service:")) | "\($name) \(.)")
+    ' 2>/dev/null)" || RENDER=""
+KNOWN="$(printf '%s\n' "$RENDER" | sed -n 's/^service //p' | tr '\n' ' ')"
+READS="$(printf '%s\n' "$RENDER" | grep -v '^service ' || true)"
 ENABLED="$(selected_services | tr '\n' ' ')"
 
-[ -n "$KNOWN" ] || die "docker compose config --services listed nothing"
+[ -n "$KNOWN" ] || die "docker compose config listed no service"
+# A render whose paths are spelled some other way reads as "nobody shares
+# anything", the one wrong answer; recreating everything is the safe one.
+if ! printf '%s\n' "$READS" | grep -q ' config/'; then
+    log_warn "the compose render shows no service reading config/; recreating the whole stack"
+    echo ALL
+    exit 0
+fi
 
-targets=""
+all_owners=""
+all_readers=""
 for path in $changed; do
     owners=""
+    readers=""
 
     case "$path" in
         config/*/*)
@@ -263,6 +262,7 @@ for path in $changed; do
             in_words "$_dir" "$HOST_CONFIG_DIRS" && continue
             in_words "$_dir" "$ALWAYS_ALL_CONFIG_DIRS" && { echo ALL; exit 0; }
             owners="$(config_dir_readers "$_dir")"
+            readers="$(readers_of "config/$_dir")"
             ;;
         scripts/*)
             _base="${path#scripts/}"
@@ -270,26 +270,34 @@ for path in $changed; do
             *)
                 in_words "$_base" "$HOST_ONLY" && continue
                 in_words "$_base" "$SHARED_START_PATH" && { echo ALL; exit 0; }
-                owners="$(script_readers "$_base")"
+                owners="$(script_owner "$_base")"
+                readers="$(readers_of "scripts/$_base")"
                 ;;
             esac
             ;;
     esac
 
     # A loose file straight under config/, an unknown directory, a script whose
-    # prefix names no service: all of them reach a running container in a way
-    # this cannot trace, and guessing "nothing" is the one wrong answer.
-    if [ -z "$owners" ]; then
+    # prefix names no service and that none binds: all of them reach a running
+    # container in a way this cannot trace, and guessing "nothing" is the one
+    # wrong answer.
+    if [ -z "$owners$readers" ]; then
         echo ALL
         exit 0
     fi
+    all_owners="$all_owners $owners"
+    all_readers="$all_readers $readers"
+done
 
-    for _owner in $owners; do
-        for _target in $(with_coupled "$_owner"); do
-            in_words "$_target" "$ENABLED" || continue
-            targets="$targets $_target"
-        done
-    done
+# Each owner's couplings once, however many of its files changed.
+# shellcheck disable=SC2086 # deliberate word splitting, one name per word
+for _owner in $(printf '%s\n' $all_owners | sort -u); do
+    all_readers="$all_readers $(with_coupled "$_owner")"
+done
+targets=""
+for _target in $all_readers; do
+    in_words "$_target" "$ENABLED" || continue
+    targets="$targets $_target"
 done
 
 # Sorted and deduplicated: a service with both a config tree and a pre-start
