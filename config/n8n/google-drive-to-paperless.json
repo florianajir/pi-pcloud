@@ -75,7 +75,7 @@
           "conditions": [
             {
               "id": "3c8f3616-46b9-5f5e-812e-2c4e24fe7648",
-              "leftValue": "={{ ['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ETIMEDOUT', 'ECONNABORTED'].includes($json.error?.code) }}",
+              "leftValue": "={{ ['ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNABORTED'].includes($json.error?.code) }}",
               "operator": {
                 "type": "boolean",
                 "operation": "true",
