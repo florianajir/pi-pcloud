@@ -73,10 +73,18 @@ Options:
 EOF
 }
 
+# The target names are the first column of usage's table; each dispatches to
+# check_<name> and rotate_<name>, its '-' read as '_'.
+targets() {
+    usage | sed -n 's/^  \([a-z][a-z0-9-]*\)  .*/\1/p'
+}
+
 case "$TARGET" in
     "") usage; exit 1 ;;
-    --list) printf '%s\n' backrest-auth restic-s3 restic-usb s3-keys beszel-token n8n-runner vaultwarden ntfy redis-auth postgres-roles; exit 0 ;;
+    --list) targets; exit 0 ;;
 esac
+targets | grep -qx -- "$TARGET" || die "unknown target '$TARGET' (see --list)"
+TARGET_FN="$(printf '%s' "$TARGET" | tr '-' '_')"
 
 # --- Rollback bookkeeping -----------------------------------------------------
 #
@@ -199,8 +207,9 @@ recreate_enabled() {
     fi
     _wanted=""
     _skipped=""
+    _enabled="$(enabled_services)"
     for _svc in "$@"; do
-        if enabled_services | grep -qx "$_svc"; then
+        if printf '%s\n' "$_enabled" | grep -qx "$_svc"; then
             _wanted="$_wanted $_svc"
         else
             _skipped="$_skipped $_svc"
@@ -316,6 +325,9 @@ check_restic() {
     return "$_ok"
 }
 
+check_restic_s3() { check_restic s3 BACKREST_S3_REPO_PASSWORD; }
+check_restic_usb() { check_restic usb BACKREST_LOCAL_REPO_PASSWORD; }
+
 rotate_restic() {
     _repo="$1"
     _envkey="$2"
@@ -357,6 +369,9 @@ rotate_restic() {
      Check config.json's repo '$_repo' against ${_envkey} in .env."
     fi
 }
+
+rotate_restic_s3() { rotate_restic s3 BACKREST_S3_REPO_PASSWORD; }
+rotate_restic_usb() { rotate_restic usb BACKREST_LOCAL_REPO_PASSWORD; }
 
 check_s3_keys() {
     backrest_available || { log "UNKNOWN: $BACKREST_CONTAINER is not running"; return 2; }
@@ -481,6 +496,22 @@ check_generated_env_file() {
     return 1
 }
 
+check_beszel_token() {
+    check_generated_env_file "${PROJECT_DIR}/config/beszel-agent/agent.env" TOKEN "agent.env" pi-beszel-agent
+}
+
+check_n8n_runner() {
+    check_generated_env_file "${PROJECT_DIR}/config/n8n/n8n.env" N8N_RUNNERS_AUTH_TOKEN "n8n.env" pi-n8n
+}
+
+check_vaultwarden() {
+    check_secret_file "$(resolve_data_location_path)/vaultwarden-secrets/vaultwarden_admin_token" "the Vaultwarden admin token"
+}
+
+check_ntfy() {
+    check_generated_env_file "${PROJECT_DIR}/config/ntfy/ntfy.env" NTFY_AUTH_USERS "ntfy.env" pi-ntfy
+}
+
 rotate_generated_env_file() {
     # rotate_generated_env_file <file> <pre-start script> <services to recreate...>
     _file="$1"
@@ -491,40 +522,6 @@ rotate_generated_env_file() {
     run_script "${_script}" >/dev/null || fail "${_script} failed"
     [ -s "$_file" ] || fail "${_script} did not recreate $_file"
     recreate_enabled "$@" || fail "could not recreate: $*"
-}
-
-# --- Dispatch -----------------------------------------------------------------
-
-do_check() {
-    case "$TARGET" in
-        backrest-auth) check_backrest_auth ;;
-        restic-s3)     check_restic s3 BACKREST_S3_REPO_PASSWORD ;;
-        restic-usb)    check_restic usb BACKREST_LOCAL_REPO_PASSWORD ;;
-        s3-keys)       check_s3_keys ;;
-        beszel-token)  check_generated_env_file "${PROJECT_DIR}/config/beszel-agent/agent.env" TOKEN "agent.env" pi-beszel-agent ;;
-        n8n-runner)    check_generated_env_file "${PROJECT_DIR}/config/n8n/n8n.env" N8N_RUNNERS_AUTH_TOKEN "n8n.env" pi-n8n ;;
-        vaultwarden)   check_secret_file "$(resolve_data_location_path)/vaultwarden-secrets/vaultwarden_admin_token" "the Vaultwarden admin token" ;;
-        redis-auth)    check_redis_auth ;;
-        ntfy)          check_generated_env_file "${PROJECT_DIR}/config/ntfy/ntfy.env" NTFY_AUTH_USERS "ntfy.env" pi-ntfy ;;
-        postgres-roles) check_postgres_roles ;;
-        *) die "unknown target '$TARGET' (see --list)" ;;
-    esac
-}
-
-do_rotate() {
-    case "$TARGET" in
-        backrest-auth) rotate_backrest_auth ;;
-        restic-s3)     rotate_restic s3 BACKREST_S3_REPO_PASSWORD ;;
-        restic-usb)    rotate_restic usb BACKREST_LOCAL_REPO_PASSWORD ;;
-        s3-keys)       rotate_s3_keys ;;
-        beszel-token)  rotate_beszel_token ;;
-        n8n-runner)    rotate_generated_env_file "${PROJECT_DIR}/config/n8n/n8n.env" n8n-pre-start.sh n8n n8n-runners ;;
-        vaultwarden)   rotate_vaultwarden ;;
-        ntfy)          rotate_ntfy ;;
-        redis-auth)    rotate_redis_auth ;;
-        postgres-roles) rotate_postgres_roles ;;
-        *) die "unknown target '$TARGET' (see --list)" ;;
-    esac
 }
 
 # Presence is not the question: the value has to be the one valkey is actually
@@ -593,6 +590,10 @@ rotate_redis_auth() {
         run_script paperless-pre-start.py >/dev/null ||
             fail "paperless-pre-start.py failed"
     fi
+}
+
+rotate_n8n_runner() {
+    rotate_generated_env_file "${PROJECT_DIR}/config/n8n/n8n.env" n8n-pre-start.sh n8n n8n-runners
 }
 
 rotate_vaultwarden() {
@@ -697,11 +698,18 @@ rotate_beszel_token() {
      Verify with: docker logs pi-beszel-agent | grep 'WebSocket connected'"
 }
 
+# The services whose hooks hand an ntfy credential to its publisher, read from
+# the NTFY_PUBLISHERS table of ntfy-pre-start.sh: a line's <hooks> field, or its
+# user.
+ntfy_publisher_services() {
+    sed -n "/^NTFY_PUBLISHERS='/,/^'/p" "$SCRIPT_DIR/ntfy-pre-start.sh" |
+        awk -F'|' 'NF == 4 { printf "%s%s", sep, ($3 != "" ? $3 : $1); sep = " " }'
+}
+
 rotate_ntfy() {
-    # ntfy.env holds every publisher's password and token. The three services
-    # that read it as an env_file must be recreated, Shelfmark's copy re-rendered,
-    # and the publishers that keep their own copy re-bootstrapped.
     _nf="${PROJECT_DIR}/config/ntfy/ntfy.env"
+    _publishers="$(ntfy_publisher_services)"
+    [ -n "$_publishers" ] || die "found no NTFY_PUBLISHERS table in ntfy-pre-start.sh"
     backup_path "$_nf"
     # Drop only the ntfy credentials, never the whole file. ntfy-pre-start.sh also
     # keeps UPTIME_KUMA_ADMIN_PASSWORD here, and that one is not ours to reissue:
@@ -717,20 +725,24 @@ rotate_ntfy() {
         fix_ownership "$_nf"
     fi
     run_script ntfy-pre-start.sh >/dev/null || fail "ntfy-pre-start.sh failed"
-    [ -s "${PROJECT_DIR}/config/ntfy/ntfy.env" ] || fail "ntfy.env was not recreated"
-    # Shelfmark's token reaches it through an env file of its own, rendered here.
-    if service_enabled shelfmark; then
-        backup_path "${PROJECT_DIR}/config/shelfmark/shelfmark.env"
-        run_script shelfmark-pre-start.sh >/dev/null || fail "shelfmark-pre-start.sh failed"
-    fi
-    recreate_enabled ntfy backrest uptime-kuma shelfmark ||
-        fail "could not recreate the services that read the ntfy credentials"
-    for _b in beszel-agent-bootstrap.py changedetection-bootstrap.sh dockhand-oidc-bootstrap.sh \
-              prowlarr-bootstrap.sh qbittorrent-bootstrap.sh uptime-kuma-bootstrap.sh; do
-        [ -f "${SCRIPT_DIR}/${_b}" ] || continue
-        run_script "${_b}" >/dev/null 2>&1 ||
-            log_warn "${_b} failed; that publisher may still hold an old ntfy credential"
+    [ -s "$_nf" ] || fail "ntfy.env was not recreated"
+    # A publisher's pre-start hook copies its credential into an env file of its
+    # own (Shelfmark's Apprise URL), restored with ntfy.env on a failure. `up -d`
+    # then recreates only the containers whose environment changed: ntfy, those
+    # loading ntfy.env, and those.
+    for _svc in $_publishers; do
+        for _own in "${PROJECT_DIR}/config/${_svc}"/*.env; do
+            backup_path "$_own"
+        done
     done
+    run_script run-hooks.sh pre-start blocking --only "$_publishers" >/dev/null ||
+        fail "a publisher's pre-start hook failed"
+    # shellcheck disable=SC2086  # deliberate word splitting into a service list
+    recreate_enabled ntfy $_publishers ||
+        fail "could not recreate the services that read the ntfy credentials"
+    # The publishers keeping their own copy, in a database or behind an API.
+    _failed="$(run_script run-hooks.sh post-start keep-going --only "$_publishers")" ||
+        log_warn "${_failed:-a post-start hook} failed; that publisher may still hold an old ntfy credential"
     if container_is_running pi-authelia; then
         systemctl restart pi-pcloud-authelia-ntfy.service 2>/dev/null ||
             log_warn "could not restart the Authelia ntfy watcher"
@@ -744,7 +756,7 @@ require_env_file
 if [ "$CHECK_ONLY" -eq 1 ]; then
     log "=== checking $TARGET ==="
     _rc=0
-    do_check || _rc=$?
+    "check_$TARGET_FN" || _rc=$?
     case "$_rc" in
         0) log "$TARGET: consistent" ;;
         2) log "$TARGET: could not be verified with these privileges" ;;
@@ -755,6 +767,6 @@ fi
 
 log "=== rotating $TARGET ==="
 confirm
-do_rotate
+"rotate_$TARGET_FN"
 drop_backups
 log "$TARGET: rotated and verified"

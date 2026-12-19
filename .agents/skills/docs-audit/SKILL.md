@@ -26,7 +26,7 @@ Read the source, then the doc — not the other way around.
 | `docs/SECURITY.md` | Traefik labels in `compose/*.yaml` (middlewares per router, headers values), `config/authelia/configuration.yml.template` (access_control, session, OIDC clients), `scripts/authelia-pre-start.sh` (secrets) |
 | `docs/NETWORKING.md` | compose `networks:` (subnets, static IPs, internal flags), published `ports:`, Pi-hole/Unbound config, `config/headscale/config.yaml` DNS block |
 | `docs/MONITORING.md` | `scripts/uptime-kuma-bootstrap.py` (GROUPS), `scripts/beszel-agent-bootstrap.py` (thresholds), `scripts/ntfy-pre-start.sh` (topics, accounts), `scripts/authelia-ntfy-watch.sh` |
-| `docs/BACKUP.md` | `config/backrest/config.json.template` (schedule, retention, hooks, excludes), the `backrest` volumes in `compose/compose-monitoring.yaml` (what is in a snapshot, the restore mapping), `scripts/db-backup.sh`, `scripts/sqlite-backup.sh`, `scripts/recovery-kit.sh` |
+| `docs/BACKUP.md` | `config/backrest/config.json.template` (schedule, retention, hooks, excludes), the `backrest` volumes in `compose/compose-monitoring.yaml` (what is in a snapshot, the restore mapping), `scripts/backrest-pre-start.sh` (the dump hooks), `scripts/db-backup.sh`, `scripts/sqlite-backup.sh`, `scripts/recovery-kit.sh` |
 | `docs/EMAIL.md` | compose SMTP env per service, `config/authelia/configuration.yml.template` notifier block |
 | `docs/TAILSCALE.md` | `config/headscale/config.yaml`, tailscale service `TS_EXTRA_ARGS`, `Makefile` headscale targets, `scripts/headscale-init.sh` |
 | systemd claims anywhere | `config/systemd/system/pi-pcloud.service`, and `scripts/stack-up.sh` for which scripts run, pre vs post |
@@ -39,8 +39,9 @@ never quote keys, secrets or tokens into a doc.
 
 - **Enumerations complete**: every compose service appears in README's stack table,
   ARCHITECTURE's roles table, and SECURITY's per-service table; every
-  `client_id` in the Authelia template appears in SECURITY's OIDC table with its
-  real scopes and `authorization_policy`.
+  `client_id` in the Authelia template appears in SECURITY's OIDC table
+  (`tests/docs-invariants.py` checks the list) with its real scopes and
+  `authorization_policy`.
 - **No invented values**: every IP, subnet, port, path, volume name, group name and
   timeout in a doc must exist in a config file. Grep the doc's literals against the
   repo; a value with no source is a fabrication to delete or fix.

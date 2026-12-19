@@ -69,19 +69,23 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO "$service";
 EOF
 done
 
-# Immich needs vchord and earthdistance. Both are pre-created here by the
-# postgres superuser so the immich role does not need SUPERUSER itself — it
-# shares this instance with the vaultwarden, authelia and lldap databases, and
-# Immich is the only service here reachable without Authelia forward-auth.
-# See https://docs.immich.app/administration/postgres-standalone/ ("without
-# superuser"). Trade-off: a vchord version bump in a future immich-app/postgres
-# image needs a manual `ALTER EXTENSION vchord UPDATE;` as postgres.
-cat >> "$TEMP_SQL" << 'EOF'
-\connect immich
-CREATE EXTENSION IF NOT EXISTS vchord CASCADE;
-CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;
-\connect postgres
-EOF
+# Extensions the postgres superuser creates, as <database>:<extension>[,...],
+# so the database's own role needs no SUPERUSER: vchord's control file demands
+# one, and the immich role shares this instance with the vaultwarden, authelia
+# and lldap databases while Immich is the only service here reachable without
+# Authelia forward-auth. See
+# https://docs.immich.app/administration/postgres-standalone/ ("without
+# superuser"). scripts/postgres-bootstrap.sh reads this list too, to keep those
+# roles without SUPERUSER and to update the extensions after an image bump.
+SUPERUSER_EXTENSIONS="immich:vchord,earthdistance"
+
+for entry in $SUPERUSER_EXTENSIONS; do
+    printf '\\connect "%s"\n' "${entry%%:*}"
+    for extension in $(printf '%s' "${entry#*:}" | tr ',' ' '); do
+        printf 'CREATE EXTENSION IF NOT EXISTS %s CASCADE;\n' "$extension"
+    done
+    printf '\\connect postgres\n'
+done >> "$TEMP_SQL"
 
 # Every service holding PASSWORD could otherwise log in as postgres over TCP.
 # With no password scram refuses it there, while the local socket still trusts
