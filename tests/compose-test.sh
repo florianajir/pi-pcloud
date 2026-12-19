@@ -264,6 +264,12 @@ catches "two users writing one directory" BIND '{"services": {
   "b": {"image": "x:1", "environment": {"PUID": "33", "PGID": "33"},
         "volumes": [{"type": "bind", "source": "/srv/shared/inbox", "target": "/b"}]}}}'
 
+catches "a user: that is not uid:gid" BIND '{"services": {"x": {"image": "x:1", "user": "node",
+  "volumes": [{"type": "bind", "source": "/srv/x", "target": "/x"}]}}}'
+
+catches "a PUID without its PGID" BIND '{"services": {"x": {"image": "x:1", "environment": {"PUID": "1000"},
+  "volumes": [{"type": "bind", "source": "/srv/x", "target": "/x"}]}}}'
+
 catches "an untracked config file compose may create as a directory" BIND "{\"services\": {\"x\": {
   \"image\": \"x:1\", \"volumes\": [{\"type\": \"bind\", \"source\": \"$REPO_DIR/config/x/rendered.conf\",
   \"target\": \"/x\", \"read_only\": true}]}}}"

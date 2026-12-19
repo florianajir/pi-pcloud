@@ -1013,7 +1013,8 @@ def bind_gaps(repo_dir, services):
     """What scripts/bind-sources.py cannot settle by itself.
 
     Services writing into one directory as different users leave it to none of
-    them. And a file a hook renders is bound with `create_host_path: false`
+    them, and a user it cannot read as uid:gid leaves its writer out entirely.
+    And a file a hook renders is bound with `create_host_path: false`
     (`<<: *generated-file`), or bind-sources.py creates a directory there before
     the hook runs. Untracked, such a file is any path under config/, and one
     elsewhere under the project or DATA_LOCATION that looks like a file: a
@@ -1021,6 +1022,13 @@ def bind_gaps(repo_dir, services):
     """
     binds = BIND_SOURCES.bind_mounts({name: service["bind_spec"] for name, service in services.items()})
     messages = [f"{conflict}: declare one user for all of them" for conflict in BIND_SOURCES.owner_conflicts(binds)]
+    for name, service in sorted(services.items()):
+        spec = service["bind_spec"]
+        declares = spec["user"] is not None or spec["environment"]
+        writes = any(bind.service == name and bind.writes for bind in binds)
+        if declares and writes and BIND_SOURCES.declared_owner(spec) is None:
+            messages.append(f"{name} declares user {spec['user']!r} / {spec['environment']}, which bind-sources.py "
+                            "cannot read: write user: as uid:gid, or both PUID and PGID")  # fmt: skip
     for service, target in sorted(BIND_DIRECTORIES):
         if service in services and not any(bind.service == service and bind.target == target for bind in binds):
             messages.append(f"BIND_DIRECTORIES lists {service}'s {target}, which it no longer binds")
