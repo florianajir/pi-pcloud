@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import pilib  # noqa: E402
+from testlib import check, finish  # noqa: E402
 
 SERVER = "chat.test.local"
 BOT = f"@assistant:{SERVER}"
@@ -53,13 +54,9 @@ def main():
         "nobody without a conversation with the assistant": CAROL not in rooms,
         "nobody outside the family, and not the family room": set(rooms) == {ALICE, BOB},
     }
-    failures = [name for name, ok in cases.items() if not ok]
-    for name in failures:
-        print(f"FAIL {name}: {rooms}")
-    if failures:
-        print(f"openclaw-rooms-test: {len(failures)} failed")
-        sys.exit(1)
-    print(f"openclaw-rooms-test: {len(cases)} passed")
+    for name, ok in cases.items():
+        check(ok, f"{name}: {rooms}")
+    finish()
 
 
 if __name__ == "__main__":

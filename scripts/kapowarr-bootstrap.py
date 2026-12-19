@@ -7,9 +7,6 @@ kapowarr-bootstrap.sh - not on the host. Kapowarr shares gluetun's network
 namespace, so its API only answers on localhost:5656 there, and the image ships
 no curl and no jq. Credentials arrive through the environment, never on the
 command line.
-
-Being a file rather than a heredoc is what puts it under ruff in `make lint`;
-as an inlined block none of its 127 lines were checked by anything.
 """
 
 import json
@@ -21,6 +18,13 @@ import urllib.request
 BASE = "http://localhost:5656/api"
 USER = os.environ.get("KAP_USER") or None
 PASS = os.environ.get("KAP_PASS") or None
+# Set by rotate-password.sh: rewrite only the qBittorrent client's stored
+# credentials, and fail when that cannot be done, since a rotation must not
+# report a stale password as rotated.
+UPDATE_CLIENT = os.environ.get("KAPOWARR_UPDATE_CLIENT") == "1"
+# The rotation's status when there is no client to rewrite: rotate-password.sh
+# reports it skipped, as it does for Prowlarr and Lidarr.
+NO_CLIENT = 3
 
 
 def call(method, path, params=None, body=None):
@@ -44,10 +48,12 @@ def log_debug(msg):
         log(msg)
 
 
-def wait_for_api_key():
+def wait_for_api_key(attempts):
     """Wait for the API and obtain the api_key. Fresh installs have no auth
     password, so /auth returns the key regardless of the credentials we send."""
-    for _ in range(60):
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(5)
         try:
             _, res = call("POST", "/auth", body={"username": USER, "password": PASS})
             key = (res.get("result") or {}).get("api_key")
@@ -55,7 +61,6 @@ def wait_for_api_key():
                 return key
         except Exception:
             pass
-        time.sleep(5)
     return None
 
 
@@ -120,7 +125,9 @@ def configure_settings(key):
         log_debug("Settings already correct (" + ", ".join(sorted(DESIRED_SETTINGS)) + ")")
 
 
-def configure_qbittorrent(key):
+def configure_qbittorrent(key, update=False):
+    """Add or converge the qBittorrent client; with `update`, rewrite its
+    stored credentials. False when `update` finds no client to rewrite."""
     _, res = call("GET", "/externalclients", params={"api_key": key})
     clients = res.get("result") or []
     existing = next((c for c in clients if c.get("title") == "qBittorrent"), None)
@@ -132,40 +139,49 @@ def configure_qbittorrent(key):
         "api_token": None,
     }
     if existing is None:
+        if update:
+            return False
         call("POST", "/externalclients", params={"api_key": key}, body={"client_type": "qBittorrent", **body})
         log("Added qBittorrent external client")
-    elif existing.get("base_url") != QB_BASE_URL:
-        # Migrate a stale base_url (e.g. http://localhost:8080 -> gluetun).
+    elif update or existing.get("base_url") != QB_BASE_URL:
+        # The stored password cannot be read back to compare: only a rotation
+        # rewrites it, while the URL converges on every run.
         call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
-        log(f"Updated qBittorrent external client base_url to {QB_BASE_URL}")
+        log("Updated qBittorrent external client")
     else:
         log_debug("qBittorrent external client already present")
+    return True
 
 
 def main():
-    key = wait_for_api_key()
+    key = wait_for_api_key(1 if UPDATE_CLIENT else 60)
+    failure = "ERROR" if UPDATE_CLIENT else "WARNING"
     if not key:
-        log("WARNING: could not obtain API key; skipping")
-        return 0
+        log(f"{failure}: could not obtain API key; skipping")
+        return int(UPDATE_CLIENT)
 
     # Each step is guarded on its own: a Kapowarr version that renamed one
     # endpoint should not cost the stack the other two.
-    for label, step in (
-        ("root folder", configure_root_folders),
-        ("settings", configure_settings),
-    ):
-        try:
-            step(key)
-        except Exception as e:
-            log(f"WARNING: {label} step failed: {e}")
+    if not UPDATE_CLIENT:
+        for label, step in (
+            ("root folder", configure_root_folders),
+            ("settings", configure_settings),
+        ):
+            try:
+                step(key)
+            except Exception as e:
+                log(f"WARNING: {label} step failed: {e}")
 
-    if USER and PASS:
-        try:
-            configure_qbittorrent(key)
-        except Exception as e:
-            log(f"WARNING: external client step failed: {e}")
-    else:
-        log("ADMIN_USER/PASSWORD not set; skipping qBittorrent client")
+    if not (USER and PASS):
+        log(f"{failure}: ADMIN_USER/PASSWORD not set; skipping qBittorrent client")
+        return int(UPDATE_CLIENT)
+    try:
+        if not configure_qbittorrent(key, update=UPDATE_CLIENT):
+            log("No qBittorrent external client registered; nothing to rotate")
+            return NO_CLIENT
+    except Exception as e:
+        log(f"{failure}: external client step failed: {e}")
+        return int(UPDATE_CLIENT)
     return 0
 
 

@@ -125,16 +125,8 @@ apply_options() {
             desired="$(jq -cn --argjson p "$providers" \
                 '{aiEnabled: "true", mcpEnabled: "true", llmProviders: ($p | tostring)}')"
         fi
-    elif container_is_running "pi-agentgateway"; then
-        # Reachable through `make enable trilium` on a gateway that predates
-        # this feature: its pre-start hook is not re-run for a service that was
-        # already on, so the key lands only in refresh_agentgateway() below and
-        # the AI half is wired on the *next* run - which needs a password
-        # session, so do it before enrolling SSO.
-        log "NOTE: agentgateway is running but has no Trilium LLM key yet; enabling MCP only"
-        log "  Run 'make update' before enrolling SSO to finish the AI wiring."
     else
-        log "NOTE: agentgateway is not part of this stack; enabling MCP only"
+        log "NOTE: agentgateway is not running, or its Trilium key is unreadable; enabling MCP only"
     fi
 
     # Only write when something actually differs: every PUT is an entity change

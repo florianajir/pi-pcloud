@@ -886,7 +886,7 @@ dockhand_oidc_secret_encrypted() {
 # src/lib/server/encryption.ts): hence the restart, then the wait.
 converge_dockhand_oidc_db() {
     local oidc_client_secret="$1"
-    local fingerprint="" attempt=0
+    local fingerprint=""
 
     fingerprint="$(dockhand_oidc_fingerprint "$oidc_client_secret")"
     if verify_dockhand_oidc_db && dockhand_oidc_secret_encrypted && dockhand_oidc_fingerprint_recorded "$fingerprint"; then
@@ -901,14 +901,10 @@ converge_dockhand_oidc_db() {
         return 1
     }
     wait_for_dockhand_http || return 1
-    until dockhand_oidc_secret_encrypted; do
-        attempt=$((attempt + 1))
-        if [ "$attempt" -ge 30 ]; then
-            log_error "Dockhand left its OIDC client secret unencrypted after a restart"
-            return 1
-        fi
-        sleep 1
-    done
+    wait_for_cmd 30 1 dockhand_oidc_secret_encrypted || {
+        log_error "Dockhand left its OIDC client secret unencrypted after a restart"
+        return 1
+    }
     verify_dockhand_oidc_db || {
         log_error "Dockhand OIDC provider still differs after the update"
         return 1

@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from testlib import labels_of
+
 # --- deliberate exceptions, each with the reason it is not a bug -------------
 
 # depends_on: service_healthy targets whose healthcheck is baked into the image
@@ -126,13 +128,6 @@ def yaml_files(base):
     is the blind spot rather than the fix for it.
     """
     return sorted([*base.glob("*.yaml"), *base.glob("*.yml")])
-
-
-def labels_of(service):
-    labels = service.get("labels") or {}
-    if isinstance(labels, list):
-        return dict(item.split("=", 1) for item in labels if "=" in item)
-    return labels
 
 
 def bytes_of(value):

@@ -165,9 +165,8 @@ psql_owui() {
 # Three states, not two. `absent` means Open WebUI has not persisted its
 # connection list yet, so the compose environment is what seeds it and there is
 # nothing to do here. `stale` means the URL is registered but the key stored
-# beside it is not the one the gateway now accepts - which `present` used to be
-# indistinguishable from, so a wrong or rotated key could never be repaired and
-# the only remedy was editing the database by hand.
+# beside it is not the one the gateway now accepts, so a wrong or rotated key
+# is repaired rather than taken for `present`.
 connection_state() {
     local url="$1" key="$2"
 
@@ -575,9 +574,8 @@ SQL
 # revocable in the UI.
 #
 # One transaction, with the marker written last: psql autocommits statement by
-# statement, so committing the marker first - as this used to - would record the
-# group as seeded even when the grant below failed, and the grants would then be
-# skipped forever behind a single WARNING.
+# statement, so committing the marker first would record the group as seeded
+# even when the grant below failed, and the grants would then be skipped forever.
 apply_open_access() {
     psql_owui -q <<SQL
 BEGIN;
@@ -698,6 +696,12 @@ ON CONFLICT (key) DO UPDATE
 SQL
 }
 
+restart_open_webui() {
+    log "Restarting open-webui to pick up the new configuration"
+    compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
+    wait_for_health_warning pi-open-webui 90 2 || true
+}
+
 main() {
     changed=0
 
@@ -706,7 +710,7 @@ main() {
         return 0
     fi
 
-    wait_for_health_warning "pi-open-webui" 60 2 || true
+    wait_for_health_warning pi-open-webui 60 2 || true
 
     _key="$(read_api_key "$GATEWAY_KEY_FILE")" || _key=""
     if [ -z "$_key" ]; then
@@ -813,9 +817,7 @@ main() {
     if [ "$(admin_present)" != "t" ]; then
         log "no Open WebUI account yet; leaving the rest to the next run"
         [ "$changed" = "1" ] || return 0
-        log "Restarting open-webui to pick up the new configuration"
-        compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
-        wait_for_health_warning "pi-open-webui" 90 2 || true
+        restart_open_webui
         return 0
     fi
 
@@ -847,10 +849,7 @@ main() {
     fi
 
     [ "$changed" = "1" ] || return 0
-
-    log "Restarting open-webui to pick up the new configuration"
-    compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
-    wait_for_health_warning "pi-open-webui" 90 2 || true
+    restart_open_webui
 }
 
 main "$@"

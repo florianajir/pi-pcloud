@@ -121,14 +121,7 @@ refuses() {
     _label="$1"
     _needle="$2"
     shift 2
-    _got="$(python3 "$MERGE" "$WORK/refused.sarif" "$@" 2>&1 >/dev/null || true)"
-    case "$_got" in
-        *"$_needle"*) pass=$((pass + 1)) ;;
-        *)
-            fail=$((fail + 1))
-            printf 'FAIL %s\n  got  [%s]\n  want [*%s*]\n' "$_label" "$_got" "$_needle"
-            ;;
-    esac
+    contains "$_label" "$(python3 "$MERGE" "$WORK/refused.sarif" "$@" 2>&1 >/dev/null || true)" "$_needle"
 }
 
 printf '{"version": "2.1.0", "runs": []}' >"$WORK/noruns.sarif"

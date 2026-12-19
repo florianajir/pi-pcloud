@@ -12,6 +12,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from testlib import check, finish
+
 ROOT = Path(__file__).resolve().parent.parent
 HOOK = ROOT / "config" / "shelfmark" / "epub-metadata-hook.py"
 OPF_NS = "http://www.idpf.org/2007/opf"
@@ -21,13 +23,6 @@ CONTAINER = (
     '<rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles>'
     "</container>"
 )
-failures = []
-
-
-def check(condition, message):
-    if not condition:
-        failures.append(message)
-        print(f"  FAIL {message}")
 
 
 def make_epub(path, title, creators=(), series=None, index=None, collection=None, epub3=False, mimetype_last=False):
@@ -212,10 +207,7 @@ def main():
             directory = Path(tmp) / test.__name__
             directory.mkdir()
             test(directory)
-    if failures:
-        print(f"shelfmark-epub-hook-test: {len(failures)} failure(s)")
-        sys.exit(1)
-    print("shelfmark-epub-hook-test: all passed")
+    finish()
 
 
 if __name__ == "__main__":

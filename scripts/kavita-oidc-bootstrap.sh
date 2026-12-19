@@ -8,8 +8,7 @@
 #     what turns SSO on and what a secret rotation has to reach.
 #   - the database holds the *behaviour* - account provisioning, role sync, default
 #     roles - and nothing copies it from disk. Reachable only through /api/Settings,
-#     which is why it used to be a documented click in the admin UI and why a rebuilt
-#     host silently came back with Kavita's defaults instead of ours.
+#     so without this hook a rebuilt host comes back with Kavita's defaults.
 #
 # A post-start hook (scripts/stack-up.sh). Safe to run multiple times: appsettings.json
 # is written (and Kavita restarted) only when it actually changed, and the API is called

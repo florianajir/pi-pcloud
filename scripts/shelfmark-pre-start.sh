@@ -111,12 +111,11 @@ write_smtp() {
     return 0
 }
 
-# BOOK_LANGUAGE is deliberately absent. It used to be rendered here, which made
-# it unchangeable: Shelfmark's environment wins over a per-account setting, not
-# just over the web UI (core/config.py get), so an env value froze the language
-# for everyone - while the field's own description promises "Users can override
-# this for their own account". It is seeded as a plain default by
-# shelfmark-settings-bootstrap.sh instead.
+# BOOK_LANGUAGE is deliberately absent: Shelfmark's environment wins over a
+# per-account setting, not just over the web UI (core/config.py get), so an env
+# value would freeze the language for everyone - while the field's own
+# description promises "Users can override this for their own account". It is
+# seeded as a plain default by shelfmark-settings-bootstrap.sh instead.
 render() {
     printf '# Managed by scripts/shelfmark-pre-start.sh\n'
     write_prowlarr

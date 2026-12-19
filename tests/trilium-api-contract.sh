@@ -28,11 +28,8 @@ REPO_DIR="$(dirname "$TESTS_DIR")"
 # red build that changes nothing.
 succeeds() {
     case "$2" in
-        2*) pass=$((pass + 1)) ;;
-        *)
-            fail=$((fail + 1))
-            printf 'FAIL %s\n  got  [%s]\n  want [a 2xx]\n' "$1" "$2"
-            ;;
+        2*) passed ;;
+        *) failed "$1"; printf '  got  [%s]\n  want [a 2xx]\n' "$2" ;;
     esac
 }
 
@@ -169,11 +166,8 @@ code="$(printf '{"password1":"%s","password2":"%s"}' "$PASSWORD" "$PASSWORD" \
 # the bootstrap judges it by signing in afterwards. All that matters here is
 # that it is reachable without auth or CSRF.
 case "$code" in
-    2* | 3*) pass=$((pass + 1)) ;;
-    *)
-        fail=$((fail + 1))
-        printf 'FAIL POST /set-password is reachable without auth or CSRF\n  got  [%s]\n' "$code"
-        ;;
+    2* | 3*) passed ;;
+    *) failed "POST /set-password is reachable without auth or CSRF"; printf '  got  [%s]\n' "$code" ;;
 esac
 
 # --- 3. Signing in, and the CSRF handshake ---

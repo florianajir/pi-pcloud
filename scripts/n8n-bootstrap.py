@@ -37,10 +37,7 @@ IMPORT_RETRY_SECONDS = 10
 
 def credential_exists():
     try:
-        proc = subprocess.run(
-            ["docker", "exec", CONTAINER, "node", "--no-warnings", "-e", EXISTS_JS, CREDENTIAL["id"]],
-            capture_output=True, text=True, timeout=60, check=False,
-        )  # fmt: skip
+        proc = pilib.docker("exec", CONTAINER, "node", "--no-warnings", "-e", EXISTS_JS, CREDENTIAL["id"], timeout=60)
     except subprocess.TimeoutExpired:
         die("reading n8n's credentials table timed out")
     answer = proc.stdout.strip()
@@ -53,18 +50,14 @@ def import_credential():
     """With n8n's own CLI, in a throwaway container on the same volume: inside
     pi-n8n, its ~410 MiB on top of the instance's would reach the 768m limit.
     SQLITE_BUSY, while the instance is still busy starting, is retried."""
-    image = subprocess.run(
-        ["docker", "inspect", "--format", "{{.Image}}", CONTAINER], capture_output=True, text=True, check=False
-    ).stdout.strip()
+    image = pilib.docker_inspect(CONTAINER, "{{.Image}}")
     if not image:
         die(f"could not read {CONTAINER}'s image")
-    command = ["docker", "run", "--rm", "-i", "--network", "none", "--volumes-from", CONTAINER, image]
+    command = ["run", "--rm", "-i", "--network", "none", "--volumes-from", CONTAINER, image]
     command += ["import:credentials", "--input=/dev/stdin"]
     for attempt in range(1, IMPORT_ATTEMPTS + 1):
         try:
-            proc = subprocess.run(
-                command, input=json.dumps([CREDENTIAL]), capture_output=True, text=True, timeout=300, check=False
-            )
+            proc = pilib.docker(*command, input=json.dumps([CREDENTIAL]), timeout=300)
         except subprocess.TimeoutExpired:
             die("n8n import:credentials timed out")
         if proc.returncode == 0:

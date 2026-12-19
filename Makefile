@@ -48,7 +48,7 @@ install: check-env install-system ## Install & enable systemd unit, start stack 
 	fi
 	@echo "✅ Installation complete"
 
-install-system: ## Re-apply the host files only (sysctl, swap, kernel command line, /etc/hosts, units, command)
+install-system: check-env ## Re-apply the host files only (sysctl, swap, kernel command line, /etc/hosts, units, command)
 	@sh scripts/install-system.sh
 
 uninstall: ## Remove the stack, its state and every host file; the media libraries are kept (asks first)
@@ -127,6 +127,8 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/shelfmark-epub-hook-test.py
 	@python3 tests/maigret-watch-test.py
 	@python3 tests/openclaw-rooms-test.py
+	@python3 tests/kapowarr-bootstrap-test.py
+	@python3 tests/uptime-kuma-bootstrap-test.py
 	@sh tests/routing-test.sh
 	@sh tests/sarif-merge-test.sh
 

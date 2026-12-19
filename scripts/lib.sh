@@ -453,9 +453,7 @@ ensure_secret_file() {
 # fix_ownership is the last line for a reason - the systemd unit runs the hooks
 # as root, so without it the file lands root:root 0600, the next non-root
 # `make update` dies reading its own secret, and `docker compose up` cannot load
-# an env_file it just wrote. Three hooks shipped without it before
-# tests/stack-up-test.sh started checking for it; a hook that calls this cannot
-# get it wrong at all.
+# an env_file it just wrote. A hook that calls this cannot get it wrong.
 ensure_env_secrets() {
     local _file="$1"
     local _generated=""
@@ -597,9 +595,8 @@ print(f'\$pbkdf2-sha512\$310000\${s}\${d}')
 
 # Run another script from scripts/ by file name, picking the interpreter from
 # its extension. The bootstraps are a mix of sh and python3 (AGENTS.md has the
-# rule for which is which), and every caller used to hardcode `sh`: pointed at a
-# .py, that is a syntax error on line 1, reported as the bootstrap "failing"
-# with no hint that the interpreter was the problem.
+# rule for which is which), and `sh` pointed at a .py is a syntax error on line
+# 1, reported as the bootstrap "failing" with no hint why.
 #
 # Usage: script_interpreter <file-name>
 script_interpreter() {
@@ -645,27 +642,18 @@ service_enabled() {
     /bin/sh "$SCRIPT_DIR/run-if-enabled.sh" "$1"
 }
 
-# Export COMPOSE_PROFILES the way the boot path resolves it, unless the caller
-# already set one. systemd supplies it (EnvironmentFile=.env, falling back to
-# its own Environment=all for installs predating per-service profiles); under
-# make there is no such wrapper, so the same two rules are reproduced here.
-#
-# Empty stays empty: that means core-only, not everything.
+# Export COMPOSE_PROFILES from .env, as systemd's EnvironmentFile= does, unless
+# the caller already set one. Empty or missing means core-only, as in compose.
 #
 # Lives here rather than in stack-up.sh because changed-services.sh has to
 # resolve the *same* selection to decide which services are running at all - and
 # two copies of this is two answers to "is kavita enabled".
 resolve_compose_profiles() {
     [ -z "${COMPOSE_PROFILES+x}" ] || return 0
-
-    if grep -qE '^COMPOSE_PROFILES=' "$ENV_FILE" 2>/dev/null; then
-        # Compose, systemd and run-if-enabled.sh all strip quotes and CR;
-        # get_env_value reads verbatim. Left in, `"kavita"` would match no
-        # profile while --remove-orphans deleted the optional containers.
-        COMPOSE_PROFILES="$(get_env_value_clean COMPOSE_PROFILES)"
-    else
-        COMPOSE_PROFILES=all
-    fi
+    # Compose, systemd and run-if-enabled.sh all strip quotes and CR;
+    # get_env_value reads verbatim. Left in, `"kavita"` would match no
+    # profile while --remove-orphans deleted the optional containers.
+    COMPOSE_PROFILES="$(get_env_value_clean COMPOSE_PROFILES)"
     export COMPOSE_PROFILES
 }
 
@@ -692,60 +680,62 @@ service_selected() {
 # Silent generic retry loop; the caller logs around it.
 # Usage: wait_for_cmd <max_retries> <interval_seconds> <command...>
 wait_for_cmd() {
-    local max_retries="$1"
-    local interval="$2"
+    local _tries="$1" _interval="$2"
     shift 2
 
-    for i in $(seq 1 "$max_retries"); do
+    while [ "$_tries" -gt 0 ]; do
         if "$@" >/dev/null 2>&1; then
             return 0
         fi
-        sleep "$interval"
+        _tries=$((_tries - 1))
+        sleep "$_interval"
     done
     return 1
 }
 
-# Usage: wait_for_container <name> [max_retries] [interval_seconds]
-wait_for_container() {
-    local name="$1"
-    local max_retries="${2:-120}"
-    local interval="${3:-2}"
-
-    log_debug "Waiting for $name container to appear..."
-    for i in $(seq 1 "$max_retries"); do
-        if docker ps --format '{{.Names}}' | grep -q "^${name}$"; then
-            log_debug "$name container is running"
-            return 0
-        fi
-        sleep "$interval"
-    done
-    log_error "$name container did not start in time"
-    return 1
-}
-
-# Usage: wait_for_health <name> [max_retries] [interval_seconds]
-wait_for_health() {
-    local name="$1"
-    local max_retries="${2:-120}"
-    local interval="${3:-2}"
-    local status
-
-    log_debug "Waiting for $name health status..."
-    for i in $(seq 1 "$max_retries"); do
-        status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || true)
-        if [ "$status" = "healthy" ]; then
-            log_debug "$name container is healthy"
-            return 0
-        fi
-        sleep "$interval"
-    done
-    log_error "$name container did not become healthy in time"
+# wait_for_cmd with the hooks' usual logging: the wait at debug, a timeout as
+# an error - or a warning with --warn, for a wait the caller can do without.
+# Usage: wait_until [--warn] <what> <max_retries> <interval_seconds> <command...>
+wait_until() {
+    local _timed_out=log_error _what=""
+    if [ "$1" = --warn ]; then
+        _timed_out=log_warn
+        shift
+    fi
+    _what="$1"
+    shift
+    log_debug "Waiting for $_what..."
+    if wait_for_cmd "$@"; then
+        log_debug "Done waiting for $_what"
+        return 0
+    fi
+    "$_timed_out" "Timed out waiting for $_what"
     return 1
 }
 
 container_is_running() {
     local name="$1"
     docker ps --format '{{.Names}}' | grep -q "^${name}$"
+}
+
+container_is_healthy() {
+    [ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$1" 2>/dev/null)" = healthy ]
+}
+
+# Usage: wait_for_container <name> [max_retries] [interval_seconds]
+wait_for_container() {
+    wait_until "the $1 container" "${2:-120}" "${3:-2}" container_is_running "$1"
+}
+
+# Usage: wait_for_health <name> [max_retries] [interval_seconds]
+wait_for_health() {
+    wait_until "$1 to be healthy" "${2:-120}" "${3:-2}" container_is_healthy "$1"
+}
+
+# The same, for a caller that carries on regardless: a timeout is a warning.
+# Usage: wait_for_health_warning <name> [max_retries] [interval_seconds]
+wait_for_health_warning() {
+    wait_until --warn "$1 to be healthy" "${2:-120}" "${3:-2}" container_is_healthy "$1"
 }
 
 # Prowlarr's API key, from the host copy of its config.xml rather than through
@@ -758,8 +748,12 @@ prowlarr_api_key() {
     local config_file=""
     config_file="$(resolve_data_location_path)/prowlarr/config.xml"
     [ -r "$config_file" ] || return 0
-    grep -oE '<ApiKey>[^<]+</ApiKey>' "$config_file" 2>/dev/null \
-        | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n'
+    arr_api_key_from_xml <"$config_file"
+}
+
+# The <ApiKey> of an *arr config.xml read on stdin, or nothing.
+arr_api_key_from_xml() {
+    grep -oE '<ApiKey>[^<]+</ApiKey>' 2>/dev/null | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n'
 }
 
 # Mint a 1-year Headscale API key. Headscale's json output moved the key
@@ -816,47 +810,10 @@ expire_headscale_api_key() {
     fi
 }
 
-# Like wait_for_health, but a timeout is a warning rather than an error.
-# Usage: wait_for_health_warning <name> [max_retries] [interval_seconds]
-# Echo a Kavita admin's API key, or nothing. Read from kavita.db rather than the API
-# because our own OIDC config sets DisablePasswordAuthentication, so there is no
-# credential a script could log in with - and the one endpoint that works without a
-# password (/api/Plugin/authenticate) needs this very key. Copied out with docker cp
-# because the volume is not host-readable without root; the -wal file comes too, or a
-# key created since the last checkpoint would be missed.
+# Echo a Kavita admin's API key, or nothing (scripts/kavita-admin-api-key.py).
+# Usage: kavita_admin_api_key [container]
 kavita_admin_api_key() {
-    _kak_container="${1:-pi-kavita}"
-    container_is_running "$_kak_container" || return 0
-
-    _kak_tmp="$(mktemp -d)" || return 0
-    docker cp "$_kak_container:/config/kavita.db" "$_kak_tmp/kavita.db" >/dev/null 2>&1 || {
-        rm -rf "$_kak_tmp"
-        return 0
-    }
-    docker cp "$_kak_container:/config/kavita.db-wal" "$_kak_tmp/kavita.db-wal" >/dev/null 2>&1 || true
-
-    KAVITA_DB="$_kak_tmp/kavita.db" python3 - <<'PY' 2>/dev/null || true
-import os, sqlite3, sys
-
-# Kavita 0.9.x keeps API keys in AppUserAuthKey, not AspNetUsers.ApiKey (always NULL).
-# Guard the whole thing: the schema is not stable across Kavita majors, and a widget
-# key is never worth failing a boot over.
-try:
-    db = sqlite3.connect(f"file:{os.environ['KAVITA_DB']}?mode=ro", uri=True)
-    row = db.execute("""
-        select k.Key from AppUserAuthKey k
-        join AspNetUserRoles ur on ur.UserId = k.AppUserId
-        join AspNetRoles r on r.Id = ur.RoleId
-        where r.Name = 'Admin' and k.Name = 'opds'
-        order by k.AppUserId limit 1
-    """).fetchone()
-except Exception:
-    sys.exit(0)
-
-if row and row[0]:
-    print(row[0], end="")
-PY
-    rm -rf "$_kak_tmp"
+    run_script kavita-admin-api-key.py "${1:-pi-kavita}" 2>/dev/null || true
 }
 
 # A short-lived admin JWT for Kavita's API. /api/Plugin/authenticate is the only
@@ -966,25 +923,6 @@ audiobookshelf_token() {
     audiobookshelf_password_token "$base_url"
 }
 
-wait_for_health_warning() {
-    local name="$1"
-    local max_retries="${2:-120}"
-    local interval="${3:-2}"
-    local status
-
-    for i in $(seq 1 "$max_retries"); do
-        status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || true)
-        if [ "$status" = "healthy" ]; then
-            log_debug "$name container is healthy"
-            return 0
-        fi
-        sleep "$interval"
-    done
-
-    log_warn "Timed out waiting for $name health"
-    return 1
-}
-
 authelia_container_has_oidc_materials() {
     local client_id="$1"
 
@@ -1044,7 +982,7 @@ ensure_authelia_oidc_materials() {
     if container_is_running "pi-authelia"; then
         log "Restarting Authelia to apply OIDC client updates"
         if compose restart authelia >/dev/null; then
-            wait_for_health_warning "pi-authelia" "$max_retries" "$interval" || true
+            wait_for_health_warning pi-authelia "$max_retries" "$interval" || true
         else
             log_warn "Failed to restart Authelia automatically"
         fi
@@ -1337,25 +1275,7 @@ ntfy_publish() {
 
 # Usage: wait_for_http_endpoint <url> <name> [max_retries] [interval_seconds]
 wait_for_http_endpoint() {
-    local url="$1"
-    local name="$2"
-    local max_retries="${3:-120}"
-    local interval="${4:-2}"
-
-    [ -n "$name" ] || name="$url"
-
-    log_debug "Waiting for $name..."
-    # shellcheck disable=SC2034 # a countdown, the body does not need the index
-    for i in $(seq 1 "$max_retries"); do
-        if docker_curl "$url" >/dev/null 2>&1; then
-            log_debug "$name is reachable"
-            return 0
-        fi
-        sleep "$interval"
-    done
-
-    log_error "$name did not become reachable"
-    return 1
+    wait_until "${2:-$1}" "${3:-120}" "${4:-2}" docker_curl "$1"
 }
 
 # Usage: api_get_with_cookie <base_url> <path> [cookie]
@@ -1380,9 +1300,8 @@ api_get_with_cookie() {
 # Usage: qbittorrent_set_credentials <container> <username> <password>
 #
 # Shared by qbittorrent-bootstrap.sh (first install) and rotate-password.sh
-# (after a leak), which kept two copies that had already drifted: the rotation
-# one passed the new password to jq as a command-line argument, putting it on
-# the host's process table for the length of the call. One copy, the safe way.
+# (after a leak). The password goes to jq through the environment, never as an
+# argument, which would put it on the host's process table.
 qbittorrent_set_credentials() {
     local container="$1"
     local username="$2"

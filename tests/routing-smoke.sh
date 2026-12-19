@@ -67,16 +67,17 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-pass=0
-fail=0
+# shellcheck source=tests/testlib.sh
+. "$TESTS_DIR/testlib.sh"
 
-ok() {
-    pass=$((pass + 1))
+# Every probe is printed, passed or not: a smoke run is read, not only counted.
+probe_ok() {
+    passed
     printf '  \033[32m✔\033[0m %s\n' "$1"
 }
 
-no() {
-    fail=$((fail + 1))
+probe_failed() {
+    failed
     printf '  \033[31m✘\033[0m %s\n' "$1"
 }
 
@@ -144,11 +145,8 @@ if [ -z "$API_READ" ]; then
     exit 1
 fi
 
-if python3 "$TESTS_DIR/traefik-api-check.py" "$RECORDS" <"$WORK/routers.json"; then
-    pass=$((pass + 1))
-else
-    fail=$((fail + 1))
-fi
+check "Traefik's runtime API agrees with the routers compose declares" \
+    python3 "$TESTS_DIR/traefik-api-check.py" "$RECORDS" <"$WORK/routers.json"
 
 # --- half two: the ip allowlist, from both sides -----------------------------
 
@@ -207,28 +205,28 @@ while read -r kind router host path gate; do
     outside="$(probe "$OUTSIDE_IP" "$host" "$path")"
 
     if [ "$inside" = 000 ]; then
-        no "$router: nothing answered on $host from the LAN"
+        probe_failed "$router: nothing answered on $host from the LAN"
     elif [ "$inside" = 404 ] && traefik_own_404 traefik "$host" "$path"; then
-        no "$router: no router matched $host from the LAN (rule or middleware name gone)"
+        probe_failed "$router: no router matched $host from the LAN (rule or middleware name gone)"
     elif [ "$inside" = 403 ]; then
-        no "$router: $host refused a LAN address (the allowlist does not admit the probe)"
+        probe_failed "$router: $host refused a LAN address (the allowlist does not admit the probe)"
     else
         case "$inside" in
-            5*) no "$router: $host answered $inside from the LAN" ;;
-            *) ok "$router: $host answers $inside from the LAN" ;;
+            5*) probe_failed "$router: $host answered $inside from the LAN" ;;
+            *) probe_ok "$router: $host answers $inside from the LAN" ;;
         esac
     fi
 
     if [ "$gate" = lan ]; then
         if [ "$outside" = 403 ]; then
-            ok "$router: $host refuses an address outside the allowlist"
+            probe_ok "$router: $host refuses an address outside the allowlist"
         else
-            no "$router: $host answered $outside from outside the allowlist, expected 403"
+            probe_failed "$router: $host answered $outside from outside the allowlist, expected 403"
         fi
     elif [ "$outside" = 403 ]; then
-        no "$router: $host is meant to be public but refused an outside address"
+        probe_failed "$router: $host is meant to be public but refused an outside address"
     else
-        ok "$router: $host answers $outside from outside, as a public route should"
+        probe_ok "$router: $host answers $outside from outside, as a public route should"
     fi
 done <"$RECORDS"
 
@@ -236,9 +234,9 @@ done <"$RECORDS"
 # only passes, which is the one failure this file could not otherwise see.
 declared_probes="$(grep -c '^PROBE ' "$RECORDS" || true)"
 if [ "$probed" = "$declared_probes" ]; then
-    ok "all $probed routers named in the records were probed"
+    probe_ok "all $probed routers named in the records were probed"
 else
-    no "only $probed of $declared_probes routers were probed; the loop stopped early"
+    probe_failed "only $probed of $declared_probes routers were probed; the loop stopped early"
 fi
 
 # --- TLS 1.2 suites (config/traefik/tls.yaml) --------------------------------
@@ -253,17 +251,17 @@ tls12() {
         "https://$TLS_HOST/" 2>/dev/null
 }
 if tls12 ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256; then
-    ok "TLS 1.2 accepts an AEAD suite"
+    probe_ok "TLS 1.2 accepts an AEAD suite"
 else
-    no "TLS 1.2 refused an AEAD suite on $TLS_HOST"
+    probe_failed "TLS 1.2 refused an AEAD suite on $TLS_HOST"
 fi
 cbc_rc=0
 tls12 ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA \
     || cbc_rc=$?
 if [ "$cbc_rc" = 35 ]; then
-    ok "TLS 1.2 refuses the CBC suites"
+    probe_ok "TLS 1.2 refuses the CBC suites"
 else
-    no "TLS 1.2 CBC handshake on $TLS_HOST ended with curl exit $cbc_rc, expected 35"
+    probe_failed "TLS 1.2 CBC handshake on $TLS_HOST ended with curl exit $cbc_rc, expected 35"
 fi
 
 # --- Immich's anonymous API, as the running image declares it ----------------
@@ -277,10 +275,10 @@ if [ -z "$IMMICH_HOST" ]; then
 elif ! docker exec "$PROBER_CID" curl -sS -k -f --max-time "$TIMEOUT" \
     --connect-to "$IMMICH_HOST:443:traefik:443" "https://$IMMICH_HOST/api/spec.json" \
     >"$WORK/immich-spec.json" 2>/dev/null; then
-    no "immich: could not read /api/spec.json from the LAN"
+    probe_failed "immich: could not read /api/spec.json from the LAN"
 elif ! python3 "$TESTS_DIR/immich-share-surface.py" probes \
     <"$WORK/immich-spec.json" >"$WORK/immich-probes" 2>"$WORK/immich-findings"; then
-    no "immich: /api/spec.json does not say what the edge must do"
+    probe_failed "immich: /api/spec.json does not say what the edge must do"
     sed 's/^/      /' "$WORK/immich-findings"
 else
     # A short answer file is the verdict's to report, not set -e's.
@@ -296,8 +294,8 @@ else
         <"$WORK/immich-answers" >"$WORK/immich-verdict"
     while read -r result message; do
         case "$result" in
-            ok) ok "$message" ;;
-            *) no "$message" ;;
+            ok) probe_ok "$message" ;;
+            *) probe_failed "$message" ;;
         esac
     done <"$WORK/immich-verdict"
 fi
@@ -306,11 +304,10 @@ if [ -s "$WORK/immich-spec.json" ]; then
     python3 "$TESTS_DIR/immich-assistant-api.py" <"$WORK/immich-spec.json" >"$WORK/immich-assistant"
     while read -r result message; do
         case "$result" in
-            ok) ok "$message" ;;
-            *) no "$message" ;;
+            ok) probe_ok "$message" ;;
+            *) probe_failed "$message" ;;
         esac
     done <"$WORK/immich-assistant"
 fi
 
-printf '\n%s: %d passed, %d failed\n' "$(basename "$0")" "$pass" "$fail"
-[ "$fail" -eq 0 ]
+finish

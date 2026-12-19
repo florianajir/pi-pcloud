@@ -4,24 +4,11 @@ reading XposedOrNot's answer and maigret's report, keeping the history, and
 what the message contains. No XposedOrNot, maigret or Matrix is needed: those
 calls are not exercised here."""
 
-import importlib.util
 import json
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-spec = importlib.util.spec_from_file_location("maigret_watch", ROOT / "scripts" / "maigret-watch.py")
-watch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(watch)
+from testlib import check, finish, load_script
 
-failures = []
-
-
-def check(condition, message):
-    if not condition:
-        failures.append(message)
-        print(f"  FAIL {message}")
+watch = load_script("maigret-watch.py")
 
 
 def ndjson_line(site, url, username, status="Claimed", similar=False, ids=None):
@@ -155,10 +142,7 @@ def main():
     for test in (test_household, test_parse_breaches, test_claimed_accounts, test_merge_and_news,
                  test_false_positive_memory, test_message):  # fmt: skip
         test()
-    if failures:
-        print(f"maigret-watch-test: {len(failures)} failed")
-        sys.exit(1)
-    print("maigret-watch-test: all passed")
+    finish()
 
 
 if __name__ == "__main__":

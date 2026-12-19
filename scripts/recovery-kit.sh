@@ -14,8 +14,7 @@
 #
 # Verification is not optional. It runs restic from a throwaway container with
 # nothing mounted, which is the state you would really be restoring in, and it
-# answers "are these the right values" directly. Every indirect check this
-# script used to carry was a worse proxy for this one test.
+# answers "are these the right values" directly.
 set -eu
 
 . "$(dirname "$0")/lib.sh"

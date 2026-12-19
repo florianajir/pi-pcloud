@@ -62,13 +62,10 @@ for path in "$REPO_DIR"/scripts/*-pre-start.sh "$REPO_DIR"/scripts/*-pre-start.p
         *) wrapper="" ;;
     esac
 
-    if printf '%s\n' "$declared" | grep -qx "$name"; then
-        pass=$((pass + 1))
-    elif [ -n "$wrapper" ] && printf '%s\n' "$declared" | grep -qx "$wrapper"; then
-        pass=$((pass + 1))
+    if printf '%s\n' "$declared" | grep -qxF -e "$name" ${wrapper:+-e "$wrapper"}; then
+        passed
     else
-        fail=$((fail + 1))
-        printf 'FAIL %s is in scripts/ but run-hooks.sh never runs it\n' "$name"
+        failed "$name is in scripts/ but run-hooks.sh never runs it"
     fi
 done
 
@@ -81,19 +78,16 @@ done
 # file, not an unreadable one. Three hooks shipped without the handback before
 # this was checked, so it is checked rather than remembered.
 #
-# safe_chmod is the signal because it is lib.sh's host-path helper: a bootstrap
-# that writes inside a container (shelfmark's, through `docker exec`) chowns to
-# the service's own uid instead and must not appear here.
+# The host-path writers are the signal: safe_chmod to 06xx, and
+# write_file_atomic, whose mkstemp file is 0600. A bootstrap that writes inside
+# a container (shelfmark's, through `docker exec`) chowns to the service's own
+# uid instead and must not appear here; hand_to_gateway does the same for
+# OpenClaw's uid.
 for path in "$REPO_DIR"/scripts/*-pre-start.sh "$REPO_DIR"/scripts/*-pre-start.py \
              "$REPO_DIR"/scripts/*bootstrap.sh "$REPO_DIR"/scripts/*bootstrap.py; do
-    grep -qE 'safe_chmod[ (](0o)?6[0-7][0-7]' "$path" || continue
-    name="$(basename "$path")"
-    if grep -q 'fix_ownership' "$path"; then
-        pass=$((pass + 1))
-    else
-        fail=$((fail + 1))
-        printf 'FAIL %s writes a 0600 file and never calls fix_ownership\n' "$name"
-    fi
+    grep -qE 'write_file_atomic|safe_chmod[ (](0o)?6[0-7][0-7]' "$path" || continue
+    check "$(basename "$path") writes a 0600 file and never calls fix_ownership" \
+        grep -qE 'fix_ownership|hand_to_gateway' "$path"
 done
 
 # The agentgateway LLM key is stored bare - 64 hex characters, no prefix - and
@@ -219,10 +213,10 @@ out="$(run open-webui)"
 contains "a hook gated on two profiles runs on either" "$out" "HOOK agentgateway-pre-start.sh"
 lacks    "and still gates an unrelated service"        "$out" "HOOK kavita-pre-start.sh"
 
-# A .env with no COMPOSE_PROFILES line is a pre-profiles install: everything is
-# enabled, matching the unit's Environment=COMPOSE_PROFILES=all fallback.
+# No COMPOSE_PROFILES line is core-only too, as in docker compose.
 out="$(run none)"
-contains "no line at all means everything"    "$out" "HOOK prowlarr-pre-start.sh"
+contains "core hooks run with no line"        "$out" "HOOK ntfy-pre-start.sh"
+lacks    "no line selects no optional service" "$out" "HOOK prowlarr-pre-start.sh"
 
 # A verbatim .env read hands back the quotes; unstripped, the selection matches
 # nothing while --remove-orphans deletes the containers.

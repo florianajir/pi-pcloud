@@ -8,13 +8,6 @@ OIDC provider, makes sure a universal token exists, writes it and the hub's
 public key to config/beszel-agent/agent.env, recreates the agent when that pair
 changed, then syncs system visibility, the ntfy webhook and the resource
 alerts.
-
-Python rather than shell because this is almost entirely JSON: the shell
-version carried 295 lines of Python across 14 separate `python3 -c` blocks, and
-what it could not hand to one of them it did with `sed` - including parsing
-JSON responses with a greedy regex, which returns the *last* match of a key at
-any depth. See AGENTS.md for the rule that governs which language a script here
-is written in.
 """
 
 import json
@@ -92,7 +85,24 @@ class AgentEnv:
         return pilib.read_env_value_from_file(self.path, key)
 
     def set(self, key: str, value: str) -> None:
-        pilib.upsert_env_value(self.path, key, value)
+        """Replace `key`'s first line, drop any later duplicate, append it if
+        absent. The value goes in verbatim, never interpreted."""
+        prefix = key + "="
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        out: list[str] = []
+        done = False
+        for line in lines:
+            if not line.startswith(prefix):
+                out.append(line)
+            elif not done:
+                out.append(prefix + value)
+                done = True
+        if not done:
+            out.append(prefix + value)
+        pilib.write_file_atomic(self.path, "".join(line + "\n" for line in out))
         pilib.safe_chmod(0o600, self.path)
         # The systemd unit runs this as root, and compose reads agent.env as an
         # env_file: root:root 0600 is a file the next non-root `docker compose

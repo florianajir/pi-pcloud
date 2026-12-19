@@ -276,6 +276,24 @@ ok "an unknown level reads as info" "$(logged loud)" "[t] i|[t] WARNING: w|[t] E
 ok "a pipe gets no colour"          "$(logged '' | grep -c "$(printf '\033')")" 0
 ok "the journal gets a priority"    "$(logged '' journal)" "<6>[t] i|<4>[t] WARNING: w|<3>[t] ERROR: e|"
 
+# --- wait_for_cmd and wait_until -----------------------------------------------
+
+# Usage: succeeds_from <n> - fails until its <n>th call, counted in $WORK/attempts.
+succeeds_from() {
+    echo x >>"$WORK/attempts"
+    [ "$(wc -l <"$WORK/attempts")" -ge "$1" ]
+}
+
+: >"$WORK/attempts"
+ok "a command is retried until it succeeds" \
+    "$(wait_for_cmd 5 0 succeeds_from 3 && wc -l <"$WORK/attempts")" 3
+: >"$WORK/attempts"
+ok "and tried no more than asked" \
+    "$(wait_for_cmd 4 0 succeeds_from 9 || wc -l <"$WORK/attempts")" 4
+ok "a timeout is logged as an error" \
+    "$(SCRIPT_NAME=t sh -c '. "$0/scripts/lib.sh"; wait_until "the thing" 2 0 false' "$REPO_DIR" 2>&1 \
+        | sed 's/ [0-9][0-9]:[0-9][0-9]:[0-9][0-9]//')" "[t] ERROR: Timed out waiting for the thing"
+
 # --- docker_dns_address --------------------------------------------------------
 #
 # Every docker_curl asks it, so the common case must not inspect every container
@@ -408,5 +426,11 @@ HEADSCALE_LIST=''
 ok "an empty answer fails"                 "$(to_replace hskey-api-fixtureKeyA1-secret)" "1 "
 docker() { return 1; }
 ok "an unreachable Headscale fails"        "$(to_replace hskey-api-fixtureKeyA1-secret)" "1 "
+
+# --- arr_api_key_from_xml ------------------------------------------------------
+
+ok "an *arr config.xml yields its key" \
+    "$(printf '<Config>\n  <Port>9696</Port>\n  <ApiKey>0123abcd</ApiKey>\n</Config>\n' | arr_api_key_from_xml)" 0123abcd
+ok "a config with no key yields nothing" "$(printf '<Config></Config>\n' | arr_api_key_from_xml)" ""
 
 finish

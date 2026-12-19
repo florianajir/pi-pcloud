@@ -146,9 +146,8 @@ unready_services() {
 # would take the whole stack down at boot. This only observes, so both callers
 # still get exactly the same start, and a slow healthcheck cannot kill it.
 #
-# What it buys: `make update` used to print its success line with half the
-# stack unhealthy, and the post-start bootstraps ran against services that were
-# not answering yet. Now both say so.
+# What it buys: the post-start bootstraps start once the services answer, and
+# `make update` names any service still unhealthy rather than only succeeding.
 await_healthy() {
     _deadline_loops=$((HEALTH_TIMEOUT / HEALTH_INTERVAL))
     _i=0

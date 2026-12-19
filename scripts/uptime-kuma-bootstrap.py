@@ -341,55 +341,28 @@ def read_env_file(path):
                 k, v = line.split("=", 1)
                 v = v.strip()
                 # One layer of matching quotes, as Compose and lib.sh's
-                # unquote_env_value do. Left in, a quoted ADMIN_USER becomes a
-                # Kuma admin whose name literally contains the quotes, and every
-                # later login fails.
+                # unquote_env_value do.
                 if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
                     v = v[1:-1]
                 values[k.strip()] = v
     return values
 
 
-def compose_service_files(project_dir):
-    """The per-domain compose files, sorted. Empty means the mount is missing.
+def container_services_from_compose(project_dir):
+    """Map container_name -> its compose service, in compose/*.yaml order.
 
     compose.yaml itself declares no service: it is `include:` plus the networks
-    and volumes, so nothing here would find a container_name in it.
+    and volumes. A stateful line parse (kept dependency-free): inside the
+    top-level `services:` block, a two-space-indented `name:` line selects the
+    current service and every container_name line attaches to it. Other
+    top-level blocks (x-* anchors, volumes, networks) are skipped so their
+    two-space keys cannot be mistaken for services.
     """
-    return sorted(glob.glob(os.path.join(project_dir, "compose", "*.yaml")))
-
-
-def get_container_names_from_compose(project_dir):
-    """Extract container names from compose/*.yaml."""
-    paths = compose_service_files(project_dir)
-    if not paths:
-        log_error(f"no compose/*.yaml under {project_dir}")
-        return []
-    containers = []
-    for compose_path in paths:
-        with open(compose_path) as f:
-            for line in f:
-                match = re.search(r"container_name:\s*(\S+)", line)
-                if match:
-                    containers.append(match.group(1))
-    return containers
-
-
-def get_service_containers_from_compose(project_dir):
-    """Map compose service name -> list of its container_name values.
-
-    A stateful line parse (kept dependency-free, like
-    get_container_names_from_compose): inside the top-level `services:` block,
-    a two-space-indented `name:` line selects the current service and every
-    container_name line attaches to it. Other top-level blocks (x-* anchors,
-    volumes, networks) are skipped so their two-space keys cannot be mistaken
-    for services.
-    """
-    paths = compose_service_files(project_dir)
+    paths = sorted(glob.glob(os.path.join(project_dir, "compose", "*.yaml")))
     if not paths:
         log_error(f"no compose/*.yaml under {project_dir}")
         return {}
-    services = {}
+    containers = {}
     for compose_path in paths:
         in_services = False
         current = None
@@ -405,15 +378,15 @@ def get_service_containers_from_compose(project_dir):
                     continue
                 if not in_services:
                     continue
-                match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+                # An anchor or a comment may follow the service's key.
+                match = re.match(r"^  ([A-Za-z0-9_-]+):\s*(&\S+\s*)?(#.*)?$", line)
                 if match:
                     current = match.group(1)
-                    services.setdefault(current, [])
                     continue
                 match = re.match(r"^\s+container_name:\s*(\S+)", line)
                 if match and current:
-                    services[current].append(match.group(1))
-    return services
+                    containers[match.group(1)] = current
+    return containers
 
 
 def parse_enabled_services(raw):
@@ -667,7 +640,7 @@ class UptimeKumaBootstrap:
 
         data = dict(current)
         data.update(patch)
-        r = self._call("setSettings", data, password or "")
+        r = self._call("setSettings", data, password)
         if isinstance(r, dict) and r.get("ok"):
             log(f"Settings updated: {', '.join(f'{k}={v}' for k, v in drift.items())}")
             return True
@@ -1215,43 +1188,29 @@ def fallback_group():
 
 def main():
     project_dir = env("PROJECT_DIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    env_file = os.path.join(project_dir, ".env")
     ntfy_env_file = os.path.join(project_dir, "config", "ntfy", "ntfy.env")
-    existing_only = env("UPTIME_KUMA_EXISTING_ONLY").lower() in ("1", "true", "yes", "on")
 
     log_debug("=== Uptime Kuma Bootstrap ===")
 
-    if existing_only:
-        # The running stack has built-in Kuma auth disabled. This mode is used to
-        # add monitors without reading any credentials from configuration files.
-        username = ""
-        password = ""
-        ntfy_password = ""
-    else:
-        ntfy_env = read_env_file(ntfy_env_file)
-
-        # ADMIN_USER comes from the environment: the wrapper passes just this key
-        # rather than bind-mounting .env, which would put every secret in the
-        # stack inside a container that pip-installs from PyPI at runtime. The
-        # file is still read when present, so a direct run outside the wrapper
-        # keeps working.
-        username = env("ADMIN_USER")
-        if not username and os.path.isfile(env_file):
-            username = read_env_file(env_file).get("ADMIN_USER", "")
-        password = ntfy_env.get("UPTIME_KUMA_ADMIN_PASSWORD", "")
-        if not username:
-            log_error("ADMIN_USER must be set (environment or .env)")
-            sys.exit(1)
-        if not password:
-            log_error("UPTIME_KUMA_ADMIN_PASSWORD not found in ntfy.env; run ntfy-pre-start.sh first")
-            sys.exit(1)
-        ntfy_password = ntfy_env.get("NTFY_UPTIME_KUMA_PASSWORD", "")
+    ntfy_env = read_env_file(ntfy_env_file)
+    # ADMIN_USER comes from the environment: the wrapper passes just this key
+    # rather than bind-mounting .env, which would put every secret in the
+    # stack inside a container that pip-installs from PyPI at runtime.
+    username = env("ADMIN_USER")
+    password = ntfy_env.get("UPTIME_KUMA_ADMIN_PASSWORD", "")
+    if not username:
+        log_error("ADMIN_USER must be set in the environment")
+        sys.exit(1)
+    if not password:
+        log_error("UPTIME_KUMA_ADMIN_PASSWORD not found in ntfy.env; run ntfy-pre-start.sh first")
+        sys.exit(1)
+    ntfy_password = ntfy_env.get("NTFY_UPTIME_KUMA_PASSWORD", "")
 
     ntfy_username = "uptime-kuma"
     # Topic comes from ntfy.env so it stays in sync with the ACL that
     # scripts/ntfy-pre-start.sh grants this user; the tiers differ by priority,
     # not by topic.
-    ntfy_topic = read_env_file(ntfy_env_file).get("NTFY_MONITORING_TOPIC") or "monitoring"
+    ntfy_topic = ntfy_env.get("NTFY_MONITORING_TOPIC") or "monitoring"
     ntfy_url = "http://pi-ntfy"
     kuma_url = env("UPTIME_KUMA_URL", "http://pi-uptime-kuma:3001")
 
@@ -1262,8 +1221,7 @@ def main():
         api.setup_or_login(username, password)
 
         # Authelia handles authentication at the reverse proxy.
-        if password:
-            api.disable_auth(password)
+        api.disable_auth(password)
 
         api.set_retention(KEEP_DATA_PERIOD_DAYS, password)
 
@@ -1296,11 +1254,11 @@ def main():
 
         container_map = build_container_map()
         default_group = fallback_group()
-        container_names = get_container_names_from_compose(project_dir)
-        if not container_names:
+        container_services = container_services_from_compose(project_dir)
+        if not container_services:
             log_warn("No container names found in compose/*.yaml")
         else:
-            log_debug(f"Found {len(container_names)} containers to monitor")
+            log_debug(f"Found {len(container_services)} containers to monitor")
 
         # Profile-disabled services keep their monitors, paused. The enabled
         # list is computed by the host-side wrapper (docker compose is the
@@ -1312,13 +1270,8 @@ def main():
         else:
             log_debug(f"Enabled services ({len(enabled_services)}): "
                 + ", ".join(sorted(enabled_services)))
-        container_services = {
-            container: service
-            for service, containers in get_service_containers_from_compose(project_dir).items()
-            for container in containers
-        }
 
-        for container_name in container_names:
+        for container_name, service in container_services.items():
             if container_name == "pi-uptime-kuma":
                 continue
             group = container_map.get(container_name)
@@ -1333,9 +1286,7 @@ def main():
                 )
                 api.reconcile_monitor_active(
                     monitor_display_name(container_name), monitor_id,
-                    monitor_should_be_active(
-                        container_services.get(container_name), enabled_services,
-                    ),
+                    monitor_should_be_active(service, enabled_services),
                 )
             except Exception as e:
                 log_warn(f"Failed to ensure monitor for {container_name}: {e}")

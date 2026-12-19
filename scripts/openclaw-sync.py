@@ -37,12 +37,25 @@ import fcntl
 import json
 import os
 import re
-import subprocess
 import sys
 from datetime import UTC, datetime
 
 import pilib
-from pilib import die, fix_ownership, get_env_value, log, log_warn, resolve_data_location_path, safe_chmod
+from pilib import (
+    OPENCLAW_UID,
+    die,
+    docker,
+    fix_ownership,
+    gateway_image_and_volume,
+    get_env_value,
+    hand_to_gateway,
+    has_secret_file,
+    log,
+    log_warn,
+    read_stripped,
+    resolve_data_location_path,
+    safe_chmod,
+)
 
 CONTAINER = "pi-openclaw"
 FORGEJO = "pi-forgejo"
@@ -51,8 +64,6 @@ BOT = "assistant"
 MEMORY_REPO = "assistant-memory"
 KNOWLEDGE_REPO = "knowledge"
 PROVISIONING_TOKEN = "assistant-provisioning"
-# The image's `node` user, which the helper runs as and the token is handed to.
-CONTAINER_UID = 1000
 STATE = "/state"
 GIT_DIRS = f"{STATE}/sync"
 KNOWLEDGE_CLONE = f"{GIT_DIRS}/knowledge"
@@ -73,10 +84,6 @@ STAGED_MEDIA_DAYS = 7
 PROPOSAL_EXCLUDES = (".git", ".forgejo", ".gitea", ".github")
 
 
-def docker(*args, input_text=None, env=None, check=False):
-    return subprocess.run(["docker", *args], input=input_text, capture_output=True, text=True, env=env, check=check)
-
-
 def wait_for_other_passes(data_dir):
     """One pass at a time, held until this process exits. services.sh starts
     one whenever Forgejo is enabled or disabled, which can land on the timer's,
@@ -87,12 +94,6 @@ def wait_for_other_passes(data_dir):
 
 
 # --- Forgejo's side ---
-
-
-def forgejo_is_healthy():
-    # Starting - at boot, or restarted by its own OIDC bootstrap - it fails
-    # every fetch and push, a warning each; the next pass finds it ready.
-    return docker("inspect", "--format", "{{.State.Health.Status}}", FORGEJO).stdout.strip() == "healthy"
 
 
 def forgejo_admin(*args):
@@ -140,7 +141,7 @@ def forgejo_api(token, method, path, body=None):
     )
     proc = docker(
         "exec", "-i", "-e", "FJ_TOKEN", FORGEJO, "sh", "-c", script, "sh", method, path,
-        input_text=json.dumps(body) if body is not None else "",
+        input=json.dumps(body) if body is not None else "",
         env={**os.environ, "FJ_TOKEN": token},
     )  # fmt: skip
     payload, _, status = proc.stdout.rpartition("\n")
@@ -214,17 +215,13 @@ def provision_repositories(owner, bot):
         drop_provisioning_token(owner)
 
 
-def read_stripped(path):
-    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
-
-
 def ensure_forgejo(data_dir, token_file, host_name):
     """The repositories' owner once Forgejo has everything the passes need, or
     "" while it cannot have it yet. The owner recorded beside a token means it
     was all done, so a steady pass costs Forgejo nothing."""
     marker = data_dir / "forgejo-provisioned"
     recorded = read_stripped(marker)
-    if recorded and read_stripped(token_file):
+    if recorded and has_secret_file(token_file):
         return recorded
 
     users = forgejo_usernames()
@@ -248,7 +245,7 @@ def ensure_forgejo(data_dir, token_file, host_name):
         pilib.write_file_atomic(marker, owner + "\n")
         fix_ownership(marker)
 
-    if not read_stripped(token_file):
+    if not has_secret_file(token_file):
         # A fresh name each time: a lost file leaves its token behind, and the
         # CLI refuses a name that is already taken.
         name = f"openclaw-sync-{datetime.now(UTC):%Y%m%d%H%M%S}"
@@ -262,12 +259,8 @@ def ensure_forgejo(data_dir, token_file, host_name):
         token_file.parent.mkdir(parents=True, exist_ok=True)
         safe_chmod(0o700, token_file.parent)
         pilib.write_file_atomic(token_file, token)
-        safe_chmod(0o600, token_file)
         fix_ownership(token_file.parent)
-        try:
-            os.chown(token_file, CONTAINER_UID, CONTAINER_UID)
-        except OSError:
-            log_warn(f"could not chown {token_file} to {CONTAINER_UID}; the sync container cannot read it")
+        hand_to_gateway(token_file, "the sync token")
         log("Minted the Forgejo token the sync pushes with")
     return owner
 
@@ -292,11 +285,11 @@ class Git:
             + '; printf "password=%s\\n" "$(cat /run/forgejo_token)"; }; f',
         ]  # fmt: skip
 
-    def run(self, *args, env=None, input_text=None):
+    def run(self, *args, env=None):
         cmd = ["exec", "-i"]
         for key, value in (env or {}).items():
             cmd += ["-e", f"{key}={value}"]
-        return docker(*cmd, HELPER, "git", *self.base, *args, input_text=input_text)
+        return docker(*cmd, HELPER, "git", *self.base, *args)
 
     def ok(self, *args, env=None):
         return self.run(*args, env=env).returncode == 0
@@ -306,22 +299,11 @@ def shell(script, *args):
     return docker("exec", HELPER, "sh", "-c", script, "sh", *args)
 
 
-def gateway_image_and_volume():
-    image = docker("inspect", "--format", "{{.Config.Image}}", CONTAINER).stdout.strip()
-    volume = docker(
-        "inspect", "--format",
-        '{{range .Mounts}}{{if eq .Destination "/home/node/.openclaw"}}{{.Name}}{{end}}{{end}}', CONTAINER,
-    ).stdout.strip()  # fmt: skip
-    if not image or not volume:
-        die(f"cannot read the image or the state volume of {CONTAINER}")
-    return image, volume
-
-
 def start_helper(image, volume, token_file):
     docker("rm", "-f", HELPER)
     proc = docker(
         "run", "-d", "--rm", "--name", HELPER, "--network", "assistant",
-        "--user", f"{CONTAINER_UID}:{CONTAINER_UID}", "--read-only", "--tmpfs", "/tmp:mode=1777",
+        "--user", f"{OPENCLAW_UID}:{OPENCLAW_UID}", "--read-only", "--tmpfs", "/tmp:mode=1777",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
         "-e", "HOME=/tmp",
         "-v", f"{volume}:{STATE}", "-v", f"{token_file}:/run/forgejo_token:ro",
@@ -491,7 +473,7 @@ def prune_staged_media(image, volume):
     plugins put what they fetch in media/nextcloud/ and media/immich/. A week,
     like that setting."""
     proc = docker(
-        "run", "--rm", "--network", "none", "--user", f"{CONTAINER_UID}:{CONTAINER_UID}", "-v", f"{volume}:{STATE}",
+        "run", "--rm", "--network", "none", "--user", f"{OPENCLAW_UID}:{OPENCLAW_UID}", "-v", f"{volume}:{STATE}",
         "--entrypoint", "sh", image, "-c",
         f'find {STATE}/workspaces/*/media/inbound {STATE}/workspaces/*/media/nextcloud '
         f'{STATE}/workspaces/*/media/immich -mindepth 1 -maxdepth 1 '
@@ -508,12 +490,14 @@ def main():
         log("OpenClaw is not running; nothing to sync")
         return
     wait_for_other_passes(data_dir)
-    image, volume = gateway_image_and_volume()
+    image, volume = gateway_image_and_volume(CONTAINER)
     prune_staged_media(image, volume)
     if not pilib.container_is_running(FORGEJO):
         log("Forgejo is not running; nothing to sync")
         return
-    if not forgejo_is_healthy():
+    # Starting - at boot, or restarted by its own OIDC bootstrap - it fails
+    # every fetch and push, a warning each; the next pass finds it ready.
+    if not pilib.container_is_healthy(FORGEJO):
         log("Forgejo is not healthy yet; nothing to sync")
         return
     host_name = get_env_value("HOST_NAME") or "pi.lan"

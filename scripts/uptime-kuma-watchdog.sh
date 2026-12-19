@@ -1,8 +1,8 @@
 #!/bin/sh
 # Push to ntfy when Uptime Kuma itself is unhealthy. Kuma watches every other
 # container but cannot report its own failure: a wedged Kuma just goes quiet,
-# and quiet reads as all green. Dockhand's container_unhealthy event used to
-# cover this and was dropped because it doubled every other Kuma alert (see
+# and quiet reads as all green. Dockhand's container_unhealthy event is not
+# used for it because it doubles every other Kuma alert (see
 # docs/MONITORING.md). Runs on the host, from pi-pcloud-kuma-watchdog.timer.
 #
 # One push when Docker reports the container unhealthy, restarting, or still
