@@ -103,15 +103,9 @@ write_env_key() {
     trap 'rm -f "$tmp_env" "$tmp_env.a" "$tmp_env.b"' EXIT INT TERM
     cp -p "$ENV_FILE" "$tmp_env" || die "could not copy $ENV_FILE"
 
-    if grep -q "^$key=" "$tmp_env"; then
-        sed -i "s|^$key=.*|$key=$(sed_escape "$desired")|" "$tmp_env" \
-            || die "could not rewrite $key"
-    else
-        # An .env predating this variable: append, so the next run has a line to
-        # rewrite rather than appending a second one.
-        printf '%s=%s\n' "$key" "$desired" >> "$tmp_env" \
-            || die "could not append $key"
-    fi
+    grep -q "^$key=" "$tmp_env" || die "$key is missing from $ENV_FILE; add its line from .env.dist"
+    sed -i "s|^$key=.*|$key=$(sed_escape "$desired")|" "$tmp_env" \
+        || die "could not rewrite $key"
 
     [ "$(unquote_env_value "$(read_env_value_from_file "$tmp_env" "$key")")" = "$desired" ] \
         || die "$key did not land as $desired, leaving $ENV_FILE untouched"

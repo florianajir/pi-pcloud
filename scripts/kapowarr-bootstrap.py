@@ -141,10 +141,6 @@ def configure_qbittorrent(key, update=False):
     elif update:
         call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
         log("Updated the qBittorrent external client's credentials")
-    elif existing.get("base_url") != QB_BASE_URL:
-        # Migrate a stale base_url (e.g. http://localhost:8080 -> gluetun).
-        call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
-        log(f"Updated qBittorrent external client base_url to {QB_BASE_URL}")
     else:
         log_debug("qBittorrent external client already present")
 
