@@ -156,22 +156,24 @@ render, and never build a custom image for it.
 
 ## 4. Postgres
 
-Prefer the shared `postgres` over a per-service database container: add the database
-to `config/postgres/init-databases.sh` (idempotent `SELECT 'CREATE DATABASE ...'`
-pattern), join the matching internal network, and depend on `postgres` being healthy.
+Prefer the shared `postgres` over a per-service database container: add the service
+to `SERVICES` in `config/postgres/init-databases.sh` (a role and a database of its
+name, and its Backrest dump, step 8), join the matching internal network, and depend
+on `postgres` being healthy. An extension only a superuser can create goes in
+`SUPERUSER_EXTENSIONS` there; `scripts/postgres-bootstrap.sh` keeps it updated.
 
 Password rotation must follow the role, or `make rotate-password-full` leaves the
 service on the old password: add it to `rotate_postgres_roles()` in
-`scripts/rotate-password.sh` with its own `*_ROLE_OK` flag, and gate both the
-container restart and the Backrest dump credentials on that flag. Step 8's dump hook
-needs the same `<SERVICE>_DB_*` and `_SQL_BACKUP_DIR` variables on `backrest`.
+`scripts/rotate-password.sh` with its own `*_ROLE_OK` flag, gate the container
+restart on that flag, and list the role in the stale-dump warning after
+`recreate backrest`.
 
 A database no other container should be able to open (Vaultwarden's, Authelia's, LLDAP's) takes a
 password of its own instead: list the role in `OWN_PASSWORD_SERVICES` as well, hand
 the service its file from `postgres_role_password_dir` (that one file mounted alone, a
-`*_FILE` variable, or a URL its pre-start hook renders), give `backrest` `<SERVICE>_DB_PASSWORD_FILE`, and keep
-the role out of `rotate-password.sh`: `make rotate-secret TARGET=postgres-roles`
-rotates it.
+`*_FILE` variable, or a URL its pre-start hook renders), and keep the role out of
+`rotate-password.sh`: `make rotate-secret TARGET=postgres-roles` rotates it.
+`db-backup.sh` finds the role's file by itself.
 
 ## 5. Redis
 
@@ -208,7 +210,9 @@ Add the container name to the right group in `GROUPS` in
 
 If the service holds state worth keeping, mount its data read-only into backrest as
 `/userdata/<service>` in `compose/compose-monitoring.yaml`. Databases are dumped
-instead, via a `db-backup.sh` hook in `config/backrest/config.json.template`. Add
+instead: `scripts/backrest-pre-start.sh` adds a `db-backup.sh` hook for every service
+in `SERVICES` (step 4), which writes to `/userdata/<service>/backups`, so mount
+`${DATA_LOCATION}/<service>/backups` there writable. Add
 large regenerable data (thumbnails, transcodes, model caches) to the plan `excludes`.
 
 ## 9. Homepage
