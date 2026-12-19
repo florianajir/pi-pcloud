@@ -131,37 +131,6 @@ def get_env_value(key: str) -> str:
     return read_env_value_from_file(ENV_FILE, key)
 
 
-def upsert_env_value(path, key: str, value: str) -> None:
-    """Set `key` in a KEY=VALUE file, replacing the first match and dropping any
-    later duplicate, appending if absent.
-
-    The shell version routed the value through awk's ENVIRON rather than -v,
-    because awk expands escape sequences in a -v assignment and would rewrite a
-    '\\n' or '\\t' inside a token on its way into the file. Nothing here
-    interprets the value at all, which is the point.
-    """
-    path = Path(path)
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        lines = []
-
-    prefix = key + "="
-    out: list[str] = []
-    done = False
-    for line in lines:
-        if line.startswith(prefix):
-            if not done:
-                out.append(prefix + value)
-                done = True
-            continue
-        out.append(line)
-    if not done:
-        out.append(prefix + value)
-
-    write_file_atomic(path, "".join(line + "\n" for line in out))
-
-
 def is_truthy(value: str) -> bool:
     """lib.sh's is_truthy. It does not strip, because .env values cannot carry
     surrounding whitespace (env_value_is_safe rejects them at the prompt); strip

@@ -92,7 +92,24 @@ class AgentEnv:
         return pilib.read_env_value_from_file(self.path, key)
 
     def set(self, key: str, value: str) -> None:
-        pilib.upsert_env_value(self.path, key, value)
+        """Replace `key`'s first line, drop any later duplicate, append it if
+        absent. The value goes in verbatim, never interpreted."""
+        prefix = key + "="
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        out: list[str] = []
+        done = False
+        for line in lines:
+            if not line.startswith(prefix):
+                out.append(line)
+            elif not done:
+                out.append(prefix + value)
+                done = True
+        if not done:
+            out.append(prefix + value)
+        pilib.write_file_atomic(self.path, "".join(line + "\n" for line in out))
         pilib.safe_chmod(0o600, self.path)
         # The systemd unit runs this as root, and compose reads agent.env as an
         # env_file: root:root 0600 is a file the next non-root `docker compose
