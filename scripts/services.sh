@@ -266,10 +266,12 @@ dependents_of() {
 # and the @enable ones. After it and before the stop: the rest, so a dependent
 # drops what it used of a service before that service goes.
 #
-# <rerun> is what enable restarts and re-runs the hooks of when the selection
-# does not change, rather than silently doing nothing. Sets new_enabled,
+# on|off <service> is what enable or disable names. When the selection does not
+# change, that service is applied again rather than nothing done, so the same
+# command finishes a run that failed half-way: enable restarts it, and disable
+# stops it unless an enabled service still starts it. Sets new_enabled,
 # newly_on and newly_off for report_selection.
-# Usage: apply_selection <profiles> <enabled-before> [<rerun>]
+# Usage: apply_selection <profiles> <enabled-before> [on|off <service>]
 apply_selection() {
     new_profiles="$1"
     if ! has_profiles_line || [ "$(get_env_value_clean COMPOSE_PROFILES)" != "$new_profiles" ]; then
@@ -283,7 +285,12 @@ apply_selection() {
         die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was changed"
     newly_on="$(printf '%s\n' "$known" | grep -xF "$new_enabled" | grep -vxF "$2" | sed 's/^/ /' | tr -d '\n')"
     newly_off="$(printf '%s\n' "$known" | grep -xF "$2" | grep -vxF "$new_enabled" | sed 's/^/ /' | tr -d '\n')"
-    [ -n "$newly_on$newly_off" ] || newly_on="${3:+ $3}"
+    if [ -z "$newly_on$newly_off" ]; then
+        case "${3:-}" in
+            on) newly_on=" $4" ;;
+            off) in_lines "$new_enabled" "$4" || newly_off=" $4" ;;
+        esac
+    fi
 
     if [ -n "$newly_on" ]; then
         run_hooks pre-start blocking "@enable$newly_on" ||
@@ -786,7 +793,7 @@ cmd_enable() {
         *",$svc,"*) new="$current"; echo "ℹ️  $svc already in COMPOSE_PROFILES" ;;
         *) new="$current,$svc" ;;
     esac
-    apply_selection "$new" "$was_enabled" "$svc"
+    apply_selection "$new" "$was_enabled" on "$svc"
     report_selection "$svc enabled"
 }
 
@@ -807,7 +814,7 @@ cmd_disable() {
     fi
     new="$(printf '%s\n' "$current" | tr ',' '\n' | grep -vx "$svc" | paste -sd, - || true)"
     [ -n "$new" ] || echo "⚠️  COMPOSE_PROFILES is now empty: only core services will run"
-    apply_selection "$new" "$was_enabled"
+    apply_selection "$new" "$was_enabled" off "$svc"
     if in_lines "$new_enabled" "$svc"; then
         echo "ℹ️  $svc keeps running: an enabled service's profile still starts it"
     fi

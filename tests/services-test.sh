@@ -119,11 +119,22 @@ ran() {
 declared_hooks="$(ran "$(for phase in pre-start post-start; do
     COMPOSE_PROFILES=all HOOKS_SKIP="" sh "$WORK/scripts/run-hooks.sh" "$phase" --dry-run 2>&1
 done)")"
+# The live section stubs exactly these, so an empty list would run real hooks.
+[ -n "$declared_hooks" ] || {
+    echo "FAIL run-hooks.sh --dry-run named no hook" >&2
+    exit 1
+}
 
-# The hooks a dry run named, put in that order, which is the one they must
-# have run in.
-in_declared_order() {
-    printf '%s\n' "$declared_hooks" | grep -xF "$(ran "$1")"
+# "in order" when a dry run named at least two hooks, in the order run-hooks.sh
+# declares them; otherwise the hooks it named, so an empty run cannot pass.
+hooks_order() {
+    _ran="$(ran "$1")"
+    if [ "$(printf '%s\n' "$_ran" | grep -c .)" -ge 2 ] &&
+        [ "$_ran" = "$(printf '%s\n' "$declared_hooks" | grep -xF "$_ran")" ]; then
+        echo "in order"
+    else
+        printf '%s\n' "$_ran" | tr '\n' ' '
+    fi
 }
 
 # --- "all" is expanded to the explicit list ----------------------------------
@@ -156,8 +167,7 @@ contains "  starting both"                     "$out" "agentgateway open-webui"
 # the Matrix and gateway hooks declared before it write.
 run_rc beszel enable openclaw
 ok       "enable openclaw succeeds"            "$rc" 0
-ok       "  runs its hooks in run-hooks.sh's order" \
-    "$(ran "$out" | tr '\n' ' ')" "$(in_declared_order "$out" | tr '\n' ' ')"
+ok       "  runs its hooks in run-hooks.sh's order" "$(hooks_order "$out")" "in order"
 contains "  the Matrix ones included"          "$out" "DRY-RUN: tuwunel-pre-start.sh"
 contains "  and OpenClaw's render"             "$out" "DRY-RUN: openclaw-pre-start.py"
 
@@ -229,6 +239,14 @@ ok "  before the container is stopped" \
         | grep -nE 'uptime-kuma-bootstrap\.sh|docker compose stop' \
         | head -n1 | grep -c 'uptime-kuma-bootstrap')" 1
 
+# Run again once .env no longer names it, the same disable finishes the job: a
+# first run that wrote the line and then failed on a hook or the stop left the
+# container up, and running the command again is what that failure says to do.
+run_rc uptime-kuma disable changedetection
+ok       "disable again after the write succeeds"    "$rc" 0
+contains "  still reconciling the monitors"          "$out" "uptime-kuma-bootstrap.sh"
+contains "  and stopping the container"              "$out" "docker compose stop changedetection"
+
 # A disable stops what only the disabled service's profile started: gluetun
 # runs for qbittorrent, agentgateway and searxng for open-webui.
 run_rc qbittorrent disable qbittorrent
@@ -245,6 +263,9 @@ ok       "disable gluetun under qbittorrent succeeds" "$rc" 0
 ok       "  taking it out of COMPOSE_PROFILES"  "$(written)" "qbittorrent"
 lacks    "  without stopping anything"          "$out" "docker compose stop"
 contains "  and says why"                       "$out" "gluetun keeps running"
+run_rc qbittorrent disable gluetun
+lacks    "  nor on a second run"                "$out" "docker compose stop"
+lacks    "  which restarts nothing either"      "$out" "docker compose up"
 
 # config/postgres/init-databases.sh only runs on a fresh PGDATA, so a
 # Postgres-backed service enabled later has no role and cannot authenticate at
@@ -576,16 +597,15 @@ run_config() {
 run_config beszel beszel,lidarr,prowlarr,qbittorrent
 ok       "config enabling the music downloads succeeds" "$rc" 0
 contains "  starting them"                     "$out" "up -d gluetun lidarr prowlarr qbittorrent"
-ok       "  running their hooks in run-hooks.sh's order" \
-    "$(ran "$out" | tr '\n' ' ')" "$(in_declared_order "$out" | tr '\n' ' ')"
+ok       "  running their hooks in run-hooks.sh's order" "$(hooks_order "$out")" "in order"
 contains "  Prowlarr's among them"            "$out" "DRY-RUN: prowlarr-bootstrap.sh"
 contains "  and Lidarr's"                     "$out" "DRY-RUN: lidarr-bootstrap.py"
 
 run_config beszel beszel,immich-server,openclaw
 ok       "config enabling Immich and OpenClaw succeeds" "$rc" 0
-ok       "  running their hooks in run-hooks.sh's order" \
-    "$(ran "$out" | tr '\n' ' ')" "$(in_declared_order "$out" | tr '\n' ' ')"
+ok       "  running their hooks in run-hooks.sh's order" "$(hooks_order "$out")" "in order"
 contains "  Immich's among them"              "$out" "DRY-RUN: immich-server-bootstrap.py"
+contains "  OpenClaw's, which lists the people it mints keys for" "$out" "DRY-RUN: openclaw-bootstrap.py"
 contains "  and OpenClaw's photo one"         "$out" "DRY-RUN: openclaw-morning-photos-bootstrap.py"
 
 # One run both starting and stopping: the dependent is re-rendered once the new
