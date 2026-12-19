@@ -14,18 +14,13 @@ set -eu
 # A timer rather than a one-off because both expire with the line, and a stale
 # entry keeps allowlisting whoever inherits the address.
 #
-# The IPv4 address comes from `tailscale netcheck` - a STUN observation of what
+# The IPv4 address comes from an IP echo service the host asks over HTTPS: what
 # the line presents *now*, which is exactly what the router SNATs a hairpinned
 # connection to. ddns-updater's state file is the obvious source and the wrong
 # one: it records what was last *published*, and is only rewritten when that
-# changes, so it reports agreement forever once publishing has broken.
-#
-# It must stay the *host* CLI. That binary has no local tailscaled socket, so it
-# netchecks against the public DERP map and gets the WAN address back. Run the
-# same command as `docker exec pi-tailscale tailscale netcheck` and it uses the
-# tailnet's own map, whose nearest region is the embedded relay on this LAN -
-# GlobalV4 comes back as HOST_LAN_IP, is_globally_routable rejects it, and
-# WAN_HAIRPIN_IP then freezes at whatever it was until someone notices.
+# changes, so it reports agreement forever once publishing has broken. Not
+# `tailscale netcheck` either: the host has no CLI of its own, and the
+# container's measures against the embedded relay on this LAN.
 #
 # The IPv6 prefix comes from the LAN interface's routing table, for the same
 # reason. There is no hairpin to observe over IPv6 - with no NAT a LAN client
@@ -141,17 +136,21 @@ write_env_key() {
 # This line's public IPv4 as a /32. Returns non-zero, with a reason logged, when
 # it could not be determined - never an empty value, which now means "clear".
 desired_hairpin_ip() {
-    local wan_ip=""
+    local wan_ip="" echo_url=""
 
-    wan_ip="$(
-        timeout 40 tailscale netcheck --format=json 2>/dev/null \
-            | jq -r '.GlobalV4 // empty' 2>/dev/null \
-            | cut -d: -f1 \
-            | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
-    )" || wan_ip=""
+    # Two of the providers ddns-updater already asks, so no new party learns
+    # the address.
+    for echo_url in https://api.ipify.org https://ipv4.icanhazip.com; do
+        wan_ip="$(
+            curl -4 -fsS --max-time 15 "$echo_url" 2>/dev/null \
+                | tr -d '[:space:]' \
+                | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+        )" || wan_ip=""
+        [ -z "$wan_ip" ] || break
+    done
 
     if [ -z "$wan_ip" ]; then
-        log_warn "tailscale netcheck returned no public IPv4, leaving WAN_HAIRPIN_IP as it is"
+        log_warn "no IP echo service returned a public IPv4, leaving WAN_HAIRPIN_IP as it is"
         return 1
     fi
 
