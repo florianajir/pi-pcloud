@@ -241,8 +241,6 @@ services:
       - ./config/headplane/headscale_api_key:/run/secrets/headplane_headscale_api_key:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - headplane_data:/var/lib/headplane
-      - ./config/headplane/wasm/wasm_exec.js:/app/build/client/wasm_exec.js:ro
-      - ./config/headplane/wasm/hp_ssh.wasm:/app/build/client/hp_ssh.wasm:ro
     environment:
       - NODE_OPTIONS=--max-old-space-size=160
       - HEADPLANE_HEADSCALE__URL=https://headscale.${HOST_NAME:-pi.lan}
@@ -269,14 +267,6 @@ services:
       - "traefik.http.routers.headplane.tls=true"
       - "traefik.http.routers.headplane.tls.certresolver=cloudflare"
       - "traefik.http.services.headplane.loadbalancer.server.port=3000"
-      - "traefik.http.routers.headplane-wasm.rule=Host(`headscale.${HOST_NAME:-pi.lan}`) && (Path(`/wasm_exec.js`) || Path(`/hp_ssh.wasm`))"
-      - "traefik.http.routers.headplane-wasm.entrypoints=websecure"
-      - "traefik.http.routers.headplane-wasm.tls=true"
-      - "traefik.http.routers.headplane-wasm.tls.certresolver=cloudflare"
-      - "traefik.http.routers.headplane-wasm.service=headplane"
-      - "traefik.http.routers.headplane-wasm.middlewares=frame-deny@docker,wasm-path@docker"
-      - "traefik.http.middlewares.wasm-path.replacepathregex.regex=/(wasm_exec.js|hp_ssh.wasm)"
-      - "traefik.http.middlewares.wasm-path.replacepathregex.replacement=/admin/$$1"
     healthcheck:
       <<: *healthcheck-default
       test: ["CMD", "/nodejs/bin/node", "-e", "const net=require('node:net');const s=net.connect({host:'127.0.0.1',port:3000},()=>{s.end();process.exit(0)});s.setTimeout(5000,()=>{s.destroy();process.exit(1)});s.on('error',()=>process.exit(1));"]
@@ -297,7 +287,7 @@ services:
       - TS_USERSPACE=false
       # The /32 outranks the /24 of a client whose own LAN reuses this subnet.
       # scripts/headscale-init.sh enrols the node with these same flags.
-      - TS_EXTRA_ARGS=--login-server=https://headscale.${HOST_NAME:-pi.lan} --accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET:-192.168.1.0/24},${HOST_LAN_IP:-192.168.1.30}/32 --accept-routes --ssh
+      - TS_EXTRA_ARGS=--login-server=https://headscale.${HOST_NAME:-pi.lan} --accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET:-192.168.1.0/24},${HOST_LAN_IP:-192.168.1.30}/32 --accept-routes
       - TS_TAILSCALED_EXTRA_ARGS=--port=41641
       - TS_HOSTNAME=tailscale
     extra_hosts:
