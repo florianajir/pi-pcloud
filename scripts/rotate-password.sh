@@ -110,7 +110,7 @@ recreate() {
 }
 
 # Plain write first, sudo fallback - see the ownership note in the file header.
-write_secret_file() {
+write_secret_or_sudo() {
     local path="$1"
     local content="$2"
     if printf '%s' "$content" > "$path" 2>/dev/null; then
@@ -124,7 +124,7 @@ write_secret_file() {
     return 1
 }
 
-# Unlike write_secret_file, a backup failure is not swallowed - it's reported
+# Unlike write_secret_or_sudo, a backup failure is not swallowed - it's reported
 # via the return code so callers can warn instead of silently proceeding with
 # no safety net.
 # One fixed .bak per secret, never timestamped: these hold the *previous*
@@ -271,7 +271,7 @@ rotate_authelia_ldap_secret() {
         note "⚠ Could not back up Authelia ldap_password before overwriting it (proceeding anyway)"
     fi
 
-    if write_secret_file "$secrets_dir/ldap_password" "$NEW_PASSWORD"; then
+    if write_secret_or_sudo "$secrets_dir/ldap_password" "$NEW_PASSWORD"; then
         note "✔ Rewrote Authelia ldap_password secret"
     else
         note "✘ FAILED to rewrite Authelia ldap_password (check ownership on $secrets_dir)"
@@ -850,7 +850,7 @@ main() {
     # Never echoed to stdout or the logs (AGENTS.md: never print secrets); the
     # summary prints this path instead.
     RESULT_FILE="$PROJECT_DIR/.rotate-password.new-password.$TIMESTAMP"
-    if ! write_secret_file "$RESULT_FILE" "$NEW_PASSWORD"; then
+    if ! write_secret_or_sudo "$RESULT_FILE" "$NEW_PASSWORD"; then
         die "Could not write $RESULT_FILE to record the new password - aborting before making any change"
     fi
 

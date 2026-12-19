@@ -16,9 +16,6 @@ set -eu
 
 . "$(dirname "$0")/lib.sh"
 
-# Only used to borrow its `crypto hash` CLI; keep in step with compose/compose-cloud.yaml.
-AUTHELIA_IMAGE="${AUTHELIA_IMAGE:-authelia/authelia:4.39.20}"
-
 # Not under authelia-config/: Authelia mounts that whole directory, and nothing
 # here is for any container but Vaultwarden.
 SECRETS_DIR="$(resolve_data_location_path)/vaultwarden-secrets"
@@ -39,7 +36,9 @@ CONTAINER_GID=1000
 # That is unavoidable with this CLI, and acceptable only because the value is a
 # freshly generated per-service token rather than PASSWORD.
 hash_argon2() {
-    docker run --rm --entrypoint authelia "$AUTHELIA_IMAGE" \
+    local image=""
+    image="$(compose_service_image authelia)" || return 1
+    docker run --rm --entrypoint authelia "$image" \
         crypto hash generate argon2 --no-confirm --password "$1" 2>/dev/null |
         sed -n 's/^Digest: //p'
 }
@@ -66,7 +65,7 @@ if [ ! -s "$HASH_FILE" ] || [ "$_token_is_new" = "1" ]; then
     _digest="$(hash_argon2 "$_token")"
     case "$_digest" in
         '$argon2id$'*) ;;
-        *) die "Could not generate an Argon2id digest for the Vaultwarden admin token (is $AUTHELIA_IMAGE pullable?)" ;;
+        *) die "Could not generate an Argon2id digest for the Vaultwarden admin token (is Authelia's image pullable?)" ;;
     esac
 
     printf '%s\n' "$_digest" >"$HASH_FILE"

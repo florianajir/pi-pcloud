@@ -289,8 +289,10 @@ rotate_backrest_auth() {
     run_script backrest-pre-start.sh >/dev/null || fail "backrest-pre-start.sh failed"
     recreate_enabled backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || fail "backrest did not become healthy"
+    # Not fatal: the hook also fails on unrelated widgets (a Headscale key), while
+    # backrest already runs on the new password. The check below is the gate.
     run_script homepage-widgets-bootstrap.sh >/dev/null ||
-        fail "homepage-widgets-bootstrap.sh failed"
+        log_warn "homepage-widgets-bootstrap.sh reported a failure; checking Homepage's Backrest copy"
     check_backrest_auth || fail "Homepage's copy still disagrees after the bootstrap"
 }
 
@@ -697,8 +699,8 @@ rotate_beszel_token() {
 
 rotate_ntfy() {
     # ntfy.env holds every publisher's password and token. The three services
-    # that read it as an env_file must be recreated, and the publishers that keep
-    # their own copy re-bootstrapped.
+    # that read it as an env_file must be recreated, Shelfmark's copy re-rendered,
+    # and the publishers that keep their own copy re-bootstrapped.
     _nf="${PROJECT_DIR}/config/ntfy/ntfy.env"
     backup_path "$_nf"
     # Drop only the ntfy credentials, never the whole file. ntfy-pre-start.sh also
@@ -716,10 +718,15 @@ rotate_ntfy() {
     fi
     run_script ntfy-pre-start.sh >/dev/null || fail "ntfy-pre-start.sh failed"
     [ -s "${PROJECT_DIR}/config/ntfy/ntfy.env" ] || fail "ntfy.env was not recreated"
-    recreate_enabled ntfy backrest uptime-kuma ||
-        fail "could not recreate the services that read ntfy.env"
-    for _b in beszel-agent-bootstrap.py dockhand-oidc-bootstrap.sh prowlarr-bootstrap.sh \
-              qbittorrent-bootstrap.sh shelfmark-settings-bootstrap.sh uptime-kuma-bootstrap.sh; do
+    # Shelfmark's token reaches it through an env file of its own, rendered here.
+    if service_enabled shelfmark; then
+        backup_path "${PROJECT_DIR}/config/shelfmark/shelfmark.env"
+        run_script shelfmark-pre-start.sh >/dev/null || fail "shelfmark-pre-start.sh failed"
+    fi
+    recreate_enabled ntfy backrest uptime-kuma shelfmark ||
+        fail "could not recreate the services that read the ntfy credentials"
+    for _b in beszel-agent-bootstrap.py changedetection-bootstrap.sh dockhand-oidc-bootstrap.sh \
+              prowlarr-bootstrap.sh qbittorrent-bootstrap.sh uptime-kuma-bootstrap.sh; do
         [ -f "${SCRIPT_DIR}/${_b}" ] || continue
         run_script "${_b}" >/dev/null 2>&1 ||
             log_warn "${_b} failed; that publisher may still hold an old ntfy credential"

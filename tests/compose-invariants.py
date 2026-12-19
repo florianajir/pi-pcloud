@@ -225,6 +225,8 @@ def project(service):
             if key.startswith("traefik.")
         },
         "homepage_label_keys": sorted(key for key in labels_of(service) if key.startswith("homepage.")),
+        # Names, never values: what the systemd gates are checked against.
+        "profiles": sorted(service.get("profiles") or []),
         "ipv4_addresses": {
             network: (spec or {}).get("ipv4_address")
             for network, spec in (service.get("networks") or {}).items()
@@ -898,6 +900,67 @@ def recreate_mapping_gaps(repo_dir, services):
     return messages
 
 
+def unit_gate_gaps(repo_dir, services):
+    """Every systemd ExecCondition gate names each profile that starts its service.
+
+    COMPOSE_PROFILES records what was asked for, and compose starts more:
+    tuwunel runs under openclaw too. A gate naming tuwunel alone skips the unit
+    on exactly the hosts where openclaw brought it up (run-if-enabled.sh's
+    header). A gate name no profile carries is a typo that skips it everywhere.
+    """
+    messages = []
+    known = {profile for service in services.values() for profile in service["profiles"]}
+    for unit in sorted(Path(repo_dir, "config/systemd/system").glob("*.service")):
+        for line in unit.read_text().splitlines():
+            match = re.match(r"ExecCondition=.*run-if-enabled\.sh\s+(\S+)\s*$", line)
+            if not match:
+                continue
+            gate = set(match.group(1).split(","))
+            for name in sorted(gate):
+                if name not in known:
+                    messages.append(f"{unit.name} gates on {name}, which no service's profiles name")
+                elif name in services:
+                    missing = set(services[name]["profiles"]) - gate - {"all"}
+                    if missing:
+                        messages.append(
+                            f"{unit.name} gates on {name}, which {', '.join(sorted(missing))} "
+                            "starts too: name every profile that starts it"
+                        )
+    return messages
+
+
+def script_image_pins(repo_dir, services):
+    """No script pins a compose service's image a second time.
+
+    Dependabot bumps compose files, never scripts, so a copy in a hook keeps the
+    tag it was written with; lib.sh compose_service_image reads the render
+    instead. Namespaced repositories only: a Docker Hub library name such as
+    `nextcloud` also spells a run-hooks.sh gate (`nextcloud:nextcloud-pre-start.sh`).
+    Comment lines are skipped: a usage example runs nothing.
+    """
+    repositories = set()
+    for service in services.values():
+        repository, _, tag = (service.get("image") or "").split("@", 1)[0].rpartition(":")
+        if "/" in repository and tag != "local":
+            repositories.add(re.escape(repository))
+    if not repositories:
+        return []
+    pinned = re.compile(rf"(?<![\w./])(?:{'|'.join(sorted(repositories))}):\w[\w.-]*")
+    messages = []
+    for path in sorted(Path(repo_dir, "scripts").glob("*")):
+        if not path.is_file():
+            continue
+        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for match in pinned.finditer(line):
+                messages.append(
+                    f"scripts/{path.name}:{number} pins {match.group(0)} a second time, where no "
+                    "image bump reaches it: read compose's pin with lib.sh compose_service_image"
+                )
+    return messages
+
+
 def main():
     repo_dir = sys.argv[1]
     config = json.load(sys.stdin)
@@ -915,6 +978,12 @@ def main():
 
     for message in recreate_mapping_gaps(repo_dir, services):
         report("RECREATE", message)
+
+    for message in unit_gate_gaps(repo_dir, services):
+        report("GATE", message)
+
+    for message in script_image_pins(repo_dir, services):
+        report("PIN", message)
 
     if len(services) < MIN_SERVICES:
         report("FLOOR", f"rendered only {len(services)} services, expected at least {MIN_SERVICES}")

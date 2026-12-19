@@ -20,6 +20,8 @@ set -eu
 
 SECRETS_DIR="$PROJECT_DIR/config/homepage/secrets"
 CHANGED=0
+# Expired only once Homepage has restarted onto the key that replaces it.
+HEADSCALE_REPLACED_KEY_ID=""
 
 # Write $2 to file $1 if different from its current content. Sets CHANGED=1 on
 # write. In place, keeping the 0644 scripts/homepage-pre-start.sh gave it: the
@@ -39,7 +41,7 @@ write_secret() {
         return 0
     fi
 
-    printf '%s' "$value" > "$file"
+    printf '%s' "$value" > "$file" || return 1
     CHANGED=1
 }
 
@@ -76,29 +78,50 @@ sync_lidarr_key() {
     log_debug "Lidarr API key ready for Homepage widget"
 }
 
-# --- Headscale: dedicated API key (can't be re-read once created, so only
-# make one the first time) + the tailscale client's node ID (can change if
-# the node re-registers, so refresh it every run). ---
+# --- Headscale: a dedicated API key (can't be re-read once created, so it is
+# minted once and renewed before it expires) + the tailscale client's node ID
+# (can change if the node re-registers, so refresh it every run). ---
+sync_headscale_key() {
+    key_file="$SECRETS_DIR/headscale_api_key"
+    key=""
+    replaced_id=""
+    [ -f "$key_file" ] && key="$(tr -d '\r\n' < "$key_file")"
+
+    if [ -n "$key" ]; then
+        replaced_id="$(headscale_api_key_to_replace "$key")" || {
+            log_error "could not check the Homepage widget's Headscale key; if Headscale no longer lists it, empty $key_file to mint a new one"
+            return 1
+        }
+        if [ -z "$replaced_id" ]; then
+            log_debug "Headscale API key ready for Homepage widget"
+            return 0
+        fi
+        log "Renewing the Homepage widget's Headscale API key (it expires within $HEADSCALE_API_KEY_RENEW_DAYS days)..."
+    else
+        log "Creating dedicated Headscale API key for the Homepage widget (expires in 1 year)..."
+    fi
+
+    key="$(create_headscale_api_key)"
+    if [ -z "$key" ]; then
+        log_error "Failed to create Headscale API key for Homepage widget"
+        return 1
+    fi
+    write_secret "$key_file" "$key" || {
+        log_error "could not write $key_file; expire the unsaved key with 'headscale apikeys expire'"
+        return 1
+    }
+    HEADSCALE_REPLACED_KEY_ID="$replaced_id"
+}
+
 sync_headscale() {
+    local key_status=0
+
     if ! container_is_running "pi-headscale"; then
         log_warn "pi-headscale not running; skipping Headscale widget key"
         return 0
     fi
 
-    key_file="$SECRETS_DIR/headscale_api_key"
-    key=""
-    [ -f "$key_file" ] && key="$(tr -d '\r\n' < "$key_file")"
-
-    if [ -z "$key" ]; then
-        log "Creating dedicated Headscale API key for the Homepage widget (expires in 1 year)..."
-        key="$(create_headscale_api_key)"
-        if [ -z "$key" ]; then
-            log_warn "Failed to create Headscale API key for Homepage widget"
-        else
-            write_secret "$key_file" "$key"
-            log_debug "Headscale API key ready for Homepage widget"
-        fi
-    fi
+    sync_headscale_key || key_status=1
 
     node_id=$(docker exec pi-headscale headscale nodes list --output json 2>/dev/null \
         | jq -r '.[] | select(.name=="tailscale") | .id' | head -1)
@@ -108,6 +131,7 @@ sync_headscale() {
     else
         log_warn "Could not find Headscale node 'tailscale' to read its node ID"
     fi
+    return "$key_status"
 }
 
 # --- Kavita: the widget authenticates with an API key, not a login ---
@@ -243,13 +267,15 @@ sync_backrest_password() {
 }
 
 main() {
+    local headscale_status=0
+
     log_debug "=== Homepage Widgets Bootstrap ==="
 
     wait_for_container "pi-homepage" 60 2 || log_warn "pi-homepage did not appear in time"
 
     sync_prowlarr_key || true
     sync_lidarr_key || true
-    sync_headscale || true
+    sync_headscale || headscale_status=1
     sync_kavita_key || true
     sync_audiobookshelf_key || true
     sync_changedetection_key || true
@@ -259,10 +285,17 @@ main() {
 
     if [ "$CHANGED" -eq 1 ] && container_is_running "pi-homepage"; then
         log "Secret(s) changed; restarting Homepage to pick them up..."
-        docker restart pi-homepage >/dev/null 2>&1 || log_warn "Failed to restart Homepage"
+        if ! docker restart pi-homepage >/dev/null 2>&1; then
+            log_warn "Failed to restart Homepage; any Headscale key it replaces lapses on its own"
+            HEADSCALE_REPLACED_KEY_ID=""
+        fi
     fi
+    [ -z "$HEADSCALE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADSCALE_REPLACED_KEY_ID"
 
     log_debug "Homepage widgets bootstrap completed"
+    # Reported last, so the other widgets and the restart still happen: a key
+    # that was not renewed breaks the widget at its expiry date.
+    return "$headscale_status"
 }
 
 main "$@"

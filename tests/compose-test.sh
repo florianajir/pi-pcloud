@@ -96,6 +96,15 @@ none "OpenClaw's trusted proxy is Traefik's openclaw_web address" OPENCLAW
 # avoid, so the gap is caught here rather than paid on the host forever.
 none "every config tree and script resolves to the services reading it" RECREATE
 
+# A timer whose gate leaves out a profile that also starts its container is
+# skipped, not failed, on those hosts: the Matrix backup never ran where only
+# openclaw brought tuwunel up.
+none "every systemd unit's gate names each profile that starts its service" GATE
+
+# A hook that pins a compose image a second time keeps that tag forever:
+# Dependabot bumps compose files only.
+none "no script pins a compose service's image a second time" PIN
+
 # Adding a Postgres-backed service means adding its role, or it silently uses
 # none and the password rotation misses it.
 none "every Postgres-backed service owns a role" POSTGRES
@@ -246,6 +255,32 @@ catches "a reservation as large as the limit it sits under" RESOURCE '{"services
 catches "a memswap_limit that silently disables swap" RESOURCE '{"services": {"swapless": {
   "image": "x:1", "mem_limit": "512m", "memswap_limit": "512m"
 }}}'
+
+# GATE reads the real units, so the render names a third profile starting
+# tuwunel. Narrowed to that message: every other unit's gate is unknown here.
+gate_hits="$(printf '%s' '{"services": {"tuwunel": {"image": "x:1",
+  "profiles": ["tuwunel", "openclaw", "matrix", "all"]}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" \
+    | grep -c '^GATE tuwunel-backup.service gates on tuwunel, which matrix starts too' || true)"
+ok "a gate that leaves out a profile starting its service is reported" "$gate_hits" 1
+typo_hits="$(printf '%s' '{"services": {"a": {"image": "x:1", "profiles": ["a", "all"]}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" \
+    | grep -c "^GATE nextcloud-cron.service gates on nextcloud, which no service's profiles name" || true)"
+ok "a gate naming no profile at all is reported" "$typo_hits" 1
+
+# PIN reads scripts/, so it takes a tree holding one hook with a copied pin and
+# a usage comment naming the same image, which must not count.
+pinned="$(mktemp -d)"
+mkdir -p "$pinned/compose" "$pinned/config/postgres" "$pinned/scripts"
+cp "$REPO_DIR/compose.yaml" "$pinned/compose.yaml"
+cp "$REPO_DIR"/compose/*.yaml "$pinned/compose/"
+cp "$REPO_DIR/config/postgres/init-databases.sh" "$pinned/config/postgres/"
+printf '%s\n' '# e.g. somewhere/thing:0.9' 'IMAGE="${IMAGE:-somewhere/thing:1.0}"' >"$pinned/scripts/thing-pre-start.sh"
+pin_out="$(printf '%s' '{"services": {"thing": {"image": "somewhere/thing:1.2@sha256:00"}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$pinned" | grep '^PIN ' || true)"
+rm -rf "$pinned"
+ok "a hook that copies a compose pin is reported, its comments are not" \
+    "$pin_out" "PIN scripts/thing-pre-start.sh:2 pins somewhere/thing:1.0 a second time, where no image bump reaches it: read compose's pin with lib.sh compose_service_image"
 
 # LAYOUT reads the repository, not the render, so it takes a broken copy of the
 # repository rather than a broken JSON document: one anchor edited in one domain

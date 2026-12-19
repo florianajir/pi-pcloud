@@ -447,19 +447,20 @@ contains "  and the duration"                    "$out" "qbittorrent-pre-start.s
 # --- the roles a later enable needs are read from one list -------------------
 #
 # postgres-bootstrap.sh creates the role and database of a service that joined
-# the stack after the cluster was initialised, and takes the list of those
-# services out of config/postgres/init-databases.sh rather than keeping a second
-# copy. A rename on either side leaves that parse empty - a pass that silently
-# creates nothing, and a service that cannot authenticate with no hint why.
-services_from_hook="$({
-    sed -n '/^postgres_backed_services()/,/^}$/p' "$REPO_DIR/scripts/postgres-bootstrap.sh"
+# the stack after the cluster was initialised, and pg-major-upgrade.sh dumps
+# every one of them. Both take that list out of config/postgres/init-databases.sh
+# through one lib.sh helper rather than keeping a second copy. A rename on either
+# side leaves that parse empty - a pass that silently creates nothing, and a
+# service that cannot authenticate with no hint why.
+services_from_lib="$({
+    sed -n '/^postgres_backed_services()/,/^}$/p' "$REPO_DIR/scripts/lib.sh"
     echo postgres_backed_services
 } | PROJECT_DIR="$REPO_DIR" sh)"
-ok "the hook reads the services init-databases.sh declares" \
-    "$services_from_hook" \
+ok "lib.sh reads the services init-databases.sh declares" \
+    "$services_from_lib" \
     "$(sed -n 's/^SERVICES="\([^"]*\)".*/\1/p' "$REPO_DIR/config/postgres/init-databases.sh")"
 ok "  and that list is not empty" \
-    "$([ -n "$services_from_hook" ] && echo yes || echo no)" yes
+    "$([ -n "$services_from_lib" ] && echo yes || echo no)" yes
 
 # The same file lists the roles with a password of their own, read through one
 # lib.sh helper. An empty parse would leave the vault's role on PASSWORD while
@@ -484,5 +485,18 @@ spelled="$(grep -lE '(^|[^_a-z.])log ["'"'"'](WARNING|ERROR):|[^_a-z.]log\(f?["'
         if grep -qE 'lib\.sh"|pilib' "$file"; then basename "$file"; fi
     done)" || true
 ok "no script spells its log level in the message" "$spelled" ""
+
+# --- no script redefines a lib.sh function ------------------------------------
+#
+# A function a script defines after sourcing lib.sh replaces lib.sh's own for
+# every lib.sh helper that calls it, with whatever arguments it happens to take.
+lib_functions="$(sed -n 's/^\([a-z_][a-z0-9_]*\)() *{.*/\1/p' "$REPO_DIR/scripts/lib.sh")"
+shadowed="$(for file in "$REPO_DIR"/scripts/*.sh; do
+    [ "${file##*/}" != lib.sh ] && grep -q 'lib\.sh"' "$file" || continue
+    sed -n 's/^[[:space:]]*\([a-z_][a-z0-9_]*\)() *{.*/\1/p' "$file" | while read -r name; do
+        if printf '%s\n' "$lib_functions" | grep -qx "$name"; then printf '%s:%s ' "${file##*/}" "$name"; fi
+    done
+done)" || true
+ok "no script redefines a lib.sh function" "$shadowed" ""
 
 finish

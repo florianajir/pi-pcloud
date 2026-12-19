@@ -73,12 +73,6 @@ psql_immich() {
 # or `rotate-secret.sh postgres-roles`, and re-asserting it would undo a
 # rotation. A new role gets what its service reads: PASSWORD, or its own file.
 
-# The one list, read from the script that owns it rather than restated here.
-postgres_backed_services() {
-    sed -n 's/^SERVICES="\([^"]*\)".*/\1/p' \
-        "$PROJECT_DIR/config/postgres/init-databases.sh"
-}
-
 # The SQL init-databases.sh runs for one service, minus its ELSE ALTER branch.
 # Heredoc on stdin, never argv: the host's process table is world-readable.
 create_role_and_database() {

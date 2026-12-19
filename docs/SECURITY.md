@@ -279,7 +279,7 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `${DATA_LOCATION}/tuwunel-secrets/` | The registration shared secret, worth an admin token on the homeserver | `tuwunel-pre-start.sh` |
 | `${DATA_LOCATION}/openclaw/secrets/forgejo_token` | The assistant bot's `write:repository` token, mounted only into the throwaway container that syncs its repositories: the agent holds no Forgejo credential | `openclaw-sync.py` |
 | `config/homepage/secrets/` | Widget API keys | `homepage-pre-start.sh`, `homepage-widgets-bootstrap.sh` |
-| `config/lldap/lldap.env` | `LLDAP_JWT_SECRET` | `authelia-pre-start.sh` |
+| `config/lldap/lldap.env` | `LLDAP_JWT_SECRET` | `lldap-pre-start.sh` |
 | `config/livekit/livekit.env` | The API secret LiveKit and Tuwunel share | `livekit-pre-start.sh` |
 | `config/n8n/n8n.env` | `N8N_RUNNERS_AUTH_TOKEN`: the task broker listens on `frontend`, and without it any container there could register as a runner and receive workflow code | `n8n-pre-start.sh` |
 | `config/n8n/credentials-overwrite.env` | The gateway URL and `n8n_llm_key`, loaded by `n8n` but not by the runners, which execute workflow code ([AI](AI.md#n8ns-ai-nodes)) | `n8n-pre-start.sh` |

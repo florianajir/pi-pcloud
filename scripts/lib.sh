@@ -216,6 +216,13 @@ resolve_postgres_data_location_path() {
     absolute_data_root "$postgres_data_location"
 }
 
+# The Postgres-backed services, each with a role and a database of its name,
+# read from the script that creates them rather than restated.
+postgres_backed_services() {
+    sed -n 's/^SERVICES="\([^"]*\)".*/\1/p' \
+        "$PROJECT_DIR/config/postgres/init-databases.sh"
+}
+
 # The Postgres roles with a generated password of their own, and the directory
 # holding one file per role. Outside authelia-config: Authelia mounts that one
 # and shares a network with postgres.
@@ -602,6 +609,20 @@ compose() {
     (cd "$PROJECT_DIR" && docker compose "$@")
 }
 
+# The image compose runs <service> on, for a hook that starts a throwaway
+# container of it: a second pin in a script is one Dependabot never bumps.
+# Piped straight into jq, because the render inlines every env_file.
+# Usage: compose_service_image <service>
+compose_service_image() {
+    local _image=""
+    _image="$(compose config --format json 2>/dev/null | jq -r --arg service "$1" '.services[$service].image // empty')"
+    [ -n "$_image" ] || {
+        log_error "could not read $1's image out of the compose files"
+        return 1
+    }
+    printf '%s' "$_image"
+}
+
 # Is <service> in COMPOSE_PROFILES? run-if-enabled.sh's test mode is the single
 # answer to that question - it is what the systemd units and run-hooks.sh ask -
 # so hooks that render a block only when another service exists call it through
@@ -737,6 +758,48 @@ create_headscale_api_key() {
         api_key=$(printf '%s' "$raw_output" | grep -oE '"(api_key|apiKey|key)"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed -E 's/^"[^"]+"[[:space:]]*:[[:space:]]*"([^"]+)"$/\1/')
     fi
     printf '%s' "$api_key"
+}
+
+# Days before its expiry a stored Headscale API key is replaced.
+HEADSCALE_API_KEY_RENEW_DAYS=30
+
+# The id of a stored Headscale API key that is expired or within
+# HEADSCALE_API_KEY_RENEW_DAYS of it; nothing while it is still good. Matched on
+# the prefix Headscale lists (hskey-api-<12>-***, legacy <7>***), never the key,
+# which reaches jq through its environment rather than argv. Fails when no listed
+# key matches: minting on a broken match would add a key on every start.
+# Usage: headscale_api_key_to_replace <key>
+headscale_api_key_to_replace() {
+    local _list=""
+    # An empty answer must fail here: jq reads no input as no key to replace.
+    _list="$(docker exec pi-headscale "${HEADSCALE_BIN:-headscale}" apikeys list --output json 2>/dev/null)" &&
+        [ -n "$_list" ] || {
+        log_error "could not list Headscale's API keys"
+        return 1
+    }
+    printf '%s' "$_list" | HEADSCALE_API_KEY="$1" jq -r \
+        --argjson now "$(date +%s)" \
+        --argjson margin "$((HEADSCALE_API_KEY_RENEW_DAYS * 86400))" '
+        [(. // [])[] | select((.prefix // "" | rtrimstr("***")) as $prefix
+            | $prefix != "" and ($ENV.HEADSCALE_API_KEY | startswith($prefix)))]
+        | if length == 1 then .[0] else error("no single key matches") end
+        | .expiration.seconds as $expires
+        | if $expires != null and $expires <= $now + $margin then .id else empty end
+    ' 2>/dev/null || {
+        log_error "no key in Headscale's API key list matches the stored one (deleted, or the list changed shape)"
+        return 1
+    }
+}
+
+# Expire the key a renewal replaced rather than leave it valid until its date.
+# Only a warning when it cannot: it lapses on its own within the renewal margin.
+# Usage: expire_headscale_api_key <id>
+expire_headscale_api_key() {
+    if docker exec pi-headscale "${HEADSCALE_BIN:-headscale}" apikeys expire --id "$1" >/dev/null 2>&1; then
+        log "Expired the replaced Headscale API key (id $1)"
+    else
+        log_warn "could not expire the replaced Headscale API key (id $1); it lapses on its own"
+    fi
 }
 
 # Like wait_for_health, but a timeout is a warning rather than an error.
