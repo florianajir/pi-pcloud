@@ -80,35 +80,40 @@ llm:
         # optional for exactly this case.
   providers: []
   virtualModels: []
-# Groq and OpenRouter on their own paths, because the llm: section matches on
-# model *name*: its /v1/models expands a wildcard from the gateway's built-in
-# catalogue - a list fixed at each release for Groq, nothing for OpenRouter -
-# never from the provider's live one (docs/AI.md). A top-level route can,
-# because policies.ai.routes maps a URL suffix to a handler -
-# /chat/completions stays `completions` (parsed, so tokenisation and budgets
-# still apply) while /models is `passthrough`. The `models` handler would
-# synthesise the list locally, but answers `501 Route 'Models' not implemented`.
+# OpenRouter on its own path, because the llm: section matches on model *name*:
+# its /v1/models expands a wildcard from the gateway's built-in catalogue, which
+# has no OpenRouter entry, and never from the provider's live one (docs/AI.md).
+# A top-level route can, because policies.ai.routes maps a URL suffix to a
+# handler - /chat/completions stays `completions` (parsed, so tokenisation and
+# budgets still apply) while /models is `passthrough`. The `models` handler
+# would synthesise the list locally, but answers `501 Route 'Models' not
+# implemented`.
 #
 # The cost: upstream discourages an `ai` backend on a route in favour of
 # llm.models, and the UI shows these routes read-only as "legacy LLM backend".
-# A third one is a file edit, not a form. See docs/AI.md.
+# A provider the catalogue does know, Groq for one, belongs in llm: or the UI
+# under its own name instead. See docs/AI.md.
 routes:
-  - name: groq
+  # OpenRouter serves /models without a credential, so that half answers even
+  # where OPENROUTER_API_KEY was never set - there it is /chat/completions
+  # that 401s.
+  - name: openrouter
     gateways: default
-    # /groq/v1, not /groq: urlRewrite strips the whole matched prefix, so the
-    # suffix ai.routes sees is /models and /chat/completions, and pathPrefix
-    # below puts the /v1 back upstream. Split it the other way and the
-    # `completions` handler builds /openai/chat/completions, which Groq 404s.
+    # /openrouter/v1, not /openrouter: urlRewrite strips the whole matched
+    # prefix, so the suffix ai.routes sees is /models and /chat/completions, and
+    # pathPrefix below puts the /api/v1 back upstream. Split it the other way
+    # and the `completions` handler, which builds its path from pathPrefix,
+    # loses the /v1.
     matches:
       - path:
-          pathPrefix: /groq/v1
+          pathPrefix: /openrouter/v1
     policies:
       urlRewrite:
         path:
           prefix: /
       # Repeated, not inherited: the llm: section's apiKey policy does not cover
-      # a top-level route, and without this Groq is reachable with no credential
-      # by anything past lan@docker.
+      # a top-level route, and without this OpenRouter is reachable with no
+      # credential by anything past lan@docker.
       apiKey:
         mode: strict
         keys:
@@ -123,52 +128,11 @@ routes:
           - key: ${AGENT_API_KEY}
             metadata:
               user: agent
-      # Without this the request leaves in plain text and Cloudflare answers
-      # `400 The plain HTTP request was sent to HTTPS port`.
-      backendTLS:
-        hostname: api.groq.com
-      # Replaces whatever the client sent, so a caller never needs the Groq key.
-      backendAuth:
-        key: ${GROQ_API_KEY}
-      ai:
-        routes:
-          /chat/completions: completions
-          /models: passthrough
-          "*": passthrough
-    backends:
-      - ai:
-          name: groq
-          # host:port, not a bare host - a bare one fails validation.
-          hostOverride: api.groq.com:443
-          pathPrefix: /openai/v1
-          provider:
-            custom:
-              formats:
-                - type: completions
-  # Same shape; only the host, the upstream prefix and the provider key differ.
-  # OpenRouter serves /models without a credential, so that half answers even
-  # where OPENROUTER_API_KEY was never set - there it is /chat/completions
-  # that 401s.
-  - name: openrouter
-    gateways: default
-    matches:
-      - path:
-          pathPrefix: /openrouter/v1
-    policies:
-      urlRewrite:
-        path:
-          prefix: /
-      apiKey:
-        mode: strict
-        keys:
-          - key: ${LLM_API_KEY}
-            metadata:
-              user: open-webui
-          - key: ${AGENT_API_KEY}
-            metadata:
-              user: agent
+      # Without this the request leaves in plain text for port 443.
       backendTLS:
         hostname: openrouter.ai
+      # Replaces whatever the client sent, so a caller never needs the
+      # OpenRouter key.
       backendAuth:
         key: ${OPENROUTER_API_KEY}
       ai:
@@ -176,8 +140,7 @@ routes:
         # falls back to the model's whole context window when the client sends
         # none - 131072 tokens for a three-word prompt, which a credit-limited
         # account refuses with a 402. Agent clients rarely send it.
-        # `defaults`, not `overrides`: a caller that does ask still wins. Groq
-        # needs no equivalent, it bills what is consumed.
+        # `defaults`, not `overrides`: a caller that does ask still wins.
         defaults:
           max_tokens: 8192
         routes:
@@ -187,6 +150,7 @@ routes:
     backends:
       - ai:
           name: openrouter
+          # host:port, not a bare host - a bare one fails validation.
           hostOverride: openrouter.ai:443
           pathPrefix: /api/v1
           provider:

@@ -133,7 +133,6 @@ All optional. Each sends data off the Pi, as listed in the README's [What leaves
 |----------|---------|--------|-----------------|
 | `GEMINI_API_KEY` | agentgateway | The [family assistant](AI.md#the-family-assistant-openclaw)'s model; without it `openclaw` answers every message with an error | [Google AI Studio](https://aistudio.google.com/apikey) (`AQ.…`) |
 | `OPENROUTER_API_KEY` | agentgateway | The assistant's paid fallback, and the `/openrouter/v1` route | [openrouter.ai/keys](https://openrouter.ai/keys) (`sk-or-…`) |
-| `GROQ_API_KEY` | agentgateway | The `/groq/v1` route | [console.groq.com/keys](https://console.groq.com/keys) (`gsk_…`) |
 | `HARDCOVER_API_KEY` | Shelfmark | Hardcover becomes the default audiobook metadata provider; without it audiobook searches fall back to Open Library, a book catalogue | [hardcover.app/account/api](https://hardcover.app/account/api) (`hc_pat_…`) |
 | `GOOGLE_API_KEY` | Shelfmark | Google Books becomes the default book metadata provider, unless an admin picked one other than Open Library | Google Cloud, a key with the Books API enabled (`AIza…`; an OAuth client secret, `GOCSPX-…`, is refused) |
 

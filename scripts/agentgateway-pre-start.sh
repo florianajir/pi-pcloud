@@ -47,7 +47,7 @@ main() {
     # outlive a rotation - OPENAI_API_KEY is PersistentConfig in Open WebUI, so
     # whatever that container starts with is copied into its database.
     ensure_secret_file "$key_file" "the agentgateway LLM API key"
-    # What tools on other machines present to the path routes. Separate from the
+    # What tools on other machines present to /openrouter/v1. Separate from the
     # key above so revoking one does not lock the other out. Generated, not taken
     # from .env: empty exits at startup and a placeholder would be a password
     # readable off a tracked file, so Compose can supply no safe default.
