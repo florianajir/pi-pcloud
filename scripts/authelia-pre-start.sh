@@ -73,6 +73,10 @@ main() {
     fi
     CLIENTS="$(oidc_clients)"
     [ -n "$CLIENTS" ] || die "no OIDC client_secret found in $CONFIG_TEMPLATE"
+    # A client_secret spelled otherwise would get no secret here, and fail
+    # Authelia only at its start.
+    [ "$(printf '%s\n' "$CLIENTS" | wc -l)" -eq "$(grep -c '^[[:space:]]*client_secret:' "$CONFIG_TEMPLATE")" ] ||
+        die "a client_secret in $CONFIG_TEMPLATE does not read its oidc_<id>_secret_hash file"
 
     AUTHELIA_DATA_DIR="$DATA_LOCATION/authelia-config"
     CONFIG_FILE="$AUTHELIA_DATA_DIR/configuration.yml"

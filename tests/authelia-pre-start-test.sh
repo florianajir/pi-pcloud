@@ -77,6 +77,12 @@ run_hook
 ok "a client added to the template gets a secret" "$(stat -c '%a' "$SECRETS/oidc_newapp_secret.txt")" 600
 ok "  and the existing ones stay" "$(state | grep -v newapp)" "$before"
 
+sed -i '0,/oidc_kavita_secret_hash/s|"/config/secrets/oidc_kavita_secret_hash"|"/config/secrets/kavita_hash"|' \
+    "$WORK/config/authelia/configuration.yml.template"
+if sh "$WORK/scripts/authelia-pre-start.sh" >"$WORK/log" 2>&1; then status=0; else status=$?; fi
+ok "a client_secret spelled otherwise fails the hook" "$status" 1
+contains "  and says why" "$(cat "$WORK/log")" "does not read its oidc_<id>_secret_hash file"
+
 printf 'no client here\n' >"$WORK/config/authelia/configuration.yml.template"
 if sh "$WORK/scripts/authelia-pre-start.sh" >"$WORK/log" 2>&1; then status=0; else status=$?; fi
 ok "a template without a client fails the hook" "$status" 1
