@@ -39,7 +39,6 @@ rendered. Idempotent: the next start redoes nothing that is already in place.
 import hashlib
 import hmac
 import json
-import os
 import re
 import subprocess
 import sys
@@ -49,15 +48,20 @@ from urllib.parse import quote
 import pilib
 from pilib import (
     ASSISTANT_BOT_LOCALPART,
+    OPENCLAW_STATE_DIR,
     OPENCLAW_UID,
     TUWUNEL,
     CurlError,
     assistant_matrix_password,
     assistant_people,
     die,
+    docker,
+    docker_inspect,
     ensure_assistant_rooms,
     fix_ownership,
+    gateway_image_and_volume,
     get_env_value,
+    hand_to_gateway,
     has_secret_file,
     log,
     log_debug,
@@ -67,11 +71,9 @@ from pilib import (
     matrix_login,
     matrix_logout,
     resolve_data_location_path,
-    safe_chmod,
 )
 
 CONTAINER = "pi-openclaw"
-STATE_DIR = "/home/node/.openclaw"
 MATRIX_PLUGIN = "@openclaw/matrix"
 SEARXNG_PLUGIN = "@openclaw/searxng-plugin"
 LLDAP = "http://lldap:17170"
@@ -85,14 +87,12 @@ ADMINS_FILE = "admins.json"
 # The shared-secret registration MAC covers the account's admin flag, spelled
 # as one of two fixed words (Synapse's protocol, which Tuwunel implements).
 REGISTER_AS_USER = b"notadmin"
-# The image's `node` user, which the state volume's files belong to.
-CONTAINER_UID = OPENCLAW_UID
 
 # Every generation of a plugin's install: a reinstall writes a sibling
 # `openclaw-matrix-<hash>__openclaw-generation__<id>` before retiring the old
 # one, so a glob can match two directories at once.
-MATRIX_GLOB = f"{STATE_DIR}/npm/projects/openclaw-matrix-*/node_modules/{MATRIX_PLUGIN}"
-SEARXNG_GLOB = f"{STATE_DIR}/npm/projects/openclaw-searxng-plugin-*/node_modules/{SEARXNG_PLUGIN}"
+MATRIX_GLOB = f"{OPENCLAW_STATE_DIR}/npm/projects/openclaw-matrix-*/node_modules/{MATRIX_PLUGIN}"
+SEARXNG_GLOB = f"{OPENCLAW_STATE_DIR}/npm/projects/openclaw-searxng-plugin-*/node_modules/{SEARXNG_PLUGIN}"
 
 # Prints "<package> <version>" for each complete generation; a Matrix one is
 # complete only with its native crypto binding.
@@ -127,22 +127,6 @@ INSTALL = f"""
             ;;
     esac
 """
-
-
-def docker(*args, input_text=None, env=None, timeout=600):
-    return subprocess.run(
-        ["docker", *args],
-        input=input_text,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=env,
-        check=False,
-    )
-
-
-def inspect(container, fmt):
-    return docker("inspect", "--format", fmt, container).stdout.strip()
 
 
 # A gateway stopped mid-way through an upgrade's state migration finishes it
@@ -187,10 +171,10 @@ def one_shot(image, volume, script, args, network=()):
     """A throwaway container of the gateway's own image on its state volume,
     so it works whether the gateway is running or stopped."""
     return docker(
-        "run", "--rm", *network, "--user", f"{CONTAINER_UID}:{CONTAINER_UID}",
-        "-v", f"{volume}:{STATE_DIR}",
-        "--tmpfs", f"/home/node/.cache:uid={CONTAINER_UID},gid={CONTAINER_UID}",
-        "-e", f"OPENCLAW_STATE_DIR={STATE_DIR}", "-e", "OPENCLAW_CONFIG_PATH=/tmp/install/openclaw.json",
+        "run", "--rm", *network, "--user", f"{OPENCLAW_UID}:{OPENCLAW_UID}",
+        "-v", f"{volume}:{OPENCLAW_STATE_DIR}",
+        "--tmpfs", f"/home/node/.cache:uid={OPENCLAW_UID},gid={OPENCLAW_UID}",
+        "-e", f"OPENCLAW_STATE_DIR={OPENCLAW_STATE_DIR}", "-e", "OPENCLAW_CONFIG_PATH=/tmp/install/openclaw.json",
         "--entrypoint", "sh", image, "-c", script, "sh", *args,
     )  # fmt: skip
 
@@ -201,16 +185,8 @@ def missing_plugins(image, volume, version):
     return [plugin for plugin in (MATRIX_PLUGIN, SEARXNG_PLUGIN) if f"{plugin} {version}" not in complete]
 
 
-def gateway_image_and_volume():
-    image = inspect(CONTAINER, "{{.Config.Image}}")
-    volume = inspect(CONTAINER, '{{range .Mounts}}{{if eq .Destination "' + STATE_DIR + '"}}{{.Name}}{{end}}{{end}}')
-    if not image or not volume:
-        die(f"cannot read the image or the state volume of {CONTAINER}")
-    return image, volume
-
-
 def ensure_plugins():
-    image, volume = gateway_image_and_volume()
+    image, volume = gateway_image_and_volume(CONTAINER)
     version_label = '{{index .Config.Labels "org.opencontainers.image.version"}}'
     version = docker("image", "inspect", "--format", version_label, image).stdout.strip()
     if not version:
@@ -316,7 +292,7 @@ def ensure_room_key_backup():
 
     Checked once per gateway start: the CLI takes over 30 s to start on a Pi,
     and only this step creates the backup, which lives on the homeserver."""
-    started = inspect(CONTAINER, "{{.State.StartedAt}}")
+    started = docker_inspect(CONTAINER, "{{.State.StartedAt}}")
     marker = data_dir() / ROOM_KEY_BACKUP_FILE
     if started and marker.is_file() and marker.read_text(encoding="utf-8").strip() == started:
         log_debug("The room-key backup was already confirmed for this gateway start")
@@ -438,7 +414,7 @@ def runs_stale_config():
     a new inode, which a single-file bind mount never follows: the gateway keeps
     reading what it started with, and its config hot reload never sees the new
     render. Enabling or disabling maigret re-renders it without any restart."""
-    proc = docker("exec", CONTAINER, "sha256sum", f"{STATE_DIR}/openclaw.json")
+    proc = docker("exec", CONTAINER, "sha256sum", f"{OPENCLAW_STATE_DIR}/openclaw.json")
     running = proc.stdout.split()[0] if proc.returncode == 0 and proc.stdout else ""
     rendered = hashlib.sha256((data_dir() / "openclaw.json").read_bytes()).hexdigest()
     return running != rendered
@@ -590,10 +566,11 @@ HOUSEHOLD_RULES_PATH = f"{HOUSEHOLD_RULES_DIR}/AGENTS.md"
 # the agents whose copy changed; sha256sum because the image has no cmp.
 PLACE_RULES = f"""
     set -e
-    [ -d "{STATE_DIR}/workspaces" ] || install -d -o {CONTAINER_UID} -g {CONTAINER_UID} -m 0755 "{STATE_DIR}/workspaces"
+    [ -d "{OPENCLAW_STATE_DIR}/workspaces" ] ||
+        install -d -o {OPENCLAW_UID} -g {OPENCLAW_UID} -m 0755 "{OPENCLAW_STATE_DIR}/workspaces"
     for agent in "$@"; do
-        workspace="{STATE_DIR}/workspaces/$agent"
-        [ -d "$workspace" ] || install -d -o {CONTAINER_UID} -g {CONTAINER_UID} -m 0755 "$workspace"
+        workspace="{OPENCLAW_STATE_DIR}/workspaces/$agent"
+        [ -d "$workspace" ] || install -d -o {OPENCLAW_UID} -g {OPENCLAW_UID} -m 0755 "$workspace"
         install -d -o 0 -g 0 -m 0755 "$workspace/{HOUSEHOLD_RULES_DIR}"
         copy="$workspace/{HOUSEHOLD_RULES_PATH}"
         if [ -f "$copy" ] && [ "$(sha256sum < "$copy")" = "$(sha256sum < /tmp/rules)" ]; then
@@ -611,10 +588,10 @@ def ensure_household_rules():
         agents.append(FAMILY_AGENT)
     if not agents:
         return
-    image, volume = gateway_image_and_volume()
+    image, volume = gateway_image_and_volume(CONTAINER)
     proc = docker(
         "run", "--rm", "--network", "none", "--user", "0:0",
-        "-v", f"{volume}:{STATE_DIR}", "-v", f"{HOUSEHOLD_RULES}:/tmp/rules:ro",
+        "-v", f"{volume}:{OPENCLAW_STATE_DIR}", "-v", f"{HOUSEHOLD_RULES}:/tmp/rules:ro",
         "--entrypoint", "sh", image, "-c", PLACE_RULES, "sh", *agents,
     )  # fmt: skip
     if proc.returncode != 0:
@@ -636,7 +613,7 @@ def memory_scope():
     config = json.loads((data_dir() / "openclaw.json").read_text(encoding="utf-8"))
     entries = config.get("agents", {}).get("entries", {})
     scope = {
-        "image": inspect(CONTAINER, "{{.Config.Image}}"),
+        "image": docker_inspect(CONTAINER, "{{.Config.Image}}"),
         "agents": {agent: [entry.get("workspace"), entry.get("memory")] for agent, entry in entries.items()},
         "memory": config.get("memory"),
     }
@@ -652,11 +629,9 @@ def memory_scope_changed(scope):
 
 def run_reindex():
     docker("rm", "-f", REINDEX_CONTAINER)
-    return subprocess.run(
-        ["docker", "compose", "run", "--rm", "--no-deps", "-T", "--name", REINDEX_CONTAINER, "openclaw",
-         "node", "openclaw.mjs", "memory", "status", "--index", "--json"],
-        cwd=str(pilib.PROJECT_DIR), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600,
-        check=False,
+    return pilib.compose(
+        "run", "--rm", "--no-deps", "-T", "--name", REINDEX_CONTAINER, "openclaw",
+        "node", "openclaw.mjs", "memory", "status", "--index", "--json", timeout=600,
     )  # fmt: skip
 
 
@@ -736,11 +711,7 @@ def ensure_nextcloud_app_passwords(people):
             log_warn(f"could not mint {person['agent']}'s Nextcloud app password")
             continue
         pilib.write_file_atomic(token_file, secret)
-        safe_chmod(0o600, token_file)
-        try:
-            os.chown(token_file, CONTAINER_UID, CONTAINER_UID)
-        except OSError:
-            log_warn(f"could not chown {token_file} to {CONTAINER_UID}; the gateway cannot read it")
+        hand_to_gateway(token_file, f"{person['agent']}'s Nextcloud app password")
         log(f"Minted {person['agent']}'s Nextcloud app password")
 
 

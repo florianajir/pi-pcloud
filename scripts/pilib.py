@@ -592,6 +592,31 @@ def matrix_account_exists(user_id: str) -> bool:
 # The OpenClaw image's `node` user: the gateway reads the per-person secrets
 # minted for it as this uid.
 OPENCLAW_UID = 1000
+# Where the gateway's state volume is mounted in its image.
+OPENCLAW_STATE_DIR = "/home/node/.openclaw"
+
+
+def gateway_image_and_volume(container: str) -> tuple[str, str]:
+    """The gateway's image and state volume, for a throwaway container of the
+    one on the other."""
+    image = docker_inspect(container, "{{.Config.Image}}")
+    volume = docker_inspect(
+        container, '{{range .Mounts}}{{if eq .Destination "' + OPENCLAW_STATE_DIR + '"}}{{.Name}}{{end}}{{end}}'
+    )
+    if not image or not volume:
+        die(f"cannot read the image or the state volume of {container}")
+    return image, volume
+
+
+def hand_to_gateway(path, what: str) -> bool:
+    """Give the gateway's uid a file or directory it reads. Only a warning when
+    that fails: the gateway cannot read that one, and the run goes on."""
+    try:
+        os.chown(path, OPENCLAW_UID, OPENCLAW_UID)
+    except OSError:
+        log_warn(f"could not hand {what} to the gateway's uid ({OPENCLAW_UID}); it cannot read it")
+        return False
+    return True
 
 
 def assistant_secret_dir(plugin: str):

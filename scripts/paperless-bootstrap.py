@@ -29,13 +29,11 @@ alone.
 """
 
 import json
-import os
 import re
 import subprocess
 
 import pilib
 from pilib import (
-    OPENCLAW_UID,
     assistant_people,
     assistant_secret_dir,
     die,
@@ -49,7 +47,7 @@ from pilib import (
 CONTAINER = "pi-paperless"
 # The image's s6 environment, which a bare `docker exec` lacks: without it
 # Django finds no PAPERLESS_SECRET_KEY and refuses to start.
-MANAGE = ["docker", "exec", "-w", "/usr/src/paperless/src", CONTAINER, "/command/with-contenv"]
+MANAGE = ["exec", "-w", "/usr/src/paperless/src", CONTAINER, "/command/with-contenv"]
 MANAGE += ["s6-setuidgid", "paperless", "python3", "manage.py"]
 TOKEN = re.compile(r"[0-9a-f]{40}")
 
@@ -84,7 +82,7 @@ def django_shell(code, purpose):
     """The last line the code printed: the shell prints a banner on stdout
     first, even when the code raised."""
     try:
-        proc = subprocess.run([*MANAGE, "shell", "-c", code], capture_output=True, text=True, timeout=180, check=False)
+        proc = pilib.docker(*MANAGE, "shell", "-c", code, timeout=180)
     except subprocess.TimeoutExpired:
         die(f"Paperless did not answer for {purpose} in time")
     lines = proc.stdout.strip().splitlines()
@@ -120,10 +118,7 @@ def write_token(person, token_file, token):
         return
     pilib.write_file_atomic(token_file, token)
     # Already 0600: write_file_atomic writes through mkstemp.
-    try:
-        os.chown(token_file, OPENCLAW_UID, OPENCLAW_UID)
-    except OSError:
-        log_warn(f"could not hand {person['agent']}'s Paperless token to the gateway's uid; it cannot read it")
+    pilib.hand_to_gateway(token_file, f"{person['agent']}'s Paperless token")
     log(f"Gave the assistant {person['agent']}'s Paperless token")
 
 

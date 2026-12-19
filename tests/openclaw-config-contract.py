@@ -71,7 +71,7 @@ _spec = importlib.util.spec_from_file_location("openclaw_pre_start", ROOT / "scr
 pre_start = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pre_start)
 
-CONFIG_PATH = f"{pre_start.STATE_DIR}/openclaw.json"
+CONFIG_PATH = f"{pre_start.OPENCLAW_STATE_DIR}/openclaw.json"
 SECRET_ENV = [pre_start.GATEWAY_PASSWORD, pre_start.MATRIX_PASSWORD, pre_start.LLM_KEY]
 PLUGINS_DIR = ROOT / "config" / "openclaw" / "plugins"
 # The mounts compose gives the gateway, without which the Nextcloud plugin's
