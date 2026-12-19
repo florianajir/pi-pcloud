@@ -134,7 +134,7 @@ agentgateway,open-webui,openclaw:agentgateway-pre-start.sh
 openclaw:openclaw-pre-start.py
 aiostreams:aiostreams-pre-start.sh
 aiometadata:aiometadata-pre-start.sh
-n8n:n8n-pre-start.sh
+n8n,n8n-runners:n8n-pre-start.sh
 '
 
 # lidarr-bootstrap.py after prowlarr-bootstrap.sh and qbittorrent-bootstrap.sh:
@@ -175,7 +175,7 @@ openclaw:openclaw-morning-photos-bootstrap.py
 paperless:paperless-bootstrap.py
 changedetection:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
-n8n:n8n-bootstrap.py
+n8n,n8n-runners:n8n-bootstrap.py
 @change:homepage-widgets-bootstrap.sh
 grafana,@change:grafana-bootstrap.sh
 '

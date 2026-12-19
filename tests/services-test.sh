@@ -158,6 +158,35 @@ ok       "  runs its hooks in run-hooks.sh's order" \
 contains "  the Matrix and gateway ones before OpenClaw's" "$(ran "$out" | tr '\n' ' ')" \
     "tuwunel-pre-start.sh element-pre-start.sh livekit-pre-start.sh agentgateway-pre-start.sh openclaw-pre-start.py"
 
+# A hook is picked by its gate, so the gate has to name every profile that
+# starts the hook's service - its owner, by longest name prefixing the script -
+# or a service started through another's profile runs unconfigured: n8n under
+# n8n-runners.
+ok "every gate names each profile that starts its service" \
+    "$(awk '
+        FILENAME !~ /run-hooks\.sh$/ {
+            if ($0 ~ /^  [A-Za-z0-9_-]+:[ \t]*$/) { svc = $1; sub(":", "", svc) }
+            else if ($0 ~ /^[ \t]+profiles:/) {
+                p = $0
+                sub(/^[^[]*\[/, "", p); sub(/\].*$/, "", p); gsub(/["\t ]/, "", p)
+                prof[svc] = p
+            }
+            next
+        }
+        /^[a-z0-9,@-]+:[a-z0-9-]+\.(sh|py)$/ {
+            split($0, kv, ":")
+            owner = ""
+            for (s in prof)
+                if (index(kv[2], s "-") == 1 && length(s) > length(owner)) owner = s
+            n = split(prof[owner], part, ",")
+            for (i = 1; i <= n; i++)
+                if (part[i] != "all" && !index("," kv[1] ",", "," part[i] ","))
+                    printf "%s misses %s; ", kv[2], part[i]
+        }' "$WORK"/compose/*.yaml "$WORK/scripts/run-hooks.sh")" ""
+
+run_rc beszel enable n8n-runners
+contains "enable n8n-runners configures the n8n it starts" "$out" "n8n-pre-start.sh"
+
 # Grafana's OIDC client secret is written by authelia-pre-start.sh, not by a
 # hook of its own, and compose bind-mounts that one file straight into the
 # container. Without the always-on hooks running here, enabling grafana left the
