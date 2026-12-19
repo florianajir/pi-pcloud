@@ -72,7 +72,6 @@ from pilib import (
     matrix_logout,
     read_stripped,
     resolve_data_location_path,
-    safe_chmod,
 )
 
 CONTAINER = "pi-openclaw"
@@ -713,7 +712,6 @@ def ensure_nextcloud_app_passwords(people):
             log_warn(f"could not mint {person['agent']}'s Nextcloud app password")
             continue
         pilib.write_file_atomic(token_file, secret)
-        safe_chmod(0o600, token_file)
         hand_to_gateway(token_file, f"{person['agent']}'s Nextcloud app password")
         log(f"Minted {person['agent']}'s Nextcloud app password")
 

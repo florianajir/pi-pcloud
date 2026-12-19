@@ -78,13 +78,16 @@ done
 # file, not an unreadable one. Three hooks shipped without the handback before
 # this was checked, so it is checked rather than remembered.
 #
-# safe_chmod is the signal because it is lib.sh's host-path helper: a bootstrap
-# that writes inside a container (shelfmark's, through `docker exec`) chowns to
-# the service's own uid instead and must not appear here.
+# The host-path writers are the signal: safe_chmod to 06xx, and
+# write_file_atomic, whose mkstemp file is 0600. A bootstrap that writes inside
+# a container (shelfmark's, through `docker exec`) chowns to the service's own
+# uid instead and must not appear here; hand_to_gateway does the same for
+# OpenClaw's uid.
 for path in "$REPO_DIR"/scripts/*-pre-start.sh "$REPO_DIR"/scripts/*-pre-start.py \
              "$REPO_DIR"/scripts/*bootstrap.sh "$REPO_DIR"/scripts/*bootstrap.py; do
-    grep -qE 'safe_chmod[ (](0o)?6[0-7][0-7]' "$path" || continue
-    check "$(basename "$path") writes a 0600 file and never calls fix_ownership" grep -q 'fix_ownership' "$path"
+    grep -qE 'write_file_atomic|safe_chmod[ (](0o)?6[0-7][0-7]' "$path" || continue
+    check "$(basename "$path") writes a 0600 file and never calls fix_ownership" \
+        grep -qE 'fix_ownership|hand_to_gateway' "$path"
 done
 
 # The agentgateway LLM key is stored bare - 64 hex characters, no prefix - and
