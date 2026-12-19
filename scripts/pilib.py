@@ -273,9 +273,10 @@ def docker(
 
 
 def _docker_stdout(args: list[str]) -> str:
+    """The call's stdout, "" when it fails, cannot start or times out."""
     try:
         proc = docker(*args)
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return ""
     return proc.stdout if proc.returncode == 0 else ""
 
@@ -396,7 +397,7 @@ def _address_answering(name: str, *containers: str) -> str:
     # inspect, and the others' lines are still the answer.
     try:
         proc = docker("inspect", "--type", "container", "--format", fmt % DOCKER_CURL_NETWORK, *containers)
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return ""
     for line in proc.stdout.splitlines():
         address, *names = line.split() or [""]
