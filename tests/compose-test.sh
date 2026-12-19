@@ -106,8 +106,9 @@ none "every hook and systemd unit gate names each profile that starts its servic
 none "no script pins a compose service's image a second time" PIN
 
 # Adding a Postgres-backed service means adding its role, or it silently uses
-# none and the password rotation misses it.
-none "every Postgres-backed service owns a role" POSTGRES
+# none and the password rotation misses it, and a writable Backrest bind for
+# its dumps, or its nightly dump fails.
+none "every Postgres-backed service owns a role and a dump directory" POSTGRES
 
 # Homepage opens every HOMEPAGE_FILE_* on each render, so one that no run
 # creates throws ENOENT out of the dashboard page itself - which is what an
@@ -228,6 +229,25 @@ catches "a public router with no tls label" TLS '{"services": {"exposed": {"imag
 catches "a Postgres-backed service with no role" POSTGRES '{"services":{
   "newthing": {"image": "x:1", "depends_on": {"postgres": {"condition": "service_started"}}}
 }}'
+
+# dump_findings <role> <ro|none>: the dump-directory findings for a backrest
+# that binds every database's directory writable, except <role>'s.
+dump_findings() {
+    for _role in $(sed -n 's/^SERVICES="\([^"]*\)".*/\1/p' "$REPO_DIR/config/postgres/init-databases.sh"); do
+        case "$_role:$2" in
+            "$1:none") continue ;;
+            "$1:ro") _ro=true ;;
+            *) _ro=false ;;
+        esac
+        printf '{"type": "bind", "source": "/x", "target": "/userdata/%s/backups", "read_only": %s}\n' "$_role" "$_ro"
+    done | jq -sc '{services: {backrest: {image: "x:1", volumes: .}}}' |
+        python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^POSTGRES .*db-backup.sh' || true
+}
+ok "a writable bind at every database's dump directory passes" "$(dump_findings - -)" ""
+ok "a database whose dump directory nothing binds is reported" "$(dump_findings paperless none)" \
+    "POSTGRES backrest binds nothing at /userdata/paperless/backups, where db-backup.sh dumps paperless"
+ok "one bound read-only is reported" "$(dump_findings forgejo ro)" \
+    "POSTGRES backrest binds /userdata/forgejo/backups, where db-backup.sh dumps forgejo, read-only"
 
 catches "a homepage.* label on a service with no tile" DASHBOARD '{"services": {"sidecar": {
   "image": "x:1", "labels": {"homepage.description": "a worker with no dashboard entry"}

@@ -179,6 +179,28 @@ def bind_sources(service):
     return {str(path) for path in found if path}
 
 
+def bind_targets(service):
+    """Where each bind lands in the container, and whether it is read-only."""
+    return {
+        volume["target"]: bool(volume.get("read_only"))
+        for volume in service.get("volumes") or []
+        if isinstance(volume, dict) and volume.get("type") == "bind" and volume.get("target")
+    }
+
+
+def sql_backup_dirs(service):
+    """The *_SQL_BACKUP_DIR variables a service sets: paths, and no other
+    variable is read."""
+    environment = service.get("environment") or {}
+    if isinstance(environment, list):
+        environment = dict(item.split("=", 1) for item in environment if "=" in item)
+    return {
+        key: value
+        for key, value in environment.items()
+        if key.endswith("_SQL_BACKUP_DIR") and isinstance(value, str)
+    }
+
+
 def project(service):
     """Everything the invariants need, and deliberately nothing else.
 
@@ -206,6 +228,8 @@ def project(service):
         "start_period": healthcheck.get("start_period", "0s") if probed else None,
         # Paths, never values - see bind_sources.
         "bind_sources": sorted(bind_sources(service)),
+        "bind_targets": bind_targets(service),
+        "sql_backup_dirs": sql_backup_dirs(service),
         "depends_on": {
             target: spec.get("condition")
             for target, spec in (service.get("depends_on") or {}).items()
@@ -1098,6 +1122,20 @@ def main():
             report("POSTGRES", 'could not read OWN_PASSWORD_SERVICES="..." from config/postgres/init-databases.sh')
         for role in sorted((own or set()) - roles):
             report("POSTGRES", f"OWN_PASSWORD_SERVICES names {role}, which SERVICES does not create")
+        # backrest-pre-start.sh adds each database's dump hook by itself, so the
+        # writable bind db-backup.sh dumps into is the one step left to forget.
+        backrest = services.get("backrest")
+        for role in sorted(roles) if backrest else []:
+            variable = role.upper().replace("-", "_") + "_SQL_BACKUP_DIR"
+            directory = backrest["sql_backup_dirs"].get(variable, f"/userdata/{role}/backups")
+            covering = [
+                target for target in backrest["bind_targets"]
+                if directory == target or directory.startswith(target.rstrip("/") + "/")
+            ]
+            if not covering:
+                report("POSTGRES", f"backrest binds nothing at {directory}, where db-backup.sh dumps {role}")
+            elif backrest["bind_targets"][max(covering, key=len)]:
+                report("POSTGRES", f"backrest binds {directory}, where db-backup.sh dumps {role}, read-only")
 
     for name, service in sorted(services.items()):
         keys = set(service["homepage_label_keys"])
