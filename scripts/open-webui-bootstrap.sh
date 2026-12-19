@@ -462,19 +462,20 @@ admin_present() {
         | tr -d '[:space:]'
 }
 
-# Every marker row at once, as "<key> <value>" lines: one psql round trip
-# instead of one per settings group. Every marker key starts with pi-pcloud.
+# Every marker row, as "<key> <value>" lines, so the checks below share one psql
+# round trip. Every marker key starts with pi-pcloud.
 read_markers() {
     psql_owui -tA <<'SQL'
 SELECT key || ' ' || value::text FROM config WHERE key LIKE 'pi-pcloud.%';
 SQL
 }
 
-# t or f, from what read_markers returned; empty when it failed, which seeds
-# nothing.
-marker_present() {
-    [ "$MARKERS_READ" = 1 ] || return 0
-    if printf '%s\n' "$MARKERS" | grep -qxF "$1 $2"; then echo t; else echo f; fi
+# Whether <marker> does not hold <version>, from what read_markers returned.
+# False when that read failed (MARKERS unset), which seeds nothing.
+# Usage: marker_missing <marker> <version>
+marker_missing() {
+    [ -n "${MARKERS+x}" ] || return 1
+    ! printf '%s\n' "$MARKERS" | grep -qxF "$1 $2"
 }
 
 # Seeded, not enforced: an engine has to be named for the read-aloud button to
@@ -740,9 +741,9 @@ main() {
         done
     fi
 
-    if MARKERS="$(read_markers 2>/dev/null)"; then MARKERS_READ=1; else MARKERS_READ=0; fi
+    MARKERS="$(read_markers 2>/dev/null)" || unset MARKERS
 
-    if [ "$(marker_present "$DEFAULTS_MARKER" "$DEFAULTS_VERSION")" = "f" ]; then
+    if marker_missing "$DEFAULTS_MARKER" "$DEFAULTS_VERSION"; then
         log "Seeding low-latency defaults (title/tags/follow-up generation off)"
         if apply_task_defaults; then
             changed=1
@@ -751,7 +752,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$LOCALE_MARKER" "$LOCALE_VERSION")" = "f" ]; then
+    if marker_missing "$LOCALE_MARKER" "$LOCALE_VERSION"; then
         log "Setting the default interface language to $DEFAULT_LANGUAGE"
         if apply_locale_default; then
             changed=1
@@ -760,7 +761,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION")" = "f" ]; then
+    if marker_missing "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION"; then
         log "Removing the leftover Ollama-era model row ($STALE_MODEL_ID)"
         if drop_stale_ollama_model && mark_seeded "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION"; then
             changed=1
@@ -769,7 +770,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$TTS_MARKER" "$TTS_VERSION")" = "f" ]; then
+    if marker_missing "$TTS_MARKER" "$TTS_VERSION"; then
         log "Pointing text-to-speech at Piper ($TTS_VOICE)"
         if apply_tts_defaults; then
             changed=1
@@ -778,7 +779,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$STT_MARKER" "$STT_VERSION")" = "f" ]; then
+    if marker_missing "$STT_MARKER" "$STT_VERSION"; then
         log "Pointing speech-to-text at Parakeet ($STT_MODEL)"
         if apply_stt_defaults; then
             changed=1
@@ -787,7 +788,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$WEB_SEARCH_MARKER" "$WEB_SEARCH_VERSION")" = "f" ]; then
+    if marker_missing "$WEB_SEARCH_MARKER" "$WEB_SEARCH_VERSION"; then
         log "Pointing web search at SearXNG ($WEB_SEARCH_URL)"
         if apply_web_search_defaults; then
             changed=1
@@ -796,7 +797,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION")" = "f" ]; then
+    if marker_missing "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION"; then
         log "Built-in tools: web search only, on every model (the whole set is ~5000 prompt tokens a message)"
         if apply_global_model_metadata && mark_seeded "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION"; then
             changed=1
@@ -818,7 +819,7 @@ main() {
         return 0
     fi
 
-    if [ "$(marker_present "$TOOLS_MARKER" "$TOOLS_VERSION")" = "f" ]; then
+    if marker_missing "$TOOLS_MARKER" "$TOOLS_VERSION"; then
         log "Registering the system-status tool server and attaching it to $LLAMA_MODEL"
         if register_tool_server && attach_tool_server && mark_seeded "$TOOLS_MARKER" "$TOOLS_VERSION"; then
             changed=1
@@ -827,7 +828,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$ACCESS_MARKER" "$ACCESS_VERSION")" = "f" ]; then
+    if marker_missing "$ACCESS_MARKER" "$ACCESS_VERSION"; then
         log "Granting Open WebUI access to every SSO user (no admin approval)"
         if apply_open_access; then
             changed=1
@@ -836,7 +837,7 @@ main() {
         fi
     fi
 
-    if [ "$(marker_present "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION")" = "f" ]; then
+    if marker_missing "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
         log "Seeding the new-chat suggestions that exercise the status tool"
         if apply_prompt_suggestions && mark_seeded "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
             changed=1

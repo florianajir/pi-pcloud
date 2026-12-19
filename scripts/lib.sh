@@ -1129,18 +1129,15 @@ DOCKER_CURL_NETWORK="${DOCKER_CURL_NETWORK:-frontend}"
 # Usage: docker_dns_address <name>
 docker_dns_address() {
     local _format="{{if .State.Running}}{{with index .NetworkSettings.Networks \"$DOCKER_CURL_NETWORK\"}}{{.IPAddress}} {{join .DNSNames \" \"}}{{end}}{{end}}"
-    local _answering='{ for (i = 2; i <= NF; i++) if ($i == name) { print $1; exit } }'
-    local _address=""
+    local _answering='{ for (i = 2; i <= NF; i++) if ($i == name) { print $1; found = 1; exit } } END { exit !found }'
 
     # A missing name fails the inspect, and the other's line is still the answer.
-    _address="$(docker inspect --type container --format "$_format" "$1" "pi-$1" </dev/null 2>/dev/null \
-        | awk -v name="$1" "$_answering")"
-    if [ -z "$_address" ]; then
-        _address="$(docker ps -q --filter "network=$DOCKER_CURL_NETWORK" </dev/null 2>/dev/null \
-            | xargs -r docker inspect --type container --format "$_format" 2>/dev/null \
-            | awk -v name="$1" "$_answering")"
-    fi
-    [ -z "$_address" ] || printf '%s\n' "$_address"
+    docker inspect --type container --format "$_format" "$1" "pi-$1" </dev/null 2>/dev/null \
+        | awk -v name="$1" "$_answering" ||
+        docker ps -q --filter "network=$DOCKER_CURL_NETWORK" </dev/null 2>/dev/null \
+        | xargs -r docker inspect --type container --format "$_format" 2>/dev/null \
+        | awk -v name="$1" "$_answering" ||
+        true
 }
 
 # A `--resolve` pin for each http(s) URL among curl's arguments, so the URL and

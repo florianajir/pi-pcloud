@@ -380,7 +380,7 @@ class CurlError(RuntimeError):
 # curl's exits for an address nothing answers on: the container behind a cached
 # one may have been recreated since.
 CURL_UNREACHABLE = (6, 7, 28)
-_dns_addresses: dict[tuple[str, str], str] = {}
+_dns_addresses: dict[str, str] = {}
 
 
 def _address_answering(name: str, *containers: str) -> str:
@@ -414,16 +414,15 @@ def docker_dns_address(name: str) -> str:
     running container answers to that name there. Mirrors lib.sh's, and keeps
     what it found for the rest of the process: a bootstrap calls the same few
     services many times."""
-    key = (DOCKER_CURL_NETWORK, name)
-    if key not in _dns_addresses:
+    if name not in _dns_addresses:
         address = _address_answering(name, name, f"pi-{name}")
         if not address:
             ids = _docker_stdout(["ps", "-q", "--filter", f"network={DOCKER_CURL_NETWORK}"]).split()
             address = _address_answering(name, *ids) if ids else ""
         if not address:
             return ""
-        _dns_addresses[key] = address
-    return _dns_addresses[key]
+        _dns_addresses[name] = address
+    return _dns_addresses[name]
 
 
 def curl_resolve_flags(args) -> list[str]:
@@ -446,6 +445,15 @@ def curl_resolve_flags(args) -> list[str]:
     return flags
 
 
+def _run_curl(cmd: list[str], stdin: str, timeout: float) -> subprocess.CompletedProcess:
+    """curl, run with `stdin`; forgets every cached address when nothing
+    answered on one."""
+    proc = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
+    if proc.returncode in CURL_UNREACHABLE:
+        _dns_addresses.clear()
+    return proc
+
+
 def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str:
     """One curl call to a service on DOCKER_CURL_NETWORK; returns stdout.
 
@@ -462,22 +470,13 @@ def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str
     cmd += list(args)
 
     try:
-        proc = subprocess.run(
-            cmd,
-            input=body if body is not None else "",
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        proc = _run_curl(cmd, body if body is not None else "", timeout)
     except subprocess.TimeoutExpired as exc:
         raise CurlError(cmd, -1, "curl did not return") from exc
     except OSError as exc:
         raise CurlError(cmd, -1, str(exc)) from exc
 
     if proc.returncode != 0:
-        if proc.returncode in CURL_UNREACHABLE:
-            _dns_addresses.clear()
         raise CurlError(cmd, proc.returncode, proc.stderr)
     return proc.stdout
 
@@ -520,15 +519,13 @@ def matrix_api(token: str, method: str, path: str, body=None) -> tuple[int, dict
     if body is not None:
         config.append(f"data-binary = {curl_config_value(json.dumps(body))}")
     try:
-        proc = subprocess.run(
+        proc = _run_curl(
             ["curl", "-sS", *CURL_TIMEOUTS, *curl_resolve_flags([TUWUNEL]),
              "-w", "\\n%{http_code}", "--config", "-"],
-            input="\n".join(config) + "\n", capture_output=True, text=True, timeout=60, check=False,
+            "\n".join(config) + "\n", 60,
         )  # fmt: skip
     except (CurlError, subprocess.TimeoutExpired):
         return 0, {}
-    if proc.returncode in CURL_UNREACHABLE:
-        _dns_addresses.clear()
     payload, _, status = proc.stdout.rpartition("\n")
     try:
         parsed = json.loads(payload) if payload.strip() else {}

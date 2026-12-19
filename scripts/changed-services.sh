@@ -240,8 +240,6 @@ changed="$(git -C "$PROJECT_DIR" diff --name-only "$rev_a" "$rev_b" -- config/ s
 # touches neither tree needs none.
 [ -n "$changed" ] || exit 0
 
-resolve_compose_profiles
-
 # Ownership is resolved against every declared service, enablement against the
 # selected ones. Two lists, because config/kavita belongs to kavita whether or
 # not kavita is running: with one list, disabling a service would silently turn

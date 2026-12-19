@@ -166,10 +166,9 @@ configure_oidc() {
 configure_proxy() {
     local host_name="" no_proxy=""
 
-    # service_selected rather than service_enabled: gluetun is usually pulled in
-    # by qbittorrent or kapowarr and never named in COMPOSE_PROFILES itself.
-    # And the selection rather than the running container, so a gluetun that is
-    # merely down does not flip the setting back and forth.
+    # The selection, where gluetun appears when qbittorrent or kapowarr pulls it
+    # in, and not the running container: a gluetun merely down must not flip the
+    # setting back and forth.
     if ! service_selected gluetun; then
         # Only ever unwind our own setting: a proxy someone configured by hand
         # is theirs to keep.

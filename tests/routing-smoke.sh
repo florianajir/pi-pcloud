@@ -175,10 +175,9 @@ docker network connect "$OUTSIDE_NET" "$PROBER_CID" >/dev/null
 ATTACHED="$ATTACHED $PROBER_CID"
 
 # `docker exec` on the prober's id, not `compose exec`, which loads the whole
-# project for each of these few hundred probes. And without -i: the loop below
-# reads the record file on stdin, and an exec that attached it would eat the
-# rest, probing one router and reporting a pass. The count after the loop is
-# what catches that if it ever comes back.
+# project for every probe. And without -i: the loop below reads the record file
+# on stdin, and an exec that attached it would eat the rest, probing one router
+# and reporting a pass; the count after the loop catches that.
 #
 # probe <target> <host> <path> : the HTTP status, or 000 when nothing answered.
 probe() {

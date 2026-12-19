@@ -47,7 +47,7 @@ main() {
     # Computed here because the bootstrap container has no docker CLI: monitors
     # of profile-disabled services get paused (not deleted) by the python side.
     # Empty (compose failure) makes it keep every monitor active instead.
-    ENABLED_SERVICES="$(selected_services | tr '\n' ',' | sed 's/,$//')"
+    ENABLED_SERVICES="$(selected_services | paste -sd, -)"
     if [ -n "$ENABLED_SERVICES" ]; then
         log_debug "Enabled services: $ENABLED_SERVICES"
     else

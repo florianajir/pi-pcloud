@@ -19,9 +19,8 @@ UPGRADE_WAIT_RETRIES=12
 # read through the container, whoever owns that directory on the host.
 PROVIDER_FINGERPRINT_FILE=/var/www/html/config/.oidc-provider-fingerprint
 
-# 0 once occ answers with no upgrade pending, 1 when occ never answers, 2 when an
-# upgrade is still pending after UPGRADE_WAIT_RETRIES checks. One `occ status`
-# per attempt answers both questions; each costs a PHP bootstrap.
+# 0 once occ answers with no upgrade pending, 1 when it never answers. An upgrade
+# still pending after UPGRADE_WAIT_RETRIES checks ends the script, successfully.
 wait_for_nextcloud() {
     local attempt=0 upgrading=0 status_output=""
 
@@ -30,15 +29,19 @@ wait_for_nextcloud() {
         attempt=$((attempt + 1))
         if status_output="$(docker exec "$NEXTCLOUD_CONTAINER" php occ status 2>&1)"; then
             case "$status_output" in
-                *"Nextcloud or one of the apps require upgrade"*) ;;
+                *"Nextcloud or one of the apps require upgrade"*)
+                    upgrading=$((upgrading + 1))
+                    if [ "$upgrading" -ge "$UPGRADE_WAIT_RETRIES" ]; then
+                        log_warn "Nextcloud is still upgrading; skipping OIDC configuration until the next start"
+                        exit 0
+                    fi
+                    log "Nextcloud is still upgrading, waiting... ($upgrading/$UPGRADE_WAIT_RETRIES)"
+                    ;;
                 *)
                     log_debug "Nextcloud OCC is ready"
                     return 0
                     ;;
             esac
-            upgrading=$((upgrading + 1))
-            [ "$upgrading" -lt "$UPGRADE_WAIT_RETRIES" ] || return 2
-            log "Nextcloud is still upgrading, waiting... ($upgrading/$UPGRADE_WAIT_RETRIES)"
         fi
         sleep "$RETRY_INTERVAL"
     done
@@ -98,8 +101,8 @@ verify_provider() {
 
 # `occ user_oidc:provider <id> --output=json` returns no client secret, so the
 # field most likely to change - a regenerated Authelia secret - cannot be read
-# back. The write is skipped only when the provider exists and the hash of
-# everything it would apply, secret included, matches the last write's.
+# back. The write is skipped only when the hash of everything it would apply,
+# secret included, matches the last write's and the provider still exists.
 configure_provider() {
     local client_secret="$1" fingerprint=""
 
@@ -123,11 +126,13 @@ configure_provider() {
     fingerprint="$(printf '%s\n' "$@" "$client_secret" | sha256sum | cut -d' ' -f1)"
     [ -n "$fingerprint" ] || die "could not hash the OIDC provider settings"
 
-    if verify_provider &&
-        [ "$(docker exec "$NEXTCLOUD_CONTAINER" cat "$PROVIDER_FINGERPRINT_FILE" 2>/dev/null || true)" = "$fingerprint" ]; then
+    if [ "$(docker exec "$NEXTCLOUD_CONTAINER" cat "$PROVIDER_FINGERPRINT_FILE" 2>/dev/null || true)" = "$fingerprint" ] &&
+        verify_provider; then
         log_debug "OIDC provider '$OIDC_PROVIDER_ID' is already up to date"
         return 0
     fi
+
+    ensure_user_oidc_app || exit 1
 
     # The secret reaches occ through the environment: `-e NAME` with no value
     # copies it from this one, so it is in no argv on the host.
@@ -170,18 +175,7 @@ main() {
         exit 1
     fi
 
-    local ready=0
-    wait_for_nextcloud || ready=$?
-    case "$ready" in
-        0) ;;
-        2)
-            log_warn "Nextcloud is still upgrading; skipping OIDC configuration until the next start"
-            exit 0
-            ;;
-        *) exit 1 ;;
-    esac
-
-    ensure_user_oidc_app || exit 1
+    wait_for_nextcloud || exit 1
 
     OIDC_CLIENT_SECRET="$(get_oidc_secret "nextcloud" "NEXTCLOUD_OIDC_CLIENT_SECRET")" || {
         die "Could not read Nextcloud OIDC client secret"

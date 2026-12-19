@@ -256,36 +256,30 @@ esac
 STUB
 chmod +x "$WORK/bin/docker"
 
-# Usage: resolved <name> - the address, then the docker calls it took.
-resolved() {
+# Usage: traced <command> [args...] - its output, then the docker calls it took,
+# each on one line.
+traced() {
     : >"$WORK/docker-calls"
     printf '%s|%s' \
-        "$(PATH="$WORK/bin:$PATH" DOCKER_CALLS="$WORK/docker-calls" docker_dns_address "$1")" \
+        "$(PATH="$WORK/bin:$PATH" DOCKER_CALLS="$WORK/docker-calls" "$@" | tr '\n' ' ')" \
         "$(tr '\n' ' ' <"$WORK/docker-calls")"
 }
 
-ok "a service name is one inspect"       "$(resolved trilium)" "192.0.2.14|inspect "
-ok "so is a container name"              "$(resolved pi-trilium)" "192.0.2.14|inspect "
-ok "an alias falls back to the scan"     "$(resolved proxy)" "192.0.2.30|inspect ps inspect "
-ok "a stopped container answers nothing" "$(resolved old)" "|inspect ps inspect "
-ok "nor does an unknown name"            "$(resolved nosuch)" "|inspect ps inspect "
+ok "a service name is one inspect"       "$(traced docker_dns_address trilium)" "192.0.2.14 |inspect "
+ok "so is a container name"              "$(traced docker_dns_address pi-trilium)" "192.0.2.14 |inspect "
+ok "an alias falls back to the scan"     "$(traced docker_dns_address proxy)" "192.0.2.30 |inspect ps inspect "
+ok "a stopped container answers nothing" "$(traced docker_dns_address old)" "|inspect ps inspect "
+ok "nor does an unknown name"            "$(traced docker_dns_address nosuch)" "|inspect ps inspect "
 
 # --- selected_services ---------------------------------------------------------
 #
 # Each render loads the whole project, so a hook reuses the one stack-up.sh
 # exports and renders only when run on its own.
 
-# Usage: selection [exported] - the selection, then the docker calls it took.
-selection() {
-    : >"$WORK/docker-calls"
-    printf '%s|%s' \
-        "$(SELECTED_SERVICES="${1:-}" PATH="$WORK/bin:$PATH" DOCKER_CALLS="$WORK/docker-calls" \
-            selected_services | tr '\n' ' ')" \
-        "$(tr '\n' ' ' <"$WORK/docker-calls")"
-}
-
-ok "the exported selection is reused"   "$(selection 'traefik gluetun ')" "traefik gluetun |"
-ok "a run on its own renders it"        "$(selection)" "traefik kavita |compose "
+ok "the exported selection is reused" \
+    "$(SELECTED_SERVICES='traefik gluetun ' traced selected_services)" "traefik gluetun |"
+ok "a run on its own renders it" \
+    "$(SELECTED_SERVICES='' traced selected_services)" "traefik kavita |compose "
 ok "a selected service is found" \
     "$(SELECTED_SERVICES='traefik gluetun' service_selected gluetun && echo yes)" yes
 ok "and only by its whole name" \
