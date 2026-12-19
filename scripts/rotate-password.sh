@@ -831,16 +831,11 @@ main() {
         # agentgateway holds no Postgres role and reads no PASSWORD: its state is
         # SQLite, and its cookie secret and LLM API key are generated files this
         # deliberately never touches - see scripts/agentgateway-pre-start.sh.
-        # backrest is NOT gated on the roles, unlike the containers above.
-        # Its UI login is not PASSWORD - that lives in
-        # config/backrest/backrest.env and is untouched by a rotation - so the
-        # only thing the recreate carries is the *_DB_PASSWORD values its
-        # snapshot hooks use for pg_dump. The gate would not buy consistency
-        # anyway: backrest bundles those roles into one environment, so after
-        # a partial rotation *some* dump password is wrong either way.
-        # Recreating makes the rotated majority work; skipping breaks them
-        # instead. backrest touches Postgres only from its snapshot hooks, so
-        # there is no crash loop to avoid here.
+        # backrest is not gated on the roles: its dumps share one DB_PASSWORD
+        # from its environment (own-password roles read their file at dump
+        # time), so after a partial rotation some dump fails either way, and
+        # recreating keeps the rotated majority working. Only its snapshot
+        # hooks touch Postgres, so there is no crash loop to avoid.
         recreate backrest
         _stale_dumps=""
         [ "$NEXTCLOUD_ROLE_OK" = "1" ]   || _stale_dumps="$_stale_dumps nextcloud"
