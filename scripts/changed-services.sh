@@ -80,6 +80,9 @@ SHARED_START_PATH='lib.sh pilib.py run-hooks.sh run-if-enabled.sh stack-up.sh'
 # changed-services.sh is this file. By the time it answers, the pull that
 # rewrote it has already happened and the new version is the one running.
 #
+# bind-sources.py runs before every start, but only creates directories and
+# hands them to their owner, which a running container sees without a recreate.
+#
 # This list exists so those changes stop costing a full restart: without it they
 # fall to the ALL fallback below, which is correct but wasteful, and they are
 # common. Keeping it honest is tests/compose-invariants.py's job - it fails the
@@ -89,7 +92,8 @@ check-secrets.sh configure-kernel-params.sh configure-swap.sh doctor.sh
 headscale-nodes.sh install-system.sh lint.sh pg-major-upgrade.sh pi-pcloud
 preflight.sh pull-images.sh ram-usage.sh recovery-kit.sh rotate-password.sh
 rotate-secret.sh sarif-merge.py services.sh services-picker.py uninstall.sh
-update.sh wan-allowlist-sync.sh openclaw-sync.py uptime-kuma-watchdog.sh'
+update.sh wan-allowlist-sync.sh openclaw-sync.py uptime-kuma-watchdog.sh
+bind-sources.py'
 
 # config/ files a container reads only while it initialises for the first time,
 # spelled as the path under config/. config/postgres/init-databases.sh is

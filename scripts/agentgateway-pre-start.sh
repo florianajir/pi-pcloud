@@ -1,6 +1,6 @@
 #!/bin/sh
-# Prepares what agentgateway cannot get for itself: a writable data directory,
-# and an env_file carrying the secrets its config reads from the environment.
+# Prepares what agentgateway cannot get for itself: an env_file carrying the
+# secrets its config reads from the environment.
 #
 # An env_file rather than the `export $(cat ...)` entrypoint the other services
 # use, because the image is distroless and has no shell to run it in.
@@ -14,20 +14,18 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 
 # Not ENV_FILE: lib.sh uses that name for .env, and resolve_data_location_path
-# reads DATA_LOCATION out of it. Shadowing it made this chown ./data/agentgateway
-# while compose mounted $DATA_LOCATION/agentgateway, and report success.
+# reads DATA_LOCATION out of it.
 AGW_ENV_DIR="$PROJECT_DIR/config/agentgateway"
 AGW_ENV_FILE="$AGW_ENV_DIR/agentgateway.env"
 
 main() {
-    local data_dir="" secrets_dir="" cookie_file="" key_file="" agent_key_file=""
+    local secrets_dir="" cookie_file="" key_file="" agent_key_file=""
     local client_secret="" cookie_secret="" llm_api_key="" agent_api_key=""
     local trilium_key_file="" mcp_key_file="" trilium_llm_key="" mcp_api_key=""
     local trilium_etapi_token="" openclaw_key_file="" openclaw_llm_key=""
     local n8n_key_file="" n8n_llm_key=""
 
-    data_dir="$(resolve_data_location_path)/agentgateway"
-    secrets_dir="$data_dir/secrets"
+    secrets_dir="$(resolve_data_location_path)/agentgateway/secrets"
     cookie_file="$secrets_dir/cookie_secret"
     key_file="$secrets_dir/llm_api_key"
     agent_key_file="$secrets_dir/agent_api_key"
@@ -109,14 +107,7 @@ main() {
     # (`required: false` covers a missing one, not an unreadable one).
     fix_ownership "$AGW_ENV_FILE"
 
-    # The directory only, never -R: its contents are a database agentgateway
-    # owns and a secret this script wrote 0600.
-    if [ "$(stat -c '%u:%g' "$data_dir" 2>/dev/null || echo unknown)" != "${WRITER_UID}:${WRITER_GID}" ]; then
-        chown "${WRITER_UID}:${WRITER_GID}" "$data_dir" 2>/dev/null \
-            || log_warn "could not chown $data_dir to ${WRITER_UID}:${WRITER_GID}; agentgateway cannot write its database"
-    fi
-
-    log_debug "Ensured agentgateway secrets and data directory"
+    log_debug "Ensured agentgateway secrets"
 }
 
 main "$@"

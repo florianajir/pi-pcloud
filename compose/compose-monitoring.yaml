@@ -43,6 +43,12 @@ x-healthcheck-fast: &healthcheck-fast
   retries: 3
   start_period: *healthcheck-start-period
 
+x-generated-file: &generated-file
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   beszel:
     <<: *service-defaults
@@ -303,14 +309,26 @@ services:
       # file; downloaded from grafana.com into grafana_data on the first start.
       - GF_PLUGINS_PREINSTALL_SYNC=yesoreyeram-infinity-datasource@4.1.9
     volumes:
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_grafana_secret.txt:/run/secrets/oidc_grafana_secret:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_grafana_secret.txt
+        target: /run/secrets/oidc_grafana_secret
       # The keys Homepage's widgets use, for infinity.yml: one key per service
-      # for both dashboards. scripts/homepage-pre-start.sh keeps them files.
-      - ./config/homepage/secrets/headscale_api_key:/run/secrets/headscale_api_key:ro
-      - ./config/homepage/secrets/immich_api_key:/run/secrets/immich_api_key:ro
-      - ./config/homepage/secrets/kavita_api_key:/run/secrets/kavita_api_key:ro
-      - ./config/homepage/secrets/audiobookshelf_api_key:/run/secrets/audiobookshelf_api_key:ro
-      - ./config/homepage/secrets/paperless_api_key:/run/secrets/paperless_api_key:ro
+      # for both dashboards, from scripts/homepage-pre-start.sh.
+      - <<: *generated-file
+        source: ./config/homepage/secrets/headscale_api_key
+        target: /run/secrets/headscale_api_key
+      - <<: *generated-file
+        source: ./config/homepage/secrets/immich_api_key
+        target: /run/secrets/immich_api_key
+      - <<: *generated-file
+        source: ./config/homepage/secrets/kavita_api_key
+        target: /run/secrets/kavita_api_key
+      - <<: *generated-file
+        source: ./config/homepage/secrets/audiobookshelf_api_key
+        target: /run/secrets/audiobookshelf_api_key
+      - <<: *generated-file
+        source: ./config/homepage/secrets/paperless_api_key
+        target: /run/secrets/paperless_api_key
       # Provisioned by file so the database below stays disposable.
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -478,9 +496,13 @@ services:
       - ./config/homepage/icons/android-chrome-512x512.png:/app/public/android-chrome-512x512.png:ro
       - /sys:/sys:ro
       # Not under ./config/homepage, which is the container's whole /app/config.
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_homepage_secret.txt:/run/secrets/oidc_homepage_secret:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_homepage_secret.txt
+        target: /run/secrets/oidc_homepage_secret
       # Signs the session cookie; from scripts/homepage-pre-start.sh.
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/homepage_auth_secret:/run/secrets/homepage_auth_secret:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/homepage_auth_secret
+        target: /run/secrets/homepage_auth_secret
     tmpfs:
       - /app/config/logs
     labels:

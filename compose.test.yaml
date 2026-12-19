@@ -156,10 +156,20 @@ services:
   # keeps them read-only.
   authelia:
     volumes: !override
-      - ${DATA_LOCATION:-./data}/authelia-config/configuration.yml:/config/configuration.yml
+      # The two files keep create_host_path: false, as in compose-identity.yaml.
+      - type: bind
+        source: ${DATA_LOCATION:-./data}/authelia-config/configuration.yml
+        target: /config/configuration.yml
+        bind:
+          create_host_path: false
       - ${DATA_LOCATION:-./data}/authelia-config/secrets:/config/secrets
       - ${DATA_LOCATION:-./data}/authelia-config:/config/data
-      - ${DATA_LOCATION:-./data}/postgres-secrets/roles/authelia:/run/secrets/postgres_password:ro
+      - type: bind
+        source: ${DATA_LOCATION:-./data}/postgres-secrets/roles/authelia
+        target: /run/secrets/postgres_password
+        read_only: true
+        bind:
+          create_host_path: false
 
   # --- lldap: set JWT secret inline for CI ---
   # `required: false` on compose.yaml's lldap.env only suppresses ENOENT, not

@@ -93,17 +93,19 @@ done
 
 # --- The sequence ---
 
+# bind-sources.py first: the hooks after it write into the directories it
+# creates, and nextcloud-pre-start.sh grants an ACL on them.
 # redis-pre-start.sh before authelia-pre-start.sh: the latter restarts Authelia
 # when configuration.yml changes, and that config carries the Redis password.
 # homepage-pre-start.sh and immich-server-pre-start.sh after it too: each
 # reads the OIDC client secret that one generates. postgres-pre-start.sh before
 # lldap-pre-start.sh and vaultwarden-pre-start.sh, which build their connection strings from the role
 # passwords the former writes, and before paperless-pre-start.py, which copies
-# one. paperless-pre-start.py before nextcloud-pre-start.sh: it creates the
-# directories Nextcloud binds and grants an ACL on.
+# one.
 # No comments inside the list - it is word-split, so a '#' there is an entry,
 # not a comment.
 PRE_START_HOOKS='
+@enable:bind-sources.py
 redis-pre-start.sh
 @enable:authelia-pre-start.sh
 homepage-pre-start.sh
@@ -122,13 +124,8 @@ element,tuwunel,openclaw:element-pre-start.sh
 livekit,tuwunel,openclaw:livekit-pre-start.sh
 qbittorrent:qbittorrent-pre-start.sh
 prowlarr:prowlarr-pre-start.sh
-kapowarr:kapowarr-pre-start.sh
-kavita:kavita-pre-start.sh
 shelfmark:shelfmark-pre-start.sh
-audiobookshelf:audiobookshelf-pre-start.sh
 lidarr:lidarr-pre-start.sh
-navidrome:navidrome-pre-start.sh
-yubal:yubal-pre-start.sh
 paperless:paperless-pre-start.py
 nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh

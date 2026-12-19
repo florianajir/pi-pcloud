@@ -2,10 +2,8 @@
 # Pre-start: make sure Tuwunel's two secret files exist as *files* before the
 # container binds them.
 #
-# Tuwunel checks the OIDC secret file at start and refuses to run without it
-# (config/check.rs at v1.9.3), so a bind source Docker had to invent - an empty
-# directory - would crash-loop the server. Its data lives in named volumes
-# Docker creates itself, so there is no directory to prepare.
+# Without them `docker compose up` refuses to start it. Its data lives in named
+# volumes Docker creates itself, so there is no directory to prepare.
 #
 # The registration shared secret enables /_synapse/admin/v1/register, the
 # HMAC-signed endpoint scripts/openclaw-bootstrap.py creates the assistant's

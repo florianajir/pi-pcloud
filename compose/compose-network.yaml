@@ -43,6 +43,12 @@ x-healthcheck-fast: &healthcheck-fast
   retries: 3
   start_period: *healthcheck-start-period
 
+x-generated-file: &generated-file
+  type: bind
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   unbound:
     <<: *service-defaults
@@ -235,10 +241,16 @@ services:
     expose:
       - 3000
     volumes:
-      - ./config/headplane/config.yaml:/etc/headplane/config.yaml:ro
+      - <<: *generated-file
+        source: ./config/headplane/config.yaml
+        target: /etc/headplane/config.yaml
       - ./config/headscale:/etc/headscale:ro
-      - ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_headplane_secret.txt:/run/secrets/oidc_headplane_secret:ro
-      - ./config/headplane/headscale_api_key:/run/secrets/headplane_headscale_api_key:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_headplane_secret.txt
+        target: /run/secrets/oidc_headplane_secret
+      - <<: *generated-file
+        source: ./config/headplane/headscale_api_key
+        target: /run/secrets/headplane_headscale_api_key
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - headplane_data:/var/lib/headplane
     environment:

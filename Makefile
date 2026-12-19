@@ -117,6 +117,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/services-test.sh
 	@sh tests/ram-usage-test.sh
 	@sh tests/stack-up-test.sh
+	@python3 tests/bind-sources-test.py
 	@sh tests/changed-services-test.sh
 	@sh tests/update-test.sh
 	@sh tests/install-system-test.sh

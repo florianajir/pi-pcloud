@@ -58,9 +58,10 @@ The aim: an image bump is a tag change, and a new service is its own files plus 
 ## Compose and images
 
 - Services live in `compose/compose-<domain>.yaml`. `compose.yaml` holds only `include:`, networks, volumes and the `x-` anchors; build each service on those anchors (`*service-defaults`, `x-healthcheck-*`, `x-cpu-prio-*`, `x-oom-score-*`) instead of restating their values.
+- A bind-mounted directory needs no hook: `scripts/bind-sources.py` creates each missing one, owned by the `user:` (else `PUID`/`PGID`) of the services writing into it, else by the project owner. Bind a file a hook renders with `<<: *generated-file`, so `up` refuses to start without it instead of mounting a directory. `tests/compose-invariants.py` (BIND) reports an untracked bind that looks like such a file (under `config/`, a `/run/secrets/` target, an extension); a directory that only looks like one is listed in its `BIND_DIRECTORIES` with the reason.
 - Pin every image to an explicit version after checking upstream for the newest stable release (registry tag list, GitHub releases, `docker buildx imagetools inspect`): never `latest`, never a tag copied from another service, no pre-release unless the feature needed exists only there (say so). Record the version and where you verified it in the PR description.
 - Dependabot's patch and minor bumps merge on their own once CI passes, so CI is the only review most bumps get. For a bump you handle: read upstream's release notes between the two versions for every setting, variable, endpoint and path the stack relies on; run the service's contract test against the new tag; keep the bump in its own PR so it reverts alone; and state whether it is one-way (a database migration means a backup first).
-- `tests/compose-test.sh` checks the compose conventions (health dependencies, pinned tags, middlewares and `tls` on public routers, Postgres roles, memory limits, file naming); its message names the rule that failed.
+- `tests/compose-test.sh` checks the compose conventions (health dependencies, pinned tags, middlewares and `tls` on public routers, Postgres roles, memory limits, bind sources, file naming); its message names the rule that failed.
 
 ## Makefile
 

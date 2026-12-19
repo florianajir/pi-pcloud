@@ -14,12 +14,20 @@ a shell variable.
 """
 
 import fnmatch
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+# The pre-start step itself, so BIND judges a render by the rules that apply it.
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+sys.path.insert(0, str(SCRIPTS_DIR))
+_bind_sources_spec = importlib.util.spec_from_file_location("bind_sources", SCRIPTS_DIR / "bind-sources.py")
+BIND_SOURCES = importlib.util.module_from_spec(_bind_sources_spec)
+_bind_sources_spec.loader.exec_module(BIND_SOURCES)
 
 # --- deliberate exceptions, each with the reason it is not a bug -------------
 
@@ -60,6 +68,13 @@ PG_ROLE_ALIAS = {"immich-server": "immich"}
 IPV6_NETWORKS = {
     "ingress6": "traefik alone, and the IPv6 ingress",
     "egress_ddns": "ddns-updater alone, which has to observe its own public v6 address",
+}
+
+# Bind sources that look like a file a hook renders (a /run/secrets/ target, an
+# extension) but are directories, by service and target, and why.
+BIND_DIRECTORIES = {
+    ("postgres", "/run/secrets/postgres"): "postgres-pre-start.sh writes one password file per role in it",
+    ("paperless", "/run/secrets/paperless"): "paperless-pre-start.py writes the files its *_FILE variables read",
 }
 
 # Services that mount the Docker socket itself, and why socket-proxy cannot
@@ -245,6 +260,19 @@ def project(service):
         "ipv4_addresses": {
             network: (spec or {}).get("ipv4_address")
             for network, spec in (service.get("networks") or {}).items()
+        },
+        # What scripts/bind-sources.py reads, in the render's shape: bind paths
+        # and modes, and the uid:gid a service declares - no other variable.
+        "bind_spec": {
+            "user": service.get("user"),
+            "environment": {
+                key: value for key, value in (service.get("environment") or {}).items() if key in ("PUID", "PGID")
+            },
+            "volumes": [
+                {key: volume[key] for key in ("type", "source", "target", "read_only", "bind") if key in volume}
+                for volume in service.get("volumes") or []
+                if isinstance(volume, dict) and volume.get("type") == "bind"
+            ],
         },
     }
 
@@ -914,6 +942,55 @@ def script_image_pins(repo_dir, services):
     return messages
 
 
+def looks_like_a_file(bind):
+    return bind.target.startswith("/run/secrets/") or bool(bind.source.suffix)
+
+
+def bind_gaps(repo_dir, services):
+    """What scripts/bind-sources.py cannot settle by itself.
+
+    Services writing into one directory as different users leave it to none of
+    them, and a user it cannot read as uid:gid leaves its writer out entirely.
+    And a file a hook renders is bound with `create_host_path: false`
+    (`<<: *generated-file`), or bind-sources.py creates a directory there before
+    the hook runs. Untracked, such a file is any path under config/, and one
+    elsewhere under the project or DATA_LOCATION that looks like a file: a
+    /run/secrets/ target, or an extension.
+    """
+    binds = BIND_SOURCES.bind_mounts({name: service["bind_spec"] for name, service in services.items()})
+    messages = [f"{conflict}: declare one user for all of them" for conflict in BIND_SOURCES.owner_conflicts(binds)]
+    for name, service in sorted(services.items()):
+        spec = service["bind_spec"]
+        declares = spec["user"] is not None or spec["environment"]
+        writes = any(bind.service == name and bind.writes for bind in binds)
+        if declares and writes and BIND_SOURCES.declared_owner(spec) is None:
+            messages.append(f"{name} declares user {spec['user']!r} / {spec['environment']}, which bind-sources.py "
+                            "cannot read: write user: as uid:gid, or both PUID and PGID")  # fmt: skip
+    for service, target in sorted(BIND_DIRECTORIES):
+        if service in services and not any(bind.service == service and bind.target == target for bind in binds):
+            messages.append(f"BIND_DIRECTORIES lists {service}'s {target}, which it no longer binds")
+    tracked = tracked_files(repo_dir)
+    if tracked is None:
+        return messages
+    known = set(tracked) | {str(parent) for path in tracked for parent in PurePosixPath(path).parents}
+    project = BIND_SOURCES.roots_of(Path(repo_dir).absolute())
+    data = os.environ.get("DATA_LOCATION")
+    data_roots = BIND_SOURCES.roots_of(Path(repo_dir).absolute() / data) if data else set()
+    for bind in binds:
+        if not bind.creatable or (bind.service, bind.target) in BIND_DIRECTORIES:
+            continue
+        root = next((root for root in project if bind.source.is_relative_to(root)), None)
+        relative = bind.source.relative_to(root).as_posix() if root else ""
+        if relative in known:
+            continue
+        in_reach = root or any(bind.source.is_relative_to(data_root) for data_root in data_roots)
+        if relative.startswith("config/") or (in_reach and looks_like_a_file(bind)):
+            messages.append(f"{bind.service} binds {relative or bind.source}, which git does not track and looks "
+                            "like a file a hook renders: bind it with `<<: *generated-file`, or list a "
+                            "directory in BIND_DIRECTORIES")  # fmt: skip
+    return messages
+
+
 def main():
     repo_dir = sys.argv[1]
     config = json.load(sys.stdin)
@@ -937,6 +1014,9 @@ def main():
 
     for message in script_image_pins(repo_dir, services):
         report("PIN", message)
+
+    for message in bind_gaps(repo_dir, services):
+        report("BIND", message)
 
     if len(services) < MIN_SERVICES:
         report("FLOOR", f"rendered only {len(services)} services, expected at least {MIN_SERVICES}")

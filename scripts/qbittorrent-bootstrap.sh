@@ -20,8 +20,7 @@ NTFY_ENV_FILE="$PROJECT_DIR/config/ntfy/ntfy.env"
 NTFY_COMPLETE_URL="http://ntfy/downloads"
 # The categories that route a release to a library, "<name>:<save path>". Each save
 # path is a folder compose mounts into a reader, so this list must stay in step with
-# the kavita and audiobookshelf volumes in compose/compose-media.yaml, with scripts/kavita-pre-start.sh
-# and with scripts/audiobookshelf-pre-start.sh. Prowlarr maps its grabs onto them
+# the kavita and audiobookshelf volumes in compose/compose-media.yaml. Prowlarr maps its grabs onto them
 # (QB_CATEGORY_MAP in scripts/prowlarr-bootstrap.sh); all of them double as the
 # categories to pick by hand when adding a torrent, which is the only way a manual add
 # reaches a library at all - an uncategorised torrent lands in the download root, which
