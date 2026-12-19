@@ -275,8 +275,7 @@ rotate_authelia_ldap_secret() {
 
     if container_is_running "pi-authelia"; then
         if compose restart authelia >/dev/null 2>&1; then
-            wait_for_cmd 60 2 container_is_healthy pi-authelia ||
-                log_warn "Timed out waiting for pi-authelia to be healthy"
+            wait_for_health_warning pi-authelia 60 2
             note "✔ Restarted Authelia to load new ldap_password"
         else
             note "✘ FAILED to restart Authelia (ldap_password written but not loaded - restart manually)"
@@ -414,8 +413,8 @@ rotate_ntfy() {
 
 # --- qBittorrent: live WebUI API call, no recreate needed ---
 # QBITTORRENT_CREDENTIALS_OK stays "0" for every reason the rotation can fail, so
-# rotate_prowlarr/rotate_kapowarr do not store a password qBittorrent itself
-# never adopted.
+# rotate_arr_download_client and rotate_kapowarr do not store a password
+# qBittorrent itself never adopted.
 
 rotate_qbittorrent() {
     local http_code

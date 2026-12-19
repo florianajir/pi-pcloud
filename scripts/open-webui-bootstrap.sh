@@ -696,6 +696,12 @@ ON CONFLICT (key) DO UPDATE
 SQL
 }
 
+restart_open_webui() {
+    log "Restarting open-webui to pick up the new configuration"
+    compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
+    wait_for_health_warning pi-open-webui 90 2 || true
+}
+
 main() {
     changed=0
 
@@ -704,8 +710,7 @@ main() {
         return 0
     fi
 
-    wait_for_cmd 60 2 container_is_healthy pi-open-webui ||
-        log_warn "Timed out waiting for pi-open-webui to be healthy"
+    wait_for_health_warning pi-open-webui 60 2 || true
 
     _key="$(read_api_key "$GATEWAY_KEY_FILE")" || _key=""
     if [ -z "$_key" ]; then
@@ -812,10 +817,7 @@ main() {
     if [ "$(admin_present)" != "t" ]; then
         log "no Open WebUI account yet; leaving the rest to the next run"
         [ "$changed" = "1" ] || return 0
-        log "Restarting open-webui to pick up the new configuration"
-        compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
-        wait_for_cmd 90 2 container_is_healthy pi-open-webui ||
-            log_warn "Timed out waiting for pi-open-webui to be healthy"
+        restart_open_webui
         return 0
     fi
 
@@ -847,11 +849,7 @@ main() {
     fi
 
     [ "$changed" = "1" ] || return 0
-
-    log "Restarting open-webui to pick up the new configuration"
-    compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
-    wait_for_cmd 90 2 container_is_healthy pi-open-webui ||
-        log_warn "Timed out waiting for pi-open-webui to be healthy"
+    restart_open_webui
 }
 
 main "$@"

@@ -694,17 +694,22 @@ wait_for_cmd() {
 }
 
 # wait_for_cmd with the hooks' usual logging: the wait at debug, a timeout as
-# an error.
-# Usage: wait_until <what> <max_retries> <interval_seconds> <command...>
+# an error - or a warning with --warn, for a wait the caller can do without.
+# Usage: wait_until [--warn] <what> <max_retries> <interval_seconds> <command...>
 wait_until() {
-    local _what="$1"
+    local _timed_out=log_error _what=""
+    if [ "$1" = --warn ]; then
+        _timed_out=log_warn
+        shift
+    fi
+    _what="$1"
     shift
     log_debug "Waiting for $_what..."
     if wait_for_cmd "$@"; then
         log_debug "Done waiting for $_what"
         return 0
     fi
-    log_error "Timed out waiting for $_what"
+    "$_timed_out" "Timed out waiting for $_what"
     return 1
 }
 
@@ -725,6 +730,12 @@ wait_for_container() {
 # Usage: wait_for_health <name> [max_retries] [interval_seconds]
 wait_for_health() {
     wait_until "$1 to be healthy" "${2:-120}" "${3:-2}" container_is_healthy "$1"
+}
+
+# The same, for a caller that carries on regardless: a timeout is a warning.
+# Usage: wait_for_health_warning <name> [max_retries] [interval_seconds]
+wait_for_health_warning() {
+    wait_until --warn "$1 to be healthy" "${2:-120}" "${3:-2}" container_is_healthy "$1"
 }
 
 # Prowlarr's API key, from the host copy of its config.xml rather than through
@@ -967,8 +978,7 @@ ensure_authelia_oidc_materials() {
     if container_is_running "pi-authelia"; then
         log "Restarting Authelia to apply OIDC client updates"
         if compose restart authelia >/dev/null; then
-            wait_for_cmd "$max_retries" "$interval" container_is_healthy pi-authelia ||
-                log_warn "Timed out waiting for pi-authelia to be healthy"
+            wait_for_health_warning pi-authelia "$max_retries" "$interval" || true
         else
             log_warn "Failed to restart Authelia automatically"
         fi
