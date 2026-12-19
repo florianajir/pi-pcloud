@@ -427,4 +427,10 @@ ok "an empty answer fails"                 "$(to_replace hskey-api-fixtureKeyA1-
 docker() { return 1; }
 ok "an unreachable Headscale fails"        "$(to_replace hskey-api-fixtureKeyA1-secret)" "1 "
 
+# --- arr_api_key_from_xml ------------------------------------------------------
+
+ok "an *arr config.xml yields its key" \
+    "$(printf '<Config>\n  <Port>9696</Port>\n  <ApiKey>0123abcd</ApiKey>\n</Config>\n' | arr_api_key_from_xml)" 0123abcd
+ok "a config with no key yields nothing" "$(printf '<Config></Config>\n' | arr_api_key_from_xml)" ""
+
 finish

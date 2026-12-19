@@ -862,7 +862,10 @@ main() {
         rotate_qbittorrent
         rotate_shelfmark
         rotate_aiostreams
-        rotate_arr_download_client Prowlarr pi-prowlarr 9696 "$(prowlarr_api_key)"
+        # From the container: the host config.xml is 0600 for Prowlarr's PUID,
+        # which need not be the operator's uid.
+        rotate_arr_download_client Prowlarr pi-prowlarr 9696 \
+            "$(docker exec pi-prowlarr cat /config/config.xml 2>/dev/null | arr_api_key_from_xml)"
         rotate_kapowarr
         rotate_arr_download_client Lidarr pi-lidarr 8686 \
             "$(read_env_value_from_file "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)"

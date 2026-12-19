@@ -748,8 +748,12 @@ prowlarr_api_key() {
     local config_file=""
     config_file="$(resolve_data_location_path)/prowlarr/config.xml"
     [ -r "$config_file" ] || return 0
-    grep -oE '<ApiKey>[^<]+</ApiKey>' "$config_file" 2>/dev/null \
-        | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n'
+    arr_api_key_from_xml <"$config_file"
+}
+
+# The <ApiKey> of an *arr config.xml read on stdin, or nothing.
+arr_api_key_from_xml() {
+    grep -oE '<ApiKey>[^<]+</ApiKey>' 2>/dev/null | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n'
 }
 
 # Mint a 1-year Headscale API key. Headscale's json output moved the key
