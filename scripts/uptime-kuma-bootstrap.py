@@ -59,8 +59,10 @@ KEEP_DATA_PERIOD_DAYS = 90
 # Monitors read container state through socket-proxy, never the socket itself.
 DOCKER_HOST = {"name": "Local Docker", "dockerType": "tcp", "dockerDaemon": "tcp://socket-proxy:2375"}
 
-# Ceiling on the wait for the server to announce which login path applies.
-LOGIN_MODE_WAIT_SECONDS = 15
+# Ceiling on Kuma's afterLogin, which sends every monitor's heartbeats and stats
+# before it emits autoLogin or answers a login: over 15 s on an instance that
+# had just been recreated.
+LOGIN_WAIT_SECONDS = 120
 
 # ntfy notification tiers. All four publish to the same topic (the "monitoring"
 # topic granted to the uptime-kuma ntfy user by scripts/ntfy-pre-start.sh); only
@@ -400,6 +402,21 @@ def parse_enabled_services(raw):
     return services or None
 
 
+def login_mode_of(announced):
+    """The login path the server announced: "setup", "auto", "login", or None yet.
+
+    Kuma ends every connection with autoLogin (auth disabled) or loginRequired,
+    and sends setup before either on a fresh instance.
+    """
+    if "setup" in announced:
+        return "setup"
+    if "autoLogin" in announced:
+        return "auto"
+    if "loginRequired" in announced:
+        return "login"
+    return None
+
+
 def route_service(subdomain):
     """Compose service that owns the `route <subdomain>` monitor."""
     return ROUTE_SERVICES.get(subdomain, subdomain)
@@ -443,30 +460,22 @@ class UptimeKumaBootstrap:
         self.url = url
         self.timeout = timeout
         self.sio = socketio.Client(logger=False, engineio_logger=False)
-        self._connected = threading.Event()
-        self._auto_logged_in = threading.Event()
-        self._need_setup = threading.Event()
+        self._announced = set()
         self._ready = threading.Event()
 
         self.docker_hosts = []
         self.notifications = []
         self.monitors = {}
 
-        self.sio.on("connect", self._on_connect)
-        self.sio.on("autoLogin", self._on_auto_login)
-        self.sio.on("setup", self._on_setup)
+        for event in ("setup", "autoLogin", "loginRequired"):
+            self.sio.on(event, lambda *_, event=event: self._announced.add(event))
         self.sio.on("dockerHostList", self._on_docker_host_list)
         self.sio.on("notificationList", self._on_notification_list)
         self.sio.on("monitorList", self._on_monitor_list)
 
-    def _on_connect(self):
-        self._connected.set()
-
-    def _on_auto_login(self, *args):
-        self._auto_logged_in.set()
-
-    def _on_setup(self, *args):
-        self._need_setup.set()
+    @property
+    def login_mode(self):
+        return login_mode_of(self._announced)
 
     def _on_docker_host_list(self, data):
         if isinstance(data, list):
@@ -495,7 +504,6 @@ class UptimeKumaBootstrap:
         while time.time() < deadline:
             try:
                 self.sio.connect(self.url, transports=["websocket"], wait_timeout=self.timeout)
-                self._connected.wait(timeout=self.timeout)
                 self._wait_for_login_mode()
                 return
             except Exception as e:
@@ -505,28 +513,25 @@ class UptimeKumaBootstrap:
         sys.exit(1)
 
     def _wait_for_login_mode(self):
-        """Wait for autoLogin (auth disabled) or setup (fresh instance).
+        """Wait for the server to announce the login path, never guess it from silence.
 
-        Both arrive on the server's own schedule, and a container that has just
-        been recreated routinely takes longer than a flat sleep: falling through
-        early means attempting the password login, which is not the intended
-        path once auth is disabled, and that exits the bootstrap. An instance
-        with auth still enabled emits neither event, so this is a ceiling rather
-        than a wait.
+        Not monitorList, which comes first: the docker host and notification
+        lists reconciled here come between it and autoLogin.
         """
-        deadline = time.time() + LOGIN_MODE_WAIT_SECONDS
+        deadline = time.time() + LOGIN_WAIT_SECONDS
         while time.time() < deadline:
-            if self._auto_logged_in.is_set() or self._need_setup.is_set():
+            if self.login_mode:
                 return
             time.sleep(0.2)
-        log(f"No autoLogin or setup within {LOGIN_MODE_WAIT_SECONDS}s; assuming auth is enabled")
+        log_error(f"Uptime Kuma sent neither autoLogin nor loginRequired within {LOGIN_WAIT_SECONDS}s")
+        sys.exit(1)
 
     def disconnect(self):
         with contextlib.suppress(Exception):
             self.sio.disconnect()
 
     def wait_ready(self):
-        """Wait for monitorList event (signals all data has been sent).
+        """Wait for the monitorList event.
 
         Fatal, not a warning: without that event self.monitors stays empty, and
         every ensure_* below then takes its "does not exist yet" branch and adds
@@ -539,7 +544,7 @@ class UptimeKumaBootstrap:
                 "every monitor). Retry on the next start.")
             sys.exit(1)
 
-    def _call(self, event, *args):
+    def _call(self, event, *args, timeout=None):
         """Emit a Socket.IO event and wait for the callback response.
 
         Multiple arguments are sent as a tuple (Socket.IO array).
@@ -555,7 +560,7 @@ class UptimeKumaBootstrap:
         # python-socketio sends multiple args via a tuple as the data param
         data = args[0] if len(args) == 1 else args if args else None
         self.sio.emit(event, data, callback=callback)
-        if not done.wait(timeout=self.timeout):
+        if not done.wait(timeout=timeout or self.timeout):
             raise TimeoutError(f"Timeout waiting for {event} response")
         return result.get("data", {})
 
@@ -573,48 +578,33 @@ class UptimeKumaBootstrap:
         """Login with username and password.
         Server signature: login(data, callback) where data={username, password}
         """
-        r = self._call("login", {"username": username, "password": password})
+        r = self._call("login", {"username": username, "password": password}, timeout=LOGIN_WAIT_SECONDS)
         if not r.get("ok"):
             raise Exception(r.get("msg", "Login failed"))
         log_debug(f"Logged in as {username}")
         return r
 
     def setup_or_login(self, username, password):
-        """Setup initial account or login with existing credentials."""
-        if self._auto_logged_in.is_set():
+        """Take the login path the server announced on connect."""
+        if self.login_mode == "auto":
             log_debug("Auto-logged in (auth disabled)")
-            self.wait_ready()
-            return
-
-        if self._need_setup.is_set():
-            log("Fresh instance detected, creating admin account")
-            self.setup(username, password)
-            # Reconnect after setup to get proper auth context
-            self.disconnect()
-            time.sleep(2)
-            self._reset_state()
-            self.connect()
-            if not self._auto_logged_in.is_set():
+        else:
+            if self.login_mode == "setup":
+                log("Fresh instance detected, creating admin account")
+                self.setup(username, password)
+            # Kuma's reset-password CLI cannot take the new password from a pipe
+            # (its second prompt finds readline closed), and its flag puts it on
+            # argv: a refused password is the operator's to reset.
+            try:
                 self.login(username, password)
-            self.wait_ready()
-            return
-
-        try:
-            self.login(username, password)
-            self.wait_ready()
-        except Exception as e:
-            log(f"Login failed: {e}")
-            sys.exit(1)
-
-    def _reset_state(self):
-        """Reset all event flags and data for reconnection."""
-        self._connected.clear()
-        self._auto_logged_in.clear()
-        self._need_setup.clear()
-        self._ready.clear()
-        self.docker_hosts = []
-        self.notifications = []
-        self.monitors = {}
+            except Exception as e:
+                log_error(f"Uptime Kuma's own sign-in is on and refuses {username} with "
+                    f"UPTIME_KUMA_ADMIN_PASSWORD ({e}), so auth cannot be turned off. "
+                    "Reset the password to that value with `docker exec -it pi-uptime-kuma "
+                    "npm run reset-password`, or sign in and use Settings > Security > "
+                    "Disable Auth, then rerun scripts/uptime-kuma-bootstrap.sh.")
+                sys.exit(1)
+        self.wait_ready()
 
     def get_settings(self):
         """Return the general settings dict."""
@@ -654,7 +644,7 @@ class UptimeKumaBootstrap:
         comes back from getSettings("general") and cannot be compared there; the
         autoLogin event is the reliable signal.
         """
-        return self._auto_logged_in.is_set()
+        return self.login_mode == "auto"
 
     def disable_auth(self, password):
         """Disable built-in auth (Authelia handles authentication)."""

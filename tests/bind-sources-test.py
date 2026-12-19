@@ -7,15 +7,15 @@ Owners other than the runner's own cannot be applied without root, so the
 ownership the plan computes is checked on the plan for those, on disk for the
 runner's own uid, and through a recorded os.chown for an existing install."""
 
-import contextlib
 import importlib.util
-import io
 import json
 import os
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+
+from testlib import exit_and_stderr
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -73,14 +73,7 @@ def run(config, project, data):
     step.compose = lambda *args: SimpleNamespace(returncode=0, stdout=json.dumps(config))
     step.PROJECT_DIR = project
     step.resolve_data_location_path = lambda: data
-    stderr = io.StringIO()
-    code = 0
-    with contextlib.redirect_stderr(stderr):
-        try:
-            step.main()
-        except SystemExit as error:
-            code = error.code or 0
-    return code, stderr.getvalue()
+    return exit_and_stderr(step.main)
 
 
 with tempfile.TemporaryDirectory() as tmp:

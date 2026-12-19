@@ -5,7 +5,9 @@ A suite run as `python3 tests/<suite>.py` has tests/ on its path, so it can
 is the suite's.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -33,6 +35,18 @@ def finish():
     print(f"{SUITE}: {_passed} passed, {_failed} failed")
     if _failed:
         sys.exit(1)
+
+
+def exit_and_stderr(function):
+    """function() run to its end or to sys.exit: (exit status, what it wrote to stderr)."""
+    stderr = io.StringIO()
+    code = 0
+    with contextlib.redirect_stderr(stderr):
+        try:
+            function()
+        except SystemExit as error:
+            code = error.code or 0
+    return code, stderr.getvalue()
 
 
 def load_script(name):

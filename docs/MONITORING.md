@@ -75,6 +75,8 @@ A container that keeps hitting its `mem_limit` and drops page cache to stay unde
 
 `scripts/uptime-kuma-bootstrap.sh` creates and converges every monitor, group and notification on each start; to reshape the instance, edit `scripts/uptime-kuma-bootstrap.py` and re-run it. Monitors of a service disabled in `COMPOSE_PROFILES` are paused, not deleted, and resumed when it is enabled again; a monitor paused by hand is resumed on the next start while its service is enabled. The script runs in a throwaway `pi-uptime-kuma-bootstrap:local` container built from `config/uptime-kuma/`, because Uptime Kuma takes its settings over Socket.IO only.
 
+Uptime Kuma's own sign-in is off, since Authelia guards the route. On a fresh instance the bootstrap creates the `ADMIN_USER` account with `UPTIME_KUMA_ADMIN_PASSWORD` from `config/ntfy/ntfy.env`, then turns the sign-in off; Kuma checks that password only while its sign-in is on. If the sign-in has been turned back on and refuses it, the bootstrap stops and names the two ways out: `npm run reset-password` in the container, or *Settings → Security → Disable Auth*.
+
 The image is the `-slim` variant (SQLite, no Chromium): a *Real Browser* monitor added by hand needs a remote browser configured in the UI.
 
 ### Groups are blast radius, not theme

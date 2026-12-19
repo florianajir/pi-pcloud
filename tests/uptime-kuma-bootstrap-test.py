@@ -1,16 +1,29 @@
 #!/usr/bin/env python3
-"""Which compose service scripts/uptime-kuma-bootstrap.py files each container
-under: a container it cannot place gets no monitor."""
+"""scripts/uptime-kuma-bootstrap.py: which compose service each container is
+filed under (a container it cannot place gets no monitor), and which login path
+it takes on the events Uptime Kuma announces."""
 
 import sys
 import tempfile
 import types
 from pathlib import Path
 
-from testlib import check, finish, load_script
+from testlib import check, exit_and_stderr, finish, load_script
 
-# Imported for the client only, and installed only in the bootstrap's image.
-sys.modules.setdefault("socketio", types.ModuleType("socketio"))
+
+class FakeClient:
+    """socketio.Client, which is installed only in the bootstrap's image."""
+
+    def __init__(self, **_):
+        self.handlers = {}
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+
+socketio = types.ModuleType("socketio")
+socketio.Client = FakeClient
+sys.modules.setdefault("socketio", socketio)
 bootstrap = load_script("uptime-kuma-bootstrap.py")
 
 COMPOSE = """\
@@ -35,7 +48,7 @@ volumes:
 """
 
 
-def main():
+def check_container_services():
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "compose").mkdir()
         (Path(tmp) / "compose" / "compose-core.yaml").write_text(COMPOSE, encoding="utf-8")
@@ -45,6 +58,58 @@ def main():
     check(found.get("pi-commented") == "commented", f"a key followed by a comment: {found}")
     check("pi-lookalike" not in found, f"a key under an x- block is no service: {found}")
     check(list(found) == ["pi-plain", "pi-anchored", "pi-commented"], f"in file order: {list(found)}")
+
+
+def announced_by(*events):
+    """A client after the server sent these events, through its registered handlers."""
+    api = bootstrap.UptimeKumaBootstrap("http://kuma.invalid")
+    for event in events:
+        api.sio.handlers[event]()
+    return api
+
+
+def login_calls(api, refused):
+    """The calls setup_or_login makes, its exit status and its log."""
+    calls = []
+
+    def login(*_):
+        calls.append("login")
+        if refused:
+            raise Exception("authIncorrectCreds")
+
+    api.setup = lambda *_: calls.append("setup")
+    api.login = login
+    api.wait_ready = lambda: calls.append("wait_ready")
+    status, logged = exit_and_stderr(lambda: api.setup_or_login("admin", "password"))
+    return calls, status, logged
+
+
+# (events announced, password refused, mode, calls made, exit status, why)
+LOGIN_PATHS = [
+    (("autoLogin",), True, "auto", ["wait_ready"], 0,
+        "auth disabled never tries the password, which may have drifted"),
+    (("setup", "loginRequired"), False, "setup", ["setup", "login", "wait_ready"], 0,
+        "a fresh instance gets its admin, then signs in on the same connection"),
+    (("loginRequired",), False, "login", ["login", "wait_ready"], 0, "auth enabled signs in"),
+    (("loginRequired",), True, "login", ["login"], 1, "a refused password stops the bootstrap"),
+]
+
+
+def check_login_paths():
+    check(announced_by().login_mode is None, "nothing announced yet is no mode, however long it takes")
+    for events, refused, mode, expected, expected_status, why in LOGIN_PATHS:
+        api = announced_by(*events)
+        check(api.login_mode == mode, f"{events}: mode {api.login_mode}, not {mode}")
+        check(api.auth_already_disabled() == (mode == "auto"), f"{events}: auth disabled only after autoLogin")
+        calls, status, logged = login_calls(api, refused)
+        check(calls == expected and status == expected_status, f"{why}: {calls}, exit {status}")
+        if status:
+            check("reset-password" in logged, f"  and says how to recover: {logged}")
+
+
+def main():
+    check_container_services()
+    check_login_paths()
     finish()
 
 
