@@ -4,8 +4,8 @@ directories it creates, whom it gives each to, what it leaves alone, and that a
 second run changes nothing. No docker: the render is handed to it.
 
 Owners other than the runner's own cannot be applied without root, so the
-ownership the plan computes is checked on the plan for those, and on disk for
-the runner's own uid."""
+ownership the plan computes is checked on the plan for those, on disk for the
+runner's own uid, and through a recorded os.chown for an existing install."""
 
 import contextlib
 import importlib.util
@@ -132,6 +132,35 @@ with tempfile.TemporaryDirectory() as tmp:
     code, logged = run(config, project, data)
     check(code == 0, f"the second run succeeds (exit {code})")
     check(logged == "", f"and has nothing to do or say: {logged!r}")
+
+    # --- an existing install ------------------------------------------------------
+    # os.chown recorded rather than run, so the hand-over is checked without root.
+    print("an existing install")
+    installed = tmp / "installed"
+    for path in ("taken/inside", "taken/dumps", "mine"):
+        (installed / path).mkdir(parents=True)
+    (installed / "taken" / "file").write_text("x")
+    existing = {
+        "services": {
+            "taker": {"user": "4242:4343", "volumes": [bind(installed / "taken")]},
+            "backup": {"volumes": [bind(installed / "taken" / "dumps")]},
+            "keeper": {"user": f"{me[0]}:{me[1]}", "volumes": [bind(installed / "mine")]},
+        }
+    }
+    chowned = []
+    real_chown = os.chown
+    os.chown = lambda path, uid, gid: chowned.append(Path(path))
+    try:
+        code, logged = run(existing, project, installed)
+    finally:
+        os.chown = real_chown
+    taken = installed / "taken"
+    check(code == 0, f"a run over existing directories succeeds (exit {code}): {logged}")
+    check(chowned == [taken], f"only the declared writer's own directory is handed over: {chowned}")
+    check(taken / "inside" not in chowned and taken / "file" not in chowned, "by itself, never what is in it")
+    check(taken / "dumps" not in chowned, "nor one a writer with no user binds itself")
+    check(installed / "mine" not in chowned, "nor one that already belongs to its writer")
+    check(f"Handing {taken}" in logged, "and the hand-over is logged")
 
     # A directory it cannot create is a failure, not a warning.
     (data / "locked").mkdir()
