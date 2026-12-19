@@ -49,6 +49,7 @@ from pilib import (
     PROJECT_DIR,
     container_is_running,
     die,
+    docker,
     fix_ownership,
     get_env_value,
     log,
@@ -168,10 +169,6 @@ def breaches_of(email: str) -> dict[str, dict] | None:
 # --- Accounts ---
 
 
-def docker(*args: str, timeout: float = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
-
-
 def claimed_accounts(ndjson: str) -> dict[str, dict]:
     """{profile URL: account} from a maigret ndjson report: claimed accounts
     only, without the data maigret extracted from the page."""
@@ -201,12 +198,12 @@ def scan(username: str, label: str) -> dict[str, dict] | None:
             "exec", CONTAINER, "maigret", username, "-J", "ndjson", "-fo", out,
             "--no-color", "--no-progressbar", "--no-recursion", timeout=SCAN_TIMEOUT,
         )  # fmt: skip
-        report = docker("exec", CONTAINER, "cat", f"{out}/report_{username}_ndjson.json")
+        report = docker("exec", CONTAINER, "cat", f"{out}/report_{username}_ndjson.json", timeout=120)
         return claimed_accounts(report.stdout) if report.returncode == 0 else None
     except subprocess.TimeoutExpired:
         return None
     finally:
-        docker("exec", CONTAINER, "rm", "-rf", out)
+        docker("exec", CONTAINER, "rm", "-rf", out, timeout=120)
 
 
 # --- What is known, and what is news ---

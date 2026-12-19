@@ -22,6 +22,8 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
+from testlib import labels_of
+
 # The pre-start step itself, so BIND judges a render by the rules that apply it.
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -141,13 +143,6 @@ def yaml_files(base):
     is the blind spot rather than the fix for it.
     """
     return sorted([*base.glob("*.yaml"), *base.glob("*.yml")])
-
-
-def labels_of(service):
-    labels = service.get("labels") or {}
-    if isinstance(labels, list):
-        return dict(item.split("=", 1) for item in labels if "=" in item)
-    return labels
 
 
 def bytes_of(value):

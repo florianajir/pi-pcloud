@@ -1,11 +1,12 @@
 #!/bin/sh
 # `make check-env`: every required variable is set in .env, to a value Docker
-# Compose's .env parser passes through unmangled.
+# Compose's .env parser passes through unmangled, and every required line exists.
 #
-#   check-env.sh          check the required variables
-#   check-env.sh --list   print their names, for install.sh's prompts
+#   check-env.sh           check both
+#   check-env.sh --list    print the required variables, for install.sh's prompts
+#   check-env.sh --lines   print the keys whose line must exist, possibly empty
 #
-# The list lives here and nowhere else: install.sh prompts for exactly what this
+# Both lists live here and nowhere else: install.sh prompts for exactly what this
 # check enforces. The reader and the safety rule come from lib.sh, which
 # install.sh's prompt also calls - a second copy here would let the installer
 # and this check disagree the moment either is tightened.
@@ -19,6 +20,11 @@ set -eu
 
 REQUIRED_ENV_VARS='HOST_NAME TIMEZONE EMAIL ADMIN_USER PASSWORD HOST_LAN_IP
 CLOUDFLARE_DNS_API_TOKEN CLOUDFLARE_ZONE_ID'
+
+# Empty is a choice (core services only, no IPv6 prefix, no hairpin address); a
+# missing line is one never made, and wan-allowlist-sync.sh rewrites the last
+# two in place rather than appending them.
+REQUIRED_ENV_LINES='COMPOSE_PROFILES HOST_LAN_SUBNET6 WAN_HAIRPIN_IP'
 
 check_required_vars() {
     local var="" value="" missing=0
@@ -34,6 +40,12 @@ check_required_vars() {
             missing=1
         fi
     done
+    for var in $REQUIRED_ENV_LINES; do
+        if ! grep -q "^$var=" "$ENV_FILE"; then
+            echo "  ❌ $var is missing (copy its line from .env.dist; it may stay empty)"
+            missing=1
+        fi
+    done
     [ "$missing" -eq 0 ] || exit 1
     echo "✔ Required .env variables OK"
 }
@@ -41,5 +53,6 @@ check_required_vars() {
 case "$*" in
     "") check_required_vars ;;
     --list) printf '%s\n' $REQUIRED_ENV_VARS ;;
-    *) die "usage: $(basename "$0") [--list]" ;;
+    --lines) printf '%s\n' $REQUIRED_ENV_LINES ;;
+    *) die "usage: $(basename "$0") [--list | --lines]" ;;
 esac

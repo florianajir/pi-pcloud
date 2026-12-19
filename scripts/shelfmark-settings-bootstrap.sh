@@ -45,10 +45,9 @@ read_json() {
     #
     # The emptiness test has to be the shell's, not jq's: `jq -e` reports success
     # on empty input, because "no values out" is not an error to it - only a
-    # parse failure is. So a missing file used to fall through as the empty
-    # string, apply() then compared "" against the "" jq echoes back for it, and
-    # every tab whose file did not exist yet was silently reported as already
-    # current. Only tabs Shelfmark had already written were ever reconciled.
+    # parse failure is. A missing file would fall through as the empty string,
+    # apply() would compare "" against the "" jq echoes back for it, and every
+    # tab whose file did not exist yet would be reported as already current.
     #
     # Absent is a legitimate {} (Shelfmark has not written that tab yet), but an
     # exec that *failed* is not: treating it as {} makes the merge write back a
@@ -279,11 +278,11 @@ configure_googlebooks() {
 # filters on two-letter codes (its data/book-languages.json) while
 # DEFAULT_LANGUAGE is a BCP 47 tag.
 #
-# Here rather than in shelfmark.env, where it used to be, because this is the
-# one search setting whose own field description promises "Users can override
-# this for their own account" - and an environment value wins over exactly that
-# (core/config.py get checks is_value_from_env before any per-account override),
-# so rendering it there silently froze the language for everyone.
+# Here rather than in shelfmark.env because this is the one search setting
+# whose own field description promises "Users can override this for their own
+# account" - and an environment value wins over exactly that (core/config.py
+# get checks is_value_from_env before any per-account override), so rendering
+# it there would freeze the language for everyone.
 #
 # Seeded, never reconciled: only an unset value is filled, so changing
 # DEFAULT_LANGUAGE later does not reach back and overwrite a language somebody

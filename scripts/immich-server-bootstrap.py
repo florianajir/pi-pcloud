@@ -18,13 +18,11 @@ person with a key is skipped.
 """
 
 import hashlib
-import os
 import secrets
 import subprocess
 
 import pilib
 from pilib import (
-    OPENCLAW_UID,
     assistant_people,
     assistant_secret_dir,
     die,
@@ -67,13 +65,8 @@ def key_answer(secret):
     """200 when the key works, 401/403 when Immich refuses it, 0 when it did
     not answer."""
     try:
-        proc = subprocess.run(
-            ["docker", "exec", "-i", CONTAINER, "node", "--input-type=module", "-e", TRY_KEY],
-            input=secret,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
+        proc = pilib.docker(
+            "exec", "-i", CONTAINER, "node", "--input-type=module", "-e", TRY_KEY, input=secret, timeout=120
         )
     except subprocess.TimeoutExpired:
         return 0
@@ -111,10 +104,7 @@ def mint_key(person, key_file):
             log_warn(f"could not write {person['agent']}'s Immich key: {exc.strerror}")
         else:
             # Already 0600: write_file_atomic writes through mkstemp.
-            try:
-                os.chown(key_file, OPENCLAW_UID, OPENCLAW_UID)
-            except OSError:
-                log_warn(f"could not hand {person['agent']}'s Immich key to the gateway's uid; it cannot read it")
+            pilib.hand_to_gateway(key_file, f"{person['agent']}'s Immich key")
             log(f"Minted {person['agent']}'s Immich key for the assistant")
             return True
     # A key that is not kept is dropped: the next run mints another, and they

@@ -10,13 +10,37 @@
 pass=0
 fail=0
 
+# The counters, for a result none of the assertions below can phrase. failed
+# prints its message, if given; any detail goes on the lines after it.
+# Usage: passed | failed [message]
+passed() {
+    pass=$((pass + 1))
+}
+
+failed() {
+    fail=$((fail + 1))
+    [ "$#" -eq 0 ] || printf 'FAIL %s\n' "$1"
+}
+
 # Usage: ok <description> <got> <want>
 ok() {
     if [ "$2" = "$3" ]; then
-        pass=$((pass + 1))
+        passed
     else
-        fail=$((fail + 1))
-        printf 'FAIL %s\n  got  [%s]\n  want [%s]\n' "$1" "$2" "$3"
+        failed "$1"
+        printf '  got  [%s]\n  want [%s]\n' "$2" "$3"
+    fi
+}
+
+# Passes when the command succeeds; its output is left as it is.
+# Usage: check <description> <command> [args...]
+check() {
+    _check_description="$1"
+    shift
+    if "$@"; then
+        passed
+    else
+        failed "$_check_description"
     fi
 }
 

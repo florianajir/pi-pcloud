@@ -2,12 +2,11 @@
 # Manage optional pi-pcloud services through Docker Compose profiles.
 #
 # Every optional service in compose/*.yaml carries a profile named after itself
-# (plus the catch-all "all"); COMPOSE_PROFILES in .env selects which run. A
-# missing line means everything (pre-profiles installs); an explicitly empty
-# value means core-only, matching what docker compose does with it.
-# Enabled-ness is computed with `docker compose config --services` under the
-# current selection, which is authoritative and handles coupled profiles
-# (e.g. qbittorrent auto-enabling gluetun) for free.
+# (plus the catch-all "all"); COMPOSE_PROFILES in .env selects which run. An
+# empty or missing value means core-only, as in docker compose. Enabled-ness
+# is computed with `docker compose config --services` under the current
+# selection, which is authoritative and handles coupled profiles (e.g.
+# qbittorrent auto-enabling gluetun) for free.
 #
 # Subcommands:
 #   list               List optional services and whether each is enabled
@@ -44,10 +43,6 @@ failed_hooks=""
 
 is_dry_run() { [ "${DRY_RUN:-0}" = "1" ]; }
 
-has_profiles_line() {
-    grep -qE '^COMPOSE_PROFILES=' "$ENV_FILE"
-}
-
 # Every declared profile except the catch-all "all", one per line, sorted.
 known_profiles() {
     compose config --profiles | grep -v '^all$' | sort
@@ -63,15 +58,10 @@ in_lines() {
     printf '%s\n' "$1" | grep -qx "$2"
 }
 
-# "all" written out as the explicit list it stands for, from <known-profiles>.
-explicit_all() {
-    printf '%s\n' "$1" | paste -sd, -
-}
-
 # Shared with rollback_profiles below, so restoring a value cannot drift from
 # writing one.
 put_profiles_line() {
-    if has_profiles_line; then
+    if grep -qE '^COMPOSE_PROFILES=' "$ENV_FILE"; then
         sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=$(sed_escape "$1")|" "$ENV_FILE"
     else
         printf 'COMPOSE_PROFILES=%s\n' "$1" >> "$ENV_FILE"
@@ -95,17 +85,12 @@ write_profiles() {
 # `make config` sees nothing left to do. Armed before the write, disarmed once
 # the containers are up.
 #
-# "absent:" is not "value:": no COMPOSE_PROFILES line at all means everything
-# enabled (a pre-profiles install), which an empty line does not.
+# Holds "=<value>" while armed, so an empty selection is still one to put back.
 _profiles_backup=""
 
 arm_profiles_rollback() {
     if is_dry_run; then return 0; fi
-    if has_profiles_line; then
-        _profiles_backup="value:$(get_env_value_clean COMPOSE_PROFILES)"
-    else
-        _profiles_backup="absent:"
-    fi
+    _profiles_backup="=$(get_env_value_clean COMPOSE_PROFILES)"
     trap 'rollback_profiles' EXIT INT TERM
 }
 
@@ -122,14 +107,7 @@ rollback_profiles() {
     # usually 0 - and exiting 0 from a run that just undid its own .env write
     # reports the enable as done. Reaching here at all means it was not.
     [ "$_rc" -ne 0 ] || _rc=1
-    case "$_profiles_backup" in
-        absent:)
-            sed -i '/^COMPOSE_PROFILES=/d' "$ENV_FILE"
-            ;;
-        value:*)
-            put_profiles_line "${_profiles_backup#value:}"
-            ;;
-    esac
+    put_profiles_line "${_profiles_backup#=}"
     _profiles_backup=""
     echo "↩️  Restored the previous COMPOSE_PROFILES in $(basename "$ENV_FILE")" >&2
     exit "$_rc"
@@ -276,7 +254,7 @@ dependents_of() {
 # Usage: apply_selection <profiles> <enabled-before> [on|off <service>]
 apply_selection() {
     new_profiles="$1"
-    if ! has_profiles_line || [ "$(get_env_value_clean COMPOSE_PROFILES)" != "$new_profiles" ]; then
+    if [ "$(get_env_value_clean COMPOSE_PROFILES)" != "$new_profiles" ]; then
         arm_profiles_rollback
         write_profiles "$new_profiles"
     fi
@@ -746,24 +724,15 @@ EOF
 
 # The tick state a picker run should start from: what is enabled today.
 current_enabled() {
-    if has_profiles_line; then
-        services_for_profiles "$(get_env_value_clean COMPOSE_PROFILES)"
-    else
-        services_for_profiles all
-    fi
+    services_for_profiles "$(get_env_value_clean COMPOSE_PROFILES)"
 }
 
 # --- Subcommands ---
 
 cmd_list() {
     require_env_file
-    if has_profiles_line; then
-        profiles="$(get_env_value_clean COMPOSE_PROFILES)"
-        echo "🧩 Optional services (COMPOSE_PROFILES=${profiles:-<empty: core only>})"
-    else
-        profiles=all
-        echo "🧩 Optional services (no COMPOSE_PROFILES line in .env = all)"
-    fi
+    profiles="$(get_env_value_clean COMPOSE_PROFILES)"
+    echo "🧩 Optional services (COMPOSE_PROFILES=${profiles:-<empty: core only>})"
     known="$(known_profiles)"
     enabled="$(services_for_profiles "$profiles")"
     for svc in $known; do
@@ -783,12 +752,7 @@ cmd_enable() {
     validate_service "$svc" enable "$known"
     # Captured before the write: apply_selection diffs the effective sets.
     was_enabled="$(current_enabled)"
-    if has_profiles_line; then
-        current="$(get_env_value_clean COMPOSE_PROFILES)"
-    else
-        echo "ℹ️  No COMPOSE_PROFILES line in .env (= everything enabled): writing the explicit list first"
-        current="$(explicit_all "$known")"
-    fi
+    current="$(get_env_value_clean COMPOSE_PROFILES)"
     case ",$current," in
         ,all,) new=all; echo "ℹ️  COMPOSE_PROFILES=all: every service is already enabled" ;;
         ,,) new="$svc" ;;
@@ -805,14 +769,10 @@ cmd_disable() {
     known="$(known_profiles)"
     validate_service "$svc" disable "$known"
     was_enabled="$(current_enabled)"
-    if has_profiles_line; then
-        current="$(get_env_value_clean COMPOSE_PROFILES)"
-    else
-        current=all
-    fi
+    current="$(get_env_value_clean COMPOSE_PROFILES)"
     if [ "$current" = "all" ]; then
-        echo "ℹ️  COMPOSE_PROFILES was '$current' (= everything enabled): writing the explicit list first"
-        current="$(explicit_all "$known")"
+        echo "ℹ️  COMPOSE_PROFILES was 'all' (= everything enabled): writing the explicit list first"
+        current="$(printf '%s\n' "$known" | paste -sd, -)"
     fi
     new="$(printf '%s\n' "$current" | tr ',' '\n' | grep -vx "$svc" | paste -sd, - || true)"
     [ -n "$new" ] || echo "⚠️  COMPOSE_PROFILES is now empty: only core services will run"

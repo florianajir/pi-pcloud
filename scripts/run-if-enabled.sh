@@ -11,10 +11,8 @@
 #
 # A service is enabled when the comma-separated COMPOSE_PROFILES list contains
 # "all" or the exact service name (no substring matching; spaces around
-# entries are tolerated). A defined-but-empty value disables every optional
-# service, matching what docker compose does with it (core-only). Only when
-# COMPOSE_PROFILES is defined nowhere (an install predating per-service
-# profiles) is everything treated as enabled.
+# entries are tolerated). An empty or missing value disables every optional
+# service, matching what docker compose does with it (core-only).
 #
 # More than one service may be named, because COMPOSE_PROFILES records what was
 # *asked for* while compose starts more: a service listing another's name in its
@@ -40,13 +38,11 @@ service="$1"
 shift
 
 profiles="${COMPOSE_PROFILES-}"
-defined="${COMPOSE_PROFILES+x}"
 
 # Fallback: COMPOSE_PROFILES not exported at all -> read the project .env.
-if [ -z "$defined" ]; then
+if [ -z "${COMPOSE_PROFILES+x}" ]; then
     env_file="$(cd "$(dirname "$0")/.." && pwd)/.env"
-    if [ -f "$env_file" ] && grep -q '^COMPOSE_PROFILES=' "$env_file"; then
-        defined=x
+    if [ -f "$env_file" ]; then
         profiles="$(grep '^COMPOSE_PROFILES=' "$env_file" | tail -n1 | cut -d'=' -f2- | tr -d '\r')"
         # Strip optional surrounding quotes.
         case "$profiles" in
@@ -94,8 +90,7 @@ service_enabled() {
     return 1
 }
 
-# COMPOSE_PROFILES defined nowhere -> legacy install, everything enabled.
-if [ -z "$defined" ] || service_enabled "$profiles" "$service"; then
+if service_enabled "$profiles" "$service"; then
     [ "$#" -gt 0 ] || exit 0
     exec "$@"
 fi

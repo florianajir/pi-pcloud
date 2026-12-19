@@ -143,7 +143,7 @@ jobs:
           set -euo pipefail
           if ! git diff --quiet "${BASE_SHA}...HEAD" -- \
               compose/compose-ai.yaml config/openclaw/ scripts/openclaw-pre-start.py \
-              scripts/pilib.py tests/openclaw-config-contract.py tests/openclaw-fake-upstream.mjs \
+              scripts/pilib.py tests/openclaw-config-contract.py tests/openclaw-fake-upstream.mjs tests/testlib.py \
               config/system-tools/app.py; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
@@ -186,7 +186,7 @@ jobs:
           set -euo pipefail
           if [ -n "$(git diff --name-only -G 'soxoj/maigret' "${BASE_SHA}...HEAD" -- compose/)" ] \
               || ! git diff --quiet "${BASE_SHA}...HEAD" -- \
-                config/openclaw/plugins/maigret/ tests/maigret-api-contract.py; then
+                config/openclaw/plugins/maigret/ tests/maigret-api-contract.py tests/testlib.py; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
@@ -269,8 +269,8 @@ jobs:
           HOST_LAN_SUBNET6=
           WAN_HAIRPIN_IP=
           EOF
-          # The same line a real install carries, so run-if-enabled.sh gates the
-          # hooks below on the selection rather than on its legacy fallback.
+          # The same line a real install carries: without it, compose and
+          # run-if-enabled.sh run the core services only.
           echo "COMPOSE_PROFILES=${COMPOSE_PROFILES}" >> .env
           rm -rf /tmp/pi-pcloud-ci-data
 

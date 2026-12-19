@@ -131,37 +131,6 @@ def get_env_value(key: str) -> str:
     return read_env_value_from_file(ENV_FILE, key)
 
 
-def upsert_env_value(path, key: str, value: str) -> None:
-    """Set `key` in a KEY=VALUE file, replacing the first match and dropping any
-    later duplicate, appending if absent.
-
-    The shell version routed the value through awk's ENVIRON rather than -v,
-    because awk expands escape sequences in a -v assignment and would rewrite a
-    '\\n' or '\\t' inside a token on its way into the file. Nothing here
-    interprets the value at all, which is the point.
-    """
-    path = Path(path)
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        lines = []
-
-    prefix = key + "="
-    out: list[str] = []
-    done = False
-    for line in lines:
-        if line.startswith(prefix):
-            if not done:
-                out.append(prefix + value)
-                done = True
-            continue
-        out.append(line)
-    if not done:
-        out.append(prefix + value)
-
-    write_file_atomic(path, "".join(line + "\n" for line in out))
-
-
 def is_truthy(value: str) -> bool:
     """lib.sh's is_truthy. It does not strip, because .env values cannot carry
     surrounding whitespace (env_value_is_safe rejects them at the prompt); strip
@@ -214,6 +183,14 @@ def write_file_atomic(path, content: str) -> None:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+
+
+def read_stripped(path) -> str:
+    """A file's content, stripped; "" when it is missing or unreadable."""
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def safe_chmod(mode: int, path) -> None:
@@ -275,14 +252,38 @@ def has_secret_file(path) -> bool:
 # --- Docker ---
 
 
+def docker(
+    *args: str, input: str | None = None, env: dict | None = None, timeout: float | None = 600
+) -> subprocess.CompletedProcess:
+    """One docker CLI call, its output captured as text and its status left to
+    the caller, its stdin `input` or nothing - never the operator's terminal.
+    Raises subprocess.TimeoutExpired past `timeout`: the hooks run under a
+    oneshot unit with no TimeoutStartSec, where a call that never returns would
+    hang the whole start."""
+    return subprocess.run(
+        ["docker", *args],
+        input=input,
+        stdin=subprocess.DEVNULL if input is None else None,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=timeout,
+        check=False,
+    )
+
+
 def _docker_stdout(args: list[str]) -> str:
+    """The call's stdout, "" when it fails, cannot start or times out."""
     try:
-        proc = subprocess.run(
-            ["docker", *args], capture_output=True, text=True, check=False
-        )
-    except OSError:
+        proc = docker(*args)
+    except (OSError, subprocess.TimeoutExpired):
         return ""
     return proc.stdout if proc.returncode == 0 else ""
+
+
+def docker_inspect(target: str, fmt: str) -> str:
+    """One field of `docker inspect`, "" when the target does not exist."""
+    return _docker_stdout(["inspect", "--format", fmt, target]).strip()
 
 
 def container_is_running(name: str) -> bool:
@@ -304,27 +305,29 @@ def container_env_value(container: str, key: str) -> str:
     return value
 
 
-def wait_for_container(name: str, max_retries: int = 120, interval: float = 2) -> bool:
-    log_debug(f"Waiting for {name} container to appear...")
+def container_is_healthy(name: str) -> bool:
+    return docker_inspect(name, "{{if .State.Health}}{{.State.Health.Status}}{{end}}") == "healthy"
+
+
+def wait_until(what: str, ready, max_retries: int, interval: float) -> bool:
+    """lib.sh's wait_until: `ready()` retried, the wait logged at debug and a
+    timeout as an error."""
+    log_debug(f"Waiting for {what}...")
     for _ in range(max_retries):
-        if container_is_running(name):
-            log_debug(f"{name} container is running")
+        if ready():
+            log_debug(f"Done waiting for {what}")
             return True
         time.sleep(interval)
-    log_error(f"{name} container did not start in time")
+    log_error(f"Timed out waiting for {what}")
     return False
+
+
+def wait_for_container(name: str, max_retries: int = 120, interval: float = 2) -> bool:
+    return wait_until(f"the {name} container", lambda: container_is_running(name), max_retries, interval)
 
 
 def wait_for_health(name: str, max_retries: int = 120, interval: float = 2) -> bool:
-    log_debug(f"Waiting for {name} health status...")
-    fmt = "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}"
-    for _ in range(max_retries):
-        if _docker_stdout(["inspect", "--format", fmt, name]).strip() == "healthy":
-            log_debug(f"{name} container is healthy")
-            return True
-        time.sleep(interval)
-    log_error(f"{name} container did not become healthy in time")
-    return False
+    return wait_until(f"{name} to be healthy", lambda: container_is_healthy(name), max_retries, interval)
 
 
 def postgres_sql(database: str, sql: str, **variables: str) -> subprocess.CompletedProcess:
@@ -334,20 +337,20 @@ def postgres_sql(database: str, sql: str, **variables: str) -> subprocess.Comple
     args = [arg for name, value in variables.items() for arg in ("-v", f"{name}={value}")]
     # `docker exec`, not `docker compose exec`, which loads the whole project
     # on every call.
-    return subprocess.run(
-        ["docker", "exec", "-i", "pi-postgres", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1",
-         *args, "-U", "postgres", "-d", database],
-        input=sql, capture_output=True, text=True, check=False,
+    return docker(
+        "exec", "-i", "pi-postgres", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1",
+        *args, "-U", "postgres", "-d", database, input=sql,
     )  # fmt: skip
 
 
-def compose(*args: str, check: bool = False) -> subprocess.CompletedProcess:
+def compose(*args: str, check: bool = False, timeout: float | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["docker", "compose", *args],
         cwd=str(PROJECT_DIR),
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
+        timeout=timeout,
         check=check,
     )
 
@@ -393,16 +396,10 @@ def _address_answering(name: str, *containers: str) -> str:
     # Not _docker_stdout: one missing or stopped container fails the whole
     # inspect, and the others' lines are still the answer.
     try:
-        out = subprocess.run(
-            ["docker", "inspect", "--type", "container", "--format", fmt % DOCKER_CURL_NETWORK, *containers],
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        ).stdout
-    except OSError:
+        proc = docker("inspect", "--type", "container", "--format", fmt % DOCKER_CURL_NETWORK, *containers)
+    except (OSError, subprocess.TimeoutExpired):
         return ""
-    for line in out.splitlines():
+    for line in proc.stdout.splitlines():
         address, *names = line.split() or [""]
         if name in names:
             return address
@@ -573,6 +570,31 @@ def matrix_account_exists(user_id: str) -> bool:
 # The OpenClaw image's `node` user: the gateway reads the per-person secrets
 # minted for it as this uid.
 OPENCLAW_UID = 1000
+# Where the gateway's state volume is mounted in its image.
+OPENCLAW_STATE_DIR = "/home/node/.openclaw"
+
+
+def gateway_image_and_volume(container: str) -> tuple[str, str]:
+    """The gateway's image and state volume, for a throwaway container of the
+    one on the other."""
+    fields = docker_inspect(
+        container,
+        '{{.Config.Image}} {{range .Mounts}}{{if eq .Destination "' + OPENCLAW_STATE_DIR + '"}}{{.Name}}{{end}}{{end}}',
+    ).split()
+    if len(fields) != 2:
+        die(f"cannot read the image or the state volume of {container}")
+    return fields[0], fields[1]
+
+
+def hand_to_gateway(path, what: str) -> bool:
+    """Give the gateway's uid a file or directory it reads. Only a warning when
+    that fails: the gateway cannot read that one, and the run goes on."""
+    try:
+        os.chown(path, OPENCLAW_UID, OPENCLAW_UID)
+    except OSError:
+        log_warn(f"could not hand {what} to the gateway's uid ({OPENCLAW_UID}); it cannot read it")
+        return False
+    return True
 
 
 def assistant_secret_dir(plugin: str):

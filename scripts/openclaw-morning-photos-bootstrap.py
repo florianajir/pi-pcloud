@@ -60,13 +60,7 @@ def morning_photos_command(agent, room_id, timezone):
 def create_job(agent, room_id, timezone):
     """The job's id, or "" when it could not be created."""
     try:
-        proc = subprocess.run(
-            ["docker", "exec", CONTAINER, *morning_photos_command(agent, room_id, timezone)],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
+        proc = pilib.docker("exec", CONTAINER, *morning_photos_command(agent, room_id, timezone), timeout=120)
     except subprocess.TimeoutExpired:
         log_warn(f"creating {agent}'s morning photos timed out")
         return ""

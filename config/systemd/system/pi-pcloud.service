@@ -8,10 +8,6 @@ Wants=pi-pcloud-authelia-ntfy.service
 [Service]
 Type=oneshot
 WorkingDirectory=__PROJECT_PATH__
-# Back-compat default for installs whose .env predates per-service profiles
-# (no COMPOSE_PROFILES line): enable everything. A COMPOSE_PROFILES line in
-# .env overrides this (EnvironmentFile= wins over Environment=).
-Environment=COMPOSE_PROFILES=all
 EnvironmentFile=__PROJECT_PATH__/.env
 # The macvlan parent, not a literal eth0: on any other interface this silently
 # did nothing (the leading `-` hides the failure) and Tailscale lost the UDP GRO

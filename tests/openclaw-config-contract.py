@@ -50,7 +50,6 @@ candidate image can be checked before the bump is committed:
 
 import ast
 import copy
-import importlib.util
 import io
 import json
 import os
@@ -65,13 +64,12 @@ import urllib.parse
 from datetime import UTC, datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-_spec = importlib.util.spec_from_file_location("openclaw_pre_start", ROOT / "scripts" / "openclaw-pre-start.py")
-pre_start = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(pre_start)
+from testlib import ensure_image, load_script, pinned_image
 
-CONFIG_PATH = f"{pre_start.STATE_DIR}/openclaw.json"
+ROOT = Path(__file__).resolve().parent.parent
+pre_start = load_script("openclaw-pre-start.py")
+
+CONFIG_PATH = f"{pre_start.OPENCLAW_STATE_DIR}/openclaw.json"
 SECRET_ENV = [pre_start.GATEWAY_PASSWORD, pre_start.MATRIX_PASSWORD, pre_start.LLM_KEY]
 PLUGINS_DIR = ROOT / "config" / "openclaw" / "plugins"
 # The mounts compose gives the gateway, without which the Nextcloud plugin's
@@ -161,31 +159,6 @@ FIXTURES = {
         },
     ),
 }
-
-
-def pinned_image():
-    image = os.environ.get("OPENCLAW_CONTRACT_IMAGE", "")
-    if image:
-        return image
-    compose = ["docker", "compose", "--env-file", "/dev/null", "-f", str(ROOT / "compose.yaml")]
-    rendered = subprocess.run(
-        [*compose, "config", "--format", "json"],
-        env={**os.environ, "COMPOSE_PROFILES": "openclaw", "DATA_LOCATION": "/nonexistent/openclaw-contract"},
-        capture_output=True,
-        text=True,
-    )
-    try:
-        return json.loads(rendered.stdout)["services"]["openclaw"]["image"]
-    except (json.JSONDecodeError, KeyError):
-        sys.exit("openclaw-config-contract: could not read the openclaw image from compose.yaml")
-
-
-def ensure_image(image):
-    if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0:
-        return
-    print(f"pulling {image}")
-    if subprocess.run(["docker", "pull", "-q", image], capture_output=True).returncode != 0:
-        sys.exit(f"openclaw-config-contract: could not pull {image}")
 
 
 def docker_args(env=(), entrypoint="node", mounts=MOUNTS, network="none"):
@@ -1153,11 +1126,7 @@ def check_immich(image):
     return False
 
 
-_morning_spec = importlib.util.spec_from_file_location(
-    "openclaw_morning_photos", ROOT / "scripts" / "openclaw-morning-photos-bootstrap.py"
-)
-morning_photos = importlib.util.module_from_spec(_morning_spec)
-_morning_spec.loader.exec_module(morning_photos)
+morning_photos = load_script("openclaw-morning-photos-bootstrap.py")
 
 
 def check_search_reply(image):
@@ -1493,8 +1462,9 @@ def check_voice_replies(image):
     write_summary(image, lines)
     return False
 
+
 def main():
-    image = pinned_image()
+    image = pinned_image("openclaw", "OPENCLAW_CONTRACT_IMAGE")
     ensure_image(image)
     print(f"checking against {image}; doctor takes about a minute per config", flush=True)
     imports_ok = check_image_imports(image)

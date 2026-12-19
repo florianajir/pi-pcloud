@@ -35,18 +35,17 @@ generates the key this hands over. Idempotent.
 """
 
 import json
-import os
 import secrets
 
 from pilib import (
-    OPENCLAW_UID,
+    OPENCLAW_STATE_DIR,
     PROJECT_DIR,
     assistant_people,
     die,
     fix_ownership,
     get_env_value,
+    hand_to_gateway,
     log,
-    log_warn,
     read_env_value_from_file,
     resolve_data_location_path,
     safe_chmod,
@@ -54,10 +53,7 @@ from pilib import (
     write_file_atomic,
 )
 
-STATE_DIR = "/home/node/.openclaw"
 BOT_LOCALPART = "assistant"
-# The image's `node` user.
-CONTAINER_UID = OPENCLAW_UID
 # config/openclaw/plugins, and the Nextcloud app passwords, Immich API keys and
 # Paperless tokens openclaw-bootstrap.py, immich-server-bootstrap.py and
 # paperless-bootstrap.py hand over, as compose/compose-ai.yaml mounts them.
@@ -69,7 +65,7 @@ PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
 # The family room's agent and the room openclaw-bootstrap.py created for it.
 FAMILY_AGENT = "family"
 FAMILY_ROOM_FILE = "family-room.json"
-FAMILY_WORKSPACE = f"{STATE_DIR}/workspaces/{FAMILY_AGENT}"
+FAMILY_WORKSPACE = f"{OPENCLAW_STATE_DIR}/workspaces/{FAMILY_AGENT}"
 # LLDAP's admin group, which openclaw-bootstrap.py caches beside people.json.
 ADMINS_FILE = "admins.json"
 # A message that starts with the bot's name wakes it, besides Element's
@@ -177,7 +173,7 @@ def agents_for(people, server_name, family_room):
     entries = {
         person["agent"]: {
             "name": person.get("name") or person["id"],
-            "workspace": f"{STATE_DIR}/workspaces/{person['agent']}",
+            "workspace": f"{OPENCLAW_STATE_DIR}/workspaces/{person['agent']}",
             **family_memory,
         }
         for person in people
@@ -377,7 +373,7 @@ def tts_prefs_path(agent_id):
     """`//tts on|off` writes this file. Shared by default, so one person's
     `//tts on` would speak every reply of every agent; each agent gets its
     own, and the family room's agent the room's."""
-    return f"{STATE_DIR}/settings/tts-{agent_id}.json"
+    return f"{OPENCLAW_STATE_DIR}/settings/tts-{agent_id}.json"
 
 
 def metrics_export():
@@ -555,7 +551,7 @@ def render_config(
                 # The curated knowledge base, checked out read-only by
                 # scripts/openclaw-sync.py. Outside every workspace, so the
                 # file tools (workspaceOnly) cannot write it.
-                "extraPaths": [f"{STATE_DIR}/knowledge"],
+                "extraPaths": [f"{OPENCLAW_STATE_DIR}/knowledge"],
             }
         },
         "skills": {
@@ -806,10 +802,7 @@ def ensure_plugin_dir(data_dir, name):
         # Already handed to the container's uid by an earlier root run.
         return
     for path in [token_dir, *tokens]:
-        try:
-            os.chown(path, CONTAINER_UID, CONTAINER_UID)
-        except OSError:
-            log_warn(f"could not chown {path} to {CONTAINER_UID}; the gateway cannot read it")
+        if not hand_to_gateway(path, str(path)):
             return
 
 

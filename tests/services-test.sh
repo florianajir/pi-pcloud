@@ -93,7 +93,7 @@ PATH="$WORK/bin:$PATH"
 export PATH
 
 # Run a subcommand against a .env holding <selection>; "none" writes no
-# COMPOSE_PROFILES line at all (a pre-profiles install).
+# COMPOSE_PROFILES line at all.
 run_rc() {
     if [ "$1" = none ]; then
         : >"$ENV_FILE"
@@ -150,6 +150,7 @@ contains "  then stopping the container"      "$out" "docker compose stop kavita
 
 run_rc none enable kavita
 ok       "enable with no line succeeds"       "$rc" 0
+ok       "  selecting only that service"      "$(written)" "kavita"
 contains "  and starts the service"           "$out" "docker compose up -d kavita"
 contains "  naming its mem_limit as the ceiling" "$out" "1.0G ceiling · never run on this host"
 

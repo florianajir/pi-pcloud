@@ -60,16 +60,6 @@ qb_curl() {
     docker exec "$QB_CONTAINER" curl -sS "$@"
 }
 
-wait_for_qbittorrent() {
-    log_debug "Waiting for qBittorrent WebUI to be ready..."
-    if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" qb_curl -f "$QB_API/app/webapiVersion"; then
-        log_debug "qBittorrent WebUI is ready"
-        return 0
-    fi
-    log_error "qBittorrent WebUI did not become ready in time"
-    return 1
-}
-
 # Prints the value of <key> in the [<section>] of the INI document on stdin. By
 # section, because a key name recurs across them: [Network] has a proxy Username.
 ini_value() {
@@ -218,7 +208,7 @@ ensure_library_categories() {
 }
 
 main() {
-    wait_for_qbittorrent
+    wait_until "the qBittorrent WebUI" "$MAX_RETRIES" "$RETRY_INTERVAL" qb_curl -f "$QB_API/app/webapiVersion"
 
     local username password
     username="$(get_env_value ADMIN_USER)"
