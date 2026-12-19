@@ -19,15 +19,12 @@ env_value() {
   printf '%s' "$val"
 }
 
-# Shared S3 credentials (fall back to legacy BACKREST_S3_* for backward compat)
+# Shared S3 credentials
 S3_ENDPOINT="$(env_value S3_ENDPOINT)"
 S3_BUCKET="$(env_value S3_BUCKET)"
 S3_ACCESS_KEY_ID="$(env_value S3_ACCESS_KEY_ID)"
-[ -n "$S3_ACCESS_KEY_ID" ] || S3_ACCESS_KEY_ID="$(env_value BACKREST_S3_ACCESS_KEY_ID)"
 S3_SECRET_ACCESS_KEY="$(env_value S3_SECRET_ACCESS_KEY)"
-[ -n "$S3_SECRET_ACCESS_KEY" ] || S3_SECRET_ACCESS_KEY="$(env_value BACKREST_S3_SECRET_ACCESS_KEY)"
 S3_REGION="$(env_value S3_REGION)"
-[ -n "$S3_REGION" ] || S3_REGION="$(env_value BACKREST_S3_REGION)"
 [ -n "$S3_REGION" ] || S3_REGION="fr-par"
 
 # Backrest-specific (derive URI from shared S3 vars if not set explicitly)
@@ -36,8 +33,7 @@ if [ -z "${BACKREST_S3_URI}" ] && [ -n "${S3_ENDPOINT}" ] && [ -n "${S3_BUCKET}"
   BACKREST_S3_URI="s3:${S3_ENDPOINT}/${S3_BUCKET}/restic"
 fi
 BACKREST_S3_REPO_PASSWORD="$(env_value BACKREST_S3_REPO_PASSWORD)"
-BACKREST_INSTANCE="$(env_value BACKREST_INSTANCE)"
-[ -n "$BACKREST_INSTANCE" ] || BACKREST_INSTANCE="$(env_value HOST_NAME)"
+BACKREST_INSTANCE="$(env_value HOST_NAME)"
 [ -n "$BACKREST_INSTANCE" ] || BACKREST_INSTANCE="$(hostname 2>/dev/null || echo pi-pcloud)"
 
 # --- Local .env repository on the data disk ---
