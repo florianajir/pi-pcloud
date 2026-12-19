@@ -219,10 +219,10 @@ out="$(run open-webui)"
 contains "a hook gated on two profiles runs on either" "$out" "HOOK agentgateway-pre-start.sh"
 lacks    "and still gates an unrelated service"        "$out" "HOOK kavita-pre-start.sh"
 
-# A .env with no COMPOSE_PROFILES line is a pre-profiles install: everything is
-# enabled, matching the unit's Environment=COMPOSE_PROFILES=all fallback.
+# No COMPOSE_PROFILES line is core-only too, as in docker compose.
 out="$(run none)"
-contains "no line at all means everything"    "$out" "HOOK prowlarr-pre-start.sh"
+contains "core hooks run with no line"        "$out" "HOOK ntfy-pre-start.sh"
+lacks    "no line selects no optional service" "$out" "HOOK prowlarr-pre-start.sh"
 
 # A verbatim .env read hands back the quotes; unstripped, the selection matches
 # nothing while --remove-orphans deletes the containers.

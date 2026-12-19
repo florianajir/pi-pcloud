@@ -34,6 +34,11 @@ check_required_vars() {
             missing=1
         fi
     done
+    # Empty is a choice (core services only); a missing line is one never made.
+    if ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE"; then
+        echo "  ❌ COMPOSE_PROFILES is missing (copy its line from .env.dist; empty runs only the core services)"
+        missing=1
+    fi
     [ "$missing" -eq 0 ] || exit 1
     echo "✔ Required .env variables OK"
 }

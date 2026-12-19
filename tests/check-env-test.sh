@@ -21,13 +21,14 @@ cp "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/check-env.sh" "$APP/scripts/"
 # shellcheck source=tests/testlib.sh
 . "$(dirname "$0")/testlib.sh"
 
-# Every required variable except PASSWORD, which each case below supplies.
+# Every required variable except PASSWORD, which each case below supplies, and
+# an empty COMPOSE_PROFILES.
 write_env() {
     for var in $(sh "$REPO_DIR/scripts/check-env.sh" --list); do
         [ "$var" != PASSWORD ] || continue
         printf '%s=placeholder-value\n' "$var"
     done >"$APP/.env"
-    printf 'PASSWORD=%s\n' "$1" >>"$APP/.env"
+    printf 'COMPOSE_PROFILES=\nPASSWORD=%s\n' "$1" >>"$APP/.env"
 }
 
 # run_check: accept or reject, with the command's output left in $WORK/out.
@@ -68,6 +69,13 @@ grep -v '^HOST_NAME=' "$APP/.env" >"$APP/.env.tmp"
 mv "$APP/.env.tmp" "$APP/.env"
 ok       "a missing variable is refused" "$(run_check)" reject
 contains "  by name"                     "$(cat "$WORK/out")" "HOST_NAME is not set or empty"
+
+# COMPOSE_PROFILES may be empty (the cases above), but not missing.
+write_env 'hunter2'
+grep -v '^COMPOSE_PROFILES=' "$APP/.env" >"$APP/.env.tmp"
+mv "$APP/.env.tmp" "$APP/.env"
+ok       "a missing COMPOSE_PROFILES is refused" "$(run_check)" reject
+contains "  by name"                             "$(cat "$WORK/out")" "COMPOSE_PROFILES is missing"
 
 # check-env is useless if it cannot reach the rule it enforces.
 write_env 'hunter2'
