@@ -221,9 +221,12 @@ main() {
 
     if [ "$HEADPLANE_OIDC_KEY_UPDATED" -eq 1 ]; then
         log "Restarting Headplane container to apply OIDC Headscale API key..."
-        docker restart pi-headplane >/dev/null 2>&1 || true
-        log "Headplane restarted"
-        [ -z "$HEADPLANE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADPLANE_REPLACED_KEY_ID"
+        if docker restart pi-headplane >/dev/null 2>&1; then
+            log "Headplane restarted"
+            [ -z "$HEADPLANE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADPLANE_REPLACED_KEY_ID"
+        else
+            log_warn "could not restart Headplane; it applies the new key on its next start, and the key it replaces lapses on its own"
+        fi
     fi
 
     if ! wait_for_container "pi-tailscale" "$MAX_RETRIES" "$RETRY_INTERVAL"; then

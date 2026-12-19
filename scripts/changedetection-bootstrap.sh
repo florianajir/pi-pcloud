@@ -6,7 +6,8 @@
 # it wants the token the datastore mints on its first start.
 #
 # The *system default* only, the one a new watch inherits; a per-watch URL still
-# wins. POST appends and de-duplicates, so a hand-edited list keeps its entries.
+# wins. The list is written back whole, so a hand-edited one keeps its other
+# entries and only an ntfy URL to the same route under an older token is dropped.
 #
 # A post-start hook (scripts/run-hooks.sh). Idempotent.
 

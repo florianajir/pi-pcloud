@@ -289,8 +289,10 @@ rotate_backrest_auth() {
     run_script backrest-pre-start.sh >/dev/null || fail "backrest-pre-start.sh failed"
     recreate_enabled backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || fail "backrest did not become healthy"
+    # Not fatal: the hook also fails on unrelated widgets (a Headscale key), while
+    # backrest already runs on the new password. The check below is the gate.
     run_script homepage-widgets-bootstrap.sh >/dev/null ||
-        fail "homepage-widgets-bootstrap.sh failed"
+        log_warn "homepage-widgets-bootstrap.sh reported a failure; checking Homepage's Backrest copy"
     check_backrest_auth || fail "Homepage's copy still disagrees after the bootstrap"
 }
 
@@ -718,6 +720,7 @@ rotate_ntfy() {
     [ -s "${PROJECT_DIR}/config/ntfy/ntfy.env" ] || fail "ntfy.env was not recreated"
     # Shelfmark's token reaches it through an env file of its own, rendered here.
     if service_enabled shelfmark; then
+        backup_path "${PROJECT_DIR}/config/shelfmark/shelfmark.env"
         run_script shelfmark-pre-start.sh >/dev/null || fail "shelfmark-pre-start.sh failed"
     fi
     recreate_enabled ntfy backrest uptime-kuma shelfmark ||

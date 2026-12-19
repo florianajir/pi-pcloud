@@ -57,6 +57,13 @@ DATABASES="$(postgres_backed_services)"
 # that SSO logins fail for the duration; established sessions and the network
 # itself are untouched.
 WRITER_CONTAINERS="pi-immich pi-immich-machine-learning pi-nextcloud pi-authelia pi-lldap pi-open-webui pi-vaultwarden pi-freshrss pi-forgejo pi-paperless pi-backrest"
+# A database whose container is missing above would keep writing past its dump.
+for db in $DATABASES; do
+    case " $WRITER_CONTAINERS " in
+        *" pi-$db "*) ;;
+        *) die "no writer container listed for database $db: add pi-$db to WRITER_CONTAINERS" ;;
+    esac
+done
 
 while [ "$#" -gt 0 ]; do
     case "$1" in

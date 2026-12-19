@@ -752,7 +752,9 @@ HEADSCALE_API_KEY_RENEW_DAYS=30
 # Usage: headscale_api_key_to_replace <key>
 headscale_api_key_to_replace() {
     local _list=""
-    _list="$(docker exec pi-headscale "${HEADSCALE_BIN:-headscale}" apikeys list --output json 2>/dev/null)" || {
+    # An empty answer must fail here: jq reads no input as no key to replace.
+    _list="$(docker exec pi-headscale "${HEADSCALE_BIN:-headscale}" apikeys list --output json 2>/dev/null)" &&
+        [ -n "$_list" ] || {
         log_error "could not list Headscale's API keys"
         return 1
     }

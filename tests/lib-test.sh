@@ -291,6 +291,8 @@ HEADSCALE_LIST='{"api_keys": [{"id": 4, "prefix": "hskey-api-fixtureKeyB2-***"}]
 ok "a list of another shape fails"         "$(to_replace hskey-api-fixtureKeyB2-secret)" "1 "
 HEADSCALE_LIST='[{"id": 8, "prefix": "***"}]'
 ok "an empty prefix matches nothing"       "$(to_replace hskey-api-fixtureKeyB2-secret)" "1 "
+HEADSCALE_LIST=''
+ok "an empty answer fails"                 "$(to_replace hskey-api-fixtureKeyA1-secret)" "1 "
 docker() { return 1; }
 ok "an unreachable Headscale fails"        "$(to_replace hskey-api-fixtureKeyA1-secret)" "1 "
 

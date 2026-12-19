@@ -285,7 +285,10 @@ main() {
 
     if [ "$CHANGED" -eq 1 ] && container_is_running "pi-homepage"; then
         log "Secret(s) changed; restarting Homepage to pick them up..."
-        docker restart pi-homepage >/dev/null 2>&1 || log_warn "Failed to restart Homepage"
+        if ! docker restart pi-homepage >/dev/null 2>&1; then
+            log_warn "Failed to restart Homepage; any Headscale key it replaces lapses on its own"
+            HEADSCALE_REPLACED_KEY_ID=""
+        fi
     fi
     [ -z "$HEADSCALE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADSCALE_REPLACED_KEY_ID"
 
