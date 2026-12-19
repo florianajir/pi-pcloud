@@ -46,6 +46,8 @@ case "${1:-}" in
     up) echo "docker compose $*"; exit 0 ;;
     *) exit 1 ;;
 esac
+# A selection compose refuses, for the case that checks it is put back.
+[ "${COMPOSE_PROFILES-}" != refused ] || exit 1
 awk -v mode="${1:-}" -v selection="${COMPOSE_PROFILES-all}" '
     function flush() {
         if (svc == "") return
@@ -107,6 +109,34 @@ written() {
     printf '%s\n' "$out" | sed -n 's/^DRY-RUN: would write to .*: COMPOSE_PROFILES=//p' | tail -n1
 }
 
+# The hooks a dry run named, in the order it named them.
+ran() {
+    printf '%s\n' "$1" | sed -nE 's/^DRY-RUN: ([a-z0-9-]+\.(sh|py))$/\1/p'
+}
+
+# Every hook run-hooks.sh declares, in the order a boot with everything
+# selected runs them.
+declared_hooks="$(ran "$(for phase in pre-start post-start; do
+    COMPOSE_PROFILES=all HOOKS_SKIP="" sh "$WORK/scripts/run-hooks.sh" "$phase" --dry-run 2>&1
+done)")"
+# The live section stubs exactly these, so an empty list would run real hooks.
+[ -n "$declared_hooks" ] || {
+    echo "FAIL run-hooks.sh --dry-run named no hook" >&2
+    exit 1
+}
+
+# "in order" when a dry run named at least two hooks, in the order run-hooks.sh
+# declares them; otherwise the hooks it named, so an empty run cannot pass.
+hooks_order() {
+    _ran="$(ran "$1")"
+    if [ "$(printf '%s\n' "$_ran" | grep -c .)" -ge 2 ] &&
+        [ "$_ran" = "$(printf '%s\n' "$declared_hooks" | grep -xF "$_ran")" ]; then
+        echo "in order"
+    else
+        printf '%s\n' "$_ran" | tr '\n' ' '
+    fi
+}
+
 # --- "all" is expanded to the explicit list ----------------------------------
 #
 # A disable on a default install writes out what "all" stands for, minus the
@@ -132,6 +162,21 @@ ok       "enable open-webui succeeds"          "$rc" 0
 contains "  and runs the dependency's hook"    "$out" "agentgateway-pre-start.sh"
 contains "  starting both"                     "$out" "agentgateway open-webui"
 
+# Hooks run in run-hooks.sh's order, not in the order of the services they
+# belong to: OpenClaw starts five services with it, and its render reads what
+# the Matrix and gateway hooks declared before it write.
+run_rc beszel enable openclaw
+ok       "enable openclaw succeeds"            "$rc" 0
+ok       "  runs its hooks in run-hooks.sh's order" "$(hooks_order "$out")" "in order"
+contains "  the Matrix ones included"          "$out" "DRY-RUN: tuwunel-pre-start.sh"
+contains "  and OpenClaw's render"             "$out" "DRY-RUN: openclaw-pre-start.py"
+
+# A hook is picked by its gate, so a service another of its profiles starts runs
+# its hooks only if the gate names that profile too (compose-invariants.py's
+# GATE check holds every entry to it).
+run_rc beszel enable n8n-runners
+contains "enable n8n-runners configures the n8n it starts" "$out" "n8n-pre-start.sh"
+
 # Grafana's OIDC client secret is written by authelia-pre-start.sh, not by a
 # hook of its own, and compose bind-mounts that one file straight into the
 # container. Without the always-on hooks running here, enabling grafana left the
@@ -145,6 +190,8 @@ contains "  pulling prometheus in with it"     "$out" "grafana"
 ok       "  before the container is created" \
     "$(printf '%s\n' "$out" | grep -nE 'authelia-pre-start\.sh|docker compose up -d' \
         | head -n1 | grep -c 'authelia-pre-start')" 1
+ok       "  first of all the hooks" \
+    "$(ran "$out" | head -n1)" "authelia-pre-start.sh"
 
 # Every optional service's Homepage widget key is minted by homepage's own
 # bootstrap rather than the service's, so enabling changedetection without
@@ -153,12 +200,21 @@ run_rc beszel enable changedetection
 ok       "enable changedetection succeeds"      "$rc" 0
 contains "  runs its own bootstrap"             "$out" "changedetection-bootstrap.sh"
 contains "  and homepage's widget bootstrap"    "$out" "homepage-widgets-bootstrap.sh"
-contains "  then Grafana's, which reloads keys"  "$out" "grafana-bootstrap.sh"
 ok "  after the container is started" \
     "$(printf '%s\n' "$out" \
         | grep -nE 'homepage-widgets-bootstrap\.sh|docker compose up -d' \
         | head -n1 | grep -c 'docker compose up -d')" 1
 lacks    "  and not Uptime Kuma's, which is off" "$out" "uptime-kuma-bootstrap.sh"
+lacks    "  nor Grafana's, which is off too"     "$out" "grafana-bootstrap.sh"
+
+# Grafana reads some of those keys once, at start, so it is restarted onto a
+# key minted for the service just enabled.
+run_rc beszel,grafana enable changedetection
+contains "with Grafana on, its bootstrap reloads the new key" "$out" "grafana-bootstrap.sh"
+ok "  once the widget bootstrap has minted it" \
+    "$(printf '%s\n' "$out" \
+        | grep -nE 'homepage-widgets-bootstrap\.sh|grafana-bootstrap\.sh' \
+        | head -n1 | grep -c 'homepage-widgets')" 1
 
 # Uptime Kuma pauses the monitors of services COMPOSE_PROFILES leaves out, so
 # the newly enabled one stays paused until its bootstrap reconciles them.
@@ -173,14 +229,43 @@ ok "its own bootstrap is not run twice" \
     "$(printf '%s\n' "$out" | grep -c 'uptime-kuma-bootstrap\.sh')" 1
 
 # The same reconciliation on the way out: a monitor left active against a
-# container that was just removed alerts as down until something pauses it.
+# container that was removed alerts as down until something pauses it, so it is
+# paused before the container goes.
 run_rc changedetection,uptime-kuma disable changedetection
 ok       "disable changedetection succeeds"          "$rc" 0
 contains "  reconciles the monitors too"             "$out" "uptime-kuma-bootstrap.sh"
-ok "  after the container is removed" \
+ok "  before the container is stopped" \
     "$(printf '%s\n' "$out" \
-        | grep -nE 'uptime-kuma-bootstrap\.sh|docker compose rm' \
-        | head -n1 | grep -c 'docker compose rm')" 1
+        | grep -nE 'uptime-kuma-bootstrap\.sh|docker compose stop' \
+        | head -n1 | grep -c 'uptime-kuma-bootstrap')" 1
+
+# Run again once .env no longer names it, the same disable finishes the job: a
+# first run that wrote the line and then failed on a hook or the stop left the
+# container up, and running the command again is what that failure says to do.
+run_rc uptime-kuma disable changedetection
+ok       "disable again after the write succeeds"    "$rc" 0
+contains "  still reconciling the monitors"          "$out" "uptime-kuma-bootstrap.sh"
+contains "  and stopping the container"              "$out" "docker compose stop changedetection"
+
+# A disable stops what only the disabled service's profile started: gluetun
+# runs for qbittorrent, agentgateway and searxng for open-webui.
+run_rc qbittorrent disable qbittorrent
+ok       "disable qbittorrent succeeds"        "$rc" 0
+contains "  stopping gluetun with it"          "$out" "docker compose stop gluetun qbittorrent"
+run_rc open-webui disable open-webui
+contains "disable open-webui stops what it started" "$out" \
+    "docker compose stop agentgateway open-webui searxng"
+
+# ...and keeps what an enabled service still starts, rather than stopping a
+# container another one cannot run without.
+run_rc gluetun,qbittorrent disable gluetun
+ok       "disable gluetun under qbittorrent succeeds" "$rc" 0
+ok       "  taking it out of COMPOSE_PROFILES"  "$(written)" "qbittorrent"
+lacks    "  without stopping anything"          "$out" "docker compose stop"
+contains "  and says why"                       "$out" "gluetun keeps running"
+run_rc qbittorrent disable gluetun
+lacks    "  nor on a second run"                "$out" "docker compose stop"
+lacks    "  which restarts nothing either"      "$out" "docker compose up"
 
 # config/postgres/init-databases.sh only runs on a fresh PGDATA, so a
 # Postgres-backed service enabled later has no role and cannot authenticate at
@@ -481,6 +566,60 @@ lacks "  so the ceiling total is no longer the headline" "$out" "🧠 RAM ceilin
 
 unset CGROUP_ROOT RAM_STUB_PS
 
+# --- config applies a selection the same way ---------------------------------
+#
+# Services enabled together run their hooks in run-hooks.sh's order: Lidarr's
+# bootstrap registers it in Prowlarr and qBittorrent in it, and Immich's mints
+# keys for the people OpenClaw's has listed. `make config` used to run them
+# alphabetically.
+#
+# The picker is a stub ticking what PICK names, and script(1) gives it the
+# terminal pick_profiles insists on. It replaces the real picker, which the
+# section above has finished with.
+
+cat >"$WORK/scripts/services-picker.py" <<'PICKER'
+import os
+import sys
+
+with open(sys.argv[2], "w") as picked:
+    picked.write(os.environ["PICK"].replace(",", "\n") + "\n")
+PICKER
+
+# run_config <selection-before> <selection-picked>
+run_config() {
+    printf 'COMPOSE_PROFILES=%s\n' "$1" >"$ENV_FILE"
+    PICK="$2" SHELL=/bin/sh script -qec \
+        "DRY_RUN=1 sh '$WORK/scripts/services.sh' config >'$WORK/config.out' 2>&1" \
+        /dev/null </dev/null >/dev/null && rc=0 || rc=$?
+    out="$(cat "$WORK/config.out")"
+}
+
+run_config beszel beszel,lidarr,prowlarr,qbittorrent
+ok       "config enabling the music downloads succeeds" "$rc" 0
+contains "  starting them"                     "$out" "up -d gluetun lidarr prowlarr qbittorrent"
+ok       "  running their hooks in run-hooks.sh's order" "$(hooks_order "$out")" "in order"
+contains "  Prowlarr's among them"            "$out" "DRY-RUN: prowlarr-bootstrap.sh"
+contains "  and Lidarr's"                     "$out" "DRY-RUN: lidarr-bootstrap.py"
+
+run_config beszel beszel,immich-server,openclaw
+ok       "config enabling Immich and OpenClaw succeeds" "$rc" 0
+ok       "  running their hooks in run-hooks.sh's order" "$(hooks_order "$out")" "in order"
+contains "  Immich's among them"              "$out" "DRY-RUN: immich-server-bootstrap.py"
+contains "  OpenClaw's, which lists the people it mints keys for" "$out" "DRY-RUN: openclaw-bootstrap.py"
+contains "  and OpenClaw's photo one"         "$out" "DRY-RUN: openclaw-morning-photos-bootstrap.py"
+
+# One run both starting and stopping: the dependent is re-rendered once the new
+# service runs, and drops the old one before it stops.
+run_config maigret,openclaw openclaw,piper
+ok       "config swapping maigret for piper succeeds" "$rc" 0
+contains "  stopping maigret"                  "$out" "docker compose stop maigret"
+ok "  after OpenClaw is restarted onto its new tools" \
+    "$(printf '%s\n' "$out" | grep -nE 'openclaw-bootstrap\.py|docker compose stop' \
+        | head -n1 | grep -c 'openclaw-bootstrap')" 1
+ok "  which it renders once piper runs" \
+    "$(printf '%s\n' "$out" | grep -nE 'docker compose up -d|openclaw-pre-start\.py' \
+        | head -n1 | grep -c 'docker compose up')" 1
+
 # --- the hooks run with the privileges they were written for -----------------
 #
 # `make config` and `make enable` were the only callers running these hooks
@@ -491,20 +630,29 @@ unset CGROUP_ROOT RAM_STUB_PS
 # Runs for real (no DRY_RUN) against stub hooks and a stub `sudo`, replacing
 # files in the throwaway tree - so it stays last.
 
+# On stderr, where sudo's own prompt goes: stdout is what keep-going reports on.
 cat >"$WORK/bin/sudo" <<'STUB'
 #!/bin/sh
-echo "ELEVATED: $*"
+echo "ELEVATED: $*" >&2
 exec "$@"
 STUB
 chmod +x "$WORK/bin/sudo"
 
-rm -f "$WORK"/scripts/*-pre-start.sh "$WORK"/scripts/*bootstrap.sh "$WORK"/scripts/*bootstrap.py
+# Every hook run-hooks.sh declares becomes a stub announcing itself, in the
+# language its extension claims.
+for name in $declared_hooks; do
+    case "$name" in
+        *.py) printf '#!/usr/bin/env python3\nprint("HOOK %s")\n' "$name" ;;
+        *) printf '#!/bin/sh\necho "HOOK %s"\n' "$name" ;;
+    esac >"$WORK/scripts/$name"
+done
 
-# The one hook left, exiting with the status the test asks for.
+# Authelia's, exiting with the status the test asks for.
 authelia_hook_exiting() {
     cat >"$WORK/scripts/authelia-pre-start.sh" <<STUB
 #!/bin/sh
 echo "authelia hook ran as uid \$(id -u) with PROJECT_DIR=\$PROJECT_DIR"
+echo "authelia hook saw SELECTED_SERVICES=\${SELECTED_SERVICES-unset}"
 exit $1
 STUB
     chmod +x "$WORK/scripts/authelia-pre-start.sh"
@@ -524,6 +672,8 @@ authelia_hook_exiting 1
 run_live beszel enable kavita
 ok       "a failing pre-start hook fails the enable" "$rc" 1
 contains "  the hook is given the project paths"    "$out" "PROJECT_DIR=$WORK"
+contains "  and the services the selection runs, as stack-up.sh gives them" \
+    " $(printf '%s\n' "$out" | sed -n 's/^authelia hook saw SELECTED_SERVICES=//p')" " kavita "
 ok       "  and COMPOSE_PROFILES is put back"       "$(written_line)" "beszel"
 
 if [ "$(id -u)" = 0 ]; then
@@ -531,6 +681,13 @@ if [ "$(id -u)" = 0 ]; then
 else
     contains "  the hook is elevated"               "$out" "ELEVATED: env PROJECT_DIR=$WORK"
 fi
+
+# A selection compose refuses would fail the next boot's `up` as well, so even a
+# disable puts the old one back rather than stopping anything.
+run_live kavita,refused disable kavita
+ok       "a selection compose refuses fails the disable" "$rc" 1
+contains "  saying so"                              "$out" "docker compose refuses COMPOSE_PROFILES=refused"
+ok       "  with COMPOSE_PROFILES put back"         "$(written_line)" "kavita,refused"
 
 authelia_hook_exiting 0
 run_live beszel enable kavita
@@ -544,20 +701,21 @@ contains "  and leaving it enabled"                 ",$(written_line)," ",kavita
 # one warning line in the middle of the output, under a closing "✅ enabled".
 
 kavita_bootstrap_exiting() {
-    cat >"$WORK/scripts/kavita-bootstrap.sh" <<STUB
+    cat >"$WORK/scripts/kavita-oidc-bootstrap.sh" <<STUB
 #!/bin/sh
 echo "kavita bootstrap ran"
 exit $1
 STUB
-    chmod +x "$WORK/scripts/kavita-bootstrap.sh"
+    chmod +x "$WORK/scripts/kavita-oidc-bootstrap.sh"
 }
 
 kavita_bootstrap_exiting 1
 run_live beszel enable kavita
 ok       "a failing post-start hook fails the enable"  "$rc" 1
 contains "  once it has run"                           "$out" "kavita bootstrap ran"
+contains "  the hooks after it still running"          "$out" "HOOK kavita-library-bootstrap.sh"
 contains "  naming it in the last lines"               "$(printf '%s\n' "$out" | tail -n 2)" \
-    "kavita enabled, but these hooks failed: kavita-bootstrap.sh"
+    "kavita enabled, but these hooks failed: kavita-oidc-bootstrap.sh"
 lacks    "  without the success tick"                  "$out" "✅ kavita enabled"
 contains "  and the service stays enabled"             ",$(written_line)," ",kavita,"
 
@@ -566,5 +724,31 @@ run_live beszel enable kavita
 ok       "a post-start hook that succeeds keeps the enable green" "$rc" 0
 contains "  with its tick"                             "$out" "✅ kavita enabled"
 lacks    "  and no failure line"                       "$out" "hooks failed"
+
+# --- run-hooks.sh --only, the runner under all three -------------------------
+#
+# It runs the entries gated on the words given, still subject to
+# COMPOSE_PROFILES. keep-going names the failed ones on stdout, which carries
+# nothing else: the hooks write to stderr.
+
+# run_only <compose-profiles> <phase> <mode> <words>: stdout in $out, stderr in
+# $err.
+run_only() {
+    out="$(COMPOSE_PROFILES="$1" sh "$WORK/scripts/run-hooks.sh" "$2" "$3" --only "$4" \
+        2>"$WORK/err")" && rc=0 || rc=$?
+    err="$(cat "$WORK/err")"
+}
+
+run_only kavita post-start keep-going kavita
+ok       "--only runs what the gate names"          "$rc" 0
+contains "  the service's own bootstraps"           "$err" "HOOK kavita-library-bootstrap.sh"
+lacks    "  and no ungated one"                     "$err" "HOOK pihole-bootstrap.sh"
+lacks    "  nor a shared one it was not asked for"  "$err" "HOOK homepage-widgets-bootstrap.sh"
+ok       "  leaving stdout empty"                   "$out" ""
+
+run_only kavita post-start keep-going @change
+contains "an @ word selects the shared hooks"       "$err" "HOOK homepage-widgets-bootstrap.sh"
+lacks    "  still gated on their own service"       "$err" "HOOK grafana-bootstrap.sh"
+lacks    "  and only those it names"                "$err" "HOOK postgres-bootstrap.sh"
 
 finish
