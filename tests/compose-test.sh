@@ -264,15 +264,21 @@ ok "a hook gate naming no profile at all is reported" \
     "$(printf '%s\n' "$typo_out" | grep -c "^GATE kavita-pre-start.sh gates on kavita, which no service's profiles name")" 1
 
 # The categories below read the repository, not the render, so each takes a
-# copy of what every category reads, with one thing broken in it.
-# Usage: fixture_tree -> the copy's directory
+# copy of what they read, with one thing broken in it. Every category stops on
+# a tree without these three files.
+# Usage: base_tree <dir>
+base_tree() {
+    mkdir -p "$1/compose" "$1/config/postgres" "$1/scripts"
+    cp "$REPO_DIR/compose.yaml" "$1/compose.yaml"
+    cp "$REPO_DIR/config/postgres/init-databases.sh" "$1/config/postgres/"
+    cp "$REPO_DIR/scripts/run-hooks.sh" "$1/scripts/"
+}
+
+# Usage: fixture_tree -> a copy holding the compose files as well
 fixture_tree() {
     _tree="$(mktemp -d)"
-    mkdir -p "$_tree/compose" "$_tree/config/postgres" "$_tree/scripts"
-    cp "$REPO_DIR/compose.yaml" "$_tree/compose.yaml"
+    base_tree "$_tree"
     cp "$REPO_DIR"/compose/*.yaml "$_tree/compose/"
-    cp "$REPO_DIR/config/postgres/init-databases.sh" "$_tree/config/postgres/"
-    cp "$REPO_DIR/scripts/run-hooks.sh" "$_tree/scripts/"
     printf '%s\n' "$_tree"
 }
 
@@ -282,6 +288,14 @@ fixture_tree() {
 tree_findings() {
     printf '%s' '{"services": {"a": {"image": "x:1", "mem_limit": "64m"}}}' \
         | python3 "$TESTS_DIR/compose-invariants.py" "$1"
+}
+
+# Passes when a finding on the tree matches the pattern, then removes the tree.
+# Usage: reports <description> <tree> <grep pattern>
+reports() {
+    _hits="$(tree_findings "$2" | grep -c -e "$3" || true)"
+    rm -rf "$2"
+    check "$1 (the checker reported nothing)" [ "$_hits" -gt 0 ]
 }
 
 # An @ word run-hooks.sh does not define is a hook make enable, disable and
@@ -309,16 +323,12 @@ ok "a hook that copies a compose pin is reported, its comments are not" \
 drifted="$(fixture_tree)"
 sed -i 's/^x-cpu-prio-batch: &cpu-prio-batch .*$/x-cpu-prio-batch: \&cpu-prio-batch 999/' \
     "$drifted/compose/compose-media.yaml"
-drift_hits="$(tree_findings "$drifted" | grep -c '^LAYOUT ' || true)"
-rm -rf "$drifted"
-check "a preamble copy that drifted from compose.yaml (the checker reported nothing)" [ "$drift_hits" -gt 0 ]
+reports "a preamble copy that drifted from compose.yaml" "$drifted" '^LAYOUT '
 
 # Same, for a profile list that leaves out the catch-all.
 outside="$(fixture_tree)"
 sed -i 's/profiles: \["kapowarr", "all"\]/profiles: ["kapowarr"]/' "$outside/compose/compose-media.yaml"
-outside_hits="$(tree_findings "$outside" | grep -c '^LAYOUT .*without "all"' || true)"
-rm -rf "$outside"
-check 'a profiles list without "all" (the checker reported nothing)' [ "$outside_hits" -gt 0 ]
+reports 'a profiles list without "all"' "$outside" '^LAYOUT .*without "all"'
 
 # RECREATE: the real tree with one unowned file added, because the check's
 # whole job is to notice a *new* path that follows no convention - and a `none`
@@ -334,9 +344,7 @@ touch "$unowned/config/notaservice/settings.yaml"
 # exactly the wrong reason, so the count below is narrowed to the added file.
 git -C "$unowned" init -q >/dev/null 2>&1
 git -C "$unowned" add -A >/dev/null 2>&1
-unowned_hits="$(tree_findings "$unowned" | grep -c '^RECREATE .*notaservice' || true)"
-rm -rf "$unowned"
-check "a config tree no service reads (the checker reported nothing)" [ "$unowned_hits" -gt 0 ]
+reports "a config tree no service reads" "$unowned" '^RECREATE .*notaservice'
 
 # DEPENDABOT reads the repository too, so it takes the same treatment: a tree
 # holding one image pin, broken once per way the fetcher can be blinded.
@@ -345,14 +353,10 @@ check "a config tree no service reads (the checker reported nothing)" [ "$unowne
 # thing it can be reporting. Building it short - omitting the Dockerfiles, say -
 # makes the reverse check fire on every tree and every fixture vacuous.
 dependabot_tree() {
-    _tree="$1"
-    mkdir -p "$_tree/compose" "$_tree/.github" "$_tree/config/postgres" "$_tree/scripts"
-    # The other categories read these three and would stop on a tree without them.
-    cp "$REPO_DIR/compose.yaml" "$_tree/compose.yaml"
-    cp "$REPO_DIR/config/postgres/init-databases.sh" "$_tree/config/postgres/"
-    cp "$REPO_DIR/scripts/run-hooks.sh" "$_tree/scripts/"
+    base_tree "$1"
+    mkdir -p "$1/.github"
     for _f in "$REPO_DIR"/config/*/Dockerfile; do
-        _d="$_tree/config/$(basename "$(dirname "$_f")")"
+        _d="$1/config/$(basename "$(dirname "$_f")")"
         mkdir -p "$_d" && cp "$_f" "$_d/"
     done
 }

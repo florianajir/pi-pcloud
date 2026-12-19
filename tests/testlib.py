@@ -5,6 +5,7 @@ A suite run as `python3 tests/<suite>.py` has tests/ on its path, so it can
 is the suite's.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -15,24 +16,33 @@ ROOT = Path(__file__).resolve().parent.parent
 SUITE = Path(sys.argv[0]).stem
 
 _passed = 0
-failures: list[str] = []
+_failed = 0
 
 
 def check(condition, message):
     """Count one assertion, printing its message when it fails."""
-    global _passed
+    global _passed, _failed
     if condition:
         _passed += 1
     else:
-        failures.append(message)
+        _failed += 1
         print(f"  FAIL {message}")
-    return condition
 
 
 def finish():
-    print(f"{SUITE}: {_passed} passed, {len(failures)} failed")
-    if failures:
+    print(f"{SUITE}: {_passed} passed, {_failed} failed")
+    if _failed:
         sys.exit(1)
+
+
+def load_script(name):
+    """scripts/<name> as a module, though its file name is not an identifier.
+    scripts/ goes on the path first, for the pilib it imports."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location(Path(name).stem.replace("-", "_"), ROOT / "scripts" / name)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def labels_of(service):

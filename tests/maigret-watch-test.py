@@ -4,18 +4,11 @@ reading XposedOrNot's answer and maigret's report, keeping the history, and
 what the message contains. No XposedOrNot, maigret or Matrix is needed: those
 calls are not exercised here."""
 
-import importlib.util
 import json
-import sys
-from pathlib import Path
 
-from testlib import check, finish
+from testlib import check, finish, load_script
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-spec = importlib.util.spec_from_file_location("maigret_watch", ROOT / "scripts" / "maigret-watch.py")
-watch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(watch)
+watch = load_script("maigret-watch.py")
 
 
 def ndjson_line(site, url, username, status="Claimed", similar=False, ids=None):

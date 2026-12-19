@@ -50,7 +50,6 @@ candidate image can be checked before the bump is committed:
 
 import ast
 import copy
-import importlib.util
 import io
 import json
 import os
@@ -65,13 +64,10 @@ import urllib.parse
 from datetime import UTC, datetime
 from pathlib import Path
 
-from testlib import ensure_image, pinned_image
+from testlib import ensure_image, load_script, pinned_image
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-_spec = importlib.util.spec_from_file_location("openclaw_pre_start", ROOT / "scripts" / "openclaw-pre-start.py")
-pre_start = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(pre_start)
+pre_start = load_script("openclaw-pre-start.py")
 
 CONFIG_PATH = f"{pre_start.OPENCLAW_STATE_DIR}/openclaw.json"
 SECRET_ENV = [pre_start.GATEWAY_PASSWORD, pre_start.MATRIX_PASSWORD, pre_start.LLM_KEY]
@@ -1130,11 +1126,7 @@ def check_immich(image):
     return False
 
 
-_morning_spec = importlib.util.spec_from_file_location(
-    "openclaw_morning_photos", ROOT / "scripts" / "openclaw-morning-photos-bootstrap.py"
-)
-morning_photos = importlib.util.module_from_spec(_morning_spec)
-_morning_spec.loader.exec_module(morning_photos)
+morning_photos = load_script("openclaw-morning-photos-bootstrap.py")
 
 
 def check_search_reply(image):
@@ -1469,6 +1461,7 @@ def check_voice_replies(image):
     print("\n".join(lines), flush=True)
     write_summary(image, lines)
     return False
+
 
 def main():
     image = pinned_image("openclaw", "OPENCLAW_CONTRACT_IMAGE")
