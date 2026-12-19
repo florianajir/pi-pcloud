@@ -42,6 +42,7 @@ case "$*" in
     *"headscale preauthkeys list -o json") echo '[{"id":7}]' ;;
     *"nodes delete --identifier 1 --force") [ -z "${FAIL_DELETE:-}" ] ;;
     "compose config --services") printf '%s\n' ${STUB_SERVICES-} ;;
+    "compose config --format json --no-env-resolution") printf '%s\n' "${STUB_RENDER-}" ;;
     "compose up -d"*) [ -z "${FAIL_UP:-}" ] ;;
 esac
 STUB
@@ -213,28 +214,46 @@ cat >"$ROT/scripts/run-hooks.sh" <<'STUB'
 echo "run-hooks $*" >>"$CALLS"
 [ "$1" != pre-start ] || printf 'TOKEN=new\n' >"$(dirname "$0")/../config/shelfmark/shelfmark.env"
 STUB
-mkdir -p "$ROT/config/shelfmark"
+mkdir -p "$ROT/config/shelfmark" "$ROT/config/authelia"
 printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nUPTIME_KUMA_ADMIN_PASSWORD=kept\n' \
     >"$ROT/config/ntfy/ntfy.env"
 printf 'TOKEN=old\n' >"$ROT/config/shelfmark/shelfmark.env"
-publishers="backrest beszel-agent dockhand uptime-kuma prowlarr qbittorrent authelia shelfmark changedetection"
+printf 'KEY=same\n' >"$ROT/config/authelia/authelia.env"
+# The services loading an env file, as the compose render lists them.
+STUB_RENDER="$(jq -nc --arg root "$ROT/config" '{services: {
+    ntfy: {env_file: [{path: "\($root)/ntfy/ntfy.env"}]},
+    backrest: {env_file: [{path: "\($root)/ntfy/ntfy.env"}]},
+    "uptime-kuma": {env_file: [{path: "\($root)/ntfy/ntfy.env"}]},
+    shelfmark: {env_file: [{path: "\($root)/shelfmark/shelfmark.env"}]},
+    authelia: {env_file: [{path: "\($root)/authelia/authelia.env"}]},
+    dockhand: {}}}')"
+export STUB_RENDER
+hooks="$(sed -n "/^NTFY_PUBLISHERS='/,/^'/p" "$REPO_DIR/scripts/ntfy-pre-start.sh" |
+    awk -F'|' 'NF == 4 && $3 != "" { gsub(",", " ", $3); printf "%s%s", sep, $3; sep = " " }')"
+entries="$(sed -n "/^PRE_START_HOOKS='/,/^'/p; /^POST_START_HOOKS='/,/^'/p" \
+    "$REPO_DIR/scripts/run-hooks.sh" | sed 's/.*://')"
+for hook in $hooks; do
+    ok "the ntfy table's $hook is a run-hooks.sh entry" \
+        "$(printf '%s\n' "$entries" | grep -cx -- "$hook")" 1
+done
 
-run env FAIL_UP=1 STUB_SERVICES="ntfy backrest dockhand" sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
+run env FAIL_UP=1 STUB_SERVICES="ntfy backrest dockhand shelfmark" sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 ok "an ntfy rotation that cannot recreate fails" "$rc" 1
 ok "  and puts the old credentials back" "$(cat "$ROT/config/ntfy/ntfy.env")" \
     "$(printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nUPTIME_KUMA_ADMIN_PASSWORD=kept')"
 ok "  the publisher's own copy too" "$(cat "$ROT/config/shelfmark/shelfmark.env")" "TOKEN=old"
 find "$ROT" -name '*.rotate-secret.bak' -delete
 
-run env STUB_SERVICES="ntfy backrest dockhand" sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
+run env STUB_SERVICES="ntfy backrest dockhand shelfmark authelia" sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 ok "an ntfy rotation succeeds" "$rc" 0
 ok "  hands the hook a file without the publisher credentials" \
     "$(cat "$ROT/config/ntfy/ntfy.env.seen")" "UPTIME_KUMA_ADMIN_PASSWORD=kept"
-contains "  re-runs the publishers' pre-start hooks" "$calls" \
-    "run-hooks pre-start blocking --only $publishers"
-contains "  recreates ntfy and the enabled publishers" "$calls" "docker compose up -d ntfy backrest dockhand"
-contains "  then re-runs their post-start hooks" "$calls" \
-    "run-hooks post-start keep-going --only $publishers"
+contains "  re-runs the pre-start hooks that hand a credential over" "$calls" \
+    "run-hooks pre-start blocking --only $hooks"
+ok "  recreates the enabled services whose env file changed, nothing else, pulling nothing" \
+    "$(grep 'compose up' "$CALLS")" "docker compose up -d --no-deps --pull=never ntfy backrest shelfmark"
+contains "  then re-runs the post-start ones" "$calls" \
+    "run-hooks post-start keep-going --only $hooks"
 ok "  and keeps no backup of the old credentials" \
     "$(find "$ROT" -name '*.rotate-secret.bak' | wc -l | tr -d ' ')" 0
 

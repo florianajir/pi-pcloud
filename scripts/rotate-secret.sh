@@ -199,12 +199,17 @@ recreate_enabled() {
     # leaves the service definition byte-identical, so compose finds a container
     # whose config hash already matches and does nothing at all. Secrets carried
     # by an env_file or an environment value do change the hash, and those
-    # callers must not pass it - a needless recreate is not free.
-    _force=""
-    if [ "${1:-}" = "--force" ]; then
-        _force="--force-recreate"
+    # callers must not pass it - a needless recreate is not free. Any other
+    # leading option goes to `compose up` as it is.
+    _flags=""
+    while :; do
+        case "${1:-}" in
+            --force) _flags="$_flags --force-recreate" ;;
+            --*) _flags="$_flags $1" ;;
+            *) break ;;
+        esac
         shift
-    fi
+    done
     _wanted=""
     _skipped=""
     _enabled="$(enabled_services)"
@@ -219,7 +224,7 @@ recreate_enabled() {
     [ -n "$_wanted" ] || { log "none of the affected services are enabled; nothing to recreate"; return 0; }
     # up -d, never restart: env_file values are frozen when the container is created.
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
-    compose up -d $_force $_wanted >/dev/null 2>&1 || return 1
+    compose up -d $_flags $_wanted >/dev/null 2>&1 || return 1
     log "recreated:$_wanted"
 }
 
@@ -698,19 +703,44 @@ rotate_beszel_token() {
      Verify with: docker logs pi-beszel-agent | grep 'WebSocket connected'"
 }
 
-# The services whose hooks hand an ntfy credential to its publisher, read from
-# the NTFY_PUBLISHERS table of ntfy-pre-start.sh: a line's <hooks> field, or its
-# user.
-ntfy_publisher_services() {
+# Field <n> of every row of ntfy-pre-start.sh's NTFY_PUBLISHERS table, on one
+# line: 1 for the users, 3 for the hooks that hand their credentials over.
+ntfy_publishers_column() {
     sed -n "/^NTFY_PUBLISHERS='/,/^'/p" "$SCRIPT_DIR/ntfy-pre-start.sh" |
-        awk -F'|' 'NF == 4 { printf "%s%s", sep, ($3 != "" ? $3 : $1); sep = " " }'
+        awk -F'|' -v n="$1" 'NF == 4 && $n != "" { gsub(",", " ", $n); printf "%s%s", sep, $n; sep = " " }'
+}
+
+# Every enabled service with each env file it loads, as "<service> <path>".
+# --no-env-resolution keeps the paths, which compose otherwise inlines.
+env_file_loads() {
+    compose config --format json --no-env-resolution 2>/dev/null |
+        jq -r '.services // {} | to_entries[] | .key as $name
+            | (.value.env_file // [])[] | (.path? // .) | "\($name) \(.)"'
+}
+
+# The backed-up files whose content no longer matches their backup.
+changed_since_backup() {
+    printf '%s' "$BACKED_UP" | while IFS= read -r _cf; do
+        [ -n "$_cf" ] || continue
+        cmp -s "$_cf" "${_cf}${BACKUP_SUFFIX}" || printf '%s\n' "$_cf"
+    done
 }
 
 rotate_ntfy() {
     _nf="${PROJECT_DIR}/config/ntfy/ntfy.env"
-    _publishers="$(ntfy_publisher_services)"
-    [ -n "$_publishers" ] || die "found no NTFY_PUBLISHERS table in ntfy-pre-start.sh"
+    _hooks="$(ntfy_publishers_column 3)"
+    [ -n "$_hooks" ] || die "found no hook in the NTFY_PUBLISHERS table of ntfy-pre-start.sh"
+    _loads="$(env_file_loads)"
+    printf '%s\n' "$_loads" | grep -q " $_nf\$" ||
+        die "the compose render shows no service loading the ntfy credentials"
     backup_path "$_nf"
+    # A publisher's pre-start hook may copy its credential into an env file of
+    # its own (Shelfmark's Apprise URL), restored with ntfy.env on a failure.
+    for _user in $(ntfy_publishers_column 1); do
+        for _own in "${PROJECT_DIR}/config/${_user}"/*.env; do
+            backup_path "$_own"
+        done
+    done
     # Drop only the ntfy credentials, never the whole file. ntfy-pre-start.sh also
     # keeps UPTIME_KUMA_ADMIN_PASSWORD here, and that one is not ours to reissue:
     # Uptime Kuma stores its own hash in its database and its bootstrap has to log
@@ -726,22 +756,19 @@ rotate_ntfy() {
     fi
     run_script ntfy-pre-start.sh >/dev/null || fail "ntfy-pre-start.sh failed"
     [ -s "$_nf" ] || fail "ntfy.env was not recreated"
-    # A publisher's pre-start hook copies its credential into an env file of its
-    # own (Shelfmark's Apprise URL), restored with ntfy.env on a failure. `up -d`
-    # then recreates only the containers whose environment changed: ntfy, those
-    # loading ntfy.env, and those.
-    for _svc in $_publishers; do
-        for _own in "${PROJECT_DIR}/config/${_svc}"/*.env; do
-            backup_path "$_own"
-        done
-    done
-    run_script run-hooks.sh pre-start blocking --only "$_publishers" >/dev/null ||
+    run_script run-hooks.sh pre-start blocking --only "$_hooks" >/dev/null ||
         fail "a publisher's pre-start hook failed"
+    # Only the services loading a changed env file, from the images already
+    # there: a rotation must not apply a pending image or spec change elsewhere.
+    _changed="$(changed_since_backup)"
+    _recreate="$(printf '%s\n' "$_loads" | CHANGED="$_changed" awk '
+        BEGIN { n = split(ENVIRON["CHANGED"], files, "\n"); for (i = 1; i <= n; i++) hit[files[i]] = 1 }
+        hit[$2] && !seen[$1]++ { print $1 }')"
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
-    recreate_enabled ntfy $_publishers ||
+    recreate_enabled --no-deps --pull=never $_recreate ||
         fail "could not recreate the services that read the ntfy credentials"
     # The publishers keeping their own copy, in a database or behind an API.
-    _failed="$(run_script run-hooks.sh post-start keep-going --only "$_publishers")" ||
+    _failed="$(run_script run-hooks.sh post-start keep-going --only "$_hooks")" ||
         log_warn "${_failed:-a post-start hook} failed; that publisher may still hold an old ntfy credential"
     if container_is_running pi-authelia; then
         systemctl restart pi-pcloud-authelia-ntfy.service 2>/dev/null ||

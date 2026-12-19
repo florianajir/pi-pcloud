@@ -17,21 +17,23 @@ BCRYPT_IMAGE="${BCRYPT_IMAGE:-pi-backrest:local}"
 #   security   - failed logins and regulation bans
 #   watches    - a watched page changed: a price drop at any hour is not a
 #                service that broke
-# <hooks> is the service whose run-hooks.sh entries hand the credential over,
-# when it is not <user>: rotate-secret.sh re-runs those after a rotation. A
-# <token label> also gives the user an access token, for a publisher that signs
-# in with one - Shelfmark's and changedetection.io's travel in an Apprise URL's
-# userinfo, where base64 would need percent-encoding.
+# <hooks> names the run-hooks.sh scripts, comma-separated, that copy the
+# credential where its publisher reads it (its database, its API, an env file of
+# its own): rotate-secret.sh re-runs exactly those after a rotation, and
+# recreates the services loading a changed env file. A <token label> also
+# gives the user an access token, for a publisher that signs in with one -
+# Shelfmark's and changedetection.io's travel in an Apprise URL's userinfo,
+# where base64 would need percent-encoding.
 NTFY_PUBLISHERS='
 backrest|monitoring||
-beszel|monitoring|beszel-agent|
-dockhand|monitoring||
-uptime-kuma|monitoring||Uptime Kuma notification token
-prowlarr|downloads||
-qbittorrent|downloads||qBittorrent download notifications
+beszel|monitoring|beszel-agent-bootstrap.py|
+dockhand|monitoring|dockhand-oidc-bootstrap.sh|
+uptime-kuma|monitoring|uptime-kuma-bootstrap.sh|Uptime Kuma notification token
+prowlarr|downloads|prowlarr-bootstrap.sh|
+qbittorrent|downloads|qbittorrent-bootstrap.sh|qBittorrent download notifications
 authelia|security||
-shelfmark|downloads||Shelfmark download notifications
-changedetection|watches||changedetection.io page-change notifications
+shelfmark|downloads|shelfmark-pre-start.sh|Shelfmark download notifications
+changedetection|watches|changedetection-bootstrap.sh|changedetection.io page-change notifications
 '
 
 # Keys the scripts of these publishers read their topic from, as <key>=<user>;
