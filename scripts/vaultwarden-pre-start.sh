@@ -24,11 +24,9 @@ HASH_FILE="$SECRETS_DIR/vaultwarden_admin_token_hash"
 URL_FILE="$SECRETS_DIR/database_url"
 SSO_SECRET_FILE="$SECRETS_DIR/sso_client_secret"
 ROLE_PASSWORD_FILE="$(postgres_role_password_dir)/vaultwarden"
-VAULT_DIR="$(resolve_data_location_path)/vaultwarden"
 
 # The uid compose pins the container to. Deliberately not fix_ownership's
-# project owner: where the two differ, the container can open neither its data
-# nor its secrets.
+# project owner: where the two differ, the container cannot open its secrets.
 CONTAINER_UID=1000
 CONTAINER_GID=1000
 
@@ -45,7 +43,7 @@ hash_argon2() {
 
 [ -s "$ROLE_PASSWORD_FILE" ] ||
     die "no Postgres password for the vaultwarden role in $ROLE_PASSWORD_FILE (postgres-pre-start.sh writes it)"
-mkdir -p "$SECRETS_DIR" "$VAULT_DIR"
+mkdir -p "$SECRETS_DIR"
 safe_chmod 700 "$SECRETS_DIR"
 
 # A regenerated token invalidates any existing digest, so the two are kept in
@@ -87,9 +85,8 @@ fix_ownership "$SECRETS_DIR"
 
 # What the container opens goes to its uid. A warning, not a failure: a non-root
 # run cannot chown, and CI's runner opens the files with `chmod -R a+rX`
-# instead. The data directory alone: Docker would create a missing bind source
-# root-owned, and what Vaultwarden writes inside is its own already.
-for _path in "$HASH_FILE" "$URL_FILE" "$SSO_SECRET_FILE" "$VAULT_DIR"; do
+# instead. Its data directory is bind-sources.py's.
+for _path in "$HASH_FILE" "$URL_FILE" "$SSO_SECRET_FILE"; do
     [ "$(stat -c '%u:%g' "$_path")" != "$CONTAINER_UID:$CONTAINER_GID" ] || continue
     chown "$CONTAINER_UID:$CONTAINER_GID" "$_path" 2>/dev/null ||
         log_warn "could not chown $_path to $CONTAINER_UID:$CONTAINER_GID; Vaultwarden cannot open it"

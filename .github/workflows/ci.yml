@@ -294,44 +294,28 @@ jobs:
           # daemon) can open env_files regardless of the runner's umask or ownership.
           chmod -R a+rX /tmp/pi-pcloud-ci-data
 
+          # Again as root, as the boot sequence runs it on a real host: the pass
+          # above, as the runner's uid 1001, could not hand a directory to the
+          # uid its writers declare. After the chmod, which cannot touch a
+          # directory it does not own.
+          sudo --preserve-env=COMPOSE_FILE,COMPOSE_PROFILES python3 ./scripts/bind-sources.py
+
           # Nextcloud's PHP runs as uid 33 and has to write its own config.php
-          # during the install. On a real host these three already belong to the
-          # project owner; here Docker would create them root:root and the
-          # install fails with `Cannot write into "config" directory!`, which is
-          # what it has been doing silently since this job was written. After the
-          # chmod above, which cannot touch a directory it does not own.
+          # during the install. On a real host these three belong to the project
+          # owner; here, to the runner, and the install fails with `Cannot write
+          # into "config" directory!`.
           sudo install -d -m 0755 -o 33 -g 33 \
             /tmp/pi-pcloud-ci-data/nextcloud \
             /tmp/pi-pcloud-ci-data/nextcloud-config \
             /tmp/pi-pcloud-ci-data/nextcloud-themes
 
-          # agentgateway and vaultwarden are the same shape one uid along:
-          # they run as 1000:1000 and write under /data, which the project
-          # owner owns on the Pi. A runner's user is uid 1001, so the directory
-          # backrest's pre-start creates is one the container cannot write:
-          # agentgateway exits with "unable to open database file", and
-          # vaultwarden-pre-start.sh, not root here, cannot chown it. Lidarr
-          # (PUID 1000) refuses a root folder it cannot write.
-          sudo install -d -m 0755 -o 1000 -g 1000 \
-            /tmp/pi-pcloud-ci-data/agentgateway \
-            /tmp/pi-pcloud-ci-data/vaultwarden \
-            /tmp/pi-pcloud-ci-data/download/music
-
-          # Guard against bind-mount path type mismatches in CI
+          # Rendered files `up` does not check here, as it checks a bind with
+          # `create_host_path: false`: headscale binds their directory, and
+          # headplane does not start in CI.
           test -f ./config/headplane/config.yaml
-          test ! -d ./config/headplane/config.yaml
-          test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/vaultwarden_admin_token_hash
-          test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/vaultwarden_admin_token_hash
+          test -f ./config/headplane/headscale_api_key
           # Authelia mounts its whole secrets directory: no Vaultwarden secret belongs there.
           test -z "$(find /tmp/pi-pcloud-ci-data/authelia-config/secrets -name 'vaultwarden_admin_token*')"
-          test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
-          test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/database_url
-          test -f /tmp/pi-pcloud-ci-data/vaultwarden-secrets/sso_client_secret
-          test ! -d /tmp/pi-pcloud-ci-data/vaultwarden-secrets/sso_client_secret
-          test -f /tmp/pi-pcloud-ci-data/postgres-secrets/roles/authelia
-          test ! -d /tmp/pi-pcloud-ci-data/postgres-secrets/roles/authelia
-          test -f /tmp/pi-pcloud-ci-data/lldap-secrets/database_url
-          test ! -d /tmp/pi-pcloud-ci-data/lldap-secrets/database_url
           test -f ./config/headscale/config.yaml
           test -f ./config/headscale/policy.hujson
 

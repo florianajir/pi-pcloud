@@ -125,29 +125,8 @@ render() {
     write_smtp
 }
 
-# Docker creates a missing bind source as root:root, which Shelfmark (PUID 1000)
-# could not then write into. Same reasoning as scripts/kavita-pre-start.sh -
-# which already covers download/books.
-ensure_directories() {
-    local data_location="" dir=""
-    data_location="$(resolve_data_location_path)"
-
-    # download/books is INGEST_DIR, this service's own destination. kavita-pre-start.sh
-    # also creates it, but that hook is gated on the kavita profile and Shelfmark
-    # runs without it.
-    for dir in "$data_location/download" \
-               "$data_location/download/books" \
-               "$data_location/download/audiobooks" \
-               "$data_location/download/shelfmark" \
-               "$data_location/shelfmark"; do
-        ensure_dir "$dir"
-    done
-}
-
 main() {
     [ -f "$ENV_FILE" ] || die ".env not found at $ENV_FILE"
-
-    ensure_directories
 
     mkdir -p "$(dirname "$OUTPUT_FILE")"
     local before=""
