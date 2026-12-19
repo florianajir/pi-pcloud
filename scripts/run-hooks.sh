@@ -21,12 +21,13 @@
 # a failure like tolerant, then exits 1 and prints the failed hooks on stdout,
 # for scripts/services.sh to end its report on; hooks write to stderr.
 #
-# --only runs just the entries whose gate names one of the words given, still in
-# this file's order: services.sh passes the services `make enable`, `make
-# disable` and `make config` start or reconfigure. --dry-run, which services.sh
-# passes under its own DRY_RUN=1, names each hook that would run instead of
-# running it; an option rather than the variable, so a runner that lost it
-# refuses the call instead of running the hooks.
+# --only runs just the entries whose gate or script is one of the words given,
+# still in this file's order and still gated: services.sh passes the services
+# `make enable`, `make disable` and `make config` start or reconfigure,
+# rotate-secret.sh the scripts that hand a rotated credential over. --dry-run,
+# which services.sh passes under its own DRY_RUN=1, names each hook that would
+# run instead of running it; an option rather than the variable, so a runner
+# that lost it refuses the call instead of running the hooks.
 #
 # HOOKS_SKIP is a space-separated list of script names to leave out entirely,
 # for a caller that cannot satisfy one at all — CI has no headscale container to
@@ -219,9 +220,13 @@ for entry in $list; do
             ;;
     esac
     # gated_on: the services the gate names, comma-separated as
-    # run-if-enabled.sh takes them; picked: whether --only names a gate word.
+    # run-if-enabled.sh takes them; picked: whether --only names the script or
+    # a gate word.
     gated_on=""
     picked=no
+    case " $only " in
+        *" $script "*) picked=yes ;;
+    esac
     IFS=,
     for word in $gate; do
         case " $only " in
