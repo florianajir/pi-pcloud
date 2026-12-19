@@ -198,12 +198,12 @@ def scan(username: str, label: str) -> dict[str, dict] | None:
             "exec", CONTAINER, "maigret", username, "-J", "ndjson", "-fo", out,
             "--no-color", "--no-progressbar", "--no-recursion", timeout=SCAN_TIMEOUT,
         )  # fmt: skip
-        report = docker("exec", CONTAINER, "cat", f"{out}/report_{username}_ndjson.json")
+        report = docker("exec", CONTAINER, "cat", f"{out}/report_{username}_ndjson.json", timeout=120)
         return claimed_accounts(report.stdout) if report.returncode == 0 else None
     except subprocess.TimeoutExpired:
         return None
     finally:
-        docker("exec", CONTAINER, "rm", "-rf", out)
+        docker("exec", CONTAINER, "rm", "-rf", out, timeout=120)
 
 
 # --- What is known, and what is news ---

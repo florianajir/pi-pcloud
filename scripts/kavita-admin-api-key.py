@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print a Kavita admin's API key, or nothing. Usage: kavita-admin-api-key.py [container]
+"""Print a Kavita admin's API key, or nothing. Usage: kavita-admin-api-key.py <container>
 
 Read from kavita.db rather than the API because our own OIDC config sets
 DisablePasswordAuthentication, so there is no credential a script could log in
@@ -32,7 +32,7 @@ ADMIN_KEY_QUERY = """
 
 
 def main() -> int:
-    container = sys.argv[1] if len(sys.argv) > 1 else "pi-kavita"
+    container = sys.argv[1]
     if not container_is_running(container):
         return 0
     with tempfile.TemporaryDirectory() as tmp:

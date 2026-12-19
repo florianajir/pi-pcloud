@@ -70,6 +70,7 @@ from pilib import (
     matrix_api,
     matrix_login,
     matrix_logout,
+    read_stripped,
     resolve_data_location_path,
     safe_chmod,
 )
@@ -189,7 +190,7 @@ def missing_plugins(image, volume, version):
 def ensure_plugins():
     image, volume = gateway_image_and_volume(CONTAINER)
     version_label = '{{index .Config.Labels "org.opencontainers.image.version"}}'
-    version = docker("image", "inspect", "--format", version_label, image).stdout.strip()
+    version = docker_inspect(image, version_label)
     if not version:
         die(f"cannot read the version of {image}")
 
@@ -236,7 +237,7 @@ def matrix_login_works(user_id, password):
 def ensure_bot_account(server_name, password):
     marker = data_dir() / "matrix-account"
     user_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
-    if marker.is_file() and marker.read_text(encoding="utf-8").strip() == user_id:
+    if read_stripped(marker) == user_id:
         return False
 
     secret_file = resolve_data_location_path() / "tuwunel-secrets" / "registration_shared_secret"
@@ -295,7 +296,7 @@ def ensure_room_key_backup():
     and only this step creates the backup, which lives on the homeserver."""
     started = docker_inspect(CONTAINER, "{{.State.StartedAt}}")
     marker = data_dir() / ROOM_KEY_BACKUP_FILE
-    if started and marker.is_file() and marker.read_text(encoding="utf-8").strip() == started:
+    if started and read_stripped(marker) == started:
         log_debug("The room-key backup was already confirmed for this gateway start")
         return
     openclaw = ["exec", CONTAINER, "node", "openclaw.mjs", "matrix", "verify"]

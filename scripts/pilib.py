@@ -256,11 +256,19 @@ def docker(
     *args: str, input: str | None = None, env: dict | None = None, timeout: float | None = 600
 ) -> subprocess.CompletedProcess:
     """One docker CLI call, its output captured as text and its status left to
-    the caller. Raises subprocess.TimeoutExpired past `timeout`: the hooks run
-    under a oneshot unit with no TimeoutStartSec, where a call that never
-    returns would hang the whole start."""
+    the caller, its stdin `input` or nothing - never the operator's terminal.
+    Raises subprocess.TimeoutExpired past `timeout`: the hooks run under a
+    oneshot unit with no TimeoutStartSec, where a call that never returns would
+    hang the whole start."""
     return subprocess.run(
-        ["docker", *args], input=input, capture_output=True, text=True, env=env, timeout=timeout, check=False
+        ["docker", *args],
+        input=input,
+        stdin=subprocess.DEVNULL if input is None else None,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=timeout,
+        check=False,
     )
 
 
@@ -300,7 +308,7 @@ def container_is_healthy(name: str) -> bool:
     return docker_inspect(name, "{{if .State.Health}}{{.State.Health.Status}}{{end}}") == "healthy"
 
 
-def wait_until(what: str, ready, max_retries: int = 120, interval: float = 2) -> bool:
+def wait_until(what: str, ready, max_retries: int, interval: float) -> bool:
     """lib.sh's wait_until: `ready()` retried, the wait logged at debug and a
     timeout as an error."""
     log_debug(f"Waiting for {what}...")
@@ -387,7 +395,7 @@ def _address_answering(name: str, *containers: str) -> str:
     # Not _docker_stdout: one missing or stopped container fails the whole
     # inspect, and the others' lines are still the answer.
     try:
-        proc = docker("inspect", "--type", "container", "--format", fmt % DOCKER_CURL_NETWORK, *containers, input="")
+        proc = docker("inspect", "--type", "container", "--format", fmt % DOCKER_CURL_NETWORK, *containers)
     except OSError:
         return ""
     for line in proc.stdout.splitlines():
@@ -568,13 +576,13 @@ OPENCLAW_STATE_DIR = "/home/node/.openclaw"
 def gateway_image_and_volume(container: str) -> tuple[str, str]:
     """The gateway's image and state volume, for a throwaway container of the
     one on the other."""
-    image = docker_inspect(container, "{{.Config.Image}}")
-    volume = docker_inspect(
-        container, '{{range .Mounts}}{{if eq .Destination "' + OPENCLAW_STATE_DIR + '"}}{{.Name}}{{end}}{{end}}'
-    )
-    if not image or not volume:
+    fields = docker_inspect(
+        container,
+        '{{.Config.Image}} {{range .Mounts}}{{if eq .Destination "' + OPENCLAW_STATE_DIR + '"}}{{.Name}}{{end}}{{end}}',
+    ).split()
+    if len(fields) != 2:
         die(f"cannot read the image or the state volume of {container}")
-    return image, volume
+    return fields[0], fields[1]
 
 
 def hand_to_gateway(path, what: str) -> bool:

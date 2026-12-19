@@ -109,11 +109,7 @@ def account_tokens(people):
 
 
 def write_token(person, token_file, token):
-    try:
-        current = token_file.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        current = ""
-    if current == token:
+    if pilib.read_stripped(token_file) == token:
         log_debug(f"{person['agent']}'s Paperless token is in place")
         return
     pilib.write_file_atomic(token_file, token)
