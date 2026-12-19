@@ -8,13 +8,6 @@ OIDC provider, makes sure a universal token exists, writes it and the hub's
 public key to config/beszel-agent/agent.env, recreates the agent when that pair
 changed, then syncs system visibility, the ntfy webhook and the resource
 alerts.
-
-Python rather than shell because this is almost entirely JSON: the shell
-version carried 295 lines of Python across 14 separate `python3 -c` blocks, and
-what it could not hand to one of them it did with `sed` - including parsing
-JSON responses with a greedy regex, which returns the *last* match of a key at
-any depth. See AGENTS.md for the rule that governs which language a script here
-is written in.
 """
 
 import json

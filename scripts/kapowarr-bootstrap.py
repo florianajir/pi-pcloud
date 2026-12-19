@@ -7,9 +7,6 @@ kapowarr-bootstrap.sh - not on the host. Kapowarr shares gluetun's network
 namespace, so its API only answers on localhost:5656 there, and the image ships
 no curl and no jq. Credentials arrive through the environment, never on the
 command line.
-
-Being a file rather than a heredoc is what puts it under ruff in `make lint`;
-as an inlined block none of its 127 lines were checked by anything.
 """
 
 import json

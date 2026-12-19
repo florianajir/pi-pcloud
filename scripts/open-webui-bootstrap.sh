@@ -165,9 +165,8 @@ psql_owui() {
 # Three states, not two. `absent` means Open WebUI has not persisted its
 # connection list yet, so the compose environment is what seeds it and there is
 # nothing to do here. `stale` means the URL is registered but the key stored
-# beside it is not the one the gateway now accepts - which `present` used to be
-# indistinguishable from, so a wrong or rotated key could never be repaired and
-# the only remedy was editing the database by hand.
+# beside it is not the one the gateway now accepts, so a wrong or rotated key
+# is repaired rather than taken for `present`.
 connection_state() {
     local url="$1" key="$2"
 
@@ -575,9 +574,8 @@ SQL
 # revocable in the UI.
 #
 # One transaction, with the marker written last: psql autocommits statement by
-# statement, so committing the marker first - as this used to - would record the
-# group as seeded even when the grant below failed, and the grants would then be
-# skipped forever behind a single WARNING.
+# statement, so committing the marker first would record the group as seeded
+# even when the grant below failed, and the grants would then be skipped forever.
 apply_open_access() {
     psql_owui -q <<SQL
 BEGIN;

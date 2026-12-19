@@ -12,7 +12,7 @@
 # AIOStreams' SECRET_KEY is in that set and must *never* rotate: it encrypts every
 # stored addon configuration, so a new one un-resolves every installed addon URL.
 #
-# Lessons baked in from doing this rotation live on this exact stack once:
+# What the order below works around:
 #   - The LLDAP admin account's password is NOT "self-healing" on container
 #     recreate: recreating lldap with a new LLDAP_LDAP_USER_PASS does nothing
 #     to the already-provisioned admin user. The only way to change it is the LDAP
@@ -299,8 +299,7 @@ rotate_nextcloud_db_password() {
 
     # Handed over on stdin, not on `--value=`, where it would sit in the process
     # table for the life of the exec. config:import merges: every config.php key
-    # not named in the payload is left untouched. The OC_PASS this used to set
-    # was dead — only the user:* commands read it, never config:system:set.
+    # not named in the payload is left untouched.
     if NEW_DB_PASSWORD="$NEW_PASSWORD" jq -nc '{system: {dbpassword: $ENV.NEW_DB_PASSWORD}}' \
         | docker exec -i pi-nextcloud php occ config:import >/dev/null 2>&1; then
         note "✔ Updated Nextcloud config.php dbpassword"
@@ -585,8 +584,7 @@ rotate_navidrome() {
 # password cannot be changed from here - but it is still live: it is not just a
 # fallback login, it also mints full-access ETAPI tokens through
 # `POST /api/login/token`, which SSO does not gate. So a rotation that silently
-# skipped this would leave the old credential minting tokens forever, the same
-# shape as the Vaultwarden role rotation used to miss.
+# skipped this would leave the old credential minting tokens forever.
 rotate_trilium() {
     local url session material cookies token
 
@@ -833,7 +831,7 @@ main() {
         # SQLite, and its cookie secret and LLM API key are generated files this
         # deliberately never touches - see scripts/agentgateway-pre-start.sh.
         # backrest is NOT gated on the roles, unlike the containers above.
-        # Its UI login is no longer PASSWORD - that lives in
+        # Its UI login is not PASSWORD - that lives in
         # config/backrest/backrest.env and is untouched by a rotation - so the
         # only thing the recreate carries is the *_DB_PASSWORD values its
         # snapshot hooks use for pg_dump. The gate would not buy consistency

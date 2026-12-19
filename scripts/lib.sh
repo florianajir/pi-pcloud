@@ -453,9 +453,7 @@ ensure_secret_file() {
 # fix_ownership is the last line for a reason - the systemd unit runs the hooks
 # as root, so without it the file lands root:root 0600, the next non-root
 # `make update` dies reading its own secret, and `docker compose up` cannot load
-# an env_file it just wrote. Three hooks shipped without it before
-# tests/stack-up-test.sh started checking for it; a hook that calls this cannot
-# get it wrong at all.
+# an env_file it just wrote. A hook that calls this cannot get it wrong.
 ensure_env_secrets() {
     local _file="$1"
     local _generated=""
@@ -597,9 +595,8 @@ print(f'\$pbkdf2-sha512\$310000\${s}\${d}')
 
 # Run another script from scripts/ by file name, picking the interpreter from
 # its extension. The bootstraps are a mix of sh and python3 (AGENTS.md has the
-# rule for which is which), and every caller used to hardcode `sh`: pointed at a
-# .py, that is a syntax error on line 1, reported as the bootstrap "failing"
-# with no hint that the interpreter was the problem.
+# rule for which is which), and `sh` pointed at a .py is a syntax error on line
+# 1, reported as the bootstrap "failing" with no hint why.
 #
 # Usage: script_interpreter <file-name>
 script_interpreter() {
@@ -1289,9 +1286,8 @@ api_get_with_cookie() {
 # Usage: qbittorrent_set_credentials <container> <username> <password>
 #
 # Shared by qbittorrent-bootstrap.sh (first install) and rotate-password.sh
-# (after a leak), which kept two copies that had already drifted: the rotation
-# one passed the new password to jq as a command-line argument, putting it on
-# the host's process table for the length of the call. One copy, the safe way.
+# (after a leak). The password goes to jq through the environment, never as an
+# argument, which would put it on the host's process table.
 qbittorrent_set_credentials() {
     local container="$1"
     local username="$2"
