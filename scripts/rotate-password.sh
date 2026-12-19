@@ -117,11 +117,8 @@ write_secret_or_sudo() {
         safe_chmod 600 "$path"
         return 0
     fi
-    if command -v sudo >/dev/null 2>&1 && printf '%s' "$content" | sudo tee "$path" >/dev/null 2>&1; then
-        sudo chmod 600 "$path" 2>/dev/null || true
-        return 0
-    fi
-    return 1
+    printf '%s' "$content" | $SUDO tee "$path" >/dev/null 2>&1 || return 1
+    $SUDO chmod 600 "$path" 2>/dev/null || true
 }
 
 # Unlike write_secret_or_sudo, a backup failure is not swallowed - it's reported
@@ -134,9 +131,7 @@ backup_secret_file() {
     local path="$1"
     local backup="$2"
     [ -f "$path" ] || return 0
-    cp "$path" "$backup" 2>/dev/null && return 0
-    sudo cp "$path" "$backup" 2>/dev/null && return 0
-    return 1
+    cp "$path" "$backup" 2>/dev/null || $SUDO cp "$path" "$backup" 2>/dev/null
 }
 
 # --- Postgres: generic role rotation + live auth verification ---
@@ -639,46 +634,46 @@ rotate_trilium() {
     fi
 }
 
-# --- Prowlarr: update the stored qBittorrent download-client password ---
+# --- Prowlarr and Lidarr: the qBittorrent password in their download client ---
+# Both are *arr applications, with the same download client API.
 
-rotate_prowlarr() {
-    local key existing id updated code
-    if ! container_is_running "pi-prowlarr"; then
-        note "✘ SKIPPED Prowlarr (pi-prowlarr not running)"
+# Usage: rotate_arr_download_client <name> <container> <port> <api key>
+rotate_arr_download_client() {
+    local name="$1" container="$2" url="http://$2:$3/api/v1/downloadclient" key="$4"
+    local existing="" id="" updated="" code=""
+    if ! container_is_running "$container"; then
+        note "✘ SKIPPED $name ($container not running)"
         return 0
     fi
     if [ "$QBITTORRENT_CREDENTIALS_OK" != "1" ]; then
-        note "… Skipped Prowlarr's stored qBittorrent password (qBittorrent's own WebUI login was never rotated - see above)"
+        note "… Skipped $name's stored qBittorrent password (qBittorrent's own WebUI login was never rotated - see above)"
         return 0
     fi
+    [ -n "$key" ] || { note "✘ FAILED to rotate $name download client (no API key)"; return 0; }
 
-    key="$(docker exec pi-prowlarr sh -c "grep -oE '<ApiKey>[^<]+</ApiKey>' /config/config.xml" 2>/dev/null \
-        | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n')"
-    [ -n "$key" ] || { note "✘ FAILED to rotate Prowlarr download client (no API key)"; return 0; }
-
-    existing="$(docker exec pi-prowlarr curl -sS -H "X-Api-Key: $key" "http://localhost:9696/api/v1/downloadclient" 2>/dev/null \
+    existing="$(docker_curl -H "X-Api-Key: $key" "$url" 2>/dev/null \
         | jq -c '.[]? | select(.name=="qBittorrent")' 2>/dev/null)"
-    [ -n "$existing" ] && [ "$existing" != "null" ] || { note "… Skipped Prowlarr (no qBittorrent download client registered)"; return 0; }
+    [ -n "$existing" ] || { note "… Skipped $name (no qBittorrent download client registered)"; return 0; }
 
     id="$(printf '%s' "$existing" | jq -r '.id')"
     # Through the environment, not --arg: jq's argv is in the host's process
     # table for the length of the call.
     updated="$(printf '%s' "$existing" | RP_NEW_PASSWORD="$NEW_PASSWORD" jq -c \
         '.fields = ([.fields[] | if .name=="password" then .value=$ENV.RP_NEW_PASSWORD else . end])')"
-    code="$(printf '%s' "$updated" | docker exec -i pi-prowlarr curl -sS -o /dev/null -w '%{http_code}' \
-        -X PUT -H "X-Api-Key: $key" -H "Content-Type: application/json" \
-        --data @- "http://localhost:9696/api/v1/downloadclient/$id")"
+    code="$(printf '%s' "$updated" | docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
+        -H "X-Api-Key: $key" -H 'Content-Type: application/json' --data @- \
+        "$url/$id" 2>/dev/null)"
 
     case "$code" in
-        20*) note "✔ Rotated Prowlarr qBittorrent download client password" ;;
-        *)   note "✘ FAILED to rotate Prowlarr download client password (HTTP $code)" ;;
+        20*) note "✔ Rotated $name qBittorrent download client password" ;;
+        *)   note "✘ FAILED to rotate $name download client password (HTTP $code)" ;;
     esac
 }
 
 # --- Kapowarr: update the stored qBittorrent external client password ---
 
 rotate_kapowarr() {
-    local out
+    local out=""
     if ! container_is_running "pi-kapowarr"; then
         note "✘ SKIPPED Kapowarr (pi-kapowarr not running)"
         return 0
@@ -688,87 +683,12 @@ rotate_kapowarr() {
         return 0
     fi
 
-    out="$(KAP_USER="$ADMIN_USER" KAP_PASS="$NEW_PASSWORD" docker exec -i \
-        -e KAP_USER -e KAP_PASS pi-kapowarr python3 - <<'PY' 2>&1
-import json, os, urllib.parse, urllib.request
-
-BASE = "http://localhost:5656/api"
-USER = os.environ.get("KAP_USER") or None
-PASS = os.environ.get("KAP_PASS") or None
-
-
-def call(method, path, params=None, body=None):
-    url = BASE + path
-    if params:
-        url += "?" + urllib.parse.urlencode(params)
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method,
-                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        return r.status, json.loads(r.read() or b"{}")
-
-
-_, res = call("POST", "/auth", body={"username": USER, "password": PASS})
-key = (res.get("result") or {}).get("api_key")
-if not key:
-    raise SystemExit("no api_key")
-
-_, res = call("GET", "/externalclients", params={"api_key": key})
-clients = res.get("result") or []
-existing = next((c for c in clients if c.get("title") == "qBittorrent"), None)
-if existing is None:
-    raise SystemExit("no qBittorrent external client registered")
-
-body = {
-    "title": "qBittorrent",
-    "base_url": existing.get("base_url"),
-    "username": USER,
-    "password": PASS,
-    "api_token": None,
-}
-call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
-print("rotated")
-PY
-)"
-
-    if printf '%s\n' "$out" | grep -q '^rotated$'; then
+    # The bootstrap reads PASSWORD from .env, which already holds the new one.
+    if out="$(KAPOWARR_UPDATE_CLIENT=1 run_script kapowarr-bootstrap.sh 2>&1)"; then
         note "✔ Rotated Kapowarr qBittorrent external client password"
     else
         note "✘ FAILED to rotate Kapowarr external client password ($(printf '%s\n' "$out" | tail -n1))"
     fi
-}
-
-# --- Lidarr: update the stored qBittorrent download-client password ---
-
-rotate_lidarr() {
-    local key="" existing="" id="" updated="" code=""
-    if ! container_is_running "pi-lidarr"; then
-        note "✘ SKIPPED Lidarr (pi-lidarr not running)"
-        return 0
-    fi
-    if [ "$QBITTORRENT_CREDENTIALS_OK" != "1" ]; then
-        note "… Skipped Lidarr's stored qBittorrent password (qBittorrent's own WebUI login was never rotated - see above)"
-        return 0
-    fi
-
-    key="$(read_env_value_from_file "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)"
-    [ -n "$key" ] || { note "✘ FAILED to rotate Lidarr download client (no API key)"; return 0; }
-
-    existing="$(docker_curl -H "X-Api-Key: $key" "http://pi-lidarr:8686/api/v1/downloadclient" 2>/dev/null \
-        | jq -c '.[]? | select(.name=="qBittorrent")' 2>/dev/null)"
-    [ -n "$existing" ] || { note "… Skipped Lidarr (no qBittorrent download client registered)"; return 0; }
-
-    id="$(printf '%s' "$existing" | jq -r '.id')"
-    updated="$(printf '%s' "$existing" | RP_NEW_PASSWORD="$NEW_PASSWORD" jq -c \
-        '.fields = ([.fields[] | if .name=="password" then .value=$ENV.RP_NEW_PASSWORD else . end])')"
-    code="$(printf '%s' "$updated" | docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
-        -H "X-Api-Key: $key" -H 'Content-Type: application/json' --data @- \
-        "http://pi-lidarr:8686/api/v1/downloadclient/$id" 2>/dev/null)"
-
-    case "$code" in
-        20*) note "✔ Rotated Lidarr qBittorrent download client password" ;;
-        *)   note "✘ FAILED to rotate Lidarr download client password (HTTP $code)" ;;
-    esac
 }
 
 # --- Dockhand: authenticate with the OLD password, then update it ---
@@ -945,9 +865,10 @@ main() {
         rotate_qbittorrent
         rotate_shelfmark
         rotate_aiostreams
-        rotate_prowlarr
+        rotate_arr_download_client Prowlarr pi-prowlarr 9696 "$(prowlarr_api_key)"
         rotate_kapowarr
-        rotate_lidarr
+        rotate_arr_download_client Lidarr pi-lidarr 8686 \
+            "$(read_env_value_from_file "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)"
         rotate_audiobookshelf
         rotate_navidrome
         rotate_trilium

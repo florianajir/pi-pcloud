@@ -21,6 +21,10 @@ import urllib.request
 BASE = "http://localhost:5656/api"
 USER = os.environ.get("KAP_USER") or None
 PASS = os.environ.get("KAP_PASS") or None
+# Set by rotate-password.sh: rewrite only the qBittorrent client's stored
+# credentials, and fail, since the rotation must not report a stale password
+# as rotated.
+UPDATE_CLIENT = os.environ.get("KAPOWARR_UPDATE_CLIENT") == "1"
 
 
 def call(method, path, params=None, body=None):
@@ -120,7 +124,7 @@ def configure_settings(key):
         log_debug("Settings already correct (" + ", ".join(sorted(DESIRED_SETTINGS)) + ")")
 
 
-def configure_qbittorrent(key):
+def configure_qbittorrent(key, update=False):
     _, res = call("GET", "/externalclients", params={"api_key": key})
     clients = res.get("result") or []
     existing = next((c for c in clients if c.get("title") == "qBittorrent"), None)
@@ -134,6 +138,9 @@ def configure_qbittorrent(key):
     if existing is None:
         call("POST", "/externalclients", params={"api_key": key}, body={"client_type": "qBittorrent", **body})
         log("Added qBittorrent external client")
+    elif update:
+        call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
+        log("Updated the qBittorrent external client's credentials")
     elif existing.get("base_url") != QB_BASE_URL:
         # Migrate a stale base_url (e.g. http://localhost:8080 -> gluetun).
         call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
@@ -142,11 +149,25 @@ def configure_qbittorrent(key):
         log_debug("qBittorrent external client already present")
 
 
+def update_client(key):
+    if not (USER and PASS):
+        log("ERROR: ADMIN_USER/PASSWORD not set")
+        return 1
+    try:
+        configure_qbittorrent(key, update=True)
+    except Exception as e:
+        log(f"ERROR: external client step failed: {e}")
+        return 1
+    return 0
+
+
 def main():
     key = wait_for_api_key()
     if not key:
         log("WARNING: could not obtain API key; skipping")
-        return 0
+        return 1 if UPDATE_CLIENT else 0
+    if UPDATE_CLIENT:
+        return update_client(key)
 
     # Each step is guarded on its own: a Kapowarr version that renamed one
     # endpoint should not cost the stack the other two.

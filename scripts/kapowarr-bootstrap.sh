@@ -21,12 +21,13 @@ KAPOWARR_CONTAINER="${KAPOWARR_CONTAINER:-pi-kapowarr}"
 main() {
     container_is_running "$KAPOWARR_CONTAINER" || { log "Kapowarr not running, skipping"; return 0; }
 
-    local user password
+    local user="" password=""
     user="$(get_env_value ADMIN_USER)"
     password="$(get_env_value PASSWORD)"
 
     KAP_USER="$user" KAP_PASS="$password" docker exec -i \
-        -e KAP_USER -e KAP_PASS -e LOG_LEVEL="${LOG_LEVEL:-info}" "$KAPOWARR_CONTAINER" \
+        -e KAP_USER -e KAP_PASS -e LOG_LEVEL="${LOG_LEVEL:-info}" \
+        -e KAPOWARR_UPDATE_CLIENT="${KAPOWARR_UPDATE_CLIENT:-}" "$KAPOWARR_CONTAINER" \
         python3 - < "$SCRIPT_DIR/kapowarr-bootstrap.py"
 
     log_debug "Kapowarr bootstrap complete"
