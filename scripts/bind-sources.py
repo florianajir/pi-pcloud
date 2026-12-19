@@ -6,9 +6,11 @@ hook of its own; a file a hook renders is bound with `create_host_path: false`
 and skipped here.
 
 A directory goes to the uid:gid (`user:`, else PUID/PGID) of the services that
-write into it through a bind of it or of a parent, else to the project owner. An
-existing one is handed over by itself, never recursively: a chown moves each
-file's ctime, and restic then reads every file again.
+write into it through a bind of it or of a parent, unless a service declaring
+none writes it directly. An existing one is handed over by itself, never
+recursively: a chown moves each file's ctime, and restic then reads every file
+again. Without such an owner, a new directory goes to the project owner and an
+existing one is left alone.
 """
 
 import json
@@ -87,6 +89,11 @@ def writers(binds: list[Bind], path: PurePosixPath) -> dict[Owner, list[str]]:
 
 
 def owner_of(binds: list[Bind], path: PurePosixPath) -> tuple[Owner | None, list[str]]:
+    # A writer with no declared uid keeps its directory from a declared writer
+    # above it: Backrest's root writes vaultwarden/backups, and Vaultwarden must
+    # not own its dumps.
+    if any(bind.writes and not bind.owner and bind.source == path for bind in binds):
+        return None, []
     owners = writers(binds, path)
     if len(owners) == 1:
         return next(iter(owners.items()))

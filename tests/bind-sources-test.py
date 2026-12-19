@@ -50,7 +50,10 @@ def render(data, project, me):
             # Declares a user: the directory it writes, and what it writes below
             # through another service's bind, are its own.
             "writer": {"user": "4242:4343", "volumes": [bind(data / "shared")]},
-            "nested": {"volumes": [bind(data / "shared" / "inbox")]},
+            "nested": {"volumes": [bind(data / "shared" / "inbox", read_only=True)]},
+            # A writer with no user of its own keeps the directory it writes from
+            # a declared writer above it.
+            "backup": {"volumes": [bind(data / "shared" / "dumps")]},
             # PUID/PGID, the linuxserver spelling, count as a declared user.
             "mine": {"environment": {"PUID": str(me[0]), "PGID": str(me[1])}, "volumes": [bind(data / "mine")]},
             # A read-only bind gives no claim on the directory.
@@ -100,6 +103,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(owner(data / "mine") == me, "PUID/PGID declare a user too")
     check(owner(data / "plain" / "deep") is None, "a read-only bind claims nothing")
     check(owner(project / "config" / "app") is None, "a service with no user claims nothing")
+    check(owner(data / "shared" / "dumps") is None, "but keeps what it writes from a declared writer above it")
     planned = step.directories(binds, roots)
     check(PurePosixPath(data / "generated.conf") not in planned, "a create_host_path: false path is never a directory")
     check(PurePosixPath("/proc") not in planned, "nothing outside the project or DATA_LOCATION")
@@ -116,7 +120,7 @@ with tempfile.TemporaryDirectory() as tmp:
     config["services"]["writer"].pop("user")
     code, logged = run(config, project, data)
     check(code == 0, f"the first run succeeds (exit {code}): {logged}")
-    for path in ("shared", "shared/inbox", "mine", "plain/deep"):
+    for path in ("shared", "shared/inbox", "shared/dumps", "mine", "plain/deep"):
         made = data / path
         check(made.is_dir(), f"{path} is created as a directory")
         check(made.exists() and made.stat().st_uid == me[0], f"{path} belongs to the runner, not root")
