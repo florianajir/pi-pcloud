@@ -403,13 +403,10 @@ def parse_enabled_services(raw):
 
 
 def login_mode_of(announced):
-    """The login path the server announced: "setup", "auto", "login", or None yet.
+    """The login path the server announced: "auto", "login", or None yet.
 
-    Kuma ends every connection with autoLogin (auth disabled) or loginRequired,
-    and sends setup before either on a fresh instance.
+    Kuma ends every connection with autoLogin (auth disabled) or loginRequired.
     """
-    if "setup" in announced:
-        return "setup"
     if "autoLogin" in announced:
         return "auto"
     if "loginRequired" in announced:
@@ -467,7 +464,7 @@ class UptimeKumaBootstrap:
         self.notifications = []
         self.monitors = {}
 
-        for event in ("setup", "autoLogin", "loginRequired"):
+        for event in ("autoLogin", "loginRequired"):
             self.sio.on(event, lambda *_, event=event: self._announced.add(event))
         self.sio.on("dockerHostList", self._on_docker_host_list)
         self.sio.on("notificationList", self._on_notification_list)
@@ -604,7 +601,9 @@ class UptimeKumaBootstrap:
         if self.login_mode == "auto":
             log_debug("Auto-logged in (auth disabled)")
         else:
-            if self.login_mode == "setup":
+            # Asked, not read from the setup event Kuma pushes first: engineio
+            # handles each message on its own thread, so loginRequired can win.
+            if self._call("needSetup") is True:
                 log("Fresh instance detected, creating admin account")
                 self.setup(username, password)
             self.login(username, password)
