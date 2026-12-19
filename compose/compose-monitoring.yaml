@@ -640,8 +640,10 @@ services:
       - ${DATA_LOCATION:-./data}/yubal:/userdata/yubal:ro
       # Read by backrest-env-snapshot.sh for two plans: s3-backup, and usb-env,
       # whose password sits beside it so the env file can be restored from the
-      # data disk alone (docs/BACKUP.md). The project directory, not the
-      # file: a file bind pins the inode, and every writer replaces the file.
+      # data disk alone (docs/BACKUP.md). db-backup.sh reads
+      # OWN_PASSWORD_SERVICES in config/postgres/ through it. The project
+      # directory, not the file: a file bind pins the inode, and every writer
+      # replaces the file.
       - ./:/pi-web-src:ro
       - ${DATA_LOCATION:-./data}/backrest/env-snapshot:/userdata/pi-web-env
       # sqlite-backup.sh's consistent copies of the live databases mounted

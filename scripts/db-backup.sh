@@ -5,8 +5,9 @@
 # Usage: db-backup.sh <service>
 #
 # The role and the database carry the service's name. The password is the
-# role's own file under ROLE_PASSWORD_DIR when it has one, DB_PASSWORD
-# otherwise. Per-service env vars, both optional:
+# role's own file under ROLE_PASSWORD_DIR for a role in init-databases.sh's
+# OWN_PASSWORD_SERVICES, DB_PASSWORD for the others. Per-service env vars, both
+# optional:
 #   ${SERVICE}_SQL_BACKUP_DIR   — backup directory (default /userdata/<service>/backups)
 #   ${SERVICE}_SQL_BACKUP_KEEP  — number of backups to retain (default 7)
 #
@@ -42,17 +43,29 @@ SERVICE_UPPER="$(printf '%s' "$SERVICE" | tr '[:lower:]-' '[:upper:]_')"
 eval "BACKUP_DIR=\"\${${SERVICE_UPPER}_SQL_BACKUP_DIR:-/userdata/${SERVICE}/backups}\""
 eval "KEEP_COUNT=\"\${${SERVICE_UPPER}_SQL_BACKUP_KEEP:-7}\""
 
-# scripts/postgres-pre-start.sh writes one file per role in
-# OWN_PASSWORD_SERVICES, and such a role refuses DB_PASSWORD, the shared one.
+# A role in OWN_PASSWORD_SERVICES refuses DB_PASSWORD, the shared one, so a
+# missing file of its own (scripts/postgres-pre-start.sh writes it) must stop
+# here rather than end in an authentication failure. The list is read through
+# the project directory's mount.
+DATABASES_FILE=/pi-web-src/config/postgres/init-databases.sh
 ROLE_PASSWORD_DIR=/userdata/postgres-roles
-if [ -e "$ROLE_PASSWORD_DIR/$SERVICE" ]; then
-    DB_PASSWORD="$(cat "$ROLE_PASSWORD_DIR/$SERVICE")"
-else
-    DB_PASSWORD="${DB_PASSWORD:-}"
+if [ ! -r "$DATABASES_FILE" ]; then
+    echo "$DATABASES_FILE is not readable: is the project directory mounted?" >&2
+    exit 1
 fi
+own_password_roles="$(sed -n 's/^OWN_PASSWORD_SERVICES="\([^"]*\)".*/\1/p' "$DATABASES_FILE")"
+case " $own_password_roles " in
+    *" $SERVICE "*)
+        if [ ! -s "$ROLE_PASSWORD_DIR/$SERVICE" ]; then
+            echo "The $SERVICE role keeps a password of its own, but $ROLE_PASSWORD_DIR/$SERVICE is missing or empty" >&2
+            exit 1
+        fi
+        DB_PASSWORD="$(cat "$ROLE_PASSWORD_DIR/$SERVICE")"
+        ;;
+esac
 
-if [ -z "$DB_PASSWORD" ]; then
-    echo "No password for the $SERVICE role: neither $ROLE_PASSWORD_DIR/$SERVICE nor DB_PASSWORD" >&2
+if [ -z "${DB_PASSWORD:-}" ]; then
+    echo "No password for the $SERVICE role: DB_PASSWORD is not set" >&2
     exit 1
 fi
 
