@@ -295,9 +295,9 @@ jobs:
           chmod -R a+rX /tmp/pi-pcloud-ci-data
 
           # Again as root, as the boot sequence runs it on a real host: the pass
-          # above, as the runner's uid 1001, could not hand the directories
-          # agentgateway, vaultwarden and Lidarr write into to the uid 1000 they
-          # run as. After the chmod, which cannot touch a directory it does not own.
+          # above, as the runner's uid 1001, could not hand a directory to the
+          # uid its writers declare. After the chmod, which cannot touch a
+          # directory it does not own.
           sudo --preserve-env=COMPOSE_FILE,COMPOSE_PROFILES python3 ./scripts/bind-sources.py
 
           # Nextcloud's PHP runs as uid 33 and has to write its own config.php

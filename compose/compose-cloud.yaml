@@ -307,8 +307,9 @@ services:
     image: vaultwarden/server:1.37.5
     container_name: pi-vaultwarden
     profiles: ["vaultwarden", "all"]
-    # The uid scripts/vaultwarden-pre-start.sh hands the data directory and the
-    # mounted secrets to. Vaultwarden writes nowhere but /data, its tmp/ included.
+    # The uid scripts/bind-sources.py hands the data directory to, and
+    # scripts/vaultwarden-pre-start.sh the mounted secrets. Vaultwarden writes
+    # nowhere but /data, its tmp/ included.
     user: "1000:1000"
     read_only: true
     cap_drop:

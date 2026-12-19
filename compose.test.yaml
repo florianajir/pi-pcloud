@@ -156,7 +156,7 @@ services:
   # keeps them read-only.
   authelia:
     volumes: !override
-      # The two files keep create_host_path: false, as in compose.yaml.
+      # The two files keep create_host_path: false, as in compose-identity.yaml.
       - type: bind
         source: ${DATA_LOCATION:-./data}/authelia-config/configuration.yml
         target: /config/configuration.yml

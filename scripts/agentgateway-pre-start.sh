@@ -14,20 +14,18 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 
 # Not ENV_FILE: lib.sh uses that name for .env, and resolve_data_location_path
-# reads DATA_LOCATION out of it. Shadowing it put the keys under ./data/agentgateway
-# while compose mounted $DATA_LOCATION/agentgateway, and reported success.
+# reads DATA_LOCATION out of it.
 AGW_ENV_DIR="$PROJECT_DIR/config/agentgateway"
 AGW_ENV_FILE="$AGW_ENV_DIR/agentgateway.env"
 
 main() {
-    local data_dir="" secrets_dir="" cookie_file="" key_file="" agent_key_file=""
+    local secrets_dir="" cookie_file="" key_file="" agent_key_file=""
     local client_secret="" cookie_secret="" llm_api_key="" agent_api_key=""
     local trilium_key_file="" mcp_key_file="" trilium_llm_key="" mcp_api_key=""
     local trilium_etapi_token="" openclaw_key_file="" openclaw_llm_key=""
     local n8n_key_file="" n8n_llm_key=""
 
-    data_dir="$(resolve_data_location_path)/agentgateway"
-    secrets_dir="$data_dir/secrets"
+    secrets_dir="$(resolve_data_location_path)/agentgateway/secrets"
     cookie_file="$secrets_dir/cookie_secret"
     key_file="$secrets_dir/llm_api_key"
     agent_key_file="$secrets_dir/agent_api_key"

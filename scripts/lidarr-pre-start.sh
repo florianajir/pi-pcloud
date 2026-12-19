@@ -6,8 +6,8 @@
 # Prowlarr registration all read it before Lidarr has ever started.
 #
 # download/music is Lidarr's root folder, which it refuses to register before
-# the folder exists. Lidarr binds download/ whole, so bind-sources.py creates
-# download/music only when Navidrome is enabled to bind it.
+# the folder exists, and bind-sources.py creates it only while Navidrome binds
+# it: Lidarr binds download/ whole, so that an import can hardlink.
 #
 # A pre-start hook (scripts/stack-up.sh). Idempotent.
 
@@ -23,7 +23,9 @@ main() {
     root_folder="$(resolve_data_location_path)/download/music"
     if [ ! -d "$root_folder" ]; then
         mkdir "$root_folder"
-        fix_ownership "$root_folder"
+        log "Created $root_folder"
+        chown --reference="${root_folder%/*}" "$root_folder" 2>/dev/null ||
+            log_warn "could not give $root_folder the owner of download/ (needs root): Lidarr cannot import into it"
     fi
 
     log_debug "Ensured Lidarr's API key and root folder"

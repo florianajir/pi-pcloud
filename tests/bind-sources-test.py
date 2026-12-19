@@ -61,17 +61,15 @@ def render(data, project, me):
             "config": {"volumes": [bind(project / "config" / "app")]},
             "outside": {"volumes": [bind("/proc"), bind(data.parent / "elsewhere")]},
             "volume-only": {"volumes": [{"type": "volume", "source": "named", "target": "/v"}]},
-            "unselected": {"volumes": [bind(data / "not-selected")]},
         }
     }
 
 
-def run(config, project, data, selected=""):
+def run(config, project, data):
     """main() against the fixture render; returns (exit code, stderr)."""
     step.compose = lambda *args: SimpleNamespace(returncode=0, stdout=json.dumps(config))
     step.PROJECT_DIR = project
     step.resolve_data_location_path = lambda: data
-    os.environ["SELECTED_SERVICES"] = selected
     stderr = io.StringIO()
     code = 0
     with contextlib.redirect_stderr(stderr):
@@ -93,18 +91,19 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # --- the plan ---------------------------------------------------------------
     print("the plan")
-    owner = lambda path: step.owner_of(binds, PurePosixPath(path))[0]  # noqa: E731
+
+    def owner(path):
+        return step.owner_of(binds, PurePosixPath(path))[0]
+
     check(owner(data / "shared") == (4242, 4343), "a declared user owns the directory it writes")
     check(owner(data / "shared" / "inbox") == (4242, 4343), "and one below it that another service binds")
     check(owner(data / "mine") == me, "PUID/PGID declare a user too")
     check(owner(data / "plain" / "deep") is None, "a read-only bind claims nothing")
-    check(owner(data / "nested") is None, "a service with no user claims nothing")
+    check(owner(project / "config" / "app") is None, "a service with no user claims nothing")
     planned = step.directories(binds, roots)
     check(PurePosixPath(data / "generated.conf") not in planned, "a create_host_path: false path is never a directory")
     check(PurePosixPath("/proc") not in planned, "nothing outside the project or DATA_LOCATION")
     check(PurePosixPath(data.parent / "elsewhere") not in planned, "not even next to DATA_LOCATION")
-    check(planned.index(PurePosixPath(data / "shared")) < planned.index(PurePosixPath(data / "shared" / "inbox")),
-          "parents come first")  # fmt: skip
     check(step.owner_conflicts(binds) == [], "one writer per directory is no conflict")
     clash = [*binds, step.Bind("other", PurePosixPath(data / "shared" / "inbox"), True, True, (33, 33))]
     conflicts = step.owner_conflicts(clash)
@@ -114,10 +113,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # --- a run on disk ---------------------------------------------------------
     print("a run")
-    for service in ("writer", "nested", "reader"):
-        config["services"][service].pop("user", None)
-    selected = " ".join(name for name in config["services"] if name != "unselected")
-    code, logged = run(config, project, data, selected)
+    config["services"]["writer"].pop("user")
+    code, logged = run(config, project, data)
     check(code == 0, f"the first run succeeds (exit {code}): {logged}")
     for path in ("shared", "shared/inbox", "mine", "plain/deep"):
         made = data / path
@@ -126,10 +123,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check((project / "config" / "app").is_dir(), "a directory under the project is created too")
     check(not (data / "generated.conf").exists(), "a generated file's path is left for its hook")
     check(not (data.parent / "elsewhere").exists(), "a path outside the roots is left to compose")
-    check(not (data / "not-selected").exists(), "an unselected service's directory is not created")
     check("Created" in logged, "what it created is logged")
 
-    code, logged = run(config, project, data, selected)
+    code, logged = run(config, project, data)
     check(code == 0, f"the second run succeeds (exit {code})")
     check(logged == "", f"and has nothing to do or say: {logged!r}")
 
@@ -143,6 +139,5 @@ with tempfile.TemporaryDirectory() as tmp:
         check(code == 1, f"an uncreatable directory fails the hook (exit {code})")
         check("locked/inside" in logged, "and names the path")
 
-os.environ.pop("SELECTED_SERVICES", None)
 print(f"bind-sources: {passed} passed, {len(failures)} failed")
 sys.exit(1 if failures else 0)

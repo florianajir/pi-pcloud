@@ -1013,9 +1013,9 @@ def bind_gaps(repo_dir, services):
         return messages
     known = set(tracked) | {str(parent) for path in tracked for parent in PurePosixPath(path).parents}
     configs = BIND_SOURCES.roots_of(Path(repo_dir).absolute() / "config")
-    for bind in binds:
-        config = next((root for root in configs if root == bind.source or root in bind.source.parents), None)
-        if not bind.creatable or config is None:
+    for bind in (bind for bind in binds if bind.creatable):
+        config = next((root for root in configs if bind.source.is_relative_to(root)), None)
+        if config is None:
             continue
         relative = bind.source.relative_to(config.parent).as_posix()
         if relative not in known:

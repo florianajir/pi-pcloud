@@ -1,23 +1,14 @@
 #!/usr/bin/env python3
-"""Pre-start: the bind-source directories of the selected services, created
-before `docker compose up` would create them root-owned, where a container that
-runs as a uid of its own cannot write.
+"""Pre-start: creates the bind sources compose may create, before `docker
+compose up` creates them root-owned, where a container running as a uid of its
+own cannot write. Read from the render, so a service's data directory needs no
+hook of its own; a file a hook renders is bound with `create_host_path: false`
+and skipped here.
 
-Read from the compose render, so a service's data directory needs no hook of its
-own. Only directories under the project or DATA_LOCATION, and only binds compose
-itself may create: a file a hook generates is bound with `create_host_path:
-false`, which makes `up` refuse to start without it instead of mounting an empty
-directory in its place, and is skipped here.
-
-A directory belongs to the uid:gid the services writing into it declare (their
-`user:`, else PUID/PGID), through a read-write bind of it or of a directory above
-it, and to the project owner when none declares one. A missing one is created
-that way. An existing bind source such a writer declares is handed to it when it
-belongs to anyone else: the directory itself, never what is in it, since a chown
-moves a file's ctime and restic then reads the whole file again.
-
-The first pre-start hook (scripts/run-hooks.sh), so the hooks after it write into
-directories that exist. Idempotent.
+A directory goes to the uid:gid (`user:`, else PUID/PGID) of the services that
+write into it through a bind of it or of a parent, else to the project owner. An
+existing one is handed over by itself, never recursively: a chown moves each
+file's ctime, and restic then reads every file again.
 """
 
 import json
@@ -86,8 +77,9 @@ def writers(binds: list[Bind], path: PurePosixPath) -> dict[Owner, list[str]]:
     """The owners the services able to write into `path` declare, each with the
     names of those services."""
     found = {}
+    scope = {path, *path.parents}
     for bind in binds:
-        if bind.writes and bind.owner and (bind.source == path or bind.source in path.parents):
+        if bind.writes and bind.owner and bind.source in scope:
             names = found.setdefault(bind.owner, [])
             if bind.service not in names:
                 names.append(bind.service)
@@ -116,11 +108,10 @@ def under(path: PurePosixPath, roots: set[PurePosixPath]) -> bool:
 
 
 def directories(binds: list[Bind], roots: set[PurePosixPath]) -> list[PurePosixPath]:
-    """The bind sources compose would create, strictly below a root, parents
-    first. A path some service binds as a file is never one of them."""
+    """The bind sources compose would create, strictly below a root. A path some
+    service binds as a file is never one of them."""
     files = {bind.source for bind in binds if not bind.creatable}
-    found = {bind.source for bind in binds if bind.creatable and under(bind.source, roots)} - files
-    return sorted(found, key=lambda path: (len(path.parts), str(path)))
+    return sorted({bind.source for bind in binds if bind.creatable and under(bind.source, roots)} - files)
 
 
 def hand_over(path: Path, owner: Owner, names: list[str]) -> None:
@@ -131,8 +122,8 @@ def hand_over(path: Path, owner: Owner, names: list[str]) -> None:
 
 
 def create(binds: list[Bind], path: Path, roots: set[PurePosixPath]) -> None:
-    """mkdir -p, giving every directory it makes the owner above - none to one
-    outside the roots, which is not the stack's."""
+    """mkdir -p, giving each directory it makes its owner - none to one outside
+    the roots, which is not the stack's."""
     missing = []
     current = path
     while not current.exists():
@@ -140,7 +131,7 @@ def create(binds: list[Bind], path: Path, roots: set[PurePosixPath]) -> None:
         current = current.parent
     for directory in reversed(missing):
         directory.mkdir()
-        if directory not in roots and not under(directory, roots):
+        if not any(directory.is_relative_to(root) for root in roots):
             continue
         owner, names = owner_of(binds, directory)
         if owner:
@@ -183,11 +174,9 @@ def main() -> None:
     render = compose("config", "--format", "json")
     if render.returncode != 0:
         die("docker compose could not render the project (`docker compose config --quiet` says why)")
+    # The selected services only: compose applies the COMPOSE_PROFILES that
+    # stack-up.sh and services.sh export along with SELECTED_SERVICES.
     services = json.loads(render.stdout).get("services") or {}
-    selected = os.environ.get("SELECTED_SERVICES", "").split()
-    if selected:
-        services = {name: spec for name, spec in services.items() if name in selected}
-
     if not ensure(bind_mounts(services), roots_of(PROJECT_DIR, resolve_data_location_path())):
         sys.exit(1)
     log_debug(f"Bind sources of {len(services)} services in place")
