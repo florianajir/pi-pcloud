@@ -93,8 +93,8 @@ jobs:
             exit 1
           fi
 
-      # ghcr.io serves eight of these anonymously but rate-limits by IP, and a
-      # runner shares its address widely.
+      # ghcr.io rate-limits anonymous pulls by IP, and a runner shares its
+      # address widely. Trivy reads this login from the mounted config.json.
       - name: Log in to ghcr.io
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
         with:
@@ -118,11 +118,20 @@ jobs:
           # it and leaves one image scanned and a green run. `docker run` without
           # -i does not, but `docker compose exec -T` does, and that cost this
           # repository a silently truncated probe loop already.
+          #
+          # lscr.io is LinuxServer's anonymous front for ghcr.io/linuxserver,
+          # serving the same digests under one global rate limit that turned a
+          # scan red; the authenticated ghcr.io path does not share it.
           while read -r image; do
             slug="$(printf '%s' "${image}" | tr -c 'A-Za-z0-9._-' '_')"
+            case "${image}" in
+              lscr.io/*) ref="ghcr.io/${image#lscr.io/}" ;;
+              *) ref="${image}" ;;
+            esac
             scanned=""
             for attempt in 1 2 3; do
               if docker run --rm \
+                  -v "${HOME}/.docker/config.json:/root/.docker/config.json:ro" \
                   -v "${PWD}/.trivy:/root/.cache/trivy" \
                   -v "${PWD}/sarif:/out" \
                   "${TRIVY}" image \
@@ -134,7 +143,7 @@ jobs:
                     --ignore-unfixed \
                     --format sarif \
                     --output "/out/${slug}.sarif" \
-                    --quiet "${image}" </dev/null; then
+                    --quiet "${ref}" </dev/null; then
                 scanned=1
                 break
               fi
