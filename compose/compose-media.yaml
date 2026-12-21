@@ -939,7 +939,7 @@ services:
 
   trackhop:
     <<: *service-defaults
-    image: ghcr.io/xlollx/trackhop:2.4.1@sha256:9cfed9989ea220aa379e0a099604f5a1a70e7f8c2d5a98fa0ea0dffca5a05995
+    image: ghcr.io/xlollx/trackhop:2.4.5@sha256:28e2c01a8bd3d3a36fbd74c1ec73d5be175c8b7a8dcfda68611922e347dcef7c
     container_name: pi-trackhop
     profiles: ["trackhop", "all"]
     networks:
