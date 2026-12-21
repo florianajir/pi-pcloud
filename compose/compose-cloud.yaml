@@ -168,7 +168,7 @@ services:
     <<: *service-defaults
     container_name: pi-immich
     profiles: ["immich-server", "all"]
-    image: ghcr.io/immich-app/immich-server:v3.4.3
+    image: ghcr.io/immich-app/immich-server:v4.0.0
     volumes:
       - ${DATA_LOCATION:-./data}/immich:/data
       - <<: *generated-file
