@@ -38,6 +38,13 @@ LAN_ONLY_PREFIXES = ("/api/auth/", "/api/oauth/", "/api/passkeys/", "/api/admin/
 # The two version endpoints name the exact release, which is what a scan for a
 # known Immich CVE asks first. Ping is simply of no use to a share page.
 LAN_ONLY_PATHS = {"/api/server/ping", "/api/server/version", "/api/server/version-history"}
+# Public operations that share a path with share-link ones, which the edge
+# cannot tell apart by method: gated on the key like their neighbours.
+SHARE_GATED_PUBLIC_PATHS = {
+    # OPTIONS returns the resumable-upload limits; the client asking is the one
+    # about to POST here, and it carries the share key on both.
+    "/api/uploads",
+}
 
 SHARE_PARAMETERS = ("key", "slug")
 PLACEHOLDER_ID = "00000000-0000-4000-8000-000000000000"
@@ -63,13 +70,14 @@ def operations(spec):
             if method not in HTTP_METHODS or not isinstance(operation, dict):
                 continue
             query = {p.get("name") for p in operation.get("parameters") or [] if p.get("in") == "query"}
+            probe_path = "/api" + PATH_PARAMETER.sub(PLACEHOLDER_ID, path)
             if query & set(SHARE_PARAMETERS):
                 kind = "shared"
             elif not operation.get("security"):
-                kind = "public"
+                kind = "shared" if probe_path in SHARE_GATED_PUBLIC_PATHS else "public"
             else:
                 kind = "signed-in"
-            yield kind, "/api" + PATH_PARAMETER.sub(PLACEHOLDER_ID, path)
+            yield kind, probe_path
 
 
 def lan_only(path):

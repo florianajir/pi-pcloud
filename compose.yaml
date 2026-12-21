@@ -118,6 +118,7 @@ volumes:
   ntfy_cache:
   ntfy_data:
   immich_model_cache:
+  immich_server_cache:
   nextcloud_html:
   headscale_data:
   headplane_data:
