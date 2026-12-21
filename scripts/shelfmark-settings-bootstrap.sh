@@ -15,6 +15,10 @@
 
 set -eu
 
+# Shelfmark is off frontend, on its own network with Traefik. Set before
+# sourcing lib.sh, whose `:-frontend` default applies at source time.
+DOCKER_CURL_NETWORK="${DOCKER_CURL_NETWORK:-shelfmark}"
+
 . "$(dirname "$0")/lib.sh"
 
 MAX_RETRIES=120
@@ -33,8 +37,6 @@ GLUETUN_HTTP_PROXY="http://gluetun.docker:8888"
 # The one mirror seeded into an empty list: other domains of the same site resolve
 # but do not work as a source, per upstream's readme.
 AA_MIRROR_URL="https://annas-archive.gl"
-PUID=1000
-PGID=1000
 
 CHANGED=0
 
@@ -72,23 +74,19 @@ read_json() {
 }
 
 write_json() {
-    # write_json <path> <json> ; writes as root, then hands the file back to the
-    # app's uid - docker exec runs as root while Shelfmark runs as PUID:PGID, so
-    # without the chown it could read the file but never save that tab again.
-    # The mkdir is belt and braces: Shelfmark creates the directory during the
-    # startup this script has already waited for, but a `cat >` into a missing
-    # directory would fail the whole hook, and a tolerant hook failing here
-    # means no OIDC - with no password login to fall back on.
+    # write_json <path> <json> ; docker exec runs as the container's user, so
+    # the file is Shelfmark's own. The mkdir is belt and braces: Shelfmark
+    # creates the directory during the startup this script has already waited
+    # for, but a `cat >` into a missing directory would fail the whole hook, and
+    # a tolerant hook failing here means no OIDC - with no password login to
+    # fall back on.
     local path="$1" body="$2" dir=""
     dir="${path%/*}"
-    docker exec "$SHELFMARK_CONTAINER" sh -c \
-        "mkdir -p '$dir' && chown ${PUID}:${PGID} '$dir'" \
-        || return 1
+    docker exec "$SHELFMARK_CONTAINER" mkdir -p "$dir" || return 1
     printf '%s' "$body" | docker exec -i "$SHELFMARK_CONTAINER" sh -c "cat > $path" \
         || return 1
-    docker exec "$SHELFMARK_CONTAINER" sh -c \
-        "chown ${PUID}:${PGID} '$path' && chmod 600 '$path'" \
-        || log_warn "could not fix ownership of $path"
+    docker exec "$SHELFMARK_CONTAINER" chmod 600 "$path" \
+        || log_warn "could not restrict the mode of $path"
 }
 
 # tab_path <tab> ; the file that actually backs a settings tab.

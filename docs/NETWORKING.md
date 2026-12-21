@@ -69,10 +69,11 @@ Every network, its subnet when pinned, and its members. Hand-pinned subnets sit 
 
 | Network | Subnet | Members | Purpose |
 |---------|--------|---------|---------|
-| `frontend` | `172.30.11.0/24` (Traefik `.250`, Homepage `.240`, Pi-hole `.241`) | Traefik; every routed service except Backrest, Dockhand, Vaultwarden and OpenClaw (`gluetun` carries qBittorrent and Kapowarr); `system-tools` and Prometheus | Traefik's default backend network (`--providers.docker.network=frontend`) and the apps' route to the internet. No isolation inside it. The static addresses are named by number elsewhere: Traefik by the `extra_hosts` entries and Homepage's Traefik widget, Homepage by `internalapi-allow`, Pi-hole by `FTLCONF_webserver_port` |
+| `frontend` | `172.30.11.0/24` (Traefik `.250`, Homepage `.240`, Pi-hole `.241`) | Traefik; every routed service except Backrest, Dockhand, Vaultwarden, Shelfmark and OpenClaw (`gluetun` carries qBittorrent and Kapowarr); `system-tools` and Prometheus | Traefik's default backend network (`--providers.docker.network=frontend`) and the apps' route to the internet. No isolation inside it. The static addresses are named by number elsewhere: Traefik by the `extra_hosts` entries and Homepage's Traefik widget, Homepage by `internalapi-allow`, Pi-hole by `FTLCONF_webserver_port` |
 | `backup` | `172.30.12.0/24` | Traefik, Homepage, Backrest | Backrest's `:9898` returns the restic key and the S3 credentials to any authenticated caller, so it stays off `frontend`. Not internal: restic reaches S3 through it |
 | `dockhand` | `172.30.13.0/24` (Traefik `.250`) | Traefik, Dockhand | Dockhand holds the Docker socket, so its `:3000` stays off `frontend` |
 | `vaultwarden_web` | `172.30.14.0/24` (Traefik `.250`) | Traefik, Vaultwarden | The vault has no east-west consumer. Traefik is static because Vaultwarden's `extra_hosts` names it for OIDC discovery |
+| `shelfmark` | `172.30.17.0/24` (Traefik `.250`) | Traefik, Shelfmark, Prowlarr, gluetun (alias `gluetun.docker`) | Shelfmark's bypasser renders third-party pages in a Chromium with no sandbox, so it keeps no seat on `frontend`; it reaches Prowlarr, qBittorrent and the VPN proxy here. `config/gluetun/iptables-post-rules.txt` admits only gluetun's `8080` and `8888` from this subnet, so Kapowarr and the control server stay out of reach, and qBittorrent's auth bypass leaves the subnet out. Traefik is static because Shelfmark's `extra_hosts` names it for OIDC. Not internal: downloads leave through it when gluetun is off |
 | `ingress6` | `172.30.15.0/24`, `fd00:30:15::/64` (Traefik `.250`, `::250`) | Traefik | The stack's only IPv6 address, target of the `[::]` publishes — see [IPv6](#ipv6) |
 | `openclaw_web` | `172.30.16.0/24`, internal (Traefik `.250`) | Traefik, OpenClaw | The Control UI. Internal, so the assistant keeps no route out; Traefik is static because OpenClaw trusts `Remote-User` from that address alone ([AI → The Control UI](AI.md#the-control-ui)) |
 | `dns_internal` | `172.30.53.0/24`, internal (Unbound `.53`) | Pi-hole, Unbound | Only Pi-hole can query Unbound |
@@ -88,7 +89,7 @@ Every network, its subnet when pinned, and its members. Hand-pinned subnets sit 
 | `aiometadata` | internal | AIOMetadata, Redis | Redis only: on `auth`, a media addon would have a route to the directory |
 | `ai` | internal | llama.cpp, Piper, Parakeet, agentgateway, Open WebUI, OpenClaw, SearXNG, `system-tools`, Prometheus, Postgres | The model servers and their clients |
 | `assistant` | internal | OpenClaw, Tuwunel, Forgejo, Nextcloud, `immich-server`, Paperless-ngx, maigret, `openclaw-sync`'s helper container | OpenClaw reaches each by name. It sits on `ai`, `assistant` and `openclaw_web` only, all internal, so it has no route to the internet: SearXNG and maigret, also on `frontend`, make the outbound requests ([AI](AI.md#web-search-and-prompt-injection)) |
-| `ntfy` | internal | ntfy, Uptime Kuma, Dockhand, Backrest | Notifications to ntfy |
+| `ntfy` | internal | ntfy, Uptime Kuma, Dockhand, Backrest, Shelfmark | Notifications to ntfy |
 | `docker_api` | internal | `socket-proxy`, Traefik, Homepage, Uptime Kuma | The read-only Docker API ([Security → The Docker socket](SECURITY.md#the-docker-socket)) |
 | `n8n_runners` | bridge | n8n, `n8n-runners` | Task-runner traffic. Not internal: a Code node can reach the internet |
 

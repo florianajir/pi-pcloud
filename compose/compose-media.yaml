@@ -60,7 +60,8 @@ services:
     devices:
       - /dev/net/tun:/dev/net/tun
     networks:
-      frontend:
+      frontend: {}
+      shelfmark:
         # Shelfmark's bypasser hands this to SeleniumBase, whose proxy
         # validation rejects a dotless host and then fails to start the browser.
         aliases:
@@ -84,6 +85,7 @@ services:
     volumes:
       - ${DATA_LOCATION:-./data}/gluetun:/gluetun
       - ./config/gluetun:/gluetun/custom:ro
+      - ./config/gluetun/iptables-post-rules.txt:/iptables/post-rules.txt:ro
     labels:
       - "homepage.group=Privacy"
       - "homepage.name=Gluetun"
@@ -529,6 +531,7 @@ services:
     profiles: ["prowlarr", "all"]
     networks:
       - frontend
+      - shelfmark
     dns:
       - 1.1.1.1
       - 1.0.0.1
@@ -688,20 +691,26 @@ services:
     image: ghcr.io/calibrain/shelfmark:v1.8.0@sha256:651adb415c529b5e0764522a28fcae0f1a4f41c1ae3ef7df1052a97b9762a733
     container_name: pi-shelfmark
     profiles: ["shelfmark", "all"]
+    # The image's own non-root mode: no gosu, no chown at start. Its Chromium
+    # runs with --no-sandbox, so a renderer exploit lands in this container.
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
-      - frontend
+      - shelfmark
+      - ntfy
     # Pi-hole's lists block several of its sources. Container names still
     # resolve through 127.0.0.11.
     dns:
       - 1.1.1.1
       - 1.0.0.1
     extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
+      - "auth.${HOST_NAME:-pi.lan}:172.30.17.250"
     expose:
       - 8084
     environment:
-      - PUID=1000
-      - PGID=1000
       - TZ=${TIMEZONE:-Europe/Paris}
       # Everything the wizard asks is set here or in the env file below.
       - ONBOARDING=false
@@ -763,7 +772,7 @@ services:
       - "homepage.href=https://shelfmark.${HOST_NAME:-pi.lan}"
       - "homepage.description=Book and audiobook search"
       - "traefik.enable=true"
-      - "traefik.docker.network=frontend"
+      - "traefik.docker.network=shelfmark"
       # No authelia@docker: own accounts, fed by OIDC.
       - "traefik.http.routers.shelfmark.rule=Host(`shelfmark.${HOST_NAME:-pi.lan}`)"
       - "traefik.http.routers.shelfmark.entrypoints=websecure"

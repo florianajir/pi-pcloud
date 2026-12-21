@@ -178,14 +178,16 @@ services:
     networks:
       frontend:
         ipv4_address: 172.30.11.250
-      # backup, dockhand, vaultwarden_web and openclaw_web: to route the
-      # services kept off frontend. Static .250 where something names Traefik
-      # by address.
+      # backup, dockhand, vaultwarden_web, shelfmark and openclaw_web: to route
+      # the services kept off frontend. Static .250 where something names
+      # Traefik by address.
       backup: {}
       dockhand:
         ipv4_address: 172.30.13.250
       vaultwarden_web:
         ipv4_address: 172.30.14.250
+      shelfmark:
+        ipv4_address: 172.30.17.250
       # OpenClaw's trustedProxies (scripts/openclaw-pre-start.py).
       openclaw_web:
         ipv4_address: 172.30.16.250

@@ -8,6 +8,26 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 
 QB_CONFIG_TEMPLATE="$PROJECT_DIR/config/qbittorrent/qBittorrent.conf.template"
+# The `shelfmark` network (compose.yaml). Shelfmark signs in with its own
+# credentials, and its browser runs without a sandbox: a login bypass there
+# would hand a renderer exploit qBittorrent's autorun, inside gluetun's
+# namespace and so on frontend.
+NO_BYPASS_SUBNET="172.30.17.0/24"
+
+# subnets_without <comma-separated CIDRs> <CIDR> : the list with <CIDR> carved
+# out of whichever range holds it.
+subnets_without() {
+    python3 -I -c '
+import ipaddress, sys
+hole = ipaddress.ip_network(sys.argv[2])
+nets = [ipaddress.ip_network(item.strip(), strict=False) for item in sys.argv[1].split(",")]
+kept = []
+for net in nets:
+    holds = net.version == hole.version and hole.subnet_of(net)
+    kept += sorted(net.address_exclude(hole)) if holds else [net]
+print(",".join(str(net) for net in kept))
+' "$1" "$2"
+}
 
 main() {
     local data_location allow_ip_ranges user config_dir config_file
@@ -34,6 +54,8 @@ main() {
 
     allow_ip_ranges="$(get_env_value ALLOW_IP_RANGES)"
     allow_ip_ranges="${allow_ip_ranges:-127.0.0.1/32,192.168.1.0/24,100.64.0.0/10,172.30.0.0/16,::1/128,fd7a:115c:a1e0::/48}"
+    allow_ip_ranges="$(subnets_without "$allow_ip_ranges" "$NO_BYPASS_SUBNET")"
+    [ -n "$allow_ip_ranges" ] || die "could not derive qBittorrent's AuthSubnetWhitelist"
     # qBittorrent INI format uses ", " (comma + space) as the list separator
     allow_ip_ranges_ini="$(printf '%s' "$allow_ip_ranges" | sed 's/,/, /g')"
 
