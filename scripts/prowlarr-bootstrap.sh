@@ -1,9 +1,7 @@
 #!/bin/sh
 # Bootstrap Prowlarr (idempotent, best-effort — warns, never fails the start):
 #   1. register qBittorrent as a download client
-#   2. maintain a patched copy of one bundled indexer definition, so it maps the
-#      infohash the feed sends
-#   3. point a health/update notification at ntfy
+#   2. point a health/update notification at ntfy
 # Every call runs inside the Prowlarr container: qBittorrent is gluetun:8080 and
 # the Prowlarr API localhost:9696. The API key is read straight from config.xml
 # (rendered by prowlarr-pre-start.sh). A post-start hook, so it runs after
@@ -226,68 +224,6 @@ ensure_ntfy_notification() {
     esac
 }
 
-# The bundled definition patched here maps every torznab attribute the feed sends
-# except infohash, so Prowlarr answers `infoHash: null` and a consumer that needs the
-# hash must fetch the .torrent of every result. The tracker declares
-# `requestDelay: 1`, so those serialise and a page of results outlasts a 30 s timeout.
-#
-# Editing the bundled file does not work - Prowlarr restores all of
-# /config/Definitions from its own bundle on start, so the edit dies with the restart
-# needed to load it. Only a sibling with a unique id, name and filename persists.
-#
-# Derived at every start rather than vendored, so upstream fixes keep arriving and
-# this file can be deleted the day upstream maps infohash itself.
-TR4KER_DEFINITION="/config/Definitions/tr4ker.yml"
-TR4KER_PATCHED="/config/Definitions/Custom/tr4ker-patched.yml"
-
-ensure_tr4ker_patched_definition() {
-    if ! docker exec "$PROWLARR_CONTAINER" test -f "$TR4KER_DEFINITION" 2>/dev/null; then
-        return 0
-    fi
-
-    # Built to a temp path and only moved into place when it differs, so an unchanged
-    # run neither rewrites the file nor restarts Prowlarr.
-    if docker exec -i "$PROWLARR_CONTAINER" sh -s "$TR4KER_DEFINITION" "$TR4KER_PATCHED" <<'PATCH'
-set -eu
-src="$1"
-dst="$2"
-tmp="$dst.building"
-mkdir -p "$(dirname "$dst")"
-awk '
-  /^id: tr4ker$/   { print "id: tr4ker-patched"; next }
-  /^name: TR4KER$/ { print "name: TR4KER (patched)"; next }
-  /^    imdbid:$/ && !inserted {
-    print "    infohash:"
-    print "      selector: \"[name=infohash]\""
-    print "      attribute: value"
-    inserted = 1
-  }
-  { print }
-' "$src" > "$tmp"
-grep -q '^    infohash:' "$tmp"
-grep -q '^id: tr4ker-patched$' "$tmp"
-if [ -f "$dst" ] && cmp -s "$tmp" "$dst"; then
-    rm -f "$tmp"
-    exit 9
-fi
-mv "$tmp" "$dst"
-exit 0
-PATCH
-    then
-        log "Wrote the patched tr4ker definition; restarting Prowlarr to load it"
-        docker restart "$PROWLARR_CONTAINER" >/dev/null 2>&1 || true
-        wait_for_prowlarr || return 0
-    else
-        status=$?
-        if [ "$status" -eq 9 ]; then
-            log_debug "Patched tr4ker definition already current, skipping"
-        else
-            docker exec "$PROWLARR_CONTAINER" rm -f "$TR4KER_PATCHED.building" 2>/dev/null || true
-            log_warn "could not build the patched tr4ker definition"
-        fi
-    fi
-}
-
 main() {
     container_is_running "$PROWLARR_CONTAINER" || { log "Prowlarr not running, skipping"; return 0; }
 
@@ -296,8 +232,6 @@ main() {
 
     wait_for_prowlarr || return 0
 
-    # First: it may restart Prowlarr, and the calls below want a live API.
-    ensure_tr4ker_patched_definition
     ensure_download_client
     ensure_ntfy_notification
 }
