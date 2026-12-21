@@ -292,6 +292,16 @@ networks:
     ipam:
       config:
         - subnet: 172.30.16.0/24
+  # Traefik, Shelfmark and the two services it calls. Its bypasser renders
+  # third-party pages in a Chromium without a sandbox, so it stays off
+  # frontend, where LLDAP and the rest answer without Traefik in front. Not
+  # internal: Shelfmark downloads through it when gluetun is off.
+  shelfmark:
+    driver: bridge
+    name: shelfmark
+    ipam:
+      config:
+        - subnet: 172.30.17.0/24
   # Traefik alone, so it holds the stack's only IPv6 address. A v6 subnet on
   # frontend would give one to gluetun, and the containers in its namespace
   # would leave outside the tunnel.
