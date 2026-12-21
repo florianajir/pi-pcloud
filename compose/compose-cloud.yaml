@@ -302,7 +302,7 @@ services:
 
   vaultwarden:
     <<: *service-defaults
-    image: vaultwarden/server:1.37.5
+    image: vaultwarden/server:1.38.0
     container_name: pi-vaultwarden
     profiles: ["vaultwarden", "all"]
     # The uid scripts/bind-sources.py hands the data directory to, and
