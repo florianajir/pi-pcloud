@@ -323,6 +323,11 @@ surface "$(spec '"/mixed": {"get": {}, "post": {"security": [{"bearer": []}]}}')
 ok "a path public for one method and signed-in for another is refused" "$rc" 1
 contains "and named" "$surface_out" "/api/mixed must be both reachable and refused"
 
+surface "$(spec '"/uploads": {"options": {}, "post": {"security": [{"bearer": []}], "parameters": [{"name": "key", "in": "query"}]}}')"
+ok "a listed public path beside share operations is projected" "$rc" 0
+ok "and gated on the share key like them" \
+    "$(lines "$surface_out" "refused /api/uploads")" 1
+
 # The floors exist for this: Immich moving the share key to a header leaves
 # a document that parses, and every share operation would then be checked as
 # a signed-in one — refused, and passing.
