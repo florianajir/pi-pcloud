@@ -196,6 +196,37 @@ jobs:
         if: steps.scope.outputs.changed == 'true'
         run: python3 tests/maigret-api-contract.py
 
+  # Shelfmark runs its bypasser's Chrome sandboxed, under a copy of upstream's
+  # seccomp profile. The smoke test only waits for /api/health, which answers
+  # with no browser, so a bump that broke the sandbox would pass it.
+  shelfmark-browser:
+    name: Shelfmark Browser Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Nothing to compare against on a push; skipped passes a required check.
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+
+      - name: Check whether the image or the profile changed
+        id: scope
+        run: |
+          set -euo pipefail
+          if [ -n "$(git diff --name-only -G 'calibrain/shelfmark' "${BASE_SHA}...HEAD" -- compose/)" ] \
+              || ! git diff --quiet "${BASE_SHA}...HEAD" -- \
+                config/shelfmark/browser-seccomp.json tests/shelfmark-browser-contract.py tests/testlib.py; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+      - name: Run the bypasser with the sandbox on
+        if: steps.scope.outputs.changed == 'true'
+        run: python3 tests/shelfmark-browser-contract.py
+
   smoke-test:
     name: Smoke Test Stack Startup
     runs-on: ubuntu-latest

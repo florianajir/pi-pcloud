@@ -9,7 +9,7 @@ set -eu
 
 QB_CONFIG_TEMPLATE="$PROJECT_DIR/config/qbittorrent/qBittorrent.conf.template"
 # The `shelfmark` network (compose.yaml). Shelfmark signs in with its own
-# credentials, and its browser runs without a sandbox: a login bypass there
+# credentials, and its browser renders third-party pages: a login bypass there
 # would hand a renderer exploit qBittorrent's autorun, inside gluetun's
 # namespace and so on frontend.
 NO_BYPASS_SUBNET="172.30.17.0/24"

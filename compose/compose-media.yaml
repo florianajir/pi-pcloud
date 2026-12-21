@@ -691,13 +691,18 @@ services:
     image: ghcr.io/calibrain/shelfmark:v1.8.0@sha256:651adb415c529b5e0764522a28fcae0f1a4f41c1ae3ef7df1052a97b9762a733
     container_name: pi-shelfmark
     profiles: ["shelfmark", "all"]
-    # The image's own non-root mode: no gosu, no chown at start. Its Chromium
-    # runs with --no-sandbox, so a renderer exploit lands in this container.
+    # The image's own non-root mode: no gosu, no chown at start. Chrome's
+    # sandbox needs it, and creates user, PID and net namespaces, which Docker's
+    # default seccomp profile refuses. The profile is upstream's copy of that
+    # default plus those namespaces: re-fetch it from the new tag on every bump
+    # (https://github.com/calibrain/shelfmark/blob/main/docs/browser-sandbox.md);
+    # make shelfmark-check runs the browser with it.
     user: "1000:1000"
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+      - seccomp=./config/shelfmark/browser-seccomp.json
     networks:
       - shelfmark
       - ntfy
@@ -726,6 +731,7 @@ services:
       # The default, set to override a true persisted by the former lite
       # deployment.
       - USING_EXTERNAL_BYPASSER=false
+      - BYPASS_BROWSER_SANDBOX=true
       - DIRECT_DOWNLOAD_ENABLED=true
       # Most direct-download results carry no language: without this
       # BOOK_LANGUAGE drops them before the path's language tag is read.
