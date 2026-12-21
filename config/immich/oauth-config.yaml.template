@@ -28,3 +28,7 @@ oauth:
 # so the way back in is to flip this and restart.
 passwordLogin:
   enabled: false
+# Off for the same reason: a passkey registered in Immich signs in without
+# Authelia's second factor, and outlives the LLDAP account it was made from.
+passkey:
+  enabled: false
