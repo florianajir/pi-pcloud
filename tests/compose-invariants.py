@@ -38,7 +38,7 @@ _bind_sources_spec.loader.exec_module(BIND_SOURCES)
 # nothing, which is exactly how a *missing* healthcheck stays invisible - so
 # each one is named here rather than skipped by a rule.
 IMAGE_HEALTHCHECK = {
-    # docker image inspect ghcr.io/immich-app/immich-server
+    # docker image inspect altran1502/immich-server
     #   -> {"Test": ["CMD-SHELL", "immich-healthcheck"]}
     "immich-server": "the image ships HEALTHCHECK immich-healthcheck",
 }

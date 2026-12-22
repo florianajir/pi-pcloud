@@ -32,13 +32,13 @@ updates:
     # pull requests and auto-merge lands them minutes apart; the skew is a
     # runtime API mismatch, not a startup failure, so the smoke test starts both
     # halves and says nothing. Patterns match dependency names, which carry no
-    # registry prefix: "ghcr.io/immich-app/..." would match nothing, silently.
+    # registry prefix: "docker.io/altran1502/..." would match nothing, silently.
     # immich-app/postgres is left out on purpose - it versions independently.
     groups:
       immich:
         patterns:
-          - "immich-app/immich-server"
-          - "immich-app/immich-machine-learning"
+          - "altran1502/immich-server"
+          - "altran1502/immich-machine-learning"
       n8n:
         patterns:
           - "n8nio/n8n"
@@ -48,8 +48,8 @@ updates:
       time: "04:00"
     open-pull-requests-limit: 10
     # Patch and minor bumps merge on CI alone, so a release pulled for being
-    # compromised has to be pulled before Dependabot offers it. Registries
-    # without a push date (ghcr.io, lscr.io) are offered at once regardless.
+    # compromised has to be pulled before Dependabot offers it. Only Docker Hub
+    # gives a push date: images from any other registry are offered at once.
     cooldown:
       default-days: 7
     labels:

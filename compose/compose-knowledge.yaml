@@ -221,7 +221,7 @@ services:
     <<: *service-defaults
     # ghcr: the docker.io repository stopped at v0.95.0 when the project
     # renamed.
-    image: ghcr.io/triliumnext/trilium:v0.108.1@sha256:a023f1a6ffec527b0c4bff509f2f9a910aabeed7ec9be7858067646b99487bce
+    image: triliumnext/trilium:v0.108.1@sha256:a023f1a6ffec527b0c4bff509f2f9a910aabeed7ec9be7858067646b99487bce
     container_name: pi-trilium
     profiles: ["trilium", "all"]
     networks:
@@ -305,7 +305,7 @@ services:
   # feed: a price, a stock status, a school menu.
   changedetection:
     <<: *service-defaults
-    image: ghcr.io/dgtlmoon/changedetection.io:0.71.4@sha256:444db9ddda32fbec09b1026d3f9664367209fa1376b7e4f6cb11660fff45eb05
+    image: dgtlmoon/changedetection.io:0.71.4@sha256:444db9ddda32fbec09b1026d3f9664367209fa1376b7e4f6cb11660fff45eb05
     container_name: pi-changedetection
     profiles: ["changedetection", "all"]
     networks:
