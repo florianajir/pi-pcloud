@@ -72,6 +72,11 @@ llm:
           metadata:
             user: openclaw-my-computer
           allowedModels: [my-computer]
+        # The /local/v1 route, likewise.
+        - key: ${SELF_LLM_KEY}
+          metadata:
+            user: local-my-computer
+          allowedModels: [my-computer]
   models:
     # The one model that has to exist before anyone can log in - everything
     # else is added through the UI. `name` is what clients ask for and what
@@ -91,8 +96,6 @@ llm:
         # optional for exactly this case.
     # For a client that should not care which model answers: the assistant's
     # chain, asked for through its route below, so its order is written once.
-    # Listed second, since a client may preselect the first and this one can
-    # leave the Pi.
     - name: auto
       provider:
         custom:
@@ -100,7 +103,16 @@ llm:
             - type: completions
       params:
         baseUrl: http://127.0.0.1:4000/assistant/v1
-        apiKey: ${AUTO_LLM_KEY}
+        apiKey: ${SELF_LLM_KEY}
+    # The same for what must stay on the owner's machines.
+    - name: local
+      provider:
+        custom:
+          formats:
+            - type: completions
+      params:
+        baseUrl: http://127.0.0.1:4000/local/v1
+        apiKey: ${SELF_LLM_KEY}
   providers: []
   virtualModels: []
 # OpenRouter on its own path, because the llm: section matches on model *name*:
@@ -220,7 +232,7 @@ routes:
               user: openclaw
           # The gateway itself, relaying `auto`: /v1 has already counted the
           # request under its client's name.
-          - key: ${AUTO_LLM_KEY}
+          - key: ${SELF_LLM_KEY}
             metadata:
               user: auto
       # The pause lets an eviction take hold: without it a failed provider is
@@ -314,6 +326,69 @@ routes:
                     ai:
                       defaults:
                         max_tokens: 8192
+  # `local` on /v1: the admin's computer, then the Pi, then an error. No cloud
+  # provider belongs here. A route for the reasons given above, and apart from
+  # the assistant's, so neither sets the computer aside for the other.
+  - name: local
+    gateways: default
+    matches:
+      - path:
+          pathPrefix: /local/v1
+    policies:
+      urlRewrite:
+        path:
+          prefix: /
+      apiKey:
+        mode: strict
+        keys:
+          - key: ${SELF_LLM_KEY}
+            metadata:
+              user: local
+      retry:
+        attempts: 2
+        backoff: 100ms
+        codes: [503]
+        condition: llm.provider == 'my-computer' && response.code >= 400
+      # As on the assistant's route. Gemma stays under it even on a long prompt:
+      # llama-server pings a stream every 30 s.
+      timeout:
+        responseIdleTimeout: 120s
+      ai:
+        routes:
+          /chat/completions: completions
+    backends:
+      - ai:
+          groups:
+            - providers:
+                - name: my-computer
+                  hostOverride: 127.0.0.1:4000
+                  pathPrefix: /v1
+                  provider:
+                    custom:
+                      model: my-computer
+                      providerOverride: my-computer
+                      formats:
+                        - type: completions
+                  policies:
+                    backendAuth:
+                      key: ${SELF_LLM_KEY}
+                    # Longer than the assistant's: an answer that is not streamed
+                    # starts once it is whole, and the Pi would take longer still.
+                    http:
+                      requestTimeout: 5m
+                    health:
+                      unhealthyExpression: default(response.code, 503) >= 400
+                      eviction:
+                        duration: 1m
+            - providers:
+                - name: gemma-4-e2b-it
+                  hostOverride: llama-cpp:8080
+                  pathPrefix: /v1
+                  provider:
+                    custom:
+                      model: gemma-4-e2b-it
+                      formats:
+                        - type: completions
 mcp:
   gateways: default
   policies:

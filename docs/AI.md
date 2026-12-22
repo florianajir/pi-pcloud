@@ -73,6 +73,7 @@ They share port 4000 and the `llm.<HOST_NAME>` router, which carries only `frame
 | `/v1` | `llm.policies.apiKey`, `mode: strict` | Open WebUI's, Trilium's, n8n's, and keys created in the UI; OpenClaw's for the model [`my-computer`](#a-model-on-your-own-computer) alone |
 | `/openrouter/v1` | the route's own `apiKey`, strict | Open WebUI's and the agent key |
 | `/assistant/v1` | its own `apiKey`, strict | OpenClaw's, and the gateway's own for [`auto`](#one-name-for-every-client-auto) |
+| `/local/v1` | its own `apiKey`, strict | the gateway's own alone, for [`local`](#what-must-stay-home-local) |
 | `/mcp` | `mcp.policies.apiKey`, strict | the MCP key alone |
 
 A request without an accepted key gets a 401. Path routes and `/mcp` inherit nothing from `llm.policies.apiKey`: drop a route's own `apiKey` block and its provider is open to anything past the LAN allowlist. `/mcp` has a key of its own because whoever holds it reads and writes every note through the [Trilium target](#trilium-on-both-sides-of-the-gateway); an MCP target added through the UI has no policy until one is attached to it.
@@ -90,7 +91,7 @@ The gateway runs the OIDC flow itself (authorization code with PKCE, callback `h
 | `trilium_llm_key` | Trilium's AI assistant | `/v1` |
 | `n8n_llm_key` | n8n's AI nodes | `/v1` |
 | `openclaw_llm_key` | OpenClaw, and the gateway calling itself for the assistant's first choice | `/assistant/v1`, and `my-computer` on `/v1` |
-| `auto_llm_key` | The gateway alone, calling itself for [`auto`](#one-name-for-every-client-auto) | `/assistant/v1` |
+| `self_llm_key` | The gateway alone, calling itself for [`auto`](#one-name-for-every-client-auto) and [`local`](#what-must-stay-home-local) | `/assistant/v1`, `/local/v1`, and `my-computer` on `/v1` |
 | `mcp_api_key` | MCP clients | `/mcp` |
 
 The files hold the bare value; clients present it with an `sk-` prefix. `make api-keys` prints the client keys with the base URL each one opens, and how to rotate one. A key created in the UI lives in the database, which a route declared in the file cannot reference, so it works on `/v1` only. Provider credentials added through the UI are stored in the same SQLite database. Every gateway secret is listed in [Security](SECURITY.md).
@@ -99,11 +100,19 @@ The files hold the bare value; clients present it with an `sk-` prefix. `make ap
 
 A client of `/v1` that should not care which model answers asks for `auto`. It gets the first model of the [assistant's chain](#the-model-behind-assistant) that answers: your own computer, Gemini, then OpenRouter. Any other name reaches that model alone, with no fallback. The entry relays to `/assistant/v1`, so the order is written once, in that route.
 
-- **It can leave the Pi.** Whatever the client sends, a Trilium note included, goes to Google or OpenRouter unless your computer answers. `gemma-4-e2b-it` stays on the Pi, and is listed first for the clients that preselect a model.
+- **It can leave the Pi.** Whatever the client sends, a Trilium note included, goes to Google or OpenRouter unless your computer answers. Ask for [`local`](#what-must-stay-home-local) when it must not.
 - **It shares the assistant's quotas**: a workflow that loops on `auto` uses up the free Gemini requests, then the OpenRouter credit, that the family assistant runs on.
 - **It shares the assistant's pauses.** A request your computer refuses, such as a prompt too long for its model, sets the computer aside for the assistant too, [for longer each time](#the-model-behind-assistant) until it answers one: the family's messages go to Gemini or OpenRouter meanwhile. A workflow that sends prompts it may refuse should ask for a model by name.
 - **Stream long answers.** Your computer has two minutes to start answering, and a request that does not stream starts only once the whole answer is written: past that, the prompt goes to Gemini or OpenRouter and the computer is set aside, as above. For long answers without streaming, ask for `my-computer` by name.
 - **It needs `GEMINI_API_KEY` or a computer**: with neither it is still listed, and answers with the provider's error.
+
+### What must stay home: `local`
+
+`local` has no cloud provider in its chain: it asks `my-computer`, then `gemma-4-e2b-it` on the Pi, and answers with an error when neither runs. Its route, `/local/v1`, is separate from the assistant's, so neither sets the computer aside for the other.
+
+- **Gemma needs `llama-cpp` enabled**, and suits short requests: extracting fields, classifying, summarising a page. It takes one request at a time, in a 16k context, and is slow to read a long prompt, tool schemas included ([why](#why-the-defaults-look-aggressive)).
+- **The computer has five minutes to start answering**, against two for the assistant: an answer that is not streamed starts once it is whole, and Gemma would take longer still. One that falls asleep while answering ends that answer in an error after two minutes of silence.
+- **`my-computer` is what the admin made it.** An entry of that name pointing at a cloud provider, or a catch-all `*` entry while none has that name, sends `local` there: check the gateway's *LLM Models* page before relying on it for private data.
 
 ### Cloud providers and OpenRouter
 
