@@ -158,8 +158,6 @@ docker exec pi-qbittorrent curl -sS -H "Referer: http://127.0.0.1:8080" \
 
 **One audiobook shows up as dozens of one-track books.** Audiobookshelf counts each subfolder of the library, and each loose file at its root, as a book. Shelfmark's grabs get their own folder (`FILE_ORGANIZATION_AUDIOBOOK=organize`); a release dropped flat does not. Move its tracks into a subfolder (through qBittorrent if a torrent seeds them from there), rescan the library, and remove the items the scan reports missing.
 
-**Audiobookshelf's page never finishes loading.** Its assets 404 because `ROUTER_BASE_PATH` is set to an empty value: leave it unset, as `compose/compose-media.yaml` does.
-
 **Signing in to Audiobookshelf through SSO lands on a second, non-admin account.** The root account is matched to your Authelia identity by email, so the LLDAP account you sign in with must carry `EMAIL` from `.env`. Fix the address on either side and sign in again, or promote the new account from the root one (**Settings → Users**).
 
 **Audiobookshelf offers no password field, and `POST /login` answers 500.** Expected: local logins are off once the bootstrap holds an API key ([Architecture → Audiobookshelf](ARCHITECTURE.md#audiobookshelf)).

@@ -802,9 +802,6 @@ services:
       - 80
     environment:
       - TZ=${TIMEZONE:-Europe/Paris}
-      # ROUTER_BASE_PATH must stay unset: the published client has
-      # /audiobookshelf baked into its asset URLs, and an empty value makes
-      # every asset 404. docs/TROUBLESHOOTING.md.
     volumes:
       # Root-owned, as the image has no PUID/PGID. Harmless: the library below
       # is read-only.
