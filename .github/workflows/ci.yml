@@ -29,9 +29,10 @@ jobs:
         # shallow clone would hand it a single commit and report "no leaks".
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
-      # hadolint, actionlint and gitleaks are not installed: scripts/lint.sh
+      # hadolint, actionlint, zizmor and gitleaks are not installed: scripts/lint.sh
       # runs those from pinned images, so their versions are declared once and
       # apply to a local run too.
       #
@@ -62,6 +63,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
 
       - name: Validate Docker Compose config
         env:
@@ -81,6 +84,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
 
       # Runs install.sh's own functions against stubbed network detection and
       # a temporary .env, so the paths that decide what lands in .env are
@@ -105,6 +110,7 @@ jobs:
         # not have.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # Pathspecs rather than the whole tree: `image:` also appears in
@@ -134,6 +140,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # The image is large, and the result moves only with what it reads.
@@ -176,6 +183,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # The image is large, and the result moves only with the image line or
@@ -209,6 +217,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Check whether the image or the profile changed
@@ -237,6 +246,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # qBittorrent is not in the boot below (it needs gluetun), so this is
@@ -279,6 +289,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
 
       # The runner's default pools hand out /16s, so an unpinned network can take
       # the one holding a subnet compose pins, and creating that network fails

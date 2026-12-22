@@ -47,6 +47,11 @@ updates:
       interval: "daily"
       time: "04:00"
     open-pull-requests-limit: 10
+    # Patch and minor bumps merge on CI alone, so a release pulled for being
+    # compromised has to be pulled before Dependabot offers it. Registries
+    # without a push date (ghcr.io, lscr.io) are offered at once regardless.
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
     commit-message:
@@ -74,6 +79,8 @@ updates:
       interval: "daily"
       time: "04:00"
     open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
     commit-message:
@@ -91,6 +98,8 @@ updates:
       interval: "daily"
       time: "04:00"
     open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
     commit-message:
@@ -111,6 +120,8 @@ updates:
       day: "sunday"
       time: "04:00"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
     commit-message:
@@ -131,6 +142,8 @@ updates:
       day: "sunday"
       time: "04:00"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
     commit-message:
