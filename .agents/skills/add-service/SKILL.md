@@ -199,7 +199,8 @@ network — add it to `redis`'s `networks` list if none matches.
 A service that calls a model goes through agentgateway, never to a provider
 directly: base URL `http://agentgateway:4000/v1` on the `ai` network, model `auto`
 ([docs/AI.md](../../../docs/AI.md#one-name-for-every-client-auto)), or `local` when
-what it sends must not reach a cloud provider. Give it a key of its own:
+what it sends must not reach a cloud provider, [as long as the admin's own model
+entries keep it home](../../../docs/AI.md#what-must-stay-home-local). Give it a key of its own:
 generate it in `scripts/agentgateway-pre-start.sh` and accept it, with a `user`,
 under `llm.policies.apiKey.keys` in `config/agentgateway/config.yaml`. If a pre-start
 hook copies the key into the service's env file, add the service to `ALSO_RECREATE`

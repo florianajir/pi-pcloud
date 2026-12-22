@@ -108,11 +108,11 @@ A client of `/v1` that should not care which model answers asks for `auto`. It g
 
 ### What must stay home: `local`
 
-`local` never reaches a cloud provider: it asks `my-computer`, then `gemma-4-e2b-it` on the Pi, and answers with an error when neither runs. Its route, `/local/v1`, is separate from the assistant's, so neither sets the computer aside for the other.
+`local` has no cloud provider in its chain: it asks `my-computer`, then `gemma-4-e2b-it` on the Pi, and answers with an error when neither runs. Its route, `/local/v1`, is separate from the assistant's, so neither sets the computer aside for the other.
 
 - **Gemma needs `llama-cpp` enabled**, and suits short requests: extracting fields, classifying, summarising a page. It takes one request at a time, in a 16k context, and is slow to read a long prompt, tool schemas included ([why](#why-the-defaults-look-aggressive)).
-- **The computer has five minutes to start answering**, against two for the assistant: an answer that is not streamed starts once it is whole, and Gemma would take longer still.
-- **`my-computer` is what the admin made it.** An entry of that name pointing at a cloud provider, or a catch-all `*` entry while none has that name, sends `local` there.
+- **The computer has five minutes to start answering**, against two for the assistant: an answer that is not streamed starts once it is whole, and Gemma would take longer still. One that falls asleep while answering ends that answer in an error after two minutes of silence.
+- **`my-computer` is what the admin made it.** An entry of that name pointing at a cloud provider, or a catch-all `*` entry while none has that name, sends `local` there: check the gateway's *LLM Models* page before relying on it for private data.
 
 ### Cloud providers and OpenRouter
 

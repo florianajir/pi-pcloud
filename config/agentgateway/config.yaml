@@ -349,6 +349,10 @@ routes:
         backoff: 100ms
         codes: [503]
         condition: llm.provider == 'my-computer' && response.code >= 400
+      # As on the assistant's route. Gemma stays under it even on a long prompt:
+      # llama-server pings a stream every 30 s.
+      timeout:
+        responseIdleTimeout: 120s
       ai:
         routes:
           /chat/completions: completions
