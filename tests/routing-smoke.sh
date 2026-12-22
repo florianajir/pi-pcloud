@@ -10,12 +10,14 @@
 # stopped backend gives, so the first half below asks Traefik itself rather than
 # guessing from a status code.
 #
-# Four parts:
+# Five parts:
 #   * every router Traefik loaded is enabled and carries no error, and every
 #     router compose.yaml declares is one Traefik loaded
 #   * each router answers a request from a LAN address, and refuses the same
 #     request from outside the ip allowlist — so the gate is known to be doing
 #     something rather than merely configured
+#   * each router behind the forward auth sends a request without a session to
+#     the portal
 #   * TLS 1.2 accepts an AEAD suite and refuses CBC
 #   * Immich's share links, whose public router admits a path at a time: every
 #     operation the running image declares anonymous reaches it from outside,
@@ -237,6 +239,44 @@ if [ "$probed" = "$declared_probes" ]; then
     probe_ok "all $probed routers named in the records were probed"
 else
     probe_failed "only $probed of $declared_probes routers were probed; the loop stopped early"
+fi
+
+# --- half three: the forward auth, without a session -------------------------
+#
+# A request carrying no session must be sent to the portal. A 200 means a
+# router without the forward auth answers that path first; a 403 means no
+# access_control rule admits anyone. Every router behind the auth is asked,
+# shared hosts included, and an open one from outside as well.
+#
+# auth_redirect <target> <host> <path> : "<status> <redirect url>".
+auth_redirect() {
+    docker exec "$PROBER_CID" curl -sS -k -o /dev/null --max-time "$TIMEOUT" \
+        -H 'Accept: text/html' --connect-to "$2:443:$1:443" \
+        -w '%{http_code} %{redirect_url}' "https://$2$3" 2>/dev/null || true
+}
+
+# expect_portal <router> <side> <answer> <portal>
+expect_portal() {
+    case "$3" in
+        "302 https://$4/"*) probe_ok "$1: $2 without a session is sent to the portal" ;;
+        *) probe_failed "$1: $2 without a session answered '${3:-nothing}', expected 302 to https://$4/" ;;
+    esac
+}
+
+auth_probed=0
+while read -r kind router host path gate portal; do
+    [ "$kind" = AUTHPROBE ] || continue
+    auth_probed=$((auth_probed + 1))
+    expect_portal "$router" "$host$path from the LAN" "$(auth_redirect traefik "$host" "$path")" "$portal"
+    [ "$gate" = lan ] \
+        || expect_portal "$router" "$host$path from outside" "$(auth_redirect "$OUTSIDE_IP" "$host" "$path")" "$portal"
+done <"$RECORDS"
+
+declared_auth="$(grep -c '^AUTHPROBE ' "$RECORDS" || true)"
+if [ "$auth_probed" = "$declared_auth" ]; then
+    probe_ok "all $auth_probed routers behind the forward auth were probed"
+else
+    probe_failed "only $auth_probed of $declared_auth forward-auth routers were probed; the loop stopped early"
 fi
 
 # --- TLS 1.2 suites (config/traefik/tls.yaml) --------------------------------

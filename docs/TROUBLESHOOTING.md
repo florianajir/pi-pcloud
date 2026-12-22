@@ -4,7 +4,7 @@ Start here:
 
 ```bash
 make doctor     # what is outside its threshold, which memory ceilings bind, which secrets drifted
-make smoke      # every Traefik router loaded, LAN requests admitted, outside ones refused
+make smoke      # every Traefik router loaded, LAN requests admitted, outside ones refused, forward auth enforced
 make status     # systemd state of the stack and of the Authelia log watcher
 make logs       # follow every container
 ```

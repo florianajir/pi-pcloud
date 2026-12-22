@@ -40,19 +40,26 @@ FIXED='"traefik": {"image": "x:1",
       "traefik.http.routers.internalapi.entrypoints": "traefik",
       "traefik.http.routers.internalapi.middlewares": "internalapi-allow@docker",
       "traefik.http.services.traefik.loadbalancer.server.port": "8080"}},
-  "reader": {"image": "x:1", "networks": {"frontend": {"ipv4_address": "172.30.11.240"}}}'
+  "reader": {"image": "x:1", "networks": {"frontend": {"ipv4_address": "172.30.11.240"}}},
+  "auth": {"image": "x:1", "labels": {
+      "traefik.http.routers.portal.rule": "Host(`auth.test`)",
+      "traefik.http.routers.portal.entrypoints": "websecure",
+      "traefik.http.routers.portal.middlewares": "frame-deny@docker",
+      "traefik.http.middlewares.authelia.forwardauth.address": "http://auth:9091/api/authz/forward-auth"}}'
 
 # render [extra-services-json] : a table broad enough to clear the floors in
 # traefik-routers.py, so a case below fails on what it changed rather than on
-# the size of what it handed over.
+# the size of what it handed over. r1 to r5 sit behind the forward auth.
 render() {
     printf '{"services": {%s' "$FIXED"
     _i=1
     while [ "$_i" -le 20 ]; do
+        _auth=""
+        [ "$_i" -gt 5 ] || _auth=",authelia@docker"
         printf ',"svc%s": {"image": "x:1", "labels": {' "$_i"
         printf '"traefik.http.routers.r%s.rule": "Host(`h%s.test`)",' "$_i" "$_i"
         printf '"traefik.http.routers.r%s.entrypoints": "websecure",' "$_i"
-        printf '"traefik.http.routers.r%s.middlewares": "frame-deny@docker,lan@docker"}}' "$_i"
+        printf '"traefik.http.routers.r%s.middlewares": "frame-deny@docker,lan@docker%s"}}' "$_i" "$_auth"
         _i=$((_i + 1))
     done
     [ "$#" -eq 0 ] || printf ',%s' "$1"
@@ -64,7 +71,7 @@ render() {
 records="$(project 10.199.0.250 "$(render)")"
 
 ok "every declared router is reported" \
-    "$(printf '%s\n' "$records" | grep -c '^ROUTER ')" 21
+    "$(printf '%s\n' "$records" | grep -c '^ROUTER ')" 22
 
 # A router on an entrypoint the LAN cannot reach has nothing a probe could be,
 # and needs no middleware for the same reason.
@@ -79,6 +86,22 @@ ok "a router behind an ip allowlist is marked lan" \
 ok "who reads the runtime API, and where, is derived from the allowlist" \
     "$(printf '%s\n' "$records" | grep '^APIPROBE ')" \
     "APIPROBE reader http://172.30.11.250:8080"
+
+ok "a router behind the forward auth names the portal it must reach" \
+    "$(printf '%s\n' "$records" | grep '^AUTHPROBE r1 ')" \
+    "AUTHPROBE r1 h1.test / lan auth.test"
+ok "and only those routers are auth-probed" \
+    "$(printf '%s\n' "$records" | grep -c '^AUTHPROBE ')" 5
+
+# A gated path on a shared host is exactly where a higher-priority router could
+# answer first, so it is auth-probed even though the plain probe skips it.
+records="$(project 10.199.0.250 "$(render '"admin": {"image": "x:1", "labels": {
+  "traefik.http.routers.admin.rule": "Host(`h6.test`) && PathPrefix(`/admin`)",
+  "traefik.http.routers.admin.entrypoints": "websecure",
+  "traefik.http.routers.admin.middlewares": "authelia@docker"}}')")"
+ok "a forward-auth router on a shared host is auth-probed on its path" \
+    "$(printf '%s\n' "$records" | grep '^AUTHPROBE admin ')" \
+    "AUTHPROBE admin h6.test /admin open auth.test"
 
 # --- a router that names no entrypoint is served on all of them --------------
 #
@@ -186,6 +209,15 @@ refuses "a stack where no router carries an allowlist at all" \
     "$(printf '{"services": {%s' "$FIXED" \
         | sed 's/,"traefik.http.middlewares.lan.ipallowlist.sourcerange": "192.168.1.0\/24,172.30.0.0\/16"//' \
         | sed 's/"traefik.http.middlewares.lan.ipallowlist.sourcerange": "192.168.1.0\/24,172.30.0.0\/16",//')}}"
+
+# Probing nothing behind the forward auth would pass every check vacuously.
+refuses "a render where no router sits behind the forward auth" \
+    "sit behind a forward auth" 10.199.0.250 \
+    "$(render | sed 's/,authelia@docker//g')"
+
+refuses "a forward auth whose portal has no host" \
+    "portal answers on" 10.199.0.250 \
+    "$(render | sed 's/"traefik.http.routers.portal.rule": "Host(`auth.test`)",//')"
 
 # Without the container pinned to the address its own allowlist admits, nothing
 # can read the runtime API, and half the file would quietly not run.

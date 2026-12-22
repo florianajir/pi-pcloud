@@ -147,7 +147,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 # For the outside half it creates a throwaway network outside the allowlist and
 # attaches Traefik and the probe container to it for the duration, then removes
 # it. Nothing is restarted and no configuration is written.
-smoke: ## Probe the running stack through Traefik: every router loaded, LAN admitted, outside refused
+smoke: ## Probe the running stack through Traefik: every router loaded, LAN admitted, outside refused, forward auth enforced
 	@sh tests/routing-smoke.sh
 
 # Not part of `test`: it pulls the OpenClaw image. CI runs it on every pull
