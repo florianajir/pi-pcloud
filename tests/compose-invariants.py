@@ -61,6 +61,13 @@ NO_SWAP = set()
 # Where the compose service name and the postgres role name differ.
 PG_ROLE_ALIAS = {"immich-server": "immich"}
 
+# Services released together: the skew is an API mismatch at runtime, which a
+# start and a health check do not show.
+SIBLINGS = {
+    "immich-machine-learning": "immich-server",
+    "n8n-runners": "n8n",
+}
+
 # Networks allowed an IPv6 subnet, and the reason each one is safe to have.
 # Everything else stays IPv4-only: an IPv6 address on a shared segment reaches
 # gluetun, whose network namespace qbittorrent and kapowarr share, and
@@ -905,6 +912,20 @@ def gate_gaps(repo_dir, services):
     return messages
 
 
+def sibling_skew(services):
+    """Images released together carry the same tag."""
+    messages = []
+    for name, sibling in sorted(SIBLINGS.items()):
+        if name not in services or sibling not in services:
+            continue
+        tag, wanted = (
+            (services[service]["image"] or "").split("@", 1)[0].rpartition(":")[2] for service in (name, sibling)
+        )
+        if tag != wanted:
+            messages.append(f"{name} is at {tag} and {sibling} at {wanted}; they must carry the same tag")
+    return messages
+
+
 def script_image_pins(repo_dir, services):
     """No script pins a compose service's image a second time.
 
@@ -1009,6 +1030,9 @@ def main():
 
     for message in script_image_pins(repo_dir, services):
         report("PIN", message)
+
+    for message in sibling_skew(services):
+        report("SIBLING", message)
 
     for message in bind_gaps(repo_dir, services):
         report("BIND", message)

@@ -104,6 +104,9 @@ none "every hook and systemd unit gate names each profile that starts its servic
 # Dependabot bumps compose files only.
 none "no script pins a compose service's image a second time" PIN
 
+# Dependabot once bumped Immich's server alone, and auto-merge landed it.
+none "images released together carry the same tag" SIBLING
+
 # scripts/bind-sources.py creates every bind source compose may create, as a
 # directory owned by the user its writers declare: a rendered file has to opt
 # out, and writers have to agree.
@@ -248,6 +251,11 @@ ok "one bound read-only is reported" "$(dump_findings forgejo ro)" \
 catches "a homepage.* label on a service with no tile" DASHBOARD '{"services": {"sidecar": {
   "image": "x:1", "labels": {"homepage.description": "a worker with no dashboard entry"}
 }}}'
+
+catches "Immich's server bumped without its machine learning" SIBLING '{"services": {
+  "immich-server": {"image": "ghcr.io/immich-app/immich-server:v2.0.1"},
+  "immich-machine-learning": {"image": "ghcr.io/immich-app/immich-machine-learning:v2.0.0"}
+}}'
 
 catches "a bare port that also binds [::]" PORT '{"services": {"exposed": {"image": "x:1",
   "ports": [{"mode": "ingress", "target": 443, "published": "443", "protocol": "tcp"}]}}}'
