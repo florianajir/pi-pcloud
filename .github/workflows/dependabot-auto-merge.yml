@@ -24,10 +24,10 @@ permissions:
 jobs:
   auto-merge:
     name: Enable auto-merge
-    # Asserts the run was triggered by Dependabot, not what later lands on the
-    # branch: auto-merge is sticky PR state, so a commit pushed afterwards by
-    # someone else rides the same green checks in.
-    if: github.actor == 'dependabot[bot]'
+    # Dependabot must have opened the PR and sent this event. `github.actor` can
+    # be lent to someone else's branch; and a maintainer's own push to a bump
+    # they paused must not switch auto-merge back on.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.sender.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

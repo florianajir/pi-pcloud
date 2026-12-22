@@ -6,7 +6,7 @@
 # dropped, so a contributor gets whatever they have installed. CI sets
 # LINT_STRICT=1, which turns a skipped gate into a failure.
 #
-# hadolint, actionlint and gitleaks have no packaged arm64 build worth
+# hadolint, actionlint, zizmor and gitleaks have no packaged arm64 build worth
 # depending on, so they run from pinned images when the binary is missing.
 set -eu
 
@@ -15,6 +15,7 @@ cd "$PROJECT_DIR"
 
 HADOLINT_IMAGE="hadolint/hadolint:v2.14.0"
 ACTIONLINT_IMAGE="rhysd/actionlint:1.7.7"
+ZIZMOR_IMAGE="ghcr.io/zizmorcore/zizmor:1.33.1"
 GITLEAKS_IMAGE="zricethezav/gitleaks:v8.28.0"
 
 # A floor, not just a non-empty check: a pathspec that half-breaks (a renamed
@@ -238,6 +239,20 @@ gate_actionlint() {
     fi
 }
 
+# --offline: the online audits need a GitHub token. --strict-collection: a
+# file zizmor cannot parse is otherwise skipped and the gate reads clean.
+gate_zizmor() {
+    gate "zizmor"
+    if have zizmor; then
+        zizmor --offline --strict-collection --no-progress --quiet . && pass "clean" || fail "findings above"
+    elif have docker; then
+        docker_lint "$ZIZMOR_IMAGE" --offline --strict-collection --no-progress --quiet . \
+            && pass "clean (via $ZIZMOR_IMAGE)" || fail "findings above"
+    else
+        skip "neither zizmor nor docker available"
+    fi
+}
+
 # `gitleaks git`, never a working-tree scan: the tree holds .env and the
 # rendered data/ configs, which hold live secrets and must not be read, let
 # alone echoed into a terminal or a CI log. History is the surface that
@@ -264,6 +279,7 @@ gate_secret_hook
 gate_docs
 gate_hadolint
 gate_actionlint
+gate_zizmor
 gate_gitleaks
 
 printf '\n'
