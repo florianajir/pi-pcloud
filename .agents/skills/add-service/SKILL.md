@@ -194,6 +194,17 @@ Reuse the shared `redis` (valkey) for cache/sessions instead of a new container.
 Point the service at host `redis` and make sure both containers share an internal
 network — add it to `redis`'s `networks` list if none matches.
 
+## Language models (agentgateway)
+
+A service that calls a model goes through agentgateway, never to a provider
+directly: base URL `http://agentgateway:4000/v1` on the `ai` network, model `auto`
+([docs/AI.md](../../../docs/AI.md#one-name-for-every-client-auto)), or
+`gemma-4-e2b-it` when what it sends must not leave the Pi. Give it a key of its own:
+generate it in `scripts/agentgateway-pre-start.sh` and accept it, with a `user`,
+under `llm.policies.apiKey.keys` in `config/agentgateway/config.yaml`. If a pre-start
+hook copies the key into the service's env file, add the service to `ALSO_RECREATE`
+in `scripts/changed-services.sh`.
+
 ## 6. ntfy
 
 For services that can push notifications, add one line to `NTFY_PUBLISHERS` in
