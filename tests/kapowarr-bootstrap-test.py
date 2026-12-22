@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""What scripts/kapowarr-bootstrap.py writes to Kapowarr's qBittorrent client:
-on a start, and when rotate-password.sh sets KAPOWARR_UPDATE_CLIENT. Kapowarr's
-API is a stand-in that records the writes."""
+"""What scripts/kapowarr-bootstrap.py writes to Kapowarr's qBittorrent client.
+Kapowarr's API is a stand-in that records the writes."""
 
 from testlib import check, finish, load_script
 
 bootstrap = load_script("kapowarr-bootstrap.py")
 bootstrap.log = lambda _msg: None
 wait_for_api_key = bootstrap.wait_for_api_key
-attempts = []
-bootstrap.wait_for_api_key = lambda n: attempts.append(n) or "key"
+bootstrap.wait_for_api_key = lambda _n: "key"
 bootstrap.configure_root_folders = bootstrap.configure_settings = lambda _key: None
 
-CURRENT = {"id": 3, "title": "qBittorrent", "base_url": bootstrap.QB_BASE_URL, "username": "admin", "password": "old"}
+CURRENT = {"id": 3, "title": "qBittorrent", "base_url": bootstrap.QB_BASE_URL, "username": "admin", "password": "qb"}
 
 
-def run(clients, update=False, fail=False, user="admin"):
+def run(clients, fail=False, password="qb"):
     """main() against a stand-in for `call`: its status, and the writes it made."""
     writes = []
 
@@ -28,8 +26,7 @@ def run(clients, update=False, fail=False, user="admin"):
         return 200, {"result": {}}
 
     bootstrap.call = call
-    bootstrap.USER, bootstrap.PASS = user, "new"
-    bootstrap.UPDATE_CLIENT = update
+    bootstrap.QB_USER, bootstrap.QB_PASS = "admin", password
     return bootstrap.main(), writes
 
 
@@ -40,9 +37,14 @@ def requests(writes):
 def main():
     _, writes = run([])
     check(requests(writes) == [("POST", "/externalclients")], f"a start adds a missing client: {writes}")
+    added = writes[0][2]
     check(
-        writes[0][2]["base_url"] == bootstrap.QB_BASE_URL and writes[0][2]["password"] == "new",
-        "the added client points at qBittorrent through gluetun, with PASSWORD",
+        added["base_url"] == bootstrap.QB_BASE_URL and added["password"] == "qb",
+        "the added client points at qBittorrent through gluetun, with the generated password",
+    )
+    check(
+        added["download_type"] == bootstrap.TORRENT and added["enabled"] is True,
+        f"the added client carries the fields Kapowarr's API requires: {added}",
     )
 
     _, writes = run([CURRENT])
@@ -51,30 +53,19 @@ def main():
     _, writes = run([{**CURRENT, "base_url": "http://localhost:8080"}])
     check(requests(writes) == [("PUT", "/externalclients/3")], f"a start converges the client's URL: {writes}")
 
-    rc, writes = run([CURRENT], update=True)
-    check(requests(writes) == [("PUT", "/externalclients/3")], f"an update rewrites the client: {writes}")
-    check(rc == 0 and writes[0][2]["password"] == "new", "an update stores the new password")
+    _, writes = run([CURRENT], password="rotated")
+    check(requests(writes) == [("PUT", "/externalclients/3")], f"a start converges a rotated password: {writes}")
+    rewritten = writes[0][2]
+    check(rewritten["password"] == "rotated" and rewritten["enabled"] is True, "  with every field the PUT requires")
 
-    rc, writes = run([], update=True)
-    check(rc == bootstrap.NO_CLIENT and writes == [], f"an update with no client skips, adding none: {writes}")
+    rc, writes = run([], password="")
+    check(rc == 0 and writes == [], f"without qBittorrent's password, no client is added: {writes}")
 
     rc, _ = run([CURRENT], fail=True)
-    check(rc == 0, "a start Kapowarr refuses only warns")
-
-    rc, _ = run([CURRENT], update=True, fail=True)
-    check(rc == 1, "an update Kapowarr refuses fails")
-
-    rc, writes = run([CURRENT], update=True, user=None)
-    check(rc == 1 and writes == [], "an update without credentials fails")
-
-    attempts.clear()
-    run([CURRENT])
-    run([CURRENT], update=True)
-    check(attempts == [60, 1], f"a start waits for the API, an update tries it once: {attempts}")
+    check(rc == 0, "a Kapowarr that refuses only warns")
 
     sleeps = []
     bootstrap.time.sleep = sleeps.append
-    run([], fail=True)
     check(wait_for_api_key(1) is None and sleeps == [], f"a single attempt never sleeps: {sleeps}")
     check(wait_for_api_key(3) is None and len(sleeps) == 2, f"only between attempts: {sleeps}")
 

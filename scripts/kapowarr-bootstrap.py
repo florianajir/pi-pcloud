@@ -5,8 +5,8 @@ download client (idempotent).
 Runs *inside* the Kapowarr container, fed to its bundled python3 on stdin by
 kapowarr-bootstrap.sh - not on the host. Kapowarr shares gluetun's network
 namespace, so its API only answers on localhost:5656 there, and the image ships
-no curl and no jq. Credentials arrive through the environment, never on the
-command line.
+no curl and no jq. qBittorrent's login arrives through the environment, never
+on the command line.
 """
 
 import json
@@ -16,15 +16,8 @@ import urllib.parse
 import urllib.request
 
 BASE = "http://localhost:5656/api"
-USER = os.environ.get("KAP_USER") or None
-PASS = os.environ.get("KAP_PASS") or None
-# Set by rotate-password.sh: rewrite only the qBittorrent client's stored
-# credentials, and fail when that cannot be done, since a rotation must not
-# report a stale password as rotated.
-UPDATE_CLIENT = os.environ.get("KAPOWARR_UPDATE_CLIENT") == "1"
-# The rotation's status when there is no client to rewrite: rotate-password.sh
-# reports it skipped, as it does for Prowlarr and Lidarr.
-NO_CLIENT = 3
+QB_USER = os.environ.get("QB_USER") or None
+QB_PASS = os.environ.get("QB_PASS") or None
 
 
 def call(method, path, params=None, body=None):
@@ -49,13 +42,13 @@ def log_debug(msg):
 
 
 def wait_for_api_key(attempts):
-    """Wait for the API and obtain the api_key. Fresh installs have no auth
-    password, so /auth returns the key regardless of the credentials we send."""
+    """Wait for the API and obtain the api_key. The stack leaves Kapowarr's own
+    login unset (Authelia guards it), so /auth returns the key to anyone."""
     for attempt in range(attempts):
         if attempt:
             time.sleep(5)
         try:
-            _, res = call("POST", "/auth", body={"username": USER, "password": PASS})
+            _, res = call("POST", "/auth", body={})
             key = (res.get("result") or {}).get("api_key")
             if key:
                 return key
@@ -93,6 +86,8 @@ DESIRED_SETTINGS = {
 # localhost:8080 returns 403 from inside the shared namespace; qBittorrent has to
 # be addressed by the name that owns the namespace.
 QB_BASE_URL = "http://gluetun:8080"
+# Kapowarr's DownloadType.TORRENT.
+TORRENT = 2
 
 
 def configure_root_folders(key):
@@ -125,63 +120,62 @@ def configure_settings(key):
         log_debug("Settings already correct (" + ", ".join(sorted(DESIRED_SETTINGS)) + ")")
 
 
-def configure_qbittorrent(key, update=False):
-    """Add or converge the qBittorrent client; with `update`, rewrite its
-    stored credentials. False when `update` finds no client to rewrite."""
+def configure_qbittorrent(key):
+    """Add the qBittorrent client, or converge its URL and login. Kapowarr's API
+    returns the stored password, so a rotated one is compared like the URL."""
     _, res = call("GET", "/externalclients", params={"api_key": key})
     clients = res.get("result") or []
     existing = next((c for c in clients if c.get("title") == "qBittorrent"), None)
     body = {
         "title": "qBittorrent",
+        "enabled": True,
         "base_url": QB_BASE_URL,
-        "username": USER,
-        "password": PASS,
+        "username": QB_USER,
+        "password": QB_PASS,
         "api_token": None,
     }
     if existing is None:
-        if update:
-            return False
-        call("POST", "/externalclients", params={"api_key": key}, body={"client_type": "qBittorrent", **body})
+        call(
+            "POST",
+            "/externalclients",
+            params={"api_key": key},
+            body={"download_type": TORRENT, "client_type": "qBittorrent", **body},
+        )
         log("Added qBittorrent external client")
-    elif update or existing.get("base_url") != QB_BASE_URL:
-        # The stored password cannot be read back to compare: only a rotation
-        # rewrites it, while the URL converges on every run.
+    elif any(existing.get(k) != body[k] for k in ("base_url", "username", "password")):
+        # Kapowarr refuses the update while a download uses the client; the
+        # next start retries.
         call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
         log("Updated qBittorrent external client")
     else:
         log_debug("qBittorrent external client already present")
-    return True
 
 
 def main():
-    key = wait_for_api_key(1 if UPDATE_CLIENT else 60)
-    failure = "ERROR" if UPDATE_CLIENT else "WARNING"
+    key = wait_for_api_key(60)
     if not key:
-        log(f"{failure}: could not obtain API key; skipping")
-        return int(UPDATE_CLIENT)
+        log("WARNING: could not obtain API key; skipping")
+        return 0
 
     # Each step is guarded on its own: a Kapowarr version that renamed one
     # endpoint should not cost the stack the other two.
-    if not UPDATE_CLIENT:
-        for label, step in (
-            ("root folder", configure_root_folders),
-            ("settings", configure_settings),
-        ):
-            try:
-                step(key)
-            except Exception as e:
-                log(f"WARNING: {label} step failed: {e}")
+    for label, step in (
+        ("root folder", configure_root_folders),
+        ("settings", configure_settings),
+    ):
+        try:
+            step(key)
+        except Exception as e:
+            log(f"WARNING: {label} step failed: {e}")
 
-    if not (USER and PASS):
-        log(f"{failure}: ADMIN_USER/PASSWORD not set; skipping qBittorrent client")
-        return int(UPDATE_CLIENT)
+    # No password file without the qbittorrent profile, which kapowarr does not need.
+    if not (QB_USER and QB_PASS):
+        log_debug("No qBittorrent login (qBittorrent not enabled?); skipping its client")
+        return 0
     try:
-        if not configure_qbittorrent(key, update=UPDATE_CLIENT):
-            log("No qBittorrent external client registered; nothing to rotate")
-            return NO_CLIENT
+        configure_qbittorrent(key)
     except Exception as e:
-        log(f"{failure}: external client step failed: {e}")
-        return int(UPDATE_CLIENT)
+        log(f"WARNING: external client step failed: {e}")
     return 0
 
 

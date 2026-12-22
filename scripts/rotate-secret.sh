@@ -61,6 +61,8 @@ Targets:
   n8n-runner      n8n task-broker token          -> config/n8n/n8n.env, n8n + n8n-runners
   vaultwarden     Vaultwarden /admin token       -> vaultwarden-secrets/, vaultwarden
   ntfy            every ntfy password and token  -> ntfy.env and every publisher
+  qbittorrent     qBittorrent's WebUI password   -> qbittorrent.env, qBittorrent, Shelfmark,
+                                                    Prowlarr, Lidarr, Kapowarr
   redis-auth      the shared Redis password      -> the secrets dir, valkey's included
                                                     conf, authelia + immich + nextcloud
   postgres-roles  Postgres roles with a password -> the secrets dir, each role and
@@ -724,6 +726,95 @@ changed_since_backup() {
         [ -n "$_cf" ] || continue
         cmp -s "$_cf" "${_cf}${BACKUP_SUFFIX}" || printf '%s\n' "$_cf"
     done
+}
+
+# Shelfmark's copy is the one compared: Prowlarr and Lidarr return theirs masked,
+# and Kapowarr's bootstrap converges its own on every start.
+check_qbittorrent() {
+    service_enabled qbittorrent || { log "OK: qbittorrent is not enabled"; return 0; }
+    _qp="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
+    [ -n "$_qp" ] || { log "DRIFT: QBITTORRENT_PASSWORD is missing or empty in qbittorrent.env"; return 1; }
+    _qu="$(get_env_value ADMIN_USER)"
+    # qbittorrent-bootstrap.sh and shelfmark-pre-start.sh leave both unset then.
+    if [ "${#_qu}" -lt 3 ]; then
+        log "OK: ADMIN_USER is under qBittorrent's 3-char minimum, so its WebUI keeps its default login"
+        return 0
+    fi
+    _qrc=0
+    if container_is_running pi-qbittorrent; then
+        if qbittorrent_credentials_match pi-qbittorrent "$_qu" "$_qp"; then
+            log "OK: qBittorrent's WebUI login matches qbittorrent.env ($(fingerprint "$_qp"))"
+        else
+            log "DRIFT: qBittorrent's WebUI login is not ADMIN_USER with qbittorrent.env's password"
+            _qrc=1
+        fi
+    fi
+    if container_is_running pi-shelfmark; then
+        _live="$(docker inspect pi-shelfmark --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null |
+            sed -n 's/^QBITTORRENT_PASSWORD=//p' | head -n1)"
+        if [ "$_live" = "$_qp" ]; then
+            log "OK: Shelfmark runs with qbittorrent.env's password"
+        else
+            log "DRIFT: Shelfmark runs with $(fingerprint "$_live"), qbittorrent.env holds $(fingerprint "$_qp")"
+            _qrc=1
+        fi
+    fi
+    return "$_qrc"
+}
+
+# Usage: arr_set_qbittorrent_password <name> <container> <port> <api key> <password>
+arr_set_qbittorrent_password() {
+    _url="http://$2:$3/api/v1/downloadclient"
+    container_is_running "$2" || { log "$1 is not running; left alone"; return 0; }
+    [ -n "$4" ] || { log_warn "no $1 API key; its qBittorrent client keeps the old password"; return 0; }
+    _client="$(docker_curl -H "X-Api-Key: $4" "$_url" 2>/dev/null |
+        jq -c '.[]? | select(.name=="qBittorrent")' 2>/dev/null)"
+    [ -n "$_client" ] || { log "$1 has no qBittorrent download client; nothing to update"; return 0; }
+    # Through the environment, not --arg: jq's argv is in the host's process
+    # table for the length of the call.
+    _code="$(printf '%s' "$_client" | RS_QB_PASSWORD="$5" jq -c \
+        '.fields = [.fields[] | if .name=="password" then .value=$ENV.RS_QB_PASSWORD else . end]' |
+        docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
+            -H "X-Api-Key: $4" -H 'Content-Type: application/json' --data @- \
+            "$_url/$(printf '%s' "$_client" | jq -r '.id')" 2>/dev/null)"
+    case "$_code" in
+        20*) log "updated $1's qBittorrent download client" ;;
+        *) log_warn "$1 refused the new qBittorrent password (HTTP $_code); set it under Settings -> Download Clients" ;;
+    esac
+}
+
+rotate_qbittorrent() {
+    # Prowlarr and Lidarr test the client when it is saved, so a stopped
+    # qBittorrent would leave them on the old password.
+    container_is_running pi-qbittorrent || die "pi-qbittorrent is not running; start it first"
+    backup_path "$QBITTORRENT_ENV_FILE"
+    backup_path "${PROJECT_DIR}/config/shelfmark/shelfmark.env"
+    rm -f "$QBITTORRENT_ENV_FILE"
+    run_script run-hooks.sh pre-start blocking --only "qbittorrent-pre-start.sh shelfmark-pre-start.sh" >/dev/null ||
+        fail "a pre-start hook failed"
+    _qp="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
+    [ -n "$_qp" ] || fail "qbittorrent-pre-start.sh did not generate a password"
+    # The bootstrap can fail after qBittorrent accepted the new login, so the
+    # restored file is set back as well.
+    if ! run_script qbittorrent-bootstrap.sh >/dev/null; then
+        log_error "qbittorrent-bootstrap.sh could not set the new login"
+        restore_backups
+        run_script qbittorrent-bootstrap.sh >/dev/null ||
+            log_warn "could not set qBittorrent's previous login back; the next start does"
+        die "rotation aborted; qBittorrent keeps its previous password"
+    fi
+    # Once qBittorrent holds the new password, the old file would lock every
+    # client out: a failure from here on is fixed by running this target again.
+    ROLLBACK_ENABLED=0
+    recreate_enabled --no-deps --pull=never shelfmark || fail "could not recreate shelfmark"
+    run_script run-hooks.sh post-start blocking --only "kapowarr-bootstrap.sh" >/dev/null ||
+        log_warn "kapowarr-bootstrap.sh failed; Kapowarr may still hold the old password"
+    # From the container: the host config.xml is 0600 for Prowlarr's PUID.
+    arr_set_qbittorrent_password Prowlarr pi-prowlarr 9696 \
+        "$(docker exec pi-prowlarr cat /config/config.xml 2>/dev/null | arr_api_key_from_xml)" "$_qp"
+    arr_set_qbittorrent_password Lidarr pi-lidarr 8686 \
+        "$(read_env_value_from_file "${PROJECT_DIR}/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)" "$_qp"
+    check_qbittorrent || fail "verification failed after rotating the qBittorrent password"
 }
 
 rotate_ntfy() {

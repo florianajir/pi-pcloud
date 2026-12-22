@@ -6,8 +6,8 @@
 # inside that container, and the image ships no curl and no jq - a bootstrap
 # running on the host would have nothing to connect to.
 #
-# Credentials go in through `docker exec -e`, never as arguments: argv is
-# world-readable in the host's process table for the length of the call.
+# qBittorrent's login goes in through `docker exec -e`, never as arguments: argv
+# is world-readable in the host's process table for the length of the call.
 #
 # A post-start hook (scripts/run-hooks.sh), so it runs after docker compose up.
 # Best-effort: warns, never fails the start.
@@ -23,11 +23,10 @@ main() {
 
     local user="" password=""
     user="$(get_env_value ADMIN_USER)"
-    password="$(get_env_value PASSWORD)"
+    password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
 
-    KAP_USER="$user" KAP_PASS="$password" docker exec -i \
-        -e KAP_USER -e KAP_PASS -e LOG_LEVEL="${LOG_LEVEL:-info}" \
-        -e KAPOWARR_UPDATE_CLIENT="${KAPOWARR_UPDATE_CLIENT:-}" "$KAPOWARR_CONTAINER" \
+    QB_USER="$user" QB_PASS="$password" docker exec -i \
+        -e QB_USER -e QB_PASS -e LOG_LEVEL="${LOG_LEVEL:-info}" "$KAPOWARR_CONTAINER" \
         python3 - < "$SCRIPT_DIR/kapowarr-bootstrap.py"
 
     log_debug "Kapowarr bootstrap complete"

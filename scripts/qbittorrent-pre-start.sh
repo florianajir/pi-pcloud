@@ -1,6 +1,7 @@
 #!/bin/sh
-# Pre-start: render qBittorrent.conf from template on fresh installs.
-# Writes the config only if it does not yet exist, preserving runtime edits.
+# Pre-start: generate the WebUI password, and render qBittorrent.conf from
+# template on fresh installs. Writes the config only if it does not yet exist,
+# preserving runtime edits; qbittorrent-bootstrap.sh sets the login.
 # A pre-start hook (scripts/stack-up.sh), so it runs before docker compose up.
 
 set -eu
@@ -31,6 +32,9 @@ print(",".join(str(net) for net in kept))
 
 main() {
     local data_location allow_ip_ranges user config_dir config_file
+
+    ensure_env_secrets "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD ||
+        die "could not generate the qBittorrent WebUI password"
 
     data_location="$(get_env_value DATA_LOCATION)"
     data_location="${data_location:-./data}"

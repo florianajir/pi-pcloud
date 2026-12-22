@@ -122,8 +122,8 @@ ensure_download_client() {
     fi
 
     user="$(get_env_value ADMIN_USER)"
-    password="$(get_env_value PASSWORD)"
-    [ -n "$user" ] && [ -n "$password" ] || { log_warn "ADMIN_USER/PASSWORD not set; skipping download client"; return 0; }
+    password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
+    [ -n "$user" ] && [ -n "$password" ] || { log_warn "ADMIN_USER or QBITTORRENT_PASSWORD not set; skipping download client"; return 0; }
 
     existing="$(px_curl -H "X-Api-Key: $KEY" "$API/downloadclient" 2>/dev/null)"
     current="$(printf '%s' "$existing" | jq -c --arg n "$QB_CLIENT_NAME" '.[]? | select(.name==$n)' 2>/dev/null)"
@@ -152,9 +152,11 @@ ensure_download_client() {
 
     # Build the create body from the live schema so field names track the Prowlarr version.
     schema="$(px_curl -H "X-Api-Key: $KEY" "$API/downloadclient/schema" 2>/dev/null)"
-    payload="$(printf '%s' "$schema" | jq -c \
+    # The password through the environment, not --arg: jq's argv is in the
+    # host's process table for the length of the call.
+    payload="$(printf '%s' "$schema" | PX_QB_PASSWORD="$password" jq -c \
         --arg name "$QB_CLIENT_NAME" --arg host "$QB_HOST" --argjson port "$QB_PORT" \
-        --arg user "$user" --arg pass "$password" --argjson cats "$QB_CATEGORY_MAP" '
+        --arg user "$user" --argjson cats "$QB_CATEGORY_MAP" '
         (.[] | select(.implementation == "QBittorrent"))
         | .name = $name
         | .enable = true
@@ -163,7 +165,7 @@ ensure_download_client() {
             | if   .name == "host"     then .value = $host
               elif .name == "port"     then .value = $port
               elif .name == "username" then .value = $user
-              elif .name == "password" then .value = $pass
+              elif .name == "password" then .value = $ENV.PX_QB_PASSWORD
               elif .name == "useSsl"   then .value = false
               else . end])
     ' 2>/dev/null)"

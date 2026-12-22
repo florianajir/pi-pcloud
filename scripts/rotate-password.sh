@@ -5,7 +5,7 @@
 #
 # Use this after PASSWORD has been exposed (leaked, shoulder-surfed, committed,
 # etc). It does NOT rotate ADMIN_USER, EMAIL, or any of the independent
-# per-service secrets (NTFY_*_PASSWORD, Backrest's
+# per-service secrets (NTFY_*_PASSWORD, the qBittorrent WebUI password, Backrest's
 # config/backrest/backrest.env, the Vaultwarden admin token, OIDC client secrets,
 # S3/backup keys, the Postgres roles with a password of their own) - those aren't
 # derived from PASSWORD and don't need touching here.
@@ -86,8 +86,8 @@ confirm() {
         echo "   Postgres roles (immich, nextcloud, open-webui,"
         echo "   freshrss, forgejo), the LLDAP admin account (LDAP password-modify, not env),"
         echo "   Authelia's ldap_password secret, Nextcloud (DB + admin"
-        echo "   login), Pi-hole, Beszel, ntfy, qBittorrent, Prowlarr, Kapowarr, Lidarr,"
-        echo "   Audiobookshelf, Navidrome, Trilium, Dockhand,"
+        echo "   login), Pi-hole, Beszel, ntfy, Audiobookshelf, Navidrome, Trilium,"
+        echo "   Dockhand,"
         echo "   and recreates the containers that bake it into their environment."
     fi
     echo "   Active sessions on Authelia/Nextcloud/etc. may be interrupted."
@@ -411,69 +411,11 @@ rotate_ntfy() {
     recreate ntfy
 }
 
-# --- qBittorrent: live WebUI API call, no recreate needed ---
-# QBITTORRENT_CREDENTIALS_OK stays "0" for every reason the rotation can fail, so
-# rotate_arr_download_client and rotate_kapowarr do not store a password
-# qBittorrent itself never adopted.
-
-rotate_qbittorrent() {
-    local http_code
-    QBITTORRENT_CREDENTIALS_OK=0
-
-    if ! container_is_running "pi-qbittorrent"; then
-        note "✘ SKIPPED qBittorrent (pi-qbittorrent not running)"
-        return 1
-    fi
-    if [ "${#ADMIN_USER}" -lt 3 ]; then
-        note "… Skipped qBittorrent (ADMIN_USER under 3-char WebUI minimum, left on default login)"
-        return 1
-    fi
-
-    # The same call qbittorrent-bootstrap.sh makes on a first install.
-    http_code=$(qbittorrent_set_credentials pi-qbittorrent "$ADMIN_USER" "$NEW_PASSWORD")
-
-    if [ "$http_code" = "200" ]; then
-        note "✔ Rotated qBittorrent WebUI password"
-        QBITTORRENT_CREDENTIALS_OK=1
-        return 0
-    fi
-
-    note "✘ FAILED to rotate qBittorrent WebUI password (HTTP $http_code)"
-    return 1
-}
-
-# --- Shelfmark: PASSWORD is baked into its generated env_file ---
-# It holds QBITTORRENT_PASSWORD, so the file is re-rendered and the container
-# recreated - a `restart` keeps the environment compose resolved at creation
-# time, which is the whole point of the recreate.
-#
-# Deliberately NOT gated on QBITTORRENT_CREDENTIALS_OK, unlike Prowlarr's copy.
-# Prowlarr's lives in its database and nothing else rewrites it, so a gate there
-# holds. Shelfmark's is re-derived from .env by shelfmark-pre-start.sh on every
-# stack start, so skipping here would only defer the same write to the next
-# reboot while leaving the two out of step in the meantime. When qBittorrent
-# itself did not rotate, rotate_qbittorrent's own ✘ line above is the signal to
-# act on.
-
-rotate_shelfmark() {
-    if ! container_is_running "pi-shelfmark"; then
-        note "✘ SKIPPED Shelfmark (pi-shelfmark not running)"
-        return 0
-    fi
-    if ! run_script shelfmark-pre-start.sh >/dev/null 2>&1; then
-        note "✘ FAILED to re-render config/shelfmark/shelfmark.env"
-        return 0
-    fi
-    note "✔ Re-rendered Shelfmark's stored qBittorrent password"
-    recreate shelfmark
-}
-
 # --- AIOStreams: PASSWORD is baked into its generated env_file ---
 # AIOSTREAMS_AUTH is "<ADMIN_USER>:<PASSWORD>", the only credential its built-in
 # proxy and usenet engine accept - not an interactive login, which
-# AIOSTREAMS_OIDC_ALLOW_LOCAL_LOGIN=false refuses. Same shape as Shelfmark:
-# re-render, then recreate, because a `restart` keeps the environment compose
-# resolved at creation time. SECRET_KEY is carried forward by the hook, so
+# AIOSTREAMS_OIDC_ALLOW_LOCAL_LOGIN=false refuses. Re-rendered, then recreated,
+# because a `restart` keeps the environment compose resolved at creation time. SECRET_KEY is carried forward by the hook, so
 # every installed addon URL stays valid across this.
 rotate_aiostreams() {
     if ! container_is_running "pi-aiostreams"; then
@@ -629,65 +571,6 @@ rotate_trilium() {
         note "✘ FAILED to rotate Trilium (the new password does not sign in)"
         note "   The old password still mints ETAPI tokens - change it in Trilium: Options -> Password"
     fi
-}
-
-# --- Prowlarr and Lidarr: the qBittorrent password in their download client ---
-# Both are *arr applications, with the same download client API.
-
-# Usage: rotate_arr_download_client <name> <container> <port> <api key>
-rotate_arr_download_client() {
-    local name="$1" container="$2" url="http://$2:$3/api/v1/downloadclient" key="$4"
-    local existing="" id="" updated="" code=""
-    if ! container_is_running "$container"; then
-        note "✘ SKIPPED $name ($container not running)"
-        return 0
-    fi
-    if [ "$QBITTORRENT_CREDENTIALS_OK" != "1" ]; then
-        note "… Skipped $name's stored qBittorrent password (qBittorrent's own WebUI login was never rotated - see above)"
-        return 0
-    fi
-    [ -n "$key" ] || { note "✘ FAILED to rotate $name download client (no API key)"; return 0; }
-
-    existing="$(docker_curl -H "X-Api-Key: $key" "$url" 2>/dev/null \
-        | jq -c '.[]? | select(.name=="qBittorrent")' 2>/dev/null)"
-    [ -n "$existing" ] || { note "… Skipped $name (no qBittorrent download client registered)"; return 0; }
-
-    id="$(printf '%s' "$existing" | jq -r '.id')"
-    # Through the environment, not --arg: jq's argv is in the host's process
-    # table for the length of the call.
-    updated="$(printf '%s' "$existing" | RP_NEW_PASSWORD="$NEW_PASSWORD" jq -c \
-        '.fields = ([.fields[] | if .name=="password" then .value=$ENV.RP_NEW_PASSWORD else . end])')"
-    code="$(printf '%s' "$updated" | docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
-        -H "X-Api-Key: $key" -H 'Content-Type: application/json' --data @- \
-        "$url/$id" 2>/dev/null)"
-
-    case "$code" in
-        20*) note "✔ Rotated $name qBittorrent download client password" ;;
-        *)   note "✘ FAILED to rotate $name download client password (HTTP $code)" ;;
-    esac
-}
-
-# --- Kapowarr: update the stored qBittorrent external client password ---
-
-rotate_kapowarr() {
-    local out="" rc=0
-    if ! container_is_running "pi-kapowarr"; then
-        note "✘ SKIPPED Kapowarr (pi-kapowarr not running)"
-        return 0
-    fi
-    if [ "$QBITTORRENT_CREDENTIALS_OK" != "1" ]; then
-        note "… Skipped Kapowarr's stored qBittorrent password (qBittorrent's own WebUI login was never rotated - see above)"
-        return 0
-    fi
-
-    # The bootstrap reads PASSWORD from .env, which already holds the new one,
-    # and exits 3 (its NO_CLIENT) when Kapowarr has no client to rewrite.
-    out="$(KAPOWARR_UPDATE_CLIENT=1 run_script kapowarr-bootstrap.sh 2>&1)" || rc=$?
-    case "$rc" in
-        0) note "✔ Rotated Kapowarr qBittorrent external client password" ;;
-        3) note "… Skipped Kapowarr (no qBittorrent external client registered)" ;;
-        *) note "✘ FAILED to rotate Kapowarr external client password ($(printf '%s\n' "$out" | tail -n1))" ;;
-    esac
 }
 
 # --- Dockhand: authenticate with the OLD password, then update it ---
@@ -856,16 +739,7 @@ main() {
         rotate_ntfy
 
         log "=== Live API credential updates (no recreate needed) ==="
-        rotate_qbittorrent
-        rotate_shelfmark
         rotate_aiostreams
-        # From the container: the host config.xml is 0600 for Prowlarr's PUID,
-        # which need not be the operator's uid.
-        rotate_arr_download_client Prowlarr pi-prowlarr 9696 \
-            "$(docker exec pi-prowlarr cat /config/config.xml 2>/dev/null | arr_api_key_from_xml)"
-        rotate_kapowarr
-        rotate_arr_download_client Lidarr pi-lidarr 8686 \
-            "$(read_env_value_from_file "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)"
         rotate_audiobookshelf
         rotate_navidrome
         rotate_trilium
