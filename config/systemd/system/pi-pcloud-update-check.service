@@ -1,0 +1,12 @@
+[Unit]
+Description=Tell ntfy when a pi-pcloud release this install lacks is out
+After=docker.service pi-pcloud.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=__PROJECT_PATH__
+# Holds the last release announced, so each one is pushed once.
+StateDirectory=pi-pcloud-update-check
+ExecStart=/usr/bin/python3 __PROJECT_PATH__/scripts/update-check.py

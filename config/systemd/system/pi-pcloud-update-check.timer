@@ -1,0 +1,12 @@
+[Unit]
+Description=Check daily for a pi-pcloud release this install lacks
+
+[Timer]
+# After the 06:00 UTC release run. Persistent= catches up on a Pi that was off;
+# the delay spreads installs out over GitHub's unauthenticated rate limit.
+OnCalendar=*-*-* 09:00:00 UTC
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

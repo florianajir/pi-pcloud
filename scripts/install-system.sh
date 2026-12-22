@@ -20,11 +20,11 @@ UNITS_DIR="$PROJECT_DIR/config/systemd/system"
 RENDERED_UNITS='pi-pcloud.service pi-pcloud-authelia-ntfy.service
 pi-pcloud-wan-allowlist.service nextcloud-cron.service tuwunel-backup.service
 openclaw-sync.service pi-pcloud-kuma-watchdog.service maigret-watch.service
-openclaw-immich.service openclaw-paperless.service'
+openclaw-immich.service openclaw-paperless.service pi-pcloud-update-check.service'
 ENABLED_UNITS='pi-pcloud.service pi-pcloud-authelia-ntfy.service'
 TIMERS='nextcloud-cron.timer pi-pcloud-wan-allowlist.timer tuwunel-backup.timer
 openclaw-sync.timer pi-pcloud-kuma-watchdog.timer maigret-watch.timer
-openclaw-immich.timer openclaw-paperless.timer'
+openclaw-immich.timer openclaw-paperless.timer pi-pcloud-update-check.timer'
 
 # /usr/local/bin is on PATH for both users and sudo; the completion directories
 # are Debian's own.

@@ -34,6 +34,7 @@ qbittorrent|downloads|qbittorrent-bootstrap.sh|qBittorrent download notification
 authelia|security||
 shelfmark|downloads|shelfmark-pre-start.sh|Shelfmark download notifications
 changedetection|watches|changedetection-bootstrap.sh|changedetection.io page-change notifications
+update-check|monitoring||
 '
 
 # Keys the scripts of these publishers read their topic from, as <key>=<user>;
