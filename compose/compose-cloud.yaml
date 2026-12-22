@@ -168,7 +168,7 @@ services:
     <<: *service-defaults
     container_name: pi-immich
     profiles: ["immich-server", "all"]
-    image: ghcr.io/immich-app/immich-server:v4.0.0
+    image: ghcr.io/immich-app/immich-server:v4.0.1
     volumes:
       - ${DATA_LOCATION:-./data}/immich:/data
       # Downloaded data Immich can fetch again: off the media disk, not backed up.
