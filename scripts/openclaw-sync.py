@@ -82,6 +82,8 @@ FAMILY_ROOM_FILE = "family-room.json"
 STAGED_MEDIA_DAYS = 7
 # Never copied into a proposal: repository machinery, not knowledge.
 PROPOSAL_EXCLUDES = (".git", ".forgejo", ".gitea", ".github")
+PROVENANCE_CHECK = "core/doctor/memory-provenance"
+QUARANTINED_FILE = re.compile(r"/workspaces/([^/]+)/(.+)$")
 
 
 def wait_for_other_passes(data_dir):
@@ -251,7 +253,7 @@ def ensure_forgejo(data_dir, token_file, host_name):
         name = f"openclaw-sync-{datetime.now(UTC):%Y%m%d%H%M%S}"
         proc = forgejo_admin(
             "user", "generate-access-token", "--username", BOT, "--token-name", name,
-            "--scopes", "write:repository", "--raw",
+            "--scopes", "write:repository,write:issue", "--raw",
         )  # fmt: skip
         token = proc.stdout.strip()
         if proc.returncode != 0 or not token:
@@ -351,6 +353,71 @@ def sync_memory(git, remote, person):
     push = git.run("push", "-q", remote, f"HEAD:refs/heads/{agent}", env=env)
     if push.returncode != 0:
         log_warn(f"pushing {agent}'s memory failed: {push.stderr.strip()[-300:]}")
+
+
+def memory_head(git, agent):
+    return git.run("rev-parse", "-q", "--verify", "HEAD", env={"GIT_DIR": f"{GIT_DIRS}/memory/{agent}.git"}).stdout
+
+
+def quarantined_memory():
+    """{(agent, file): doctor's message} for each MEMORY.md or USER.md OpenClaw
+    keeps out of automatic context because an agent wrote it after reading
+    network-sourced content, or None when the check could not run."""
+    proc = docker("exec", CONTAINER, "openclaw", "doctor", "--lint", "--only", PROVENANCE_CHECK, "--json")
+    try:
+        report = json.loads(proc.stdout) if proc.returncode in (0, 1) else None
+    except json.JSONDecodeError:
+        report = None
+    if not isinstance(report, dict):
+        log_warn(f"the memory provenance check failed: {(proc.stderr or proc.stdout).strip()[-300:]}")
+        return None
+    found = {}
+    for finding in report.get("findings", []):
+        match = QUARANTINED_FILE.search(finding.get("path", ""))
+        if finding.get("checkId") != PROVENANCE_CHECK or not match:
+            log_warn(f"memory provenance: {finding.get('message', finding)}")
+            continue
+        found[match.groups()] = finding.get("message", "")
+    return found
+
+
+def review_quarantined_memory(owner, token):
+    """One open issue in assistant-memory per quarantined file, closed once the
+    file is back in context. Editing the file on its branch is the fix
+    OpenClaw documents: a write it did not track makes the file the owner's."""
+    found = quarantined_memory()
+    if found is None:
+        return
+    issues = f"/repos/{owner}/{MEMORY_REPO}/issues"
+    status, listed = forgejo_api(token, "GET", f"{issues}?state=open&type=issues&created_by={BOT}&limit=50")
+    if status != 200:
+        log_warn(f"listing the memory review issues answered {status}")
+        return
+    open_issues = {issue["title"]: issue["number"] for issue in listed or []}
+    wanted = {}
+    for (agent, path), message in found.items():
+        wanted[f"Review {path} on {agent}: kept out of the assistant's context"] = (
+            f"OpenClaw no longer puts `{path}` into {agent}'s conversations: an agent wrote it after reading "
+            "web or tool results, so it is not trusted.\n\n"
+            f"Read `{path}` on the `{agent}` branch, correct it, and commit any change, even a single character. "
+            "The next sync brings it back into context and closes this issue; identical content does not count.\n\n"
+            f"> {message}"
+        )
+    for title, body in wanted.items():
+        if title in open_issues:
+            continue
+        status, issue = forgejo_api(token, "POST", issues, {"title": title, "body": body})
+        if status == 201:
+            log(f"Opened #{issue['number']}: {title}")
+        else:
+            log_warn(f"opening the issue '{title}' answered {status}")
+    for title, number in open_issues.items():
+        if (
+            title.startswith("Review ")
+            and title not in wanted
+            and forgejo_api(token, "PATCH", f"{issues}/{number}", {"state": "closed"})[0] == 201
+        ):
+            log(f"Closed #{number}: the file is back in the assistant's context")
 
 
 def sync_knowledge(git, remote):
@@ -514,8 +581,15 @@ def main():
     git = Git(host_name)
     start_helper(image, volume, token_file)
     try:
+        memory_moved = False
         for person in people:
+            before = memory_head(git, person["agent"])
             sync_memory(git, f"http://forgejo:3000/{owner}/{MEMORY_REPO}.git", person)
+            memory_moved |= memory_head(git, person["agent"]) != before
+        # A file's trust only changes with its content, so a pass that moved no
+        # memory skips the check's eight seconds.
+        if memory_moved:
+            review_quarantined_memory(owner, read_stripped(token_file))
         if sync_knowledge(git, f"http://forgejo:3000/{owner}/{KNOWLEDGE_REPO}.git"):
             for person in people:
                 propose(git, owner, person)
