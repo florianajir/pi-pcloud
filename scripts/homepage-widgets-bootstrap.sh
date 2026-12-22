@@ -266,6 +266,20 @@ sync_backrest_password() {
     log_debug "Backrest API password ready for Homepage widget"
 }
 
+# --- qBittorrent: mirror the WebUI password qbittorrent-pre-start.sh generated ---
+sync_qbittorrent_password() {
+    service_enabled qbittorrent || return 0
+
+    password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
+    if [ -z "$password" ]; then
+        log_warn "no QBITTORRENT_PASSWORD in $QBITTORRENT_ENV_FILE; skipping qBittorrent widget password"
+        return 1
+    fi
+
+    write_secret "$SECRETS_DIR/qbittorrent_password" "$password"
+    log_debug "qBittorrent WebUI password ready for Homepage widget"
+}
+
 main() {
     local headscale_status=0
 
@@ -280,6 +294,7 @@ main() {
     sync_audiobookshelf_key || true
     sync_changedetection_key || true
     sync_backrest_password || true
+    sync_qbittorrent_password || true
 
     fix_ownership "$SECRETS_DIR"
 

@@ -144,7 +144,7 @@ services:
       - "homepage.widget.type=qbittorrent"
       - "homepage.widget.url=http://pi-gluetun:8080"
       - "homepage.widget.username={{HOMEPAGE_VAR_ADMIN_USER}}"
-      - "homepage.widget.password={{HOMEPAGE_VAR_ADMIN_PASSWORD}}"
+      - "homepage.widget.password={{HOMEPAGE_FILE_QBITTORRENT_PASSWORD}}"
     environment:
       - PUID=1000
       - PGID=1000
