@@ -1243,35 +1243,39 @@ api_get_with_cookie() {
 
 # --- qBittorrent ---
 
-# Set the WebUI login through setPreferences, unauthenticated: the config
-# qbittorrent-pre-start.sh renders enables auth bypass for 127.0.0.1. Prints the
-# HTTP status on stdout so each caller reports it in its own voice.
-# Usage: qbittorrent_set_credentials <container> <username> <password>
-#
-# Shared by qbittorrent-bootstrap.sh (first install) and rotate-password.sh
-# (after a leak). The password goes to jq through the environment, never as an
-# argument, which would put it on the host's process table.
-qbittorrent_set_credentials() {
-    local container="$1"
-    local username="$2"
-    local password="$3"
-    local prefs=""
+# The WebUI password qbittorrent-pre-start.sh generates, which every download
+# client stores instead of PASSWORD: Shelfmark's copy is the one its bypasser's
+# browser could leak.
+# shellcheck disable=SC2034 # read by the scripts sourcing lib.sh
+QBITTORRENT_ENV_FILE="$PROJECT_DIR/config/qbittorrent/qbittorrent.env"
 
-    # The password goes through the environment, not argv, to keep it off the
-    # host's process table.
-    prefs="$(QB_WEB_UI_PASSWORD="$password" jq -nc --arg u "$username" \
-        '{web_ui_username: $u, web_ui_password: $ENV.QB_WEB_UI_PASSWORD}')" || return 1
+# Exits 0 when qBittorrent's WebUI login is <username> and <password>, checked
+# against the PBKDF2 hash in qBittorrent.conf (base64 salt:digest, HMAC-SHA512,
+# 100000 rounds). Not by signing in: the auth bypass accepts any password here.
+# Usage: qbittorrent_credentials_match <container> <username> <password>
+qbittorrent_credentials_match() {
+    local conf="" stored=""
+    conf="$(docker exec "$1" cat /config/qBittorrent/qBittorrent.conf 2>/dev/null)" || return 1
+    [ "$(printf '%s\n' "$conf" | qbittorrent_webui_value Username)" = "$2" ] || return 1
+    stored="$(printf '%s\n' "$conf" | qbittorrent_webui_value Password_PBKDF2)"
+    [ -n "$stored" ] || return 1
+    QB_STORED="$stored" QB_PASSWORD="$3" python3 -I -c '
+import base64, hashlib, hmac, os, re
+found = re.fullmatch(r"\"?@ByteArray\(([^:]+):([^)]+)\)\"?", os.environ["QB_STORED"])
+if not found:
+    raise SystemExit(1)
+salt, digest = (base64.b64decode(part) for part in found.groups())
+derived = hashlib.pbkdf2_hmac("sha512", os.environ["QB_PASSWORD"].encode(), salt, 100000, len(digest))
+raise SystemExit(0 if hmac.compare_digest(derived, digest) else 1)'
+}
 
-    # --data-urlencode rather than a raw body: qBittorrent's form parser decodes
-    # a '+' in either value back to a space (silently storing a login nobody can
-    # use), and a '&' truncates the field. Both values can contain either —
-    # ADMIN_USER is arbitrary user input.
-    printf '%s' "$prefs" | docker exec -i "$container" curl -sS \
-        -H "Referer: http://127.0.0.1:8080" \
-        -w '%{http_code}' \
-        -o /dev/null \
-        --data-urlencode "json@-" \
-        "http://127.0.0.1:8080/api/v2/app/setPreferences"
+# Prints <key> from the [WebUI] section of the qBittorrent.conf on stdin. By
+# section, because a key name recurs across them: [Network] has a proxy Username.
+qbittorrent_webui_value() {
+    awk -v key="$1=" '
+        /^\[/ { in_section = ($0 == "[WebUI]"); next }
+        in_section && index($0, key) == 1 { print substr($0, length(key) + 1); exit }
+    '
 }
 
 # --- Utilities ---

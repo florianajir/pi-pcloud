@@ -6,8 +6,9 @@ field this script owns differs.
 
 The download client and the application are built from the live schemas, so
 their field names follow the installed versions. The qBittorrent password stored
-in Lidarr is .env's PASSWORD, which scripts/rotate-password.sh updates; it is
-never compared here, since Lidarr returns it masked.
+in Lidarr is the one qbittorrent-pre-start.sh generates, which
+`rotate-secret.sh qbittorrent` updates; it is never compared here, since Lidarr
+returns it masked.
 """
 
 import json
@@ -30,6 +31,7 @@ LIDARR = "http://pi-lidarr:8686"
 PROWLARR_CONTAINER = "pi-prowlarr"
 PROWLARR = "http://pi-prowlarr:9696"
 ENV_FILE = PROJECT_DIR / "config" / "lidarr" / "lidarr.env"
+QB_ENV_FILE = PROJECT_DIR / "config" / "qbittorrent" / "qbittorrent.env"
 
 # download/ in qBittorrent's and Lidarr's mounts alike; Navidrome reads it.
 ROOT_FOLDER = "/downloads/music"
@@ -97,9 +99,9 @@ def ensure_root_folder(key: str) -> None:
 
 def ensure_download_client(key: str) -> None:
     user = pilib.get_env_value("ADMIN_USER")
-    password = pilib.get_env_value("PASSWORD")
+    password = pilib.read_env_value_from_file(QB_ENV_FILE, "QBITTORRENT_PASSWORD")
     if not (user and password):
-        die("ADMIN_USER or PASSWORD is not set in .env; cannot register qBittorrent in Lidarr")
+        die(f"ADMIN_USER or {QB_ENV_FILE}'s QBITTORRENT_PASSWORD is not set; cannot register qBittorrent in Lidarr")
 
     current = next((c for c in api(LIDARR, key, "GET", "downloadclient") if c.get("name") == QB_NAME), None)
     if current is None:

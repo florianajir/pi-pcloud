@@ -187,7 +187,7 @@ printf 'ADMIN_USER=admin\n' >"$ROT/.env"
 run sh "$ROT/scripts/rotate-secret.sh" --list
 targets="$out"
 ok "--list names the targets usage describes" "$(printf '%s\n' "$targets" | tr '\n' ' ')" \
-    "backrest-auth restic-s3 restic-usb s3-keys beszel-token n8n-runner vaultwarden ntfy redis-auth postgres-roles "
+    "backrest-auth restic-s3 restic-usb s3-keys beszel-token n8n-runner vaultwarden ntfy qbittorrent redis-auth postgres-roles "
 for target in $targets; do
     fn="$(printf '%s' "$target" | tr '-' '_')"
     contains "$target has a check" "$(cat "$ROT/scripts/rotate-secret.sh")" "

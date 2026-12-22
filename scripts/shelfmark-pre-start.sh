@@ -65,8 +65,8 @@ write_qbittorrent() {
     service_enabled qbittorrent || { log_debug "qBittorrent is not enabled; leaving the torrent client unset"; return 0; }
 
     user="$(get_env_value ADMIN_USER)"
-    password="$(get_env_value PASSWORD)"
-    [ -n "$user" ] && [ -n "$password" ] || { log_warn "ADMIN_USER/PASSWORD not set; leaving the torrent client unset"; return 0; }
+    password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
+    [ -n "$user" ] && [ -n "$password" ] || { log_warn "ADMIN_USER or QBITTORRENT_PASSWORD not set; leaving the torrent client unset"; return 0; }
 
     # qBittorrent 5.x rejects usernames under 3 characters, so qbittorrent-bootstrap.sh
     # leaves the WebUI on its generated default login in that case. Writing these

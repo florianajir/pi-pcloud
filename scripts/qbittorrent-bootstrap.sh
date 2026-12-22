@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bootstrap qBittorrent: set WebUI credentials.
+# Bootstrap qBittorrent: the WebUI login, notifications and library categories.
 # Auth bypass (subnet whitelist + reverse proxy) is pre-configured via the
 # config template rendered by qbittorrent-pre-start.sh, so setPreferences
 # can be called unauthenticated from 127.0.0.1.
@@ -60,41 +60,44 @@ qb_curl() {
     docker exec "$QB_CONTAINER" curl -sS "$@"
 }
 
-# Prints the value of <key> in the [<section>] of the INI document on stdin. By
-# section, because a key name recurs across them: [Network] has a proxy Username.
-ini_value() {
-    awk -v section="[$1]" -v key="$2=" '
-        /^\[/ { in_section = ($0 == section); next }
-        in_section && index($0, key) == 1 { print substr($0, length(key) + 1); exit }
-    '
-}
+# Converges the WebUI login on ADMIN_USER and the generated password, then
+# checks the stored hash, so a qBittorrent that hashes differently fails the
+# start instead of locking Shelfmark out.
+ensure_credentials() {
+    local username="" password="" prefs="" http_code=""
+    username="$(get_env_value ADMIN_USER)"
+    password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
+    [ -n "$username" ] || die "ADMIN_USER is not set in .env"
+    [ -n "$password" ] || die "QBITTORRENT_PASSWORD is missing from $QBITTORRENT_ENV_FILE (qbittorrent-pre-start.sh writes it)"
 
-# Returns 0 when expected credentials are persisted in qBittorrent.conf.
-# We intentionally avoid auth/login checks here because localhost bypass can
-# make login checks return false positives.
-credentials_configured() {
-    local username="$1"
-    local conf=""
-    conf=$(docker exec "$QB_CONTAINER" cat /config/qBittorrent/qBittorrent.conf 2>/dev/null) || return 1
-    [ "$(printf '%s\n' "$conf" | ini_value WebUI Username)" = "$username" ] || return 1
-    [ -n "$(printf '%s\n' "$conf" | ini_value WebUI Password_PBKDF2)" ] || return 1
-}
-
-# lib.sh's qbittorrent_set_credentials is the shared call; rotate-password.sh
-# makes the same one after a leak.
-set_credentials() {
-    local username="$1"
-    local password="$2"
-    local http_code=""
-
-    http_code="$(qbittorrent_set_credentials "$QB_CONTAINER" "$username" "$password")"
-    # Non-fatal: the notifications below must still get configured, and the WebUI
-    # stays reachable behind the VPN + Authelia either way.
-    if [ "$http_code" != "200" ]; then
-        log_warn "credentials setPreferences returned HTTP $http_code (WebUI login left unchanged)"
-        return 1
+    if qbittorrent_credentials_match "$QB_CONTAINER" "$username" "$password"; then
+        log_debug "WebUI login already configured, skipping"
+        return 0
     fi
-    log "Credentials set"
+    # qBittorrent 5.x rejects usernames < 3 chars; don't retry every boot.
+    if [ "${#username}" -lt 3 ]; then
+        log "ADMIN_USER '$username' is under qBittorrent's 3-char minimum; leaving WebUI on its default login"
+        return 0
+    fi
+
+    # The password goes to jq through the environment, never as an argument,
+    # which would put it on the host's process table.
+    prefs="$(QB_WEB_UI_PASSWORD="$password" jq -nc --arg u "$username" \
+        '{web_ui_username: $u, web_ui_password: $ENV.QB_WEB_UI_PASSWORD}')" ||
+        die "could not build the WebUI login preferences"
+    # --data-urlencode rather than a raw body: qBittorrent's form parser decodes
+    # a '+' in either value back to a space (silently storing a login nobody can
+    # use), and a '&' truncates the field. ADMIN_USER is arbitrary user input.
+    http_code="$(printf '%s' "$prefs" | docker exec -i "$QB_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
+        -H "Referer: http://127.0.0.1:8080" \
+        --data-urlencode "json@-" \
+        "$QB_API/app/setPreferences")"
+    [ "$http_code" = "200" ] || die "WebUI login setPreferences returned HTTP $http_code"
+    # qBittorrent saves its settings file a few seconds after the call.
+    wait_until "qBittorrent to save the WebUI login" 15 1 \
+        qbittorrent_credentials_match "$QB_CONTAINER" "$username" "$password" ||
+        die "qBittorrent's settings file does not hold the WebUI login just set"
+    log "Set the WebUI login"
 }
 
 # Configure the "run external program on torrent completion" hook to POST the finished
@@ -210,25 +213,11 @@ ensure_library_categories() {
 main() {
     wait_until "the qBittorrent WebUI" "$MAX_RETRIES" "$RETRY_INTERVAL" qb_curl -f "$QB_API/app/webapiVersion"
 
-    local username password
-    username="$(get_env_value ADMIN_USER)"
-    password="$(get_env_value PASSWORD)"
-    [ -n "$username" ] && [ -n "$password" ] || die "ADMIN_USER or PASSWORD not set in .env"
-
-    # Best-effort: a failure here must not stop the notification setup below.
-    if credentials_configured "$username"; then
-        log_debug "Credentials already configured, skipping"
-    elif [ "${#username}" -lt 3 ]; then
-        # qBittorrent 5.x rejects usernames < 3 chars; don't retry every boot.
-        log "ADMIN_USER '$username' is under qBittorrent's 3-char minimum; leaving WebUI on its default login"
-    else
-        log "Setting credentials..."
-        set_credentials "$username" "$password" || true
-    fi
-
     configure_autorun
     configure_category_relocation
     ensure_library_categories
+    # Last, as it can fail the start: the steps above are best-effort.
+    ensure_credentials
     log_debug "qBittorrent bootstrap complete"
 }
 
