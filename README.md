@@ -134,7 +134,7 @@ Speech-to-text and text-to-speech run on the Pi, for Open WebUI and the assistan
 
 ## Scope
 
-pi-pcloud is one person's home setup, published. It targets a Raspberry Pi 5 on Raspberry Pi OS; other hardware may work but is not tested. There are no versioned installs: the installer clones `main`, `make update` follows it, and the monthly [releases](https://github.com/florianajir/pi-pcloud/releases) are dated changelogs to read before updating.
+pi-pcloud is one person's home setup, published. It targets a Raspberry Pi 5 on Raspberry Pi OS; other hardware may work but is not tested. There are no versioned installs: the installer clones `main`, `make update` follows it, and a [release](https://github.com/florianajir/pi-pcloud/releases) is published each day `main` moves and passes CI: a dated changelog to read before updating, whose *Action required before updating* section lists any manual step. `make update` takes `main` as it is, which can be a few commits past the release you read. Watch the repository's releases (**Watch → Custom → Releases**) to be told when there is something to update.
 
 The download services (qBittorrent, Prowlarr, Kapowarr, Lidarr, Shelfmark and the Stremio add-ons) are general-purpose tools, and Prowlarr starts with no indexer. Which sources you add, and what you download, is your responsibility under the law where you live.
 
