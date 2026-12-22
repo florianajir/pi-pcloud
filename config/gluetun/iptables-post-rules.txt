@@ -2,7 +2,7 @@
 # inserts at the top of INPUT, so the DROP below ends up under the two ACCEPTs.
 #
 # 172.30.17.0/24 is the `shelfmark` network (compose.yaml). Shelfmark's browser
-# runs without a sandbox, so from there only qBittorrent's WebUI (8080) and the
+# renders third-party pages, so from there only qBittorrent's WebUI (8080) and the
 # HTTP proxy (8888) answer: not Kapowarr, the control server, or anything else
 # in this namespace.
 iptables -I INPUT -s 172.30.17.0/24 -j DROP
