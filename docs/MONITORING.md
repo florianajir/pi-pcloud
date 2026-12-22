@@ -131,7 +131,7 @@ A wedged Kuma does not alert, it goes quiet, and quiet reads as all green. `pi-p
 
 ### Update notifications
 
-`pi-pcloud-update-check.timer` runs `scripts/update-check.py` once a day from the host (09:00 UTC, up to an hour later, or at boot after a missed run). It compares the checkout's `HEAD` with the repository's latest [release](https://github.com/florianajir/pi-pcloud/releases), which only ever marks a `main` commit whose CI passed, and pushes once per release to `monitoring` as the `update-check` ntfy user: how many changes and image updates `make update` would bring, the first ten changes, and the compare page on a tap. A pull request labelled `upgrade-action` among them is listed first and raises the push to priority 4: do that step before `make update`. A checkout whose `origin` is not on GitHub, or whose `HEAD` GitHub does not know, gets no push.
+`pi-pcloud-update-check.timer` runs `scripts/update-check.py` once a day from the host (09:00 UTC, up to an hour later, or at boot after a missed run). It compares the checkout's `HEAD` with the repository's latest [release](https://github.com/florianajir/pi-pcloud/releases), which marks `main` only while its CI is green, and pushes once per release to `monitoring` as the `update-check` ntfy user: how many changes and image updates `make update` would bring, the first ten changes, and the compare page on a tap. A pull request labelled `upgrade-action` among them is listed first and raises the push to priority 4: do that step before `make update`. A checkout whose `origin` is not on GitHub, or whose `HEAD` GitHub does not know, gets no push.
 
 ### Known blind spot
 

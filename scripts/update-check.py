@@ -3,7 +3,7 @@
 what `make update` would bring. Runs on the host, from
 pi-pcloud-update-check.timer.
 
-A release marks a main commit whose CI passed (.github/workflows/release.yml),
+A release marks main only while its CI is green (.github/workflows/release.yml),
 so HEAD is compared with the latest release, never with main itself. One push
 per release: the last tag announced is kept in the unit's state directory.
 """
