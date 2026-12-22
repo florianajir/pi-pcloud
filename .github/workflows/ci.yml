@@ -424,20 +424,7 @@ jobs:
       - name: Start the stack
         run: |
           set -euo pipefail
-          up() { docker compose up -d --wait --wait-timeout 360 --pull missing --yes 2>&1 | tee /tmp/compose-up.log; }
-
-          # About one run in thirty, the runner's dockerd fails to bind Traefik's
-          # 0.0.0.0:443 though nothing else publishes it. Show who holds the port,
-          # then retry once (`up` resumes the Created container); any other failure stays fatal.
-          if ! up; then
-            grep -qE 'failed to bind host port .*: address already in use' /tmp/compose-up.log || exit 1
-            echo "::warning::host port bind failed; retrying docker compose up once"
-            sudo ss -Htanup '( sport = :80 or sport = :443 )' || true
-            cat /proc/sys/net/ipv4/ip_local_port_range
-            sudo journalctl -u docker --since '-10 min' --no-pager \
-              | grep -E 'sbJoin|proxy|level=(warning|error)' | tail -60 || true
-            up
-          fi
+          docker compose up -d --wait --wait-timeout 360 --pull missing --yes
           docker compose ps
 
           # A floor, not a count: a profile selection that half-breaks still
