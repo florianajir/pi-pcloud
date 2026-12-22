@@ -272,7 +272,7 @@ services:
     labels:
       - "pi-pcloud.description=Face, text and smart search for Immich"
       - "pi-pcloud.companion-of=immich-server"
-    image: ghcr.io/immich-app/immich-machine-learning:v4.0.0
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
     networks:
       - egress_immich
       - immich
