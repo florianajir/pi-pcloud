@@ -70,7 +70,7 @@ They share port 4000 and the `llm.<HOST_NAME>` router, which carries only `frame
 | Surface | Gate | Keys accepted |
 |---------|------|---------------|
 | `/ui` | `ui.policies.oidc`: Authelia's `agentgateway` client, `admin_only` (the `admin` group, 2FA) | — |
-| `/v1` | `llm.policies.apiKey`, `mode: strict` | Open WebUI's, Trilium's, n8n's, and keys created in the UI |
+| `/v1` | `llm.policies.apiKey`, `mode: strict` | Open WebUI's, Trilium's, n8n's, and keys created in the UI; OpenClaw's for the model [`my-computer`](#a-model-on-your-own-computer) alone |
 | `/openrouter/v1` | the route's own `apiKey`, strict | Open WebUI's and the agent key |
 | `/assistant/v1` | its own `apiKey`, strict | OpenClaw's alone |
 | `/mcp` | `mcp.policies.apiKey`, strict | the MCP key alone |
@@ -89,7 +89,7 @@ The gateway runs the OIDC flow itself (authorization code with PKCE, callback `h
 | `agent_api_key` | Tools on other machines | `/openrouter/v1` |
 | `trilium_llm_key` | Trilium's AI assistant | `/v1` |
 | `n8n_llm_key` | n8n's AI nodes | `/v1` |
-| `openclaw_llm_key` | OpenClaw | `/assistant/v1` |
+| `openclaw_llm_key` | OpenClaw, and the gateway calling itself for the assistant's first choice | `/assistant/v1`, and `my-computer` on `/v1` |
 | `mcp_api_key` | MCP clients | `/mcp` |
 
 The files hold the bare value; clients present it with an `sk-` prefix. `make api-keys` prints the client keys with the base URL each one opens, and how to rotate one. A key created in the UI lives in the database, which a route declared in the file cannot reference, so it works on `/v1` only. Provider credentials added through the UI are stored in the same SQLite database. Every gateway secret is listed in [Security](SECURITY.md).
@@ -103,6 +103,23 @@ OpenRouter is missing from that catalogue, so `openrouter/*` lists itself and a 
 - The provider key, `OPENROUTER_API_KEY` ([Configuration](CONFIGURATION.md)), stays in the gateway; a client presents only its gateway key. Unset, compose passes the placeholder `unset`, since an empty key stops the gateway at startup.
 - `/openrouter/v1` sends `max_tokens: 8192` when the caller sets none: OpenRouter otherwise reserves the model's whole context window against the account's credit, and refuses a credit-limited account with a 402.
 - The UI shows the route read-only, as "legacy LLM backend": upstream discourages an `ai` backend on a route in favour of `llm.models`, which cannot pass `/models` through.
+
+### A model on your own computer
+
+A computer the Pi reaches, on the LAN or the tailnet, can serve models to the gateway with any OpenAI-compatible server, such as [Magnitude](https://docs.magnitude.dev/api/network-access). Under the name `my-computer` it is also the [assistant's first choice](#the-model-behind-assistant) while it is on. In the gateway's UI, on the *LLM Models* page, *Add model*:
+
+| Field | Value |
+|-------|-------|
+| Incoming model match | `my-computer`, exactly |
+| Provider | *Custom*, with the completions format ticked |
+| Provider API key | The server's |
+| Base URL | `http://<computer's address>:<port>` and the server's path, up to `/v1` (`:10100/inference/v1` for Magnitude) |
+| Outgoing model | *Explicit*: the exact ID the server lists on its `/models` |
+| *Advanced*, *Model policies*, *Request headers* | *Set headers*: `host` = `<computer's address>:<port>` |
+
+Without the last one the gateway passes on the name its own client called, `llm.<HOST_NAME>` or `agentgateway:4000`. Magnitude refuses it (`Invalid Host header`), and the assistant then falls back to Gemini without a word. On a model that reasons by default, `reasoning_effort: low` under *Default request values*, in the same place, keeps the assistant's five to seven requests per message short.
+
+It applies at once, and deleting the entry undoes it. A catch-all model entry (`*`) answers to that name too: without an entry for `my-computer`, the assistant's messages go to the catch-all's provider first. Every `/v1` client sees the model, so Trilium and n8n can pick it too; for them it fails within two seconds while the computer is off. That two-second limit (`config.backend.connectTimeout`) applies to every model added in the UI, cloud ones included; the cloud providers in `config.yaml` keep 11 seconds. Reserve the computer's address in your router's DHCP, since the entry names it, and require an API key on the server: everything on the network can reach it.
 
 ### Trilium, on both sides of the gateway
 
@@ -320,11 +337,14 @@ OpenClaw asks agentgateway's `/assistant/v1` route for a model called `assistant
 
 | Priority | Model | Provider |
 |----------|-------|----------|
-| 1 | `gemini-3.5-flash-lite` | Gemini's native provider, free tier, `GEMINI_API_KEY` |
-| 2 | `gemini-3.1-flash-lite` | Same, with a separate quota |
-| 3 | `openai/gpt-oss-120b` | OpenRouter, paid from the account's credit, `OPENROUTER_API_KEY` |
+| 1 | `my-computer` | [Your own computer](#a-model-on-your-own-computer), if added in the UI and switched on |
+| 2 | `gemini-3.5-flash-lite` | Gemini's native provider, free tier, `GEMINI_API_KEY` |
+| 3 | `gemini-3.1-flash-lite` | Same, with a separate quota |
+| 4 | `openai/gpt-oss-120b` | OpenRouter, paid from the account's credit, `OPENROUTER_API_KEY` |
 
-A 429 (quota) or 503 (overload) evicts a group for 10 minutes, and the route's `retry` replays the request on the next group, so the message that runs out a quota is still answered. `attempts: 6` because an exhausted provider is tried twice before its eviction takes hold: two per Gemini group, one for OpenRouter, one spare. The two Flash-Lite models accept each other's tool-call signatures and `gpt-oss-120b` accepts Gemini's; the reverse does not hold, so when a Gemini group returns from eviction in the middle of a tool loop that started on OpenRouter, that one message ends in an error.
+A 429 (quota) or 503 (overload) evicts a Gemini group for 10 minutes, and the route's `retry` replays the request on the next group, so the message that runs out a quota is still answered. The retry waits 100 ms for the eviction to take hold; without it a failed provider is tried twice, which `attempts: 6` still covers for the whole chain. The two Flash-Lite models accept each other's tool-call signatures and `gpt-oss-120b` accepts Gemini's; the reverse does not hold, so when Gemini takes over in the middle of a tool loop that started on OpenRouter or on your computer, that one message ends in an error.
+
+A route in the file cannot reference a model stored by the UI, so the first group calls the gateway's own `/v1` and asks for `my-computer` by name. Any failure evicts it, an unknown model included, for a minute, then a minute longer each time it fails again, with no ceiling: only an answer from the computer or a gateway restart resets it, so after a weekend off the pause can exceed an hour. So while the computer is off, one message now and then waits two seconds before Gemini answers, and a computer switched back on is used once the current eviction ends, or at once after `docker compose restart agentgateway`. One that falls asleep within 90 seconds of answering can hold the next message for two minutes, the time allowed for loading a model; one that falls asleep while answering ends that message in an error after two minutes of silence. Choose a model with at least 64k of context, OpenClaw's window here: a prompt too long for it goes to Gemini, but not in the middle of a tool loop.
 
 - **A turn is not the message**: OpenClaw's instructions, tool schemas and injected workspace files come to about 10k tokens before anyone says anything. A provider whose free tier caps tokens per minute below that answers the first request with `413 Request too large`, which OpenClaw reports as a context overflow.
 - **Flash-Lite, not Flash**: one message costs five to seven requests (the tool loop), so the free tier's request quotas are the binding limit, and Flash-Lite's are the larger. See Google's [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits).

@@ -307,7 +307,7 @@ The rendered Headscale and Headplane configs (each holding its OIDC client secre
 | `agent_api_key` | `/openrouter/v1` only, for tools on other machines, so revoking it leaves Open WebUI working |
 | `trilium_llm_key`, `n8n_llm_key` | `/v1`, one key per consumer so revoking one leaves the others working |
 | `mcp_api_key` | `/mcp`, which reads and writes every note, so it is not a `/v1` key |
-| `openclaw_llm_key` | The assistant's `/assistant/v1` route only, so whatever a prompt talks the agent into, it reaches one model |
+| `openclaw_llm_key` | The assistant's `/assistant/v1` route, and on `/v1` only the [`my-computer`](AI.md#a-model-on-your-own-computer) model that route tries first, so whatever a prompt talks the agent into, it reaches no other model |
 | `trilium_etapi_token` | Trilium's API, presented by the MCP target; minted by `scripts/trilium-bootstrap.sh`. Paste one from *Options → ETAPI* if the owner password is not `PASSWORD` |
 
 **How a secret reaches its container.** As a read-only file mount, a `*_FILE` variable, or a value the hook writes into the service's own configuration (Kavita's `appsettings.json`, Shelfmark's `plugins/security.json`) or pushes through its API (Audiobookshelf). Open WebUI, FreshRSS and Homepage have no `*_FILE` variant and read theirs from a mounted file in an entrypoint wrapper. A value in an `env_file` shows in `docker inspect`: for OIDC client secrets that is AIOStreams and AIOMetadata (environment-only upstream) and Agentgateway (distroless). Whoever can run `docker inspect` already controls every container.

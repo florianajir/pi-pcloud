@@ -23,6 +23,11 @@ config:
   # and everything in the stack waits on that Postgres.
   database:
     url: sqlite:///data/agentgateway.db
+  # Down from 11 s: a model added in the UI has no timeout of its own, and the
+  # assistant's first choice may be a computer that is switched off. It covers
+  # the TLS handshake too, so the cloud providers in this file set 11 s again.
+  backend:
+    connectTimeout: 2s
 gateways:
   default:
     port: 4000
@@ -61,6 +66,12 @@ llm:
         - key: ${N8N_LLM_KEY}
           metadata:
             user: n8n
+        # The /assistant/v1 route calling back in for its first choice. A user of
+        # its own, or that request would count twice as openclaw's.
+        - key: ${OPENCLAW_LLM_KEY}
+          metadata:
+            user: openclaw-my-computer
+          allowedModels: [my-computer]
   models:
     # The one model that has to exist before anyone can log in - everything
     # else is added through the UI. `name` is what clients ask for and what
@@ -157,6 +168,9 @@ routes:
             custom:
               formats:
                 - type: completions
+        policies:
+          tcp:
+            connectTimeout: 11s
   # The family assistant's model chain (compose/compose-ai.yaml, openclaw). A
   # route of its own rather than an llm: virtualModel: a virtual model is listed
   # on /v1/models to every key without `allowedModels`, an allow-list with no
@@ -174,6 +188,11 @@ routes:
   # Failover: a 429 (quota) or 503 (overload) evicts that group for 10 minutes
   # and the retry lands on the next one, inside the same request. The two
   # Flash-Lite models have separate free quotas; OpenRouter is paid, and last.
+  #
+  # First comes `my-computer`, a model the admin may add in the UI. A route in
+  # this file cannot reference what the UI stores, so it asks this gateway's own
+  # /v1 for that name. Not added, switched off or refusing the prompt, it is
+  # skipped like any provider that fails.
   - name: assistant
     gateways: default
     matches:
@@ -189,17 +208,46 @@ routes:
           - key: ${OPENCLAW_LLM_KEY}
             metadata:
               user: openclaw
-      # An exhausted provider is tried twice before its eviction takes hold, so
-      # two attempts per Gemini group, one for OpenRouter and one spare.
+      # The pause lets an eviction take hold: without it a failed provider is
+      # tried twice, and six attempts are what the whole chain then needs.
       retry:
         attempts: 6
+        backoff: 100ms
         codes: [429, 503]
+        condition: llm.provider == 'my-computer' && response.code >= 400
+      # Between two pieces of an answer: a computer that falls asleep while
+      # answering would otherwise hold the message, requestTimeout being over.
+      timeout:
+        responseIdleTimeout: 120s
       ai:
         routes:
           /chat/completions: completions
     backends:
       - ai:
           groups:
+            - providers:
+                - name: my-computer
+                  hostOverride: 127.0.0.1:4000
+                  pathPrefix: /v1
+                  provider:
+                    custom:
+                      model: my-computer
+                      providerOverride: my-computer
+                      formats:
+                        - type: completions
+                  policies:
+                    backendAuth:
+                      key: ${OPENCLAW_LLM_KEY}
+                    # Until the response starts: the first request after an idle
+                    # hour loads the model.
+                    http:
+                      requestTimeout: 120s
+                    health:
+                      # `default`, because a request that timed out has no
+                      # response, and a bare response.code never evicts it.
+                      unhealthyExpression: default(response.code, 503) >= 400
+                      eviction:
+                        duration: 1m
             - providers:
                 - name: gemini-3.5-flash-lite
                   provider:
@@ -208,6 +256,8 @@ routes:
                   policies:
                     backendAuth:
                       key: ${GEMINI_API_KEY}
+                    tcp:
+                      connectTimeout: 11s
                     health:
                       unhealthyExpression: response.code == 429 || response.code == 503
                       eviction:
@@ -220,6 +270,8 @@ routes:
                   policies:
                     backendAuth:
                       key: ${GEMINI_API_KEY}
+                    tcp:
+                      connectTimeout: 11s
                     health:
                       unhealthyExpression: response.code == 429 || response.code == 503
                       eviction:
@@ -241,6 +293,8 @@ routes:
                       hostname: openrouter.ai
                     backendAuth:
                       key: ${OPENROUTER_API_KEY}
+                    tcp:
+                      connectTimeout: 11s
                     # Same reason as the /openrouter/v1 route above.
                     ai:
                       defaults:
