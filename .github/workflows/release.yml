@@ -1,15 +1,16 @@
 name: Release
 
 # main is the only install channel (install.sh clones it, `make update` pulls
-# it). The monthly release is a dated changelog to read before updating, not a
-# version to pin.
+# it). A release tells watchers that main moved and can be updated to: it is a
+# dated changelog to read before updating, not a version to pin.
 on:
   schedule:
-    - cron: "0 6 1 * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release
@@ -25,20 +26,34 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Release main if it moved since the last release
+      - name: Release the last green main commit if it moved since the last release
         run: |
           set -euo pipefail
           tag="v$(date -u +%Y.%m.%d)"
+          # A release invites every install to update, so it never points at
+          # a commit whose push CI has not passed.
+          target="$(gh run list --workflow ci.yml --branch main --event push \
+            --status success --limit 1 --json headSha --jq '.[0].headSha // empty')"
+          if [ -z "$target" ]; then
+            echo "::error::No green CI run on main"
+            exit 1
+          fi
           previous="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
           if [ -z "$previous" ]; then
-            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
+            gh release create "$tag" --target "$target" --title "$tag" \
               --notes "First tagged release. Earlier changes are listed in the merged pull requests."
             exit 0
           fi
-          ahead="$(gh api "repos/$GH_REPO/compare/$previous...$GITHUB_SHA" --jq .ahead_by)"
-          if [ "$ahead" = "0" ]; then
-            echo "Nothing merged since $previous"
+          # A delayed scheduled run can take the next day's tag; that day's
+          # own run then leaves the new commits to the following one.
+          if [ "$previous" = "$tag" ]; then
+            echo "$tag is already released"
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
+          ahead="$(gh api "repos/$GH_REPO/compare/$previous...$target" --jq .ahead_by)"
+          if [ "$ahead" = "0" ]; then
+            echo "Nothing green merged since $previous"
+            exit 0
+          fi
+          gh release create "$tag" --target "$target" --title "$tag" \
             --generate-notes --notes-start-tag "$previous"

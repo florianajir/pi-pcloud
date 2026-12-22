@@ -1,5 +1,8 @@
 changelog:
+  # A pull request lands in the first category whose labels it carries.
   categories:
+    - title: Action required before updating
+      labels: ["upgrade-action"]
     - title: Changes
       labels: ["*"]
       exclude:
