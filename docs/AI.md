@@ -115,6 +115,9 @@ A computer the Pi reaches, on the LAN or the tailnet, can serve models to the ga
 | Provider API key | The server's |
 | Base URL | `http://<computer's address>:<port>` and the server's path, up to `/v1` (`:10100/inference/v1` for Magnitude) |
 | Outgoing model | *Explicit*: the exact ID the server lists on its `/models` |
+| *Advanced*, *Model policies*, *Request headers* | *Set headers*: `host` = `<computer's address>:<port>` |
+
+Without the last one the gateway passes on the name its own client called, `llm.<HOST_NAME>` or `agentgateway:4000`. Magnitude refuses it (`Invalid Host header`), and the assistant then falls back to Gemini without a word. On a model that reasons by default, `reasoning_effort: low` under *Default request values*, in the same place, keeps the assistant's five to seven requests per message short.
 
 It applies at once, and deleting the entry undoes it. A catch-all model entry (`*`) answers to that name too: without an entry for `my-computer`, the assistant's messages go to the catch-all's provider first. Every `/v1` client sees the model, so Trilium and n8n can pick it too; for them it fails within two seconds while the computer is off. That two-second limit (`config.backend.connectTimeout`) applies to every model added in the UI, cloud ones included; the cloud providers in `config.yaml` keep 11 seconds. Reserve the computer's address in your router's DHCP, since the entry names it, and require an API key on the server: everything on the network can reach it.
 
