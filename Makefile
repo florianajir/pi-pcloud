@@ -138,6 +138,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/uptime-kuma-bootstrap-test.py
 	@sh tests/routing-test.sh
 	@sh tests/sarif-merge-test.sh
+	@python3 tests/image-staleness-test.py
 
 # Needs a running stack, which is why it is not part of `test`: it asks Traefik
 # for the routing table it actually loaded, then checks each router answers a

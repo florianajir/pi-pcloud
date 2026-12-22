@@ -7,9 +7,11 @@ name: Image vulnerabilities
 #
 # What it covers that nothing else does: dependabot raises a pull request when a
 # newer tag exists, and never says that the tag you are on has a fixable
-# vulnerability. That is the gap, and it is the only one — hadolint reads the
-# Dockerfiles, gitleaks and GitGuardian look for secrets, CodeQL reads the
-# Python and JavaScript.
+# vulnerability. Nor does anything say that no newer tag is ever coming: an
+# abandoned image gets no pull request and, when its daemon is compiled from
+# source, no CVE Trivy can name. The build date each scan reads is flagged once
+# it passes STALE_AFTER_DAYS. hadolint reads the Dockerfiles, gitleaks and
+# GitGuardian look for secrets, CodeQL reads the Python and JavaScript.
 #
 # Findings land in code scanning rather than in an issue, because an alert there
 # closes by itself once the bump that fixes it lands. An issue would have to be
@@ -58,6 +60,9 @@ jobs:
       # GitHub keeps 5000 results per upload and drops the rest silently, so
       # that report was also an arbitrary subset of itself.
       PKG_TYPES: os
+      # A year: an image rebuilt for its base's patches stays well under it,
+      # and an upstream silent for that long has stopped publishing.
+      STALE_AFTER_DAYS: "365"
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -106,8 +111,9 @@ jobs:
         timeout-minutes: 45
         run: |
           set -euo pipefail
-          mkdir -p sarif
+          mkdir -p sarif reports
           : > unscanned.txt
+          : > built.tsv
 
           # --image-src remote, so Trivy streams what it needs from the registry
           # instead of `docker pull`ing thirty-four images into a runner that has
@@ -122,6 +128,10 @@ jobs:
           # lscr.io is LinuxServer's anonymous front for ghcr.io/linuxserver,
           # serving the same digests under one global rate limit that turned a
           # scan red; the authenticated ghcr.io path does not share it.
+          #
+          # JSON first, converted to SARIF offline: only the JSON report carries
+          # the image config's build date, and a second registry read per image
+          # would spend the anonymous Docker Hub quota a second time.
           while read -r image; do
             slug="$(printf '%s' "${image}" | tr -c 'A-Za-z0-9._-' '_')"
             case "${image}" in
@@ -133,7 +143,7 @@ jobs:
               if docker run --rm \
                   -v "${HOME}/.docker/config.json:/root/.docker/config.json:ro" \
                   -v "${PWD}/.trivy:/root/.cache/trivy" \
-                  -v "${PWD}/sarif:/out" \
+                  -v "${PWD}/reports:/out" \
                   "${TRIVY}" image \
                     --image-src remote \
                     --platform "${PLATFORM}" \
@@ -141,8 +151,8 @@ jobs:
                     --pkg-types "${PKG_TYPES}" \
                     --severity "${SEVERITY}" \
                     --ignore-unfixed \
-                    --format sarif \
-                    --output "/out/${slug}.sarif" \
+                    --format json \
+                    --output "/out/${slug}.json" \
                     --quiet "${ref}" </dev/null; then
                 scanned=1
                 break
@@ -154,6 +164,16 @@ jobs:
               echo "::warning::could not scan ${image} after 3 attempts"
               continue
             fi
+            docker run --rm \
+              -v "${PWD}/reports:/in:ro" \
+              -v "${PWD}/sarif:/out" \
+              "${TRIVY}" convert \
+                --format sarif \
+                --output "/out/${slug}.sarif" \
+                --quiet "/in/${slug}.json" </dev/null
+            jq -r --arg image "${image}" \
+              '[$image, (.Metadata.ImageConfig.created // "")] | @tsv' \
+              "reports/${slug}.json" >> built.tsv
 
             # Trivy's SARIF puts the *image* in the finding's location only for
             # OS packages; anything found in a bundled dependency gets the path
@@ -200,6 +220,20 @@ jobs:
         with:
           sarif_file: trivy.sarif
           category: trivy-images
+
+      # Its own category: the vulnerability run is replaced wholesale each week,
+      # and an image's age has nothing to do with its CVEs.
+      - name: Flag the images nobody has rebuilt
+        run: |
+          set -euo pipefail
+          python3 scripts/image-staleness.py "${STALE_AFTER_DAYS}" built.tsv staleness.sarif \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the stale images to code scanning
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4
+        with:
+          sarif_file: staleness.sarif
+          category: image-staleness
 
       # So a glance at the run answers "which bump is worth making" without
       # opening the Security tab. Counted from the per-image scans rather than
