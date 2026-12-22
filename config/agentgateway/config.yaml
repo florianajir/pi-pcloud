@@ -24,7 +24,8 @@ config:
   database:
     url: sqlite:///data/agentgateway.db
   # Down from 11 s: a model added in the UI has no timeout of its own, and the
-  # assistant's first choice may be a computer that is switched off.
+  # assistant's first choice may be a computer that is switched off. It covers
+  # the TLS handshake too, so the cloud providers in this file set 11 s again.
   backend:
     connectTimeout: 2s
 gateways:
@@ -167,6 +168,9 @@ routes:
             custom:
               formats:
                 - type: completions
+        policies:
+          tcp:
+            connectTimeout: 11s
   # The family assistant's model chain (compose/compose-ai.yaml, openclaw). A
   # route of its own rather than an llm: virtualModel: a virtual model is listed
   # on /v1/models to every key without `allowedModels`, an allow-list with no
@@ -211,6 +215,10 @@ routes:
         backoff: 100ms
         codes: [429, 503]
         condition: llm.provider == 'my-computer' && response.code >= 400
+      # Between two pieces of an answer: a computer that falls asleep while
+      # answering would otherwise hold the message, requestTimeout being over.
+      timeout:
+        responseIdleTimeout: 120s
       ai:
         routes:
           /chat/completions: completions
@@ -248,6 +256,8 @@ routes:
                   policies:
                     backendAuth:
                       key: ${GEMINI_API_KEY}
+                    tcp:
+                      connectTimeout: 11s
                     health:
                       unhealthyExpression: response.code == 429 || response.code == 503
                       eviction:
@@ -260,6 +270,8 @@ routes:
                   policies:
                     backendAuth:
                       key: ${GEMINI_API_KEY}
+                    tcp:
+                      connectTimeout: 11s
                     health:
                       unhealthyExpression: response.code == 429 || response.code == 503
                       eviction:
@@ -281,6 +293,8 @@ routes:
                       hostname: openrouter.ai
                     backendAuth:
                       key: ${OPENROUTER_API_KEY}
+                    tcp:
+                      connectTimeout: 11s
                     # Same reason as the /openrouter/v1 route above.
                     ai:
                       defaults:
