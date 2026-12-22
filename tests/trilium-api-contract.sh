@@ -198,7 +198,7 @@ cookies="$(printf '%s' "$boot" | tr -d '\r' \
 
 # --- 4. The options the whole feature is made of ---
 
-body='{"aiEnabled":"true","mcpEnabled":"true","llmProviders":"[]"}'
+body='{"aiEnabled":"true","mcpEnabled":"true","checkForUpdates":"false","llmProviders":"[]"}'
 code="$(printf '%s' "$body" | probe -o /dev/null -w '%{http_code}' -X PUT --data @- \
     -H "Cookie: $cookies" -H "x-csrf-token: $csrf_token" \
     -H 'Content-Type: application/json' "$BASE/api/options")"
@@ -209,6 +209,7 @@ succeeds "PUT /api/options accepts the session and the x-csrf-token header" "$co
 opts="$(probe "$BASE/api/options" -H "Cookie: $cookies")"
 ok "aiEnabled survived the write" "$(printf '%s' "$opts" | jq -r '.aiEnabled')" true
 ok "mcpEnabled survived the write" "$(printf '%s' "$opts" | jq -r '.mcpEnabled')" true
+ok "checkForUpdates survived the write" "$(printf '%s' "$opts" | jq -r '.checkForUpdates')" false
 ok "llmProviders survived the write" "$(printf '%s' "$opts" | jq -r '.llmProviders')" "[]"
 
 # --- 5. The token agentgateway's MCP target presents ---

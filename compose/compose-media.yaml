@@ -79,6 +79,7 @@ services:
       # For Shelfmark's direct downloads, plain HTTPS rather than torrents, at
       # gluetun:8888. Gluetun forwards it only over the VPN interface.
       - HTTPPROXY=on
+      - VERSION_INFORMATION=off
     env_file:
       - path: ./config/gluetun/gluetun.env
         required: false

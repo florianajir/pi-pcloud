@@ -57,6 +57,7 @@ services:
     environment:
       - CLOUDFLARE_DNS_API_TOKEN=${CLOUDFLARE_DNS_API_TOKEN:-}
     command:
+      - "--global.checknewversion=false"
       - "--log.level=INFO"
       # Without it an ipallowlist 403 leaves no trace: it never reaches the
       # backend's own log.

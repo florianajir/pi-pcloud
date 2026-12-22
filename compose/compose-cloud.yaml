@@ -472,6 +472,8 @@ services:
       # No TOKEN: /metrics carries counts only, readable past lan@docker like
       # n8n's. docs/MONITORING.md#what-enabling-metrics-exposes.
       - FORGEJO__metrics__ENABLED=true
+      # 0X2E is a dot: [cron.update_checker].
+      - FORGEJO__cron_0X2E_update_checker__ENABLED=false
       # Traefik alone: the loopback default attributes everything to the proxy,
       # and a wider range lets any frontend container choose the address Forgejo
       # records.
@@ -919,6 +921,8 @@ services:
       # past lan@docker. N8N_METRICS_INCLUDE_* stay off, so no workflow names.
       # docs/MONITORING.md#what-enabling-metrics-exposes.
       - N8N_METRICS=true
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_VERSION_NOTIFICATIONS_ENABLED=false
       - NODE_OPTIONS=--max-old-space-size=512
     env_file:
       # N8N_RUNNERS_AUTH_TOKEN, from scripts/n8n-pre-start.sh: the broker listens

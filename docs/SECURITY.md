@@ -398,4 +398,5 @@ Sessions live in Redis; persistent state (preferences, TOTP and WebAuthn credent
 
 - **After a leak**, rotate with `make rotate-password` (the LLDAP admin and Authelia, the SSO credential) or `make rotate-password-full` (also every Postgres role and every other service using `PASSWORD`). See [Configuration → Changing passwords](CONFIGURATION.md#changing-passwords).
 - **Failed logins reach your phone.** The Authelia log watcher publishes failed logins, regulation bans and rejected OIDC grants to the ntfy `security` topic ([Monitoring](MONITORING.md#authelia-log-alerts)).
+- **No service reports usage statistics.** n8n, Kavita, Navidrome, Grafana, Lidarr and Prowlarr collect them by default and have them turned off; Tailscale's node uploads no logs. Update checks are off too where a setting exists, since Dependabot bumps the images. Pi-hole and Audiobookshelf have none, and still ask GitHub for their latest release.
 - **Data at rest is not encrypted by the stack.** TLS covers transport and restic encrypts the backups, but Postgres and Redis data on disk is plain; put `DATA_LOCATION` on an encrypted filesystem if that matters to you.

@@ -27,3 +27,5 @@ integrityChecks:
 machineLearning:
   clip:
     modelName: ViT-B-16-SigLIP2__webli
+newVersionCheck:
+  enabled: false

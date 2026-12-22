@@ -8,7 +8,8 @@
 #     what turns SSO on and what a secret rotation has to reach.
 #   - the database holds the *behaviour* - account provisioning, role sync, default
 #     roles - and nothing copies it from disk. Reachable only through /api/Settings,
-#     so without this hook a rebuilt host comes back with Kavita's defaults.
+#     so without this hook a rebuilt host comes back with Kavita's defaults. Its
+#     usage statistics, on by default, are turned off on the same call.
 #
 # A post-start hook (scripts/stack-up.sh). Safe to run multiple times: appsettings.json
 # is written (and Kavita restarted) only when it actually changed, and the API is called
@@ -88,10 +89,10 @@ sync_oidc_policy() {
     # without this script ever handling the secret. Anything not in $DESIRED_OIDC_POLICY
     # keeps its current value, including the fields the admin UI owns.
     desired="$(printf '%s' "$settings" | jq -c --argjson p "$DESIRED_OIDC_POLICY" \
-        '.oidcConfig += $p')"
+        '.oidcConfig += $p | .allowStatCollection = false')"
 
     if [ "$(printf '%s' "$settings" | jq -S -c .)" = "$(printf '%s' "$desired" | jq -S -c .)" ]; then
-        log_debug "Kavita OIDC provisioning and role settings already correct"
+        log_debug "Kavita OIDC policy and usage statistics already as wanted"
         return 0
     fi
 
@@ -100,7 +101,7 @@ sync_oidc_policy() {
         -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
         --data @- "$API/Settings")"
     case "$code" in
-        20*) log "Applied Kavita OIDC policy (role sync off, no Admin in default roles)" ;;
+        20*) log "Applied Kavita settings (role sync off, no Admin in default roles, usage statistics off)" ;;
         *)   log_warn "updating Kavita settings returned HTTP $code" ;;
     esac
 }

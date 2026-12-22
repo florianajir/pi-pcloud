@@ -1215,6 +1215,7 @@ def main():
         api.disable_auth(password)
 
         api.set_retention(KEEP_DATA_PERIOD_DAYS, password)
+        api.apply_settings({"checkUpdate": False}, password)
 
         docker_host_id = api.ensure_docker_host()
 
