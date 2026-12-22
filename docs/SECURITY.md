@@ -48,7 +48,7 @@ sequenceDiagram
     end
 ```
 
-**The gate is probed, not assumed.** `make smoke` and CI's boot request every forward-auth router's host and path without a session, from the LAN and, for a router with no `lan` allowlist, from outside it, and expect a `302` to the portal. Hosts that several routers share (`vault.`/admin, `headscale.`/admin) are included: a router with a higher priority that answers the gated path fails the check.
+**The gate is probed, not assumed.** `make smoke` and CI's boot request every forward-auth router's host and path without a session, from the LAN and, for a router with no `lan` allowlist, from outside it, and expect a redirect to the portal. Hosts that several routers share (`vault.`/admin, `headscale.`/admin) are included: a router with a higher priority that answers the gated path fails the check.
 
 ### OIDC — for services that can authenticate themselves
 

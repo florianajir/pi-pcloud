@@ -187,10 +187,8 @@ def main():
         out.append(f"PROBE {name} {host} {path} {'lan' if gates else 'open'}")
         probes += 1
 
-    # Every router behind a forward auth, shared host or not: the portal is
-    # what a request without a session must reach, and if a router with a
-    # higher priority answers the path first, the path is not gated at all.
-    # The portal is the host the auth service's own router answers on.
+    # Shared hosts included: a higher-priority router answering the gated path
+    # first is exactly the failure. The portal is the auth service's own host.
     portals = {}
     for middleware, service_name in forward_auths.items():
         own_routers = {match.group(1) for key in labels_by_service[service_name] if (match := ROUTER_LABEL.match(key))}

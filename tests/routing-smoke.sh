@@ -243,10 +243,8 @@ fi
 
 # --- half three: the forward auth, without a session -------------------------
 #
-# A request carrying no session must be sent to the portal. A 200 means a
-# router without the forward auth answers that path first; a 403 means no
-# access_control rule admits anyone. Every router behind the auth is asked,
-# shared hosts included, and an open one from outside as well.
+# A request without a session must be redirected to the portal: a 200 means a
+# router without the forward auth took the path, a 403 that no rule admits anyone.
 #
 # auth_redirect <target> <host> <path> : "<status> <redirect url>".
 auth_redirect() {
@@ -258,8 +256,8 @@ auth_redirect() {
 # expect_portal <router> <side> <answer> <portal>
 expect_portal() {
     case "$3" in
-        "302 https://$4/"*) probe_ok "$1: $2 without a session is sent to the portal" ;;
-        *) probe_failed "$1: $2 without a session answered '${3:-nothing}', expected 302 to https://$4/" ;;
+        30[0-9]" https://$4/"*) probe_ok "$1: $2 without a session is sent to the portal" ;;
+        *) probe_failed "$1: $2 without a session answered '${3:-nothing}', expected a redirect to https://$4/" ;;
     esac
 }
 

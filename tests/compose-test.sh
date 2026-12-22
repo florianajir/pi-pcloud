@@ -78,7 +78,7 @@ none "every publicly routed router carries middlewares" ROUTER
 none "every publicly routed router carries a tls label" TLS
 
 # authelia@docker on a host the template names no rule for is a bare 403 for
-# everyone, which the routing smoke test misses on a host several routers share.
+# everyone; the routing smoke test sees it only for the services a boot starts.
 none "every authelia@docker router's host has an access_control rule" AUTHELIA
 
 # A rule that gates a host no router sends through forward-auth reads as
