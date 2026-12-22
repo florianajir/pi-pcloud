@@ -26,18 +26,28 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Release the last green main commit if it moved since the last release
+      - name: Release main if it moved since the last release and its CI is green
         run: |
           set -euo pipefail
           tag="v$(date -u +%Y.%m.%d)"
-          # A release invites every install to update, so it never points at
-          # a commit whose push CI has not passed.
-          target="$(gh run list --workflow ci.yml --branch main --event push \
-            --status success --limit 1 --json headSha --jq '.[0].headSha // empty')"
-          if [ -z "$target" ]; then
-            echo "::error::No green CI run on main"
-            exit 1
-          fi
+          target="$GITHUB_SHA"
+          # A release invites every install to update, so main's last push CI
+          # must have passed. Commits Dependabot auto-merged after it have no
+          # push run (a GITHUB_TOKEN merge triggers no workflow) but passed the
+          # pull request checks main requires, so they ride along.
+          last_run="$(gh run list --workflow ci.yml --branch main --event push \
+            --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')"
+          case "$last_run" in
+            "completed success") ;;
+            completed*)
+              echo "::error::main's last push CI run ended '${last_run#completed }'; not releasing"
+              exit 1
+              ;;
+            *)
+              echo "main's push CI is still running; the next run releases"
+              exit 0
+              ;;
+          esac
           previous="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
           if [ -z "$previous" ]; then
             gh release create "$tag" --target "$target" --title "$tag" \
@@ -52,7 +62,7 @@ jobs:
           fi
           ahead="$(gh api "repos/$GH_REPO/compare/$previous...$target" --jq .ahead_by)"
           if [ "$ahead" = "0" ]; then
-            echo "Nothing green merged since $previous"
+            echo "Nothing merged since $previous"
             exit 0
           fi
           gh release create "$tag" --target "$target" --title "$tag" \
