@@ -158,7 +158,7 @@ An agent gets a service's tools once that service runs and, for Nextcloud, Immic
 
 The gateway reads its config only at start: compose mounts `openclaw.json` as a single file, which a re-render replaces and such a mount never follows. The bootstrap restarts the gateway whenever the config it runs is not the one last rendered.
 
-A conversation is one session. It starts over after four hours without a message (`session.reset`, the family room's included) or on `/new`, which keeps each request small on a per-minute token quota; before either, the `session-memory` hook saves the last exchanges to a dated note in the agent's `memory/`, where memory search finds them again. **In Element, type `//new`**: Element takes a typed `/new` for one of its own commands, and `//` sends the rest as text. The same goes for every OpenClaw command (`//context detail` lists what is injected into the prompt).
+A conversation is one session. It starts over after an hour without a message (`session.reset`) or on `/new`, which keeps each request small on a per-minute token quota. A Matrix thread is a session of its own (the plugin's default `threadReplies: inbound`), so a side question leaves the main conversation as it was. Before a reset, the `session-memory` hook saves the last exchanges to a dated note in the agent's `memory/`, where memory search finds them again. **In Element, type `//new`**: Element takes a typed `/new` for one of its own commands, and `//` sends the rest as text. The same goes for every OpenClaw command (`//context detail` lists what is injected into the prompt).
 
 ### Household rules
 
