@@ -1118,7 +1118,7 @@ def main():
         if not any(key == "tls" or key.startswith("tls.") for key in spec):
             report("TLS", f"{router} ({spec['_service']}) is routed publicly with no tls label")
         # Without a rule for its host, default_policy deny answers every request
-        # with a bare 403, and routing-smoke cannot probe a host several routers share.
+        # with a bare 403; routing-smoke sees it only for the services a boot starts.
         if uses_forward_auth(spec):
             host = re.search(r"Host\(`([a-z0-9-]+)\.", spec["rule"])
             if authelia_hosts is None:

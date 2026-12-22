@@ -48,6 +48,8 @@ sequenceDiagram
     end
 ```
 
+**The gate is probed, not assumed.** `make smoke` and CI's boot request every forward-auth router's host and path without a session, from the LAN and, for a router with no `lan` allowlist, from outside it, and expect a redirect to the portal. Hosts that several routers share (`vault.`/admin, `headscale.`/admin) are included: a router with a higher priority that answers the gated path fails the check.
+
 ### OIDC — for services that can authenticate themselves
 
 Authorization-code flow: the service redirects to Authelia, which authenticates against LLDAP (or reuses the portal session) and redirects back with a code; the service exchanges it server-to-server for an ID token signed RS256 with `oidc_private_key.pem`. That exchange is container-to-container, which is why the Authelia router carries no IP allowlist ([below](#the-middleware-chain)).

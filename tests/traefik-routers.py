@@ -2,9 +2,10 @@
 
 Reads `docker compose config --format json` on stdin and prints the records
 tests/routing-smoke.sh needs to probe a live stack: which routers exist, the
-host each answers on, which of them are reachable from the LAN only, who is
-allowed to read Traefik's runtime API, and whether the address the probe means
-to arrive from really is outside the ip allowlist.
+host each answers on, which of them are reachable from the LAN only, which sit
+behind a forward auth and the portal it must send a visitor to, who is allowed
+to read Traefik's runtime API, and whether the address the probe means to
+arrive from really is outside the ip allowlist.
 
 Everything is derived from the labels, nothing is hardcoded: the allowlisted
 ranges, the address Traefik's internal API trusts and the port it serves on all
@@ -43,6 +44,7 @@ API_PORT_LABEL = "traefik.http.services.traefik.loadbalancer.server.port"
 # hosts. Raise them when the stack grows well past them.
 MIN_ROUTERS = 20
 MIN_PROBES = 10
+MIN_AUTH_PROBES = 5
 
 # Only these three matchers are read. `PathRegexp` is deliberately not among
 # them: aiostreams' public router excludes a path with one, and a probe aimed at an
@@ -52,6 +54,7 @@ MATCHER = re.compile(r"(!\s*)?(Host|PathPrefix|Path)\(\s*`([^`]+)`")
 
 ROUTER_LABEL = re.compile(r"traefik\.http\.routers\.([^.]+)\.(rule|entrypoints|middlewares)$")
 ALLOWLIST_LABEL = re.compile(r"traefik\.http\.middlewares\.([^.]+)\.ipallowlist\.sourcerange$")
+FORWARD_AUTH_LABEL = re.compile(r"traefik\.http\.middlewares\.([^.]+)\.forwardauth\.address$")
 
 
 def pinned_addresses(service):
@@ -128,7 +131,8 @@ def main():
 
     routers = {}
     allowlists = {}
-    for labels in labels_by_service.values():
+    forward_auths = {}
+    for service_name, labels in labels_by_service.items():
         for key, value in labels.items():
             match = ROUTER_LABEL.match(key)
             if match:
@@ -140,6 +144,10 @@ def main():
             match = ALLOWLIST_LABEL.match(key)
             if match:
                 allowlists[match.group(1)] = value.split(",")
+                continue
+            match = FORWARD_AUTH_LABEL.match(key)
+            if match:
+                forward_auths[match.group(1)] = service_name
 
     findings = []
     out = []
@@ -178,6 +186,27 @@ def main():
             gated_ranges.extend(allowlists[gate])
         out.append(f"PROBE {name} {host} {path} {'lan' if gates else 'open'}")
         probes += 1
+
+    # Shared hosts included: a higher-priority router answering the gated path
+    # first is exactly the failure. The portal is the auth service's own host.
+    portals = {}
+    for middleware, service_name in forward_auths.items():
+        own_routers = {match.group(1) for key in labels_by_service[service_name] if (match := ROUTER_LABEL.match(key))}
+        hosts_served = sorted({host_and_path(routers[name].get("rule") or "")[0] for name in own_routers} - {None})
+        if len(hosts_served) == 1:
+            portals[middleware] = hosts_served[0]
+        else:
+            findings.append(f"could not work out which host the {middleware} forward auth's portal answers on")
+
+    auth_probes = 0
+    for name, router in sorted(published.items()):
+        auth = [m for m in middlewares_of(router) if m in portals]
+        host, path = host_and_path(router.get("rule") or "")
+        if not auth or not host:
+            continue
+        gate = "lan" if any(m in allowlists for m in middlewares_of(router)) else "open"
+        out.append(f"AUTHPROBE {name} {host} {path} {gate} {portals[auth[0]]}")
+        auth_probes += 1
 
     # The whole outside half of the test rests on this: an address that turns
     # out to be inside the allowlist would make every "must be refused" pass
@@ -237,6 +266,8 @@ def main():
         findings.append(f"only {len(routers)} routers in the render, expected at least {MIN_ROUTERS}")
     if probes < MIN_PROBES:
         findings.append(f"only {probes} routers sit alone on their host, expected at least {MIN_PROBES}")
+    if auth_probes < MIN_AUTH_PROBES:
+        findings.append(f"only {auth_probes} routers sit behind a forward auth, expected at least {MIN_AUTH_PROBES}")
 
     if findings:
         print("\n".join(findings), file=sys.stderr)
