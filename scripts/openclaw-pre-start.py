@@ -518,11 +518,12 @@ def render_config(
         },
         "agents": agents,
         **({"bindings": bindings} if bindings else {}),
-        # A conversation starts over after four quiet hours: left to compaction
-        # alone, every request of a long-lived session carries it (measured: 27k
-        # tokens a request, against 10k fresh), on a per-minute token quota.
+        # A conversation starts over after a quiet hour, by which time the next
+        # message is nearly always a new subject: left to compaction alone, every
+        # request of a long-lived session carries it (measured: 27k tokens a
+        # request, against 10k fresh), on a per-minute token quota.
         # session-memory saves its last exchanges first, as on `//new`.
-        "session": {"dmScope": "per-channel-peer", "reset": {"mode": "idle", "idleMinutes": 240}},
+        "session": {"dmScope": "per-channel-peer", "reset": {"mode": "idle", "idleMinutes": 60}},
         "hooks": {
             "internal": {
                 "entries": {
