@@ -49,7 +49,7 @@ TRILIUM_SPEC="$(DATA_LOCATION=/nonexistent/trilium-contract COMPOSE_PROFILES=tri
 # repeated here - a test that names its own tag stops testing what ships the
 # moment the two drift.
 # Overridable so a candidate image can be checked before the bump is committed:
-#   TRILIUM_CONTRACT_IMAGE=ghcr.io/triliumnext/trilium:v0.106.0 sh tests/trilium-api-contract.sh
+#   TRILIUM_CONTRACT_IMAGE=triliumnext/trilium:v0.106.0 sh tests/trilium-api-contract.sh
 IMAGE="${TRILIUM_CONTRACT_IMAGE:-$(printf '%s\n' "$TRILIUM_SPEC" | sed -n 1p)}"
 
 if [ -z "$IMAGE" ]; then

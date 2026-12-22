@@ -170,7 +170,7 @@ services:
   # would change that, and mean moving it behind gluetun.
   aiostreams:
     <<: *service-defaults
-    image: ghcr.io/viren070/aiostreams:v2.39.2
+    image: viren070/aiostreams:v2.39.2
     container_name: pi-aiostreams
     profiles: ["aiostreams", "all"]
     networks:
@@ -446,7 +446,7 @@ services:
   # stream URLs it builds. docs/SECURITY.md#per-service-protection.
   stremthru:
     <<: *service-defaults
-    image: ghcr.io/muniftanjim/stremthru:0.106.0
+    image: muniftanjim/stremthru:0.106.0
     container_name: pi-stremthru
     profiles: ["stremthru", "all"]
     networks:
@@ -798,7 +798,7 @@ services:
 
   audiobookshelf:
     <<: *service-defaults
-    image: ghcr.io/advplyr/audiobookshelf:3.0.0@sha256:fa87af8f53744247b52ccefbfa7a99e825eb561acad2012e41fe562387db97ef
+    image: advplyr/audiobookshelf:3.0.0@sha256:fa87af8f53744247b52ccefbfa7a99e825eb561acad2012e41fe562387db97ef
     container_name: pi-audiobookshelf
     profiles: ["audiobookshelf", "all"]
     networks:
@@ -952,7 +952,7 @@ services:
 
   trackhop:
     <<: *service-defaults
-    image: ghcr.io/xlollx/trackhop:2.4.5@sha256:28e2c01a8bd3d3a36fbd74c1ec73d5be175c8b7a8dcfda68611922e347dcef7c
+    image: xlollx/trackhop:2.4.5@sha256:28e2c01a8bd3d3a36fbd74c1ec73d5be175c8b7a8dcfda68611922e347dcef7c
     container_name: pi-trackhop
     profiles: ["trackhop", "all"]
     networks:

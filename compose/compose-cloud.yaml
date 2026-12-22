@@ -168,7 +168,7 @@ services:
     <<: *service-defaults
     container_name: pi-immich
     profiles: ["immich-server", "all"]
-    image: ghcr.io/immich-app/immich-server:v4.0.1
+    image: altran1502/immich-server:v4.0.1
     volumes:
       - ${DATA_LOCATION:-./data}/immich:/data
       # Downloaded data Immich can fetch again: off the media disk, not backed up.
@@ -272,7 +272,7 @@ services:
     labels:
       - "pi-pcloud.description=Face, text and smart search for Immich"
       - "pi-pcloud.companion-of=immich-server"
-    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
+    image: altran1502/immich-machine-learning:v4.0.1
     networks:
       - egress_immich
       - immich
@@ -542,7 +542,7 @@ services:
   # consumer, task worker and scheduler all run in this one container.
   paperless:
     <<: *service-defaults
-    image: ghcr.io/paperless-ngx/paperless-ngx:3.6.3
+    image: paperlessngx/paperless-ngx:3.6.3
     container_name: pi-paperless
     profiles: ["paperless", "all"]
     networks:
@@ -632,7 +632,7 @@ services:
   # An embedded RocksDB, so no Postgres role and no Redis.
   tuwunel:
     <<: *service-defaults
-    image: ghcr.io/matrix-construct/tuwunel:v2.1.1@sha256:9f6c4e472b63fb0be4c81ad346c32cd596adc9a4370e7b455a7d4c481d869c42
+    image: jevolk/tuwunel:v2.1.1@sha256:9f6c4e472b63fb0be4c81ad346c32cd596adc9a4370e7b455a7d4c481d869c42
     container_name: pi-tuwunel
     # openclaw too: the assistant is a bot account here.
     profiles: ["tuwunel", "openclaw", "all"]
@@ -760,7 +760,7 @@ services:
 
   element:
     <<: *service-defaults
-    image: ghcr.io/element-hq/element-web:v1.12.38@sha256:12705b22eedb9345ea42b882e6296730b4c335e4dc02b7831ca2abeb79a9b99f
+    image: vectorim/element-web:v1.12.38@sha256:12705b22eedb9345ea42b882e6296730b4c335e4dc02b7831ca2abeb79a9b99f
     container_name: pi-element
     # Started with tuwunel too: a homeserver with no web client is not the chat
     # anyone enabled.

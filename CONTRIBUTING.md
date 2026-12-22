@@ -20,7 +20,7 @@ make lint          # every static check CI runs: shell, YAML, Python, Dockerfile
 Both leave the running stack alone. `tests/trilium-api-contract.sh` is the one suite that starts a container — a throwaway Trilium with no volumes and no published ports — and pulls the pinned image if it is missing; its header explains why it exists. Point it at a candidate before committing a Trilium bump:
 
 ```bash
-TRILIUM_CONTRACT_IMAGE=ghcr.io/triliumnext/trilium:v0.106.0 sh tests/trilium-api-contract.sh
+TRILIUM_CONTRACT_IMAGE=triliumnext/trilium:v0.106.0 sh tests/trilium-api-contract.sh
 ```
 
 OpenClaw's config has a check of the same kind, `tests/openclaw-config-contract.py`, kept out of `make test` because it pulls the OpenClaw image; CI runs it on pull requests that touch the image or the renderer. Run it before committing an OpenClaw bump:
