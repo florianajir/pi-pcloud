@@ -286,7 +286,7 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `config/ntfy/ntfy.env` | Every ntfy password and token | `ntfy-pre-start.sh` |
 | `config/searxng/searxng.env` | `SEARXNG_SECRET`, which signs the preferences cookie and image-proxy links | `searxng-pre-start.sh` |
 | `config/lidarr/lidarr.env` | Lidarr's API key | `lidarr-pre-start.sh` |
-| `config/qbittorrent/qbittorrent.env` | qBittorrent's WebUI password, which Shelfmark, Prowlarr, Lidarr and Kapowarr store in place of `PASSWORD`, since Shelfmark's browser renders third-party pages | `qbittorrent-pre-start.sh` |
+| `config/qbittorrent/qbittorrent.env` | qBittorrent's WebUI password, which Shelfmark, Prowlarr, Lidarr, Kapowarr and the Homepage widget store in place of `PASSWORD`, since Shelfmark's browser renders third-party pages | `qbittorrent-pre-start.sh` |
 | `config/backrest/backrest.env` | Backrest's login | `backrest-pre-start.sh` |
 | `config/agentgateway/agentgateway.env` | Copies of the gateway keys and its OIDC client secret: the image is distroless, with no shell to read them from files | `agentgateway-pre-start.sh` |
 | `config/openclaw/openclaw.env` | The gateway password, the bot's Matrix password, a copy of `openclaw_llm_key` | `openclaw-pre-start.py` |

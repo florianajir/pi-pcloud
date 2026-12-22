@@ -32,6 +32,7 @@ POSTGRES_CONTAINER="pi-postgres"
 REDIS_CONTAINER="pi-redis"
 BACKREST_CONFIG="${PROJECT_DIR}/config/backrest/config.json"
 HOMEPAGE_BACKREST_SECRET="${PROJECT_DIR}/config/homepage/secrets/backrest_password"
+HOMEPAGE_QBITTORRENT_SECRET="${PROJECT_DIR}/config/homepage/secrets/qbittorrent_password"
 
 ASSUME_YES=0
 CHECK_ONLY=0
@@ -62,7 +63,7 @@ Targets:
   vaultwarden     Vaultwarden /admin token       -> vaultwarden-secrets/, vaultwarden
   ntfy            every ntfy password and token  -> ntfy.env and every publisher
   qbittorrent     qBittorrent's WebUI password   -> qbittorrent.env, qBittorrent, Shelfmark,
-                                                    Prowlarr, Lidarr, Kapowarr
+                                                    Prowlarr, Lidarr, Kapowarr, Homepage's copy
   redis-auth      the shared Redis password      -> the secrets dir, valkey's included
                                                     conf, authelia + immich + nextcloud
   postgres-roles  Postgres roles with a password -> the secrets dir, each role and
@@ -749,6 +750,12 @@ check_qbittorrent() {
             _qrc=1
         fi
     fi
+    if [ "$(tr -d '\r\n' < "$HOMEPAGE_QBITTORRENT_SECRET" 2>/dev/null || true)" = "$_qp" ]; then
+        log "OK: Homepage's copy matches qbittorrent.env"
+    else
+        log "DRIFT: Homepage's copy differs from qbittorrent.env - its widget cannot sign in"
+        _qrc=1
+    fi
     if container_is_running pi-shelfmark; then
         _live="$(docker inspect pi-shelfmark --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null |
             sed -n 's/^QBITTORRENT_PASSWORD=//p' | head -n1)"
@@ -789,6 +796,7 @@ rotate_qbittorrent() {
     container_is_running pi-qbittorrent || die "pi-qbittorrent is not running; start it first"
     backup_path "$QBITTORRENT_ENV_FILE"
     backup_path "${PROJECT_DIR}/config/shelfmark/shelfmark.env"
+    backup_path "$HOMEPAGE_QBITTORRENT_SECRET"
     rm -f "$QBITTORRENT_ENV_FILE"
     run_script run-hooks.sh pre-start blocking --only "qbittorrent-pre-start.sh shelfmark-pre-start.sh" >/dev/null ||
         fail "a pre-start hook failed"
@@ -814,6 +822,9 @@ rotate_qbittorrent() {
         "$(docker exec pi-prowlarr cat /config/config.xml 2>/dev/null | arr_api_key_from_xml)" "$_qp"
     arr_set_qbittorrent_password Lidarr pi-lidarr 8686 \
         "$(read_env_value_from_file "${PROJECT_DIR}/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)" "$_qp"
+    # Not fatal, as for backrest-auth: the check below is the gate.
+    run_script homepage-widgets-bootstrap.sh >/dev/null ||
+        log_warn "homepage-widgets-bootstrap.sh reported a failure; checking Homepage's qBittorrent copy"
     check_qbittorrent || fail "verification failed after rotating the qBittorrent password"
 }
 
