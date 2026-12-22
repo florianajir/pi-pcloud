@@ -82,6 +82,8 @@ replaced, and it is the only place these trade-offs are recorded.
   service. Skip rc/beta/nightly tags unless the feature we need only exists there, and
   say so if you do. Add a digest for anything security-sensitive.
 - `container_name: pi-<service>`
+- usage statistics and update checks off, if the service has any: read its
+  configuration reference, since both are often on by default
 - anything the service reads from the host goes in `config/<service>/`, and any
   script of its own is `scripts/<service>-*.sh` or `.py` — that naming is what tells
   `make update` to recreate this container alone instead of the whole stack

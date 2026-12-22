@@ -296,6 +296,7 @@ services:
       - OPENAI_API_BASE_URL=http://agentgateway:4000/v1
       # No Ollama: left on, it probes localhost:11434 on every model list.
       - ENABLE_OLLAMA_API=false
+      - ENABLE_VERSION_UPDATE_CHECK=false
       - DEFAULT_LOCALE=${DEFAULT_LANGUAGE:-en-US}
       # PersistentConfig: applied on a fresh instance only, and
       # scripts/open-webui-bootstrap.sh carries these to an existing one. The

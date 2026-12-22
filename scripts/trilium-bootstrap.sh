@@ -96,7 +96,7 @@ apply_options() {
 
     # MCP needs nothing from agentgateway, so it is set whatever happens to the
     # LLM half below.
-    desired='{"mcpEnabled": "true"}'
+    desired='{"mcpEnabled": "true", "checkForUpdates": "false"}'
 
     # `trilium` is a profile of its own and agentgateway is not implied by it,
     # so a stack with notes and no gateway is a valid selection - not an error,
@@ -123,7 +123,7 @@ apply_options() {
                 '[{id: $id, name: "Agentgateway", provider: "openai-compatible",
                    apiKey: $key, baseURL: $url, selectedModels: $models}]')"
             desired="$(jq -cn --argjson p "$providers" \
-                '{aiEnabled: "true", mcpEnabled: "true", llmProviders: ($p | tostring)}')"
+                '{aiEnabled: "true", mcpEnabled: "true", checkForUpdates: "false", llmProviders: ($p | tostring)}')"
         fi
     else
         log "NOTE: agentgateway is not running, or its Trilium key is unreadable; enabling MCP only"
@@ -134,7 +134,7 @@ apply_options() {
     current="$(api_get_with_cookie "$TRILIUM_URL" "/api/options" "$cookies" 2>/dev/null)" || current='{}'
     if printf '%s' "$current" | jq -e --argjson d "$desired" \
         'to_entries | map(select(.key as $k | $d | has($k))) | from_entries == $d' >/dev/null 2>&1; then
-        log_debug "Trilium AI and MCP options already match"
+        log_debug "Trilium options already match"
         return 0
     fi
 

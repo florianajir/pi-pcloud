@@ -133,6 +133,8 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 
 Speech-to-text and text-to-speech run on the Pi, for Open WebUI and the assistant alike: no recording and no spoken reply leaves it. Open WebUI's chat on the local model sends nothing out either.
 
+The stack turns off the usage statistics of the services that collect them, and the update checks that have a setting ([Security](docs/SECURITY.md#operating-it)).
+
 ## Scope
 
 pi-pcloud is one person's home setup, published. It targets a Raspberry Pi 5 on Raspberry Pi OS; other hardware may work but is not tested. There are no versioned installs: the installer clones `main`, `make update` follows it, and a [release](https://github.com/florianajir/pi-pcloud/releases) is published each day `main` moves and passes CI: a dated changelog to read before updating, whose *Action required before updating* section lists any manual step. `make update` takes `main` as it is, which can be a few commits past the release you read. Watch the repository's releases (**Watch → Custom → Releases**) to be told when there is something to update.

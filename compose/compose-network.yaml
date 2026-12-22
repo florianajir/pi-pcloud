@@ -300,7 +300,9 @@ services:
       # The /32 outranks the /24 of a client whose own LAN reuses this subnet.
       # scripts/headscale-init.sh enrols the node with these same flags.
       - TS_EXTRA_ARGS=--login-server=https://headscale.${HOST_NAME:-pi.lan} --accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET:-192.168.1.0/24},${HOST_LAN_IP:-192.168.1.30}/32 --accept-routes
-      - TS_TAILSCALED_EXTRA_ARGS=--port=41641
+      # Headscale's logtail setting reaches the node with its first netmap: until
+      # then its logs go to Tailscale.
+      - TS_TAILSCALED_EXTRA_ARGS=--port=41641 --no-logs-no-support
       - TS_HOSTNAME=tailscale
     extra_hosts:
       - "headscale.${HOST_NAME:-pi.lan}:${HOST_LAN_IP:-192.168.1.30}"

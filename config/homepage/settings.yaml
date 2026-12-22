@@ -8,6 +8,7 @@
 
 title: pi-pcloud
 description: Personal self-hosted services dashboard
+disableUpdateCheck: true
 
 # No `favicon:` here on purpose. It is a valid setting (a path under /app/public),
 # but homepage only applies it after hydration, from SettingsProvider - the browser
