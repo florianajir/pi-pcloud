@@ -89,7 +89,7 @@ SHARED_START_PATH='lib.sh pilib.py run-hooks.sh run-if-enabled.sh stack-up.sh'
 # build on any scripts/ file that is neither owned by a service nor named here.
 HOST_ONLY='api-keys.sh authelia-ntfy-watch.sh changed-services.sh check-env.sh
 check-secrets.sh configure-kernel-params.sh configure-swap.sh doctor.sh
-headscale-nodes.sh install-system.sh lint.sh pg-major-upgrade.sh pi-pcloud
+headscale-nodes.sh image-staleness.py install-system.sh lint.sh pg-major-upgrade.sh pi-pcloud
 preflight.sh pull-images.sh ram-usage.sh recovery-kit.sh rotate-password.sh
 rotate-secret.sh sarif-merge.py services.sh services-picker.py uninstall.sh
 update.sh wan-allowlist-sync.sh openclaw-sync.py uptime-kuma-watchdog.sh
