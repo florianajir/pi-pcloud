@@ -37,6 +37,7 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import UTC, datetime
 
@@ -363,13 +364,16 @@ def quarantined_memory():
     """{(agent, file): doctor's message} for each MEMORY.md or USER.md OpenClaw
     keeps out of automatic context because an agent wrote it after reading
     network-sourced content, or None when the check could not run."""
-    proc = docker("exec", CONTAINER, "openclaw", "doctor", "--lint", "--only", PROVENANCE_CHECK, "--json")
     try:
+        proc = docker(
+            "exec", CONTAINER, "openclaw", "doctor", "--lint", "--only", PROVENANCE_CHECK, "--json", timeout=120
+        )  # fmt: skip
         report = json.loads(proc.stdout) if proc.returncode in (0, 1) else None
-    except json.JSONDecodeError:
-        report = None
+        failure = (proc.stderr or proc.stdout).strip()[-300:]
+    except (subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+        report, failure = None, str(exc)
     if not isinstance(report, dict):
-        log_warn(f"the memory provenance check failed: {(proc.stderr or proc.stdout).strip()[-300:]}")
+        log_warn(f"the memory provenance check failed: {failure}")
         return None
     found = {}
     for finding in report.get("findings", []):
@@ -381,15 +385,19 @@ def quarantined_memory():
     return found
 
 
-def review_quarantined_memory(owner, token):
+def review_quarantined_memory(owner, token_file):
     """One open issue in assistant-memory per quarantined file, closed once the
     file is back in context. Editing the file on its branch is the fix
     OpenClaw documents: a write it did not track makes the file the owner's."""
     found = quarantined_memory()
     if found is None:
         return
+    token = read_stripped(token_file)
     issues = f"/repos/{owner}/{MEMORY_REPO}/issues"
     status, listed = forgejo_api(token, "GET", f"{issues}?state=open&type=issues&created_by={BOT}&limit=50")
+    if status == 403:
+        log_warn(f"the sync token lacks write:issue: delete {token_file} and the next pass mints one that has it")
+        return
     if status != 200:
         log_warn(f"listing the memory review issues answered {status}")
         return
@@ -587,9 +595,10 @@ def main():
             sync_memory(git, f"http://forgejo:3000/{owner}/{MEMORY_REPO}.git", person)
             memory_moved |= memory_head(git, person["agent"]) != before
         # A file's trust only changes with its content, so a pass that moved no
-        # memory skips the check's eight seconds.
-        if memory_moved:
-            review_quarantined_memory(owner, read_stripped(token_file))
+        # memory skips the check's eight seconds - but the first of each hour
+        # runs it anyway, retrying a check or an issue call that failed.
+        if memory_moved or datetime.now(UTC).minute < 15:
+            review_quarantined_memory(owner, token_file)
         if sync_knowledge(git, f"http://forgejo:3000/{owner}/{KNOWLEDGE_REPO}.git"):
             for person in people:
                 propose(git, owner, person)
