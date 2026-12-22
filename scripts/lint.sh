@@ -239,16 +239,14 @@ gate_actionlint() {
     fi
 }
 
-# actionlint checks that a workflow runs; zizmor checks what it exposes
-# (injection, credentials, spoofable conditions), in workflows and
-# dependabot.yml. --offline: the online audits need a GitHub token, and the
-# gate must give the same answer with or without one.
+# --offline: the online audits need a GitHub token. --strict-collection: a
+# file zizmor cannot parse is otherwise skipped and the gate reads clean.
 gate_zizmor() {
     gate "zizmor"
     if have zizmor; then
-        zizmor --offline --no-progress --quiet . && pass "clean" || fail "findings above"
+        zizmor --offline --strict-collection --no-progress --quiet . && pass "clean" || fail "findings above"
     elif have docker; then
-        docker_lint "$ZIZMOR_IMAGE" --offline --no-progress --quiet . \
+        docker_lint "$ZIZMOR_IMAGE" --offline --strict-collection --no-progress --quiet . \
             && pass "clean (via $ZIZMOR_IMAGE)" || fail "findings above"
     else
         skip "neither zizmor nor docker available"
