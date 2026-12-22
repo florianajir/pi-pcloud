@@ -50,7 +50,9 @@ Then check three things before reading any changelog:
   supersedes this one. Release tags and image tags may differ (`v3.0.0` on
   GitHub, `3.0.0` on the registry).
 - **Siblings.** Dependabot groups only what `.github/dependabot.yml` lists
-  (Immich, n8n). A server/worker pair, a client image, a database extension or a
+  (Immich, n8n), and `SIBLINGS` in `tests/compose-invariants.py` fails CI when
+  it bumps one half alone: the log of its update job says why the other was not
+  offered. Any other server/worker pair, a client image, a database extension or a
   plugin that must carry the same version has to move in the same PR, or the
   skew shows as a runtime API mismatch CI does not see.
 - **arm64.** `docker buildx imagetools inspect <image>:<tag>` must list

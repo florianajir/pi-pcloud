@@ -52,6 +52,11 @@ updates:
     # without a push date (ghcr.io, lscr.io) are offered at once regardless.
     cooldown:
       default-days: 7
+      # n8n numbers its betas like its releases (3.7.0 was one) and only moves
+      # `latest` to the stable version, which Dependabot never goes above. While
+      # that one cools down, it would offer an older beta instead.
+      exclude:
+        - "n8nio/*"
     labels:
       - "dependencies"
     commit-message:
