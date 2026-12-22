@@ -118,7 +118,8 @@ def test_flow(work):
     COMPARE.update({"ahead_by": 0, "commits": [], "html_url": "https://github.com/owner/repo/compare/x...y"})
     check(run_check() == 0 and not PUSHES, "an install that has the release gets no push")
 
-    COMPARE.update({"ahead_by": 2, "commits": [commit("fix: a \"quoted\" thing (#939)"), commit("chore(deps): b (#2)")]})
+    behind = [commit('fix: a "quoted" thing (#939)'), commit("chore(deps): b (#2)")]
+    COMPARE.update({"ahead_by": 2, "commits": behind})
     check(run_check() == 0 and len(PUSHES) == 1, "an install behind the release gets one push")
     push = PUSHES[0] if PUSHES else {"headers": {}, "body": "", "path": ""}
     check(push["path"] == "/monitoring", f"to monitoring: {push['path']}")
