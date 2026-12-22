@@ -134,6 +134,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/maigret-watch-test.py
 	@python3 tests/openclaw-rooms-test.py
 	@python3 tests/kapowarr-bootstrap-test.py
+	@python3 tests/gitignore-secrets-test.py
 	@python3 tests/uptime-kuma-bootstrap-test.py
 	@sh tests/routing-test.sh
 	@sh tests/sarif-merge-test.sh
