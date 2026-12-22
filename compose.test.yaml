@@ -179,6 +179,12 @@ services:
       LLDAP_JWT_SECRET: ci-jwt-secret-for-testing-placeholder
     env_file: !reset []
 
+  # --- traefik: disable host port bindings ---
+  traefik:
+    # Some hosted runners run an `outbound-proxy` on 127.0.0.2:443, which makes
+    # binding 0.0.0.0:443 fail. Every check here reaches Traefik over its networks.
+    ports: !reset []
+
   # --- pihole: disable host port bindings, fix static IP for CI bridge network ---
   pihole:
     # systemd-resolved already holds port 53 on the runner.
