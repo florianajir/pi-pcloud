@@ -23,7 +23,7 @@ main() {
     local client_secret="" cookie_secret="" llm_api_key="" agent_api_key=""
     local trilium_key_file="" mcp_key_file="" trilium_llm_key="" mcp_api_key=""
     local trilium_etapi_token="" openclaw_key_file="" openclaw_llm_key=""
-    local n8n_key_file="" n8n_llm_key="" auto_key_file="" auto_llm_key=""
+    local n8n_key_file="" n8n_llm_key="" self_key_file="" self_llm_key=""
 
     secrets_dir="$(resolve_data_location_path)/agentgateway/secrets"
     cookie_file="$secrets_dir/cookie_secret"
@@ -33,7 +33,7 @@ main() {
     mcp_key_file="$secrets_dir/mcp_api_key"
     openclaw_key_file="$secrets_dir/openclaw_llm_key"
     n8n_key_file="$secrets_dir/n8n_llm_key"
-    auto_key_file="$secrets_dir/auto_llm_key"
+    self_key_file="$secrets_dir/self_llm_key"
 
     mkdir -p "$secrets_dir"
     safe_chmod 700 "$secrets_dir"
@@ -67,9 +67,9 @@ main() {
     # n8n's AI nodes. Its own key, so revoking the workflows' access to the
     # models leaves the chat alone. scripts/n8n-pre-start.sh hands it to n8n.
     ensure_secret_file "$n8n_key_file" "the n8n LLM API key"
-    # What the gateway presents to its own /assistant/v1 to serve `auto`. No
-    # client holds it.
-    ensure_secret_file "$auto_key_file" "the agentgateway auto model key"
+    # What the gateway presents to itself to serve `auto` and `local`, two models
+    # of /v1 that relay to a route. No client holds it.
+    ensure_secret_file "$self_key_file" "the key agentgateway calls itself with"
     # The directory too: a root-run systemd boot leaves a 0700 directory the
     # next non-root run cannot mktemp in, and this is a blocking pre-start hook.
     fix_ownership "$secrets_dir"
@@ -81,7 +81,7 @@ main() {
     mcp_api_key="sk-$(cat "$mcp_key_file")"
     openclaw_llm_key="sk-$(cat "$openclaw_key_file")"
     n8n_llm_key="sk-$(cat "$n8n_key_file")"
-    auto_llm_key="sk-$(cat "$auto_key_file")"
+    self_llm_key="sk-$(cat "$self_key_file")"
 
     # Minted post-start by scripts/trilium-bootstrap.sh, which re-runs this
     # hook and recreates agentgateway once it holds the real one - so the gap
@@ -100,10 +100,10 @@ main() {
     fi
 
     mkdir -p "$AGW_ENV_DIR"
-    printf 'OIDC_COOKIE_SECRET=%s\nUI_CLIENT_SECRET=%s\nLLM_API_KEY=%s\nAGENT_API_KEY=%s\nTRILIUM_LLM_KEY=%s\nMCP_API_KEY=%s\nTRILIUM_ETAPI_TOKEN=%s\nOPENCLAW_LLM_KEY=%s\nN8N_LLM_KEY=%s\nAUTO_LLM_KEY=%s\n' \
+    printf 'OIDC_COOKIE_SECRET=%s\nUI_CLIENT_SECRET=%s\nLLM_API_KEY=%s\nAGENT_API_KEY=%s\nTRILIUM_LLM_KEY=%s\nMCP_API_KEY=%s\nTRILIUM_ETAPI_TOKEN=%s\nOPENCLAW_LLM_KEY=%s\nN8N_LLM_KEY=%s\nSELF_LLM_KEY=%s\n' \
         "$cookie_secret" "$client_secret" "$llm_api_key" "$agent_api_key" \
         "$trilium_llm_key" "$mcp_api_key" "$trilium_etapi_token" "$openclaw_llm_key" \
-        "$n8n_llm_key" "$auto_llm_key" \
+        "$n8n_llm_key" "$self_llm_key" \
         | write_secret_file "$AGW_ENV_FILE" \
         || die "Failed to write $AGW_ENV_FILE"
     safe_chmod 600 "$AGW_ENV_FILE"
