@@ -797,7 +797,7 @@ services:
 
   audiobookshelf:
     <<: *service-defaults
-    image: ghcr.io/advplyr/audiobookshelf:2.39.0@sha256:2a75a62a6f03133ec03a9464f925269fb97c9ccc2d044a469641d79297cf10ed
+    image: ghcr.io/advplyr/audiobookshelf:3.0.0@sha256:fa87af8f53744247b52ccefbfa7a99e825eb561acad2012e41fe562387db97ef
     container_name: pi-audiobookshelf
     profiles: ["audiobookshelf", "all"]
     networks:
@@ -808,9 +808,6 @@ services:
       - 80
     environment:
       - TZ=${TIMEZONE:-Europe/Paris}
-      # ROUTER_BASE_PATH must stay unset: the published client has
-      # /audiobookshelf baked into its asset URLs, and an empty value makes
-      # every asset 404. docs/TROUBLESHOOTING.md.
     volumes:
       # Root-owned, as the image has no PUID/PGID. Harmless: the library below
       # is read-only.
