@@ -101,6 +101,8 @@ A client of `/v1` that should not care which model answers asks for `auto`. It g
 
 - **It can leave the Pi.** Whatever the client sends, a Trilium note included, goes to Google or OpenRouter unless your computer answers. `gemma-4-e2b-it` stays on the Pi, and is listed first for the clients that preselect a model.
 - **It shares the assistant's quotas**: a workflow that loops on `auto` uses up the free Gemini requests, then the OpenRouter credit, that the family assistant runs on.
+- **It shares the assistant's pauses.** A request your computer refuses, such as a prompt too long for its model, sets the computer aside for the assistant too, [for longer each time](#the-model-behind-assistant) until it answers one: the family's messages go to Gemini or OpenRouter meanwhile. A workflow that sends prompts it may refuse should ask for a model by name.
+- **Stream long answers.** Your computer has two minutes to start answering, and a request that does not stream starts only once the whole answer is written: past that, the prompt goes to Gemini or OpenRouter and the computer is set aside, as above. For long answers without streaming, ask for `my-computer` by name.
 - **It needs `GEMINI_API_KEY` or a computer**: with neither it is still listed, and answers with the provider's error.
 
 ### Cloud providers and OpenRouter
