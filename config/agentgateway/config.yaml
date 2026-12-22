@@ -89,6 +89,18 @@ llm:
         baseUrl: http://llama-cpp:8080/v1
         # No apiKey: llama-server does not check one, and the docs call it
         # optional for exactly this case.
+    # For a client that should not care which model answers: the assistant's
+    # chain, asked for through its route below, so its order is written once.
+    # Listed second, since a client may preselect the first and this one can
+    # leave the Pi.
+    - name: auto
+      provider:
+        custom:
+          formats:
+            - type: completions
+      params:
+        baseUrl: http://127.0.0.1:4000/assistant/v1
+        apiKey: ${AUTO_LLM_KEY}
   providers: []
   virtualModels: []
 # OpenRouter on its own path, because the llm: section matches on model *name*:
@@ -171,13 +183,11 @@ routes:
         policies:
           tcp:
             connectTimeout: 11s
-  # The family assistant's model chain (compose/compose-ai.yaml, openclaw). A
-  # route of its own rather than an llm: virtualModel: a virtual model is listed
-  # on /v1/models to every key without `allowedModels`, an allow-list with no
-  # exclusion, so hiding it from Open WebUI, Trilium and n8n would mean listing
-  # here every model their keys may use, UI-added ones included. The key
-  # below is valid here and nowhere else, and each provider names its own model,
-  # so OpenClaw asks for `assistant` and never learns which one answered.
+  # The model chain of the family assistant (compose/compose-ai.yaml, openclaw)
+  # and of `auto` on /v1. A route rather than an llm: virtualModel, which refuses
+  # to load when a model it names is missing, as `my-computer` may be, and whose
+  # timeouts are the same for every provider. Each provider names its own model,
+  # so a caller never learns which one answered.
   #
   # The native `gemini` provider carries Gemini 3's thought signature inside
   # the tool_call id, which OpenClaw echoes back within a turn. `custom` on
@@ -208,6 +218,11 @@ routes:
           - key: ${OPENCLAW_LLM_KEY}
             metadata:
               user: openclaw
+          # The gateway itself, relaying `auto`: /v1 has already counted the
+          # request under its client's name.
+          - key: ${AUTO_LLM_KEY}
+            metadata:
+              user: auto
       # The pause lets an eviction take hold: without it a failed provider is
       # tried twice, and six attempts are what the whole chain then needs.
       retry:

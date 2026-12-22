@@ -306,6 +306,7 @@ The rendered Headscale and Headplane configs (each holding its OIDC client secre
 | `llm_api_key` | `/v1` and `/openrouter/v1`, for Open WebUI, which mounts this file alone: the cookie secret beside it signs admin sessions |
 | `agent_api_key` | `/openrouter/v1` only, for tools on other machines, so revoking it leaves Open WebUI working |
 | `trilium_llm_key`, `n8n_llm_key` | `/v1`, one key per consumer so revoking one leaves the others working |
+| `auto_llm_key` | `/assistant/v1`, for the gateway itself when it serves [`auto`](AI.md#one-name-for-every-client-auto); no client holds it |
 | `mcp_api_key` | `/mcp`, which reads and writes every note, so it is not a `/v1` key |
 | `openclaw_llm_key` | The assistant's `/assistant/v1` route, and on `/v1` only the [`my-computer`](AI.md#a-model-on-your-own-computer) model that route tries first, so whatever a prompt talks the agent into, it reaches no other model |
 | `trilium_etapi_token` | Trilium's API, presented by the MCP target; minted by `scripts/trilium-bootstrap.sh`. Paste one from *Options → ETAPI* if the owner password is not `PASSWORD` |

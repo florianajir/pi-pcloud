@@ -72,7 +72,7 @@ They share port 4000 and the `llm.<HOST_NAME>` router, which carries only `frame
 | `/ui` | `ui.policies.oidc`: Authelia's `agentgateway` client, `admin_only` (the `admin` group, 2FA) | — |
 | `/v1` | `llm.policies.apiKey`, `mode: strict` | Open WebUI's, Trilium's, n8n's, and keys created in the UI; OpenClaw's for the model [`my-computer`](#a-model-on-your-own-computer) alone |
 | `/openrouter/v1` | the route's own `apiKey`, strict | Open WebUI's and the agent key |
-| `/assistant/v1` | its own `apiKey`, strict | OpenClaw's alone |
+| `/assistant/v1` | its own `apiKey`, strict | OpenClaw's, and the gateway's own for [`auto`](#one-name-for-every-client-auto) |
 | `/mcp` | `mcp.policies.apiKey`, strict | the MCP key alone |
 
 A request without an accepted key gets a 401. Path routes and `/mcp` inherit nothing from `llm.policies.apiKey`: drop a route's own `apiKey` block and its provider is open to anything past the LAN allowlist. `/mcp` has a key of its own because whoever holds it reads and writes every note through the [Trilium target](#trilium-on-both-sides-of-the-gateway); an MCP target added through the UI has no policy until one is attached to it.
@@ -90,9 +90,20 @@ The gateway runs the OIDC flow itself (authorization code with PKCE, callback `h
 | `trilium_llm_key` | Trilium's AI assistant | `/v1` |
 | `n8n_llm_key` | n8n's AI nodes | `/v1` |
 | `openclaw_llm_key` | OpenClaw, and the gateway calling itself for the assistant's first choice | `/assistant/v1`, and `my-computer` on `/v1` |
+| `auto_llm_key` | The gateway alone, calling itself for [`auto`](#one-name-for-every-client-auto) | `/assistant/v1` |
 | `mcp_api_key` | MCP clients | `/mcp` |
 
 The files hold the bare value; clients present it with an `sk-` prefix. `make api-keys` prints the client keys with the base URL each one opens, and how to rotate one. A key created in the UI lives in the database, which a route declared in the file cannot reference, so it works on `/v1` only. Provider credentials added through the UI are stored in the same SQLite database. Every gateway secret is listed in [Security](SECURITY.md).
+
+### One name for every client: `auto`
+
+A client of `/v1` that should not care which model answers asks for `auto`. It gets the first model of the [assistant's chain](#the-model-behind-assistant) that answers: your own computer, Gemini, then OpenRouter. Any other name reaches that model alone, with no fallback. The entry relays to `/assistant/v1`, so the order is written once, in that route.
+
+- **It can leave the Pi.** Whatever the client sends, a Trilium note included, goes to Google or OpenRouter unless your computer answers. `gemma-4-e2b-it` stays on the Pi, and is listed first for the clients that preselect a model.
+- **It shares the assistant's quotas**: a workflow that loops on `auto` uses up the free Gemini requests, then the OpenRouter credit, that the family assistant runs on.
+- **It shares the assistant's pauses.** A request your computer refuses, such as a prompt too long for its model, sets the computer aside for the assistant too, [for longer each time](#the-model-behind-assistant) until it answers one: the family's messages go to Gemini or OpenRouter meanwhile. A workflow that sends prompts it may refuse should ask for a model by name.
+- **Stream long answers.** Your computer has two minutes to start answering, and a request that does not stream starts only once the whole answer is written: past that, the prompt goes to Gemini or OpenRouter and the computer is set aside, as above. For long answers without streaming, ask for `my-computer` by name.
+- **It needs `GEMINI_API_KEY` or a computer**: with neither it is still listed, and answers with the provider's error.
 
 ### Cloud providers and OpenRouter
 
@@ -333,7 +344,7 @@ When Paperless-ngx runs, `paperless_search` finds a person's documents by the wo
 
 ### The model behind `assistant`
 
-OpenClaw asks agentgateway's `/assistant/v1` route for a model called `assistant`. The route accepts OpenClaw's key alone and each provider behind it names its own model, so changing the chain is an edit to that block of `config/agentgateway/config.yaml` and `docker compose up -d agentgateway`. It is a route rather than an `llm:` virtual model because a virtual model is listed on `/v1/models` to every key without `allowedModels`, and that list only allows: hiding it from Open WebUI, Trilium and n8n would mean listing in the file every model their keys may use, those added in the UI included.
+OpenClaw asks agentgateway's `/assistant/v1` route for a model called `assistant`; every other client gets the same chain as [`auto`](#one-name-for-every-client-auto) on `/v1`. Each provider behind the route names its own model, so changing the chain is an edit to that block of `config/agentgateway/config.yaml` and `docker compose up -d agentgateway`. It is a route rather than an `llm:` virtual model because a virtual model refuses to load when a model it names is missing, as `my-computer` may be, and because timeouts under `llm:` are the same for every provider.
 
 | Priority | Model | Provider |
 |----------|-------|----------|
