@@ -67,7 +67,8 @@ SHARED_START_PATH='lib.sh pilib.py run-hooks.sh run-if-enabled.sh stack-up.sh'
 # rotate-password.sh and rotate-secret.sh do rewrite secrets containers read -
 # but only when *run*, and they restart what they touch themselves. Editing
 # their code changes nothing about a stack nobody has re-run them on.
-# wan-allowlist-sync.sh and openclaw-sync.py are the same shape, on a timer.
+# wan-allowlist-sync.sh, openclaw-sync.py and update-check.py are the same
+# shape, on a timer.
 #
 # authelia-ntfy-watch.sh carries a service's name but is not its config: it runs
 # on the host as pi-pcloud-authelia-ntfy.service, which `make update` restarts
@@ -93,7 +94,7 @@ headscale-nodes.sh image-staleness.py install-system.sh lint.sh pg-major-upgrade
 preflight.sh pull-images.sh ram-usage.sh recovery-kit.sh rotate-password.sh
 rotate-secret.sh sarif-merge.py services.sh services-picker.py uninstall.sh
 update.sh wan-allowlist-sync.sh openclaw-sync.py uptime-kuma-watchdog.sh
-bind-sources.py'
+bind-sources.py update-check.py'
 
 # config/ files a container reads only while it initialises for the first time,
 # spelled as the path under config/. config/postgres/init-databases.sh is

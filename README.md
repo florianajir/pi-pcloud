@@ -112,6 +112,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | A share of DNS queries | Cloudflare and Quad9, Pi-hole's fallback upstreams; remove them in `PIHOLE_DNS_UPSTREAMS` ([why](docs/NETWORKING.md#the-dns-pipeline)) | By default |
 | `headscale.<HOST_NAME>` lookups from tailnet devices | Cloudflare and Quad9, from the device ([why](docs/TAILSCALE.md#remote-networks-numbered-like-yours)) | Always |
 | VPN traffic between two devices that cannot connect directly | Tailscale's public DERP relays, end-to-end encrypted | When a direct link fails |
+| The commit the Pi runs, to compare it with the latest release | GitHub's API, unauthenticated ([details](docs/MONITORING.md#update-notifications)) | Once a day |
 | Backups | Your S3 bucket, encrypted by restic before upload | If configured |
 | Password resets, 2FA enrolment, sharing and alert emails | Your SMTP provider ([who sends what](docs/EMAIL.md#who-sends-what)) | If `SMTP_HOST` is set |
 | A listing of the chosen Drive folders every 15 minutes, then a download of each new or edited file, and its removal to the trash when it sits in a `move` folder; nothing is uploaded | Google Drive, with your account's token ([details](docs/ARCHITECTURE.md#google-drive-folders-into-paperless)) | If you import the n8n workflow |

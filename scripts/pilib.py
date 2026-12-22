@@ -480,8 +480,10 @@ def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str
 
 def curl_config_value(value: str) -> str:
     """A value for a config curl reads with --config, which keeps a credential
-    off every argv: quoted, with the quote and the backslash escaped."""
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    off every argv: quoted, with the quote, the backslash and the line breaks
+    escaped, since a raw newline would end the value."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + escaped.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + '"'
 
 
 def docker_curl_json(*args: str, body: str | None = None, timeout: float = 60):
@@ -495,6 +497,36 @@ def docker_curl_json(*args: str, body: str | None = None, timeout: float = 60):
         return json.loads(out)
     except json.JSONDecodeError as exc:
         raise CurlError(list(args), 0, f"response was not JSON: {exc}") from exc
+
+
+def ntfy_publish(user: str, password: str, topic: str, title: str, priority: str, tags: str, message: str,
+                 click: str = "") -> bool:  # fmt: skip
+    """Publish to ntfy from the host; False when the notification did not go
+    out. Mirrors lib.sh's ntfy_publish: NTFY_URL overrides the container
+    lookup, and the credentials reach curl on stdin, off the process table."""
+    base_url = os.environ.get("NTFY_URL", "").rstrip("/")
+    if not base_url:
+        container = os.environ.get("NTFY_CONTAINER", "pi-ntfy")
+        addresses = docker_inspect(container, "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}").split()
+        if not addresses:
+            log_warn(f"could not resolve {container} address; skipping notification")
+            return False
+        base_url = f"http://{addresses[0]}"
+
+    headers = [f"Title: {title}", f"Priority: {priority}", f"Tags: {tags}"] + ([f"Click: {click}"] if click else [])
+    config = f"user = {curl_config_value(f'{user}:{password}')}\n"
+    config += "".join(f"header = {curl_config_value(h)}\n" for h in headers)
+    # data-raw, not data-binary: a message starting with @ is not a file name.
+    config += f"data-raw = {curl_config_value(message)}\n"
+    cmd = ["curl", "-fsS", "-K", "-", "--retry", "3", "--max-time", "15", "-o", "/dev/null", f"{base_url}/{topic}"]
+    try:
+        proc = subprocess.run(cmd, input=config, capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        proc = None
+    if proc is not None and proc.returncode == 0:
+        return True
+    log_warn(f"failed to publish notification to ntfy topic '{topic}'")
+    return False
 
 
 # --- Matrix ---
