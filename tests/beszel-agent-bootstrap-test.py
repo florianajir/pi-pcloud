@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """When scripts/beszel-agent-bootstrap.py fails: the hub that did not take the
-S3 keys or the ntfy password has to show in its exit status, which
-rotate-secret.sh reads. PocketBase's API is a stand-in."""
+sign-in through Authelia, the S3 keys or the ntfy password has to show in its
+exit status, which rotate-secret.sh reads. PocketBase's API is a stand-in."""
 
 import copy
 import sys
@@ -12,6 +12,7 @@ from testlib import check, exit_and_stderr, finish, load_script
 
 bootstrap = load_script("beszel-agent-bootstrap.py")
 
+SIGN_IN = "/api/collections/users"
 SETTINGS = "/api/settings"
 USER_SETTINGS = "/api/collections/user_settings/records"
 WEBHOOK = f"{USER_SETTINGS}/u1"
@@ -25,10 +26,15 @@ RECORDS = {
 }
 
 
-def run(refused=(), unreadable=(), empty=(), users=("user1",)):
-    """main_passwordless() on an install that already has its agent's
-    credentials: its status, the paths written to and the log."""
+def run(refused=(), unreadable=(), empty=(), users=("user1",), ignored=(), oidc_secret="secret"):
+    """main() on an install that already has its agent's credentials: its
+    status, the paths written to and the log. The hub answers an error to what
+    it refused, and nothing to what it ignored."""
     written = []
+    auth_methods = {}
+
+    def get(_hub, _path, **_):
+        return auth_methods
 
     def records(_hub, collection, **_):
         if collection in unreadable:
@@ -38,23 +44,37 @@ def run(refused=(), unreadable=(), empty=(), users=("user1",)):
         # A copy: the bootstrap edits the records it patches.
         return [] if collection in empty else copy.deepcopy(RECORDS[collection])
 
-    def send(_hub, _method, path, _payload):
+    def send(_hub, _method, path, payload):
         written.append(path)
         if path in refused:
             raise bootstrap.CurlError([], 22, "HTTP 400")
+        if path == SIGN_IN and path not in ignored:
+            auth_methods.update(payload)
         return {"id": "u1", "settings": {}}
 
-    bootstrap.Hub.records, bootstrap.Hub.send = records, send
-    rc, log = exit_and_stderr(lambda: sys.exit(bootstrap.main_passwordless(agent_env, "me@example.com", "pw")))
+    bootstrap.Hub.get, bootstrap.Hub.records, bootstrap.Hub.send = get, records, send
+    bootstrap.pilib.get_oidc_secret = lambda *_: oidc_secret
+    rc, log = exit_and_stderr(lambda: sys.exit(bootstrap.main()))
     return rc, written, log
 
 
 def main():
-    everything = {SETTINGS, SYSTEM, WEBHOOK, ALERTS}
+    others = {SETTINGS, SYSTEM, WEBHOOK, ALERTS}
+    everything = {SIGN_IN, *others}
 
     rc, written, log = run()
     check(rc == 0 and set(written) == everything, f"a hub that takes everything succeeds: {rc} {written}")
     check("ERROR" not in log and "WARNING" not in log, f"  with nothing to report: {log}")
+
+    for problem, hub in (
+        ("a sign-in the hub refuses", {"refused": [SIGN_IN]}),
+        ("a sign-in the hub takes but does not offer", {"ignored": [SIGN_IN]}),
+        ("a client secret that cannot be read", {"oidc_secret": ""}),
+    ):
+        rc, written, log = run(**hub)
+        check(rc == 1, f"{problem} fails the hook")
+        check("ERROR" in log and "Authelia" in log, f"  which the log names: {log}")
+        check(others <= set(written), f"  once its other steps have run: {written}")
 
     rc, written, log = run(refused=[SETTINGS])
     check(rc == 1, "refused PocketBase settings, which carry the S3 keys, fail the hook")
@@ -90,10 +110,14 @@ def main():
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         bootstrap.pilib.ENV_FILE = Path(tmp) / ".env"
+        bootstrap.pilib.ENV_FILE.write_text("EMAIL=me@example.com\nPASSWORD=pw\n")
         bootstrap.NTFY_ENV_FILE = Path(tmp) / "ntfy.env"
         bootstrap.NTFY_ENV_FILE.write_text("NTFY_BESZEL_PASSWORD=rotated\nNTFY_BESZEL_TOPIC=monitoring\n")
-        agent_env = bootstrap.AgentEnv(Path(tmp) / "agent.env")
-        agent_env.path.write_text("TOKEN=token\nKEY=key\n")
+        bootstrap.AGENT_ENV_FILE = Path(tmp) / "agent.env"
+        bootstrap.AGENT_ENV_FILE.write_text("TOKEN=token\nKEY=key\n")
+        bootstrap.pilib.wait_for_container = bootstrap.pilib.wait_for_health = lambda *_: True
+        # DISABLE_PASSWORD_AUTH, as compose sets it.
+        bootstrap.pilib.container_env_value = lambda *_: "true"
         bootstrap.restart_agent_if_needed = lambda _env: None
         bootstrap.login = lambda *_: "token"
         main()

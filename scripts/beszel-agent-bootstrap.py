@@ -300,33 +300,30 @@ def has_expected_oidc_provider(auth_methods: dict) -> bool:
 
 
 def configure_oidc_provider(email: str, password: str) -> bool:
-    """Applied with a _superusers token even in password-auth mode: the OIDC
+    """False when the hub does not offer sign-in through Authelia afterwards.
+
+    Applied with a _superusers token even in password-auth mode: the OIDC
     config lives on the users *collection*, which an ordinary user cannot
     PATCH."""
     token = login("_superusers", email, password)
     if not token:
-        log_warn("Could not authenticate as Beszel superuser; skipping OIDC bootstrap")
+        log_error("Could not set up sign-in through Authelia: no token for the Beszel superuser")
         return False
     hub = Hub(token)
 
     host_name = get_env_value("HOST_NAME") or "pi.lan"
     client_secret = pilib.get_oidc_secret("beszel", "BESZEL_OIDC_CLIENT_SECRET")
     if not client_secret:
-        log_warn("Could not read Beszel OIDC client secret; skipping OIDC bootstrap")
+        log_error("Could not set up sign-in through Authelia: Beszel's client secret cannot be read")
         return False
 
     hub.send("PATCH", "/api/collections/users", build_oidc_payload(host_name, client_secret))
 
-    try:
-        auth_methods = hub.get("/api/collections/users/auth-methods")
-    except CurlError:
-        auth_methods = {}
-    if has_expected_oidc_provider(auth_methods):
-        log_debug(f"Beszel OIDC provider is configured ({OIDC_PROVIDER_DISPLAY_NAME})")
-        return True
-
-    log_warn("OIDC bootstrap ran but verification did not detect the expected provider")
-    return False
+    if not has_expected_oidc_provider(hub.get("/api/collections/users/auth-methods")):
+        log_error("Beszel took the settings of sign-in through Authelia, but does not offer it")
+        return False
+    log_debug(f"Beszel OIDC provider is configured ({OIDC_PROVIDER_DISPLAY_NAME})")
+    return True
 
 
 # --- PocketBase settings ---
@@ -671,10 +668,7 @@ def reconcile_hub(email: str, password: str, hub: Hub) -> bool:
 
 def finish_bootstrap(agent_env: AgentEnv, email: str, password: str, hub: Hub) -> int:
     restart_agent_if_needed(agent_env)
-    if not reconcile_hub(email, password, hub):
-        return 1
-    log_debug("Bootstrap completed successfully")
-    return 0
+    return 0 if reconcile_hub(email, password, hub) else 1
 
 
 def main() -> int:
@@ -696,19 +690,25 @@ def main() -> int:
     if not pilib.wait_for_health(HUB_CONTAINER, MAX_RETRIES, RETRY_INTERVAL):
         return 1
 
+    # Before the agent's credentials, whose failure ends the hook.
     try:
-        if not configure_oidc_provider(email, password):
-            log("Continuing without enforced OIDC bootstrap verification")
+        sign_in_set = configure_oidc_provider(email, password)
     except CurlError as exc:
-        log_warn(f"OIDC bootstrap failed: {exc}")
+        log_error(f"Could not set up sign-in through Authelia: {exc}")
+        sign_in_set = False
 
     # compose/compose-monitoring.yaml sets DISABLE_PASSWORD_AUTH=true, so this is the normal path:
     # the `users` collection refuses auth-with-password and only _superusers
     # answers. The password branch below is what a hub with the flag turned off
     # takes, and what a first install needs before OIDC is reachable.
     if pilib.is_truthy(pilib.container_env_value(HUB_CONTAINER, "DISABLE_PASSWORD_AUTH")):
-        return main_passwordless(agent_env, email, password)
-    return main_password_auth(agent_env, email, password)
+        status = main_passwordless(agent_env, email, password)
+    else:
+        status = main_password_auth(agent_env, email, password)
+    if status != 0 or not sign_in_set:
+        return 1
+    log_debug("Bootstrap completed successfully")
+    return 0
 
 
 def main_passwordless(agent_env: AgentEnv, email: str, password: str) -> int:
