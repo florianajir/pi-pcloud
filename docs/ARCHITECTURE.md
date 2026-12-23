@@ -251,6 +251,7 @@ How it behaves:
 - **A file that cannot be imported or trashed stays in Drive and fails the execution** at every poll until someone acts, with the reason in the error.
 - **A poll that finds Paperless briefly unreachable is skipped, not failed**, as while Paperless restarts: a refused, reset or timed-out connection, or a temporary DNS failure, on its first request ends the execution at `Paperless unavailable: skip this poll`. An HTTP error from Paperless, a name that does not resolve at all (Paperless disabled or off n8n's network), or any failure later in the poll still fails it.
 - A document deleted in Paperless while its file stays in a `keep` folder comes back once Paperless empties its trash: remove the file from the folder too.
+- **CI runs the template on every pull request** (`tests/n8n-drive-paperless-contract.mjs`), in the pinned n8n against the pinned Paperless-ngx, with a stand-in for Google Drive. It covers neither Google's side nor the copy you edited in n8n, which later changes to the file do not reach.
 
 **Setup, once:**
 

@@ -603,6 +603,32 @@ jobs:
           sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/paperless
           docker compose exec -T openclaw node --input-type=module < tests/openclaw-paperless-contract.mjs
 
+      # The n8n template that imports Google Drive folders, against this Paperless
+      # and a stand-in for Drive. On pi-n8n's volume, since only a started n8n
+      # creates the key that encrypts credentials.
+      - name: Check the Google Drive import against n8n and Paperless
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          tls="$(mktemp -d)"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+            -subj /CN=www.googleapis.com -addext subjectAltName=DNS:www.googleapis.com \
+            -keyout "$tls/key" -out "$tls/cert" 2>/dev/null
+          chmod -R a+rX "$tls"
+          manage() {
+            docker compose exec -T -w /usr/src/paperless/src paperless /command/with-contenv s6-setuidgid paperless \
+              python3 manage.py "$@"
+          }
+          manage createsuperuser --noinput --username drive-contract --email drive-contract@example.com
+          PAPERLESS_TOKEN="$(manage drf_create_token drive-contract | awk '/^Generated token/ { print $3 }')"
+          test -n "$PAPERLESS_TOKEN"
+          export PAPERLESS_TOKEN
+          docker run --rm -i --network frontend --add-host www.googleapis.com:127.0.0.1 --volumes-from pi-n8n \
+            -v "$tls:/tls:ro" -v "$PWD/config/n8n/google-drive-to-paperless.json:/workflow.json:ro" \
+            -e PAPERLESS_TOKEN -e NODE_EXTRA_CA_CERTS=/tls/cert -e N8N_DIAGNOSTICS_ENABLED=false \
+            --entrypoint node "$(docker inspect --format '{{.Image}}' pi-n8n)" --input-type=module - \
+            < tests/n8n-drive-paperless-contract.mjs
+
       # The failing services first, and named in an annotation: the full dump
       # runs to thousands of lines, where one service's migrations bury the
       # error that failed the run.
