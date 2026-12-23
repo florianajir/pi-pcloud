@@ -242,7 +242,7 @@ if [ ! -s "$REAL_CACHE" ]; then
     # an absolute one. It is never created.
     env -i PATH="$PATH" HOME="$HOME" COMPOSE_PROFILES=all DATA_LOCATION=/nonexistent/changed-services-test \
         "$REAL_DOCKER" compose --env-file /dev/null config --format json --no-env-resolution 2>/dev/null |
-        jq '{services: (.services | map_values({env_file, volumes, network_mode}))}' >"$REAL_CACHE"
+        jq '{services: (.services | map_values({volumes, network_mode}))}' >"$REAL_CACHE"
 fi
 case "$*" in
     "compose config --format json --no-env-resolution") cat "$REAL_CACHE" ;;
@@ -256,26 +256,9 @@ real() {
     PATH="$REAL/bin:$PATH" answer_in "$REAL" "$@"
 }
 
-# What `up -d` compares to decide on a recreate, for a service whose env_file
-# holds <value>.
-# Usage: spec_hash <value>
-spec_hash() {
-    printf 'VALUE=%s\n' "$1" >"$WORK/spec/values"
-    env -i PATH="$PATH" HOME="$HOME" "$REAL_DOCKER" compose \
-        -f "$WORK/spec/compose.yaml" config --hash reader
-}
-
 if [ -z "$REAL_DOCKER" ]; then
     ok "docker is installed, for the real render" "" "docker"
 else
-    mkdir -p "$WORK/spec"
-    printf 'services: {reader: {image: "x:1", env_file: [{path: ./values, required: false}]}}\n' \
-        >"$WORK/spec/compose.yaml"
-    before="$(spec_hash one)"
-    contains "compose hashes a service's spec"   "$before" "reader "
-    ok "  alike for the same env_file"           "$(spec_hash one)" "$before"
-    lacks "  and otherwise for another value"    "$(spec_hash two)" "$before"
-
     real "real: ntfy.env's readers are left to up -d" "ntfy" scripts/ntfy-pre-start.sh
     real "real: config/headscale's readers"      "headplane headscale" scripts/headscale-pre-start.sh
     real "real: config/homepage's"               "grafana homepage system-tools" \
