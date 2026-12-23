@@ -127,6 +127,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/ntfy-pre-start-test.sh
 	@sh tests/backrest-pre-start-test.sh
 	@sh tests/postgres-bootstrap-test.sh
+	@sh tests/pihole-bootstrap-test.sh
 	@sh tests/prowlarr-bootstrap-test.sh
 	@sh tests/qbittorrent-bootstrap-test.sh
 	@sh tests/changedetection-bootstrap-test.sh

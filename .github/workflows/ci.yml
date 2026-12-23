@@ -598,9 +598,8 @@ jobs:
         env:
           # headscale itself now runs here, but headscale-init.sh ends in
           # `tailscale up` against a container that needs /dev/net/tun, so
-          # main() dies on it. pihole-bootstrap downloads twenty blocklists and
-          # updates gravity, which is a network flake looking for a home.
-          HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
+          # main() dies on it.
+          HOOKS_SKIP: headscale-init.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
 
       # The whole stack this time, AFTER_HOOKS included. --no-recreate: applying
@@ -615,8 +614,20 @@ jobs:
       - name: Run them again, to prove they are idempotent
         timeout-minutes: 10
         env:
-          HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
+          HOOKS_SKIP: headscale-init.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
+
+      # The hook logs each entry it finds missing, and nothing when Pi-hole
+      # holds them all.
+      - name: Check Pi-hole holds every block list and allowed domain
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          sh ./scripts/pihole-bootstrap.sh 2>&1 | tee "$RUNNER_TEMP/pihole-bootstrap.log"
+          if [ -s "$RUNNER_TEMP/pihole-bootstrap.log" ]; then
+            echo "::error::pihole-bootstrap.sh still had something to change on its third run"
+            exit 1
+          fi
 
       # After the bootstraps, which write the credentials some targets need.
       - name: Check Prometheus scrapes every running target

@@ -134,24 +134,32 @@ add_allow() {
     esac
 }
 
+# Which of BLOCK_LISTS gravity has not processed yet. One it could not download
+# counts as processed: a dead list would otherwise rebuild gravity on every start.
+unprocessed_lists() {
+    local entries=""
+    entries="$(present_entries 'lists?type=block' '.lists[] | select(.enabled and (.status // 0) == 0) | .address')" ||
+        die "could not read Pi-hole's block lists"
+    printf '%s\n' "$entries" | grep -xF "$BLOCK_LISTS" || true
+}
+
+# The API answers 200 as soon as `pihole -g` starts, however it ends: only the
+# lists tell whether it got through them.
 update_gravity() {
     log "Updating gravity (downloading block lists, this may take a while)..."
-    local http_code
+    local http_code="" unprocessed=""
     http_code=$(pihole_curl \
         -o /dev/null \
         -w "%{http_code}" \
         -X POST \
         "$PIHOLE_API/action/gravity")
-    if [ "${http_code#2}" != "$http_code" ]; then
-        log "Gravity update triggered via API (runs in background)"
-        return 0
-    fi
-    # Fallback for versions whose API action is unavailable.
-    if docker exec "$PIHOLE_CONTAINER" pihole reloadlists >/dev/null 2>&1; then
-        log "Lists reloaded via CLI"
-        return 0
-    fi
-    log_warn "gravity update failed — run manually: docker exec $PIHOLE_CONTAINER pihole reloadlists"
+    case "$http_code" in
+        2*) ;;
+        *) die "Pi-hole refused to update gravity (HTTP $http_code)" ;;
+    esac
+    unprocessed="$(unprocessed_lists)"
+    [ -z "$unprocessed" ] || die "gravity did not process: $unprocessed"
+    log "Gravity updated"
 }
 
 main() {
@@ -173,15 +181,13 @@ main() {
     # until it times out: a few restarts in a row would lock the API out.
     trap 'pihole_curl -o /dev/null -X DELETE "$PIHOLE_API/auth" || true' EXIT
 
-    local newly_added=0 present=""
+    local refused=0 present="" unprocessed=""
     present="$(present_entries 'lists?type=block' '.lists[].address')" ||
         die "could not read Pi-hole's block lists"
     for url in $BLOCK_LISTS; do
         [ -z "$url" ] && continue
         printf '%s\n' "$present" | grep -qxF "$url" && continue
-        if add_list "$url"; then
-            newly_added=$((newly_added + 1))
-        fi
+        add_list "$url" || refused=$((refused + 1))
     done
 
     # Allow entries take effect on the next list reload, not on a gravity
@@ -191,15 +197,17 @@ main() {
     for domain in $ALLOW_LISTS; do
         [ -z "$domain" ] && continue
         printf '%s\n' "$present" | grep -qxF "$domain" && continue
-        add_allow "$domain" || true
+        add_allow "$domain" || refused=$((refused + 1))
     done
 
-    if [ "$newly_added" -gt 0 ]; then
-        log "$newly_added new list(s) added"
+    unprocessed="$(unprocessed_lists)"
+    if [ -n "$unprocessed" ]; then
         update_gravity
     else
-        log_debug "All block lists already present, skipping gravity update"
+        log_debug "Gravity already holds every block list, skipping its update"
     fi
+
+    [ "$refused" -eq 0 ] || die "Pi-hole refused $refused block list(s) or allowed domain(s)"
 
     log_debug "Pi-hole block lists configured"
 }
