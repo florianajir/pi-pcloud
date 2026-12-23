@@ -161,9 +161,7 @@ CREDENTIAL_READS = {
 # Hooks that read a credential without its mark, by (script, target).
 UNMARKED_READERS = {
     ("backrest-pre-start.sh", "s3-keys"): "the target patches config.json itself",
-    ("lidarr-bootstrap.py", "qbittorrent"): "the target updates Lidarr's client through its API",
     ("postgres-bootstrap.sh", "postgres-roles"): "the target alters the roles itself",
-    ("prowlarr-bootstrap.sh", "qbittorrent"): "the target updates Prowlarr's client through its API",
 }
 
 def yaml_files(base):
