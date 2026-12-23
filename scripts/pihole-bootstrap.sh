@@ -64,7 +64,7 @@ dit.whatsapp.net
 # Inside the container: it ships curl, and there is no network hop to reach.
 # The session goes in on stdin: argv is in the host's process table.
 pihole_curl() {
-    printf 'sid: %s\n' "$SESSION" | docker exec -i "$PIHOLE_CONTAINER" curl -sS -H @- "$@"
+    printf 'sid: %s\n' "$SESSION" | docker exec -i "$PIHOLE_CONTAINER" curl -sS $CURL_TIMEOUTS -H @- "$@"
 }
 
 # The body is built with jq and piped in on stdin, so the password appears
@@ -76,7 +76,7 @@ get_session() {
     local password="$1"
     local response=""
     response=$(PIHOLE_PASSWORD="$password" jq -nc '{password: $ENV.PIHOLE_PASSWORD}' \
-        | docker exec -i "$PIHOLE_CONTAINER" curl -sS \
+        | docker exec -i "$PIHOLE_CONTAINER" curl -sS $CURL_TIMEOUTS \
             -X POST \
             -H "Content-Type: application/json" \
             -d @- \
@@ -90,10 +90,12 @@ get_session() {
 
 # What Pi-hole already holds at <endpoint>, one entry per line, so only the
 # missing ones are posted and a POST that fails is an error, not a duplicate.
+# --retry: Pi-hole answers 500 while it reopens its database, which every POST
+# and gravity update makes it do.
 # Usage: present_entries <endpoint> <jq filter>
 present_entries() {
     local json=""
-    json="$(pihole_curl -f "$PIHOLE_API/$1")" || die "could not read Pi-hole's $1"
+    json="$(pihole_curl -f --retry 5 --retry-delay 1 "$PIHOLE_API/$1")" || die "could not read Pi-hole's $1"
     printf '%s' "$json" | jq -r "$2"
 }
 
@@ -128,10 +130,18 @@ unprocessed_lists() {
 # lists tell whether it got through them.
 update_gravity() {
     log "Updating gravity (downloading block lists, this may take a while)..."
-    local unprocessed=""
-    pihole_curl -f -o /dev/null -X POST "$PIHOLE_API/action/gravity" || die "Pi-hole did not update gravity"
-    unprocessed="$(unprocessed_lists)"
-    [ -z "$unprocessed" ] || die "gravity did not process: $unprocessed"
+    local unprocessed="" tries=10
+    # `pihole -g` sets no limit on a download that stalls.
+    pihole_curl -f -o /dev/null --max-time 600 -X POST "$PIHOLE_API/action/gravity" || die "Pi-hole did not update gravity"
+    # The API reads the old database until Pi-hole notices the new one. Assigned
+    # outside a condition, where a failed read would pass for an empty answer.
+    while :; do
+        unprocessed="$(unprocessed_lists)"
+        [ -n "$unprocessed" ] || break
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || die "gravity did not process: $unprocessed"
+        sleep 1
+    done
     log "Gravity updated"
 }
 

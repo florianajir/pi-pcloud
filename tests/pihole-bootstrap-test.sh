@@ -20,6 +20,8 @@ printf 'PASSWORD=secret\n' >"$WORK/.env"
 # $WORK/lists and $WORK/domains: what Pi-hole holds. REFUSED: the entry it
 # answers 400 to. GRAVITY: the status an update leaves the lists in, but for the
 # malformed one someone added in the web UI, which gravity always passes over.
+# As in Pi-hole, the first read after an update still shows the old status.
+# UNREADABLE: set, the lists cannot be read once gravity has run.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 case "$1" in
@@ -45,15 +47,20 @@ add() {
 }
 case "$method $path" in
     "POST auth") [ "$REFUSED" = password ] || echo '{"session":{"sid":"abc"}}' ;;
-    "GET lists"*) jq -Rn --argjson status "$(cat "$WORK/status")" \
-        '{lists: [inputs | {address: ., enabled: true, status: (if . == "mine" then 0 else $status end)}]}' <"$WORK/lists" ;;
+    "GET lists"*)
+        [ -z "$UNREADABLE" ] || [ ! -s "$WORK/gravity" ] || exit 22
+        jq -Rn --argjson status "$(cat "$WORK/status")" \
+            '{lists: [inputs | {address: ., enabled: true, status: (if . == "mine" then 0 else $status end)}]}' <"$WORK/lists"
+        [ ! -f "$WORK/next" ] || mv "$WORK/next" "$WORK/status"
+        ;;
     "GET domains"*) jq -Rn '{domains: [inputs | {domain: .}]}' <"$WORK/domains" ;;
     "POST lists"*) add lists; echo 0 >"$WORK/status" ;;
     "POST domains"*) add domains ;;
-    "POST action/gravity") echo gravity >>"$WORK/gravity"; echo "$GRAVITY" >"$WORK/status" ;;
+    "POST action/gravity") echo gravity >>"$WORK/gravity"; echo "$GRAVITY" >"$WORK/next" ;;
 esac
 STUB
-chmod +x "$WORK/bin/docker"
+printf '#!/bin/sh\n' >"$WORK/bin/sleep"
+chmod +x "$WORK/bin/docker" "$WORK/bin/sleep"
 PATH="$WORK/bin:$PATH"
 export PATH
 
@@ -63,11 +70,11 @@ forget() {
     mv "$WORK/rest" "$WORK/$1"
 }
 
-# Usage: bootstrap [refused entry] [list status after gravity]
+# Usage: bootstrap [refused entry] [list status after gravity] [unreadable]
 bootstrap() {
     : >"$WORK/gravity"
     rc=0
-    REFUSED="${1:-}" GRAVITY="${2:-1}" sh "$WORK/scripts/pihole-bootstrap.sh" >"$WORK/log" 2>&1 || rc=$?
+    REFUSED="${1:-}" GRAVITY="${2:-1}" UNREADABLE="${3:-}" sh "$WORK/scripts/pihole-bootstrap.sh" >"$WORK/log" 2>&1 || rc=$?
     log="$(cat "$WORK/log")"
     updates="$(wc -l <"$WORK/gravity")"
 }
@@ -101,6 +108,11 @@ bootstrap "" 0
 ok "a gravity update that ends early fails the hook" "$rc $updates" "1 1"
 bootstrap
 ok "  and the next run starts it again" "$rc $updates" "0 1"
+
+echo 0 >"$WORK/status"
+bootstrap "" 1 unreadable
+ok "lists that cannot be read after the update fail the hook" "$rc $updates" "1 1"
+rm -f "$WORK/next"
 
 echo 4 >"$WORK/status"
 bootstrap
