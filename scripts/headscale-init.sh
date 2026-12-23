@@ -9,7 +9,7 @@ set -eu
 MAX_RETRIES=60
 RETRY_INTERVAL=2
 HEADSCALE_BIN="headscale"
-HEADPLANE_OIDC_KEY_UPDATED=0
+HEADPLANE_CHANGED=0
 HEADPLANE_OIDC_KEY_FAILED=0
 # Expired only once Headplane has restarted onto the key that replaces it.
 HEADPLANE_REPLACED_KEY_ID=""
@@ -91,7 +91,7 @@ ensure_headplane_oidc_api_key() {
     fi
     chmod 600 "$key_file" 2>/dev/null || true
     fix_ownership "$key_file"
-    HEADPLANE_OIDC_KEY_UPDATED=1
+    HEADPLANE_CHANGED=1
     log "Stored Headplane OIDC Headscale API key at $key_file"
 }
 
@@ -133,10 +133,8 @@ init_headplane_config() {
     }
     fix_ownership "$config"
 
+    HEADPLANE_CHANGED=1
     log "Headplane config written to $config"
-    log "Restarting Headplane container to apply new config..."
-    docker restart pi-headplane
-    log "Headplane restarted"
 }
 
 connect_tailscale_if_needed() {
@@ -196,34 +194,37 @@ main() {
     fi
     log_debug "Using user ID: $USER_ID"
 
+    if ! wait_for_container "pi-tailscale" "$MAX_RETRIES" "$RETRY_INTERVAL"; then
+        die "Tailscale container did not become ready"
+    fi
+
+    # Before Headplane, whose agent enrols itself: the first node gets 100.64.0.1,
+    # the DNS server config.yaml.template gives every client.
+    connect_tailscale_if_needed "$USER_ID" || {
+        # containerboot restarts after a minute without a login, maybe during ours.
+        sleep 5
+        connect_tailscale_if_needed "$USER_ID"
+    }
+
     if ! ensure_headplane_oidc_api_key; then
         log_warn "Headplane OIDC key initialization failed; API-token login may still be required"
         HEADPLANE_OIDC_KEY_FAILED=1
     fi
 
-    # Wrapped like ensure_headplane_oidc_api_key above: Headplane's config is
-    # not a prerequisite for the tailnet, and a bare call under set -eu would
-    # exit here on a preauthkey failure, before connect_tailscale_if_needed.
     if ! init_headplane_config "$USER_ID"; then
         log_warn "Headplane config initialization failed; the Headplane UI may need manual setup"
     fi
 
-    if [ "$HEADPLANE_OIDC_KEY_UPDATED" -eq 1 ]; then
-        log "Restarting Headplane container to apply OIDC Headscale API key..."
+    if [ "$HEADPLANE_CHANGED" -eq 1 ]; then
+        log "Restarting Headplane container to apply its config and Headscale API key..."
         if docker restart pi-headplane >/dev/null 2>&1; then
             log "Headplane restarted"
             [ -z "$HEADPLANE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADPLANE_REPLACED_KEY_ID"
         else
-            log_warn "could not restart Headplane; it applies the new key on its next start, and the key it replaces lapses on its own"
+            log_warn "could not restart Headplane; it applies both on its next start, and a key they replace lapses on its own"
         fi
     fi
 
-    if ! wait_for_container "pi-tailscale" "$MAX_RETRIES" "$RETRY_INTERVAL"; then
-        die "Tailscale container did not become ready"
-    fi
-
-    connect_tailscale_if_needed "$USER_ID"
-    # Reported last, so a key that could not be renewed holds back no tailnet.
     return "$HEADPLANE_OIDC_KEY_FAILED"
 }
 
