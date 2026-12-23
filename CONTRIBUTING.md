@@ -21,7 +21,7 @@ Both leave the running stack alone.
 
 **On a Pi that runs the stack, work in a second clone, never in the installed one** (`systemctl show -p WorkingDirectory pi-pcloud.service`). The installed files are mounted into running containers and run at boot, and `make update` takes the commit it finds there as the deployed one.
 
-- **Give the second clone's directory another name.** Compose names its project after the directory, so `docker compose down` in `~/dev/pi-pcloud` stops the stack installed in `/opt/pi-pcloud`. The same goes for a git worktree.
+- **Give the second clone's directory another name than the installed one.** Compose names its project after the directory: a clone in `~/code/pi-pcloud` is safe beside a stack installed in `/opt/pi-web`, but beside one in `/opt/pi-pcloud`, `docker compose down` there stops the running stack. The same goes for a git worktree.
 - **Branch from `origin/main`.** In the installed clone, `main` sits at the last release.
 
 `tests/trilium-api-contract.sh` is the one suite that starts a container — a throwaway Trilium with no volumes and no published ports — and pulls the pinned image if it is missing; its header explains why it exists. Point it at a candidate before committing a Trilium bump:
