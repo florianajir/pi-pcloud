@@ -24,7 +24,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from testlib import ROOT, check, docker, ensure_image, finish, pinned_image, print_logs, wait_until
+from testlib import ROOT, check, docker, ensure_image, finish, pinned_image, print_logs, shell_value, wait_until
 
 READY_S = 90
 USERNAME = "contract"
@@ -106,9 +106,8 @@ def healthy(name):
 
 def library_categories():
     """The bootstrap's own list, "<name>:<save path>" separated by spaces."""
-    script = (ROOT / "scripts/qbittorrent-bootstrap.sh").read_text()
-    entries = re.search(r'^LIBRARY_CATEGORIES="(.+)"$', script, re.M)[1].split()
-    return dict(entry.split(":", 1) for entry in entries)
+    entries = shell_value("qbittorrent-bootstrap.sh", "LIBRARY_CATEGORIES")
+    return dict(entry.split(":", 1) for entry in entries.split())
 
 
 def check_rendered_config(name):

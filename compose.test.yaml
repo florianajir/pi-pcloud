@@ -3,11 +3,11 @@
 
 # For a service that reaches CI's Traefik over TLS: the root tests/ci-tls-store.sh
 # issues. Replacing the system bundle rather than appending to it is safe - none
-# of them reaches the public internet here. Node reads the second variable.
+# of them needs the public internet here. Node reads the second variable.
 x-trust-ci-ca: &trust-ci-ca
-  environment:
-    - SSL_CERT_FILE=/ci-tls/ca-cert.pem
-    - NODE_EXTRA_CA_CERTS=/ci-tls/ca-cert.pem
+  environment: &trust-ci-ca-environment
+    SSL_CERT_FILE: /ci-tls/ca-cert.pem
+    NODE_EXTRA_CA_CERTS: /ci-tls/ca-cert.pem
   volumes:
     - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
 
@@ -52,15 +52,14 @@ services:
     # Same as piper, with ~660MB of Parakeet weights.
     profiles: [ci-excluded]
 
-  # --- headscale, agentgateway and forgejo: trust the CI certificate authority ---
+  # --- headscale, agentgateway, forgejo and kavita: trust the CI certificate authority ---
   #
-  # All three fetch Authelia's OIDC discovery document over TLS, which is what
-  # used to keep the first two out: the ACME resolver holds a placeholder token,
-  # so Traefik served its own generated certificate. tests/ci-tls-store.sh files
-  # a throwaway leaf in the ACME store instead; these three only need its root.
+  # They fetch Authelia's OIDC discovery document over TLS, and the ACME resolver
+  # holds a placeholder token here: tests/ci-tls-store.sh files a throwaway leaf
+  # in the ACME store instead, and they only need its root.
   #
-  # SSL_CERT_FILE is what they read: headscale and forgejo are Go, and
-  # agentgateway's own image already sets this variable.
+  # SSL_CERT_FILE is what they read: headscale and forgejo are Go, kavita is
+  # .NET, and agentgateway's own image already sets this variable.
   #
   # forgejo fetches it twice over: `forgejo admin auth add-oauth` validates the
   # URL while creating the source (scripts/forgejo-oidc-bootstrap.sh), and the
@@ -70,6 +69,7 @@ services:
   headscale: *trust-ci-ca
   agentgateway: *trust-ci-ca
   forgejo: *trust-ci-ca
+  kavita: *trust-ci-ca
 
   # --- beszel-agent: reach the hub through CI's Traefik ---
   beszel-agent:
@@ -99,17 +99,22 @@ services:
     extra_hosts: !override
       - "headscale.${HOST_NAME:-pi.lan}:172.30.11.250"
 
-  # --- open-webui: run without the excluded inference backend ---
+  # --- open-webui: run without the excluded inference backend, and be signed in to ---
   open-webui:
+    <<: *trust-ci-ca
     # depends_on must be reset, not merged: compose would otherwise pull
     # llama-cpp back in despite its profile.
     depends_on: !override
       postgres:
         condition: service_healthy
-    # Without this open-webui blocks on an unreachable http://llama-cpp:8080/v1
-    # every time it builds a model list.
     environment:
-      - ENABLE_OPENAI_API=false
+      <<: *trust-ci-ca-environment
+      # Without this open-webui blocks on an unreachable http://llama-cpp:8080/v1
+      # every time it builds a model list.
+      ENABLE_OPENAI_API: "false"
+      # By default a session answers only to a key its browser holds, which
+      # tests/first-accounts.py has not.
+      ENABLE_BROWSER_SESSION_BINDING: "false"
 
   # --- nextcloud: production's own mounts, with the ownership CI has to give ---
   #

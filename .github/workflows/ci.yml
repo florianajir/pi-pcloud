@@ -583,6 +583,13 @@ jobs:
           docker compose exec -T -w /usr/src/paperless/src paperless /command/with-contenv s6-setuidgid paperless \
             python3 manage.py createsuperuser --noinput --username "$(sed -n 's/^ADMIN_USER=//p' .env)" --email "${EMAIL}"
 
+      # Their hooks skip what needs an account until someone has signed in to
+      # Open WebUI, and registered with Kavita.
+      - name: Give Open WebUI and Kavita their first account
+        if: matrix.group != 'assistant'
+        timeout-minutes: 3
+        run: python3 tests/first-accounts.py create
+
       # The other half of the boot sequence. Blocking, unlike on a real boot: a
       # bootstrap that cannot finish is what this is here to catch, where on the
       # Pi it is a slow service that the next start picks up.
@@ -639,6 +646,11 @@ jobs:
         if: matrix.group != 'assistant'
         timeout-minutes: 3
         run: python3 tests/beszel-hub.py
+
+      - name: Sign in to Open WebUI and Kavita, and check what their hooks set up
+        if: matrix.group != 'assistant'
+        timeout-minutes: 3
+        run: python3 tests/first-accounts.py check
 
       # The bootstrap skips a person Immich has no account for and exits 0, so
       # an Immich release that stores emails differently would mint no key
