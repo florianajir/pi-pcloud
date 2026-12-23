@@ -18,7 +18,7 @@ MODELS_DIR="${MODELS_DIR:-/models}"
 # "<destination file>|<url>". The main weights are Google's own QAT build:
 # quantisation-aware training recovers most of the quality that plain
 # post-training Q4_0 loses, at identical size and speed. Q4_0 specifically (not
-# Q4_K_M) because llama.cpp repacks it into the ARM i8mm/dotprod kernels the
+# Q4_K_M) because llama.cpp repacks it into the ARM dotprod kernels the
 # Pi 5's Cortex-A76 has, which is worth more than the quant format difference.
 #
 # The third file is the multi-token-prediction head, used as the draft model for

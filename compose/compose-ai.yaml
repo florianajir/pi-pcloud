@@ -77,9 +77,9 @@ services:
       - LLAMA_ARG_SPEC_TYPE=draft-mtp
       - LLAMA_ARG_ALIAS=gemma-4-e2b-it
       - LLAMA_ARG_PORT=8080
-      # A fourth thread measured no faster (bandwidth bound), and leaving core 0
-      # alone keeps traefik, pihole and unbound responsive during a chat.
-      - LLAMA_ARG_THREADS=3
+      # Generation is memory-bandwidth bound: a third thread measured no faster.
+      # Prompt reading does use it, see `command`.
+      - LLAMA_ARG_THREADS=2
       - LLAMA_ARG_FLASH_ATTN=on
       # The model goes to 128k, which no Pi has the RAM for. The KV cache stays
       # f16: quantising it cost ~10% speed for no memory worth having.
@@ -88,12 +88,14 @@ services:
       # answer. --reasoning-budget 0 is NOT equivalent: the model then reasons
       # in the visible answer.
       - LLAMA_ARG_REASONING=off
-      # Requests queue rather than split the three threads: two parallel slots
+      # Requests queue rather than split the threads: two parallel slots
       # each ran at half speed.
       - LLAMA_ARG_N_PARALLEL=1
       # open-webui is the routed frontend; keep the surface down to the API.
       - LLAMA_ARG_UI=false
       - LLAMA_ARG_ENDPOINT_METRICS=1
+    # A flag, because llama.cpp gives this option no environment variable.
+    command: ["--threads-batch", "3"]
     volumes:
       - llama_models:/models
     healthcheck:

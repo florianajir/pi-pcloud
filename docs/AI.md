@@ -22,7 +22,7 @@ Every chat model the stack wires goes through agentgateway at `llm.<HOST_NAME>`,
 
 ## The model
 
-`llama-cpp` serves **Gemma 4 E2B**, Google's QAT Q4_0 build, with llama.cpp's own server rather than Ollama, which wraps the same engine in a second process. On a Pi 5, three threads pinned to cores 1–3: **~10 tok/s generation, ~40 tok/s prompt processing, ~3.7 GB resident**; a short question answers in about 3 s.
+`llama-cpp` serves **Gemma 4 E2B**, Google's QAT Q4_0 build, with llama.cpp's own server rather than Ollama, which wraps the same engine in a second process. On a Pi 5, pinned to cores 1–3: **~10 tok/s generation, ~40 tok/s prompt processing, ~3.7 GB resident**; a short question answers in about 3 s.
 
 ### Why the defaults look aggressive
 
@@ -42,8 +42,9 @@ All of them can be turned back on in **Admin Settings** and the model's **Capabi
 |----------|-------|-------|
 | `LLAMA_ARG_CTX_SIZE` | `16384` | The model takes 128k; RAM and prompt time do not. |
 | `LLAMA_ARG_REASONING` | `off` | `on` restores thinking. `--reasoning-budget 0` is not equivalent: the model then reasons in the visible answer. |
-| `LLAMA_ARG_N_PARALLEL` | `1` | Concurrent requests queue rather than split the three threads. |
-| `LLAMA_ARG_THREADS` | `3` | Matches `cpuset: "1-3"`, leaving core 0 to Traefik and DNS. Generation is memory-bandwidth bound, so a fourth thread is no faster. |
+| `LLAMA_ARG_N_PARALLEL` | `1` | Concurrent requests queue rather than split the threads. |
+| `LLAMA_ARG_THREADS` | `2` | Threads that generate. Generation is memory-bandwidth bound, so a third is no faster and leaves a core to other services. |
+| `--threads-batch` (in `command`) | `3` | Threads that read the prompt, about a quarter faster than with two. Matches `cpuset: "1-3"`, which leaves core 0 to Traefik and DNS. |
 | `LLAMA_ARG_SPEC_TYPE`, `LLAMA_ARG_SPEC_DRAFT_MODEL` | `draft-mtp`, the MTP head | Speculative decoding off Gemma 4's multi-token-prediction head: about twice the generation speed, identical output. Remove both to disable. |
 | `LLAMA_ARG_MMPROJ` | unset | Image input costs ~1 GB resident for something no client here offers. Point it at `/models/mmproj-gemma-4-E2B-it.gguf`, already downloaded, to turn it on. |
 
@@ -51,7 +52,7 @@ All of them can be turned back on in **Admin Settings** and the model's **Capabi
 
 `scripts/llama-cpp-pre-start.sh` downloads them into the `llama_models` Docker volume (not under `DATA_LOCATION`) before the stack starts, since `llama-cpp` sits on the internal `ai` network and runs with `LLAMA_ARG_OFFLINE=1`. It re-downloads only a file whose size differs from the remote one; run `sh scripts/llama-cpp-pre-start.sh` to re-check by hand. Its `LLAMA_IMAGE` must match the `llama-cpp` image tag, which is bumped by hand.
 
-To change the model, edit `DOWNLOADS` in `config/llama-cpp/fetch-models.sh` and point `LLAMA_ARG_MODEL` (and the draft model and projector, or drop them) at the new files. Keep `LLAMA_ARG_ALIAS` (`gemma-4-e2b-it`), or change it in `config/agentgateway/config.yaml` and `scripts/open-webui-bootstrap.sh` too. Prefer `Q4_0`, which llama.cpp repacks for the Pi 5's ARM i8mm/dotprod kernels; much past ~4B parameters is too slow to chat with.
+To change the model, edit `DOWNLOADS` in `config/llama-cpp/fetch-models.sh` and point `LLAMA_ARG_MODEL` (and the draft model and projector, or drop them) at the new files. Keep `LLAMA_ARG_ALIAS` (`gemma-4-e2b-it`), or change it in `config/agentgateway/config.yaml` and `scripts/open-webui-bootstrap.sh` too. Prefer `Q4_0`, which llama.cpp repacks for the Pi 5's ARM dotprod kernels; much past ~4B parameters is too slow to chat with.
 
 ## The gateway (Agentgateway)
 
