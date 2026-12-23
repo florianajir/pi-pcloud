@@ -1,6 +1,15 @@
 # Overrides only the parts of compose.yaml that cannot work on a CI runner.
 # Usage: docker compose -f compose.yaml -f compose.test.yaml up -d
 
+# For a service that reaches CI's Traefik over TLS: the root tests/ci-tls-store.sh
+# issues. Replacing the system bundle rather than appending to it is safe - none
+# of them reaches the public internet here.
+x-trust-ci-ca: &trust-ci-ca
+  environment:
+    - SSL_CERT_FILE=/ci-tls/ca-cert.pem
+  volumes:
+    - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
+
 services:
   # --- Services excluded from CI ---
   # These services need special hardware, real credentials, or capabilities that are
@@ -16,11 +25,6 @@ services:
     # that hook ends in `tailscale up` against pi-tailscale, so main() dies
     # whatever the certificate does - leaving headplane the empty placeholder
     # file pre-start creates.
-    profiles: [ci-excluded]
-
-  beszel-agent:
-    # Registers over HUB_URL=https://beszel.$HOST_NAME, and network_mode: host
-    # rules out naming pi-beszel directly instead - no Docker DNS there.
     profiles: [ci-excluded]
 
   gluetun:
@@ -65,33 +69,28 @@ services:
   # so Traefik served its own generated certificate. tests/ci-tls-store.sh files
   # a throwaway leaf in the ACME store instead; these three only need its root.
   #
-  # Replacing the system bundle rather than appending to it is safe - nothing
-  # here reaches the public internet - and SSL_CERT_FILE is what they read:
-  # headscale and forgejo are Go, and agentgateway's own image already sets this
-  # variable.
+  # SSL_CERT_FILE is what they read: headscale and forgejo are Go, and
+  # agentgateway's own image already sets this variable.
   #
   # forgejo fetches it twice over: `forgejo admin auth add-oauth` validates the
   # URL while creating the source (scripts/forgejo-oidc-bootstrap.sh), and the
   # server rebuilds its goth providers from it on every start. Without this the
   # post-start hook fails x509 in CI, and the bootstrap this file exists to
   # exercise would never be covered at all.
-  headscale:
-    environment:
-      - SSL_CERT_FILE=/ci-tls/ca-cert.pem
-    volumes:
-      - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
+  headscale: *trust-ci-ca
+  agentgateway: *trust-ci-ca
+  forgejo: *trust-ci-ca
 
-  agentgateway:
-    environment:
-      - SSL_CERT_FILE=/ci-tls/ca-cert.pem
-    volumes:
-      - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
-
-  forgejo:
-    environment:
-      - SSL_CERT_FILE=/ci-tls/ca-cert.pem
-    volumes:
-      - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
+  # --- beszel-agent: reach the hub through CI's Traefik ---
+  beszel-agent:
+    <<: *trust-ci-ca
+    labels:
+      # It exits until its hook has written the token and key it connects with.
+      - "pi-pcloud.ci-ready-after-hooks=true"
+    # Traefik's address on `frontend`: it publishes no port here, and
+    # network_mode: host has no Docker DNS to find it by name.
+    extra_hosts: !override
+      - "beszel.${HOST_NAME:-pi.lan}:172.30.11.250"
 
   # --- open-webui: run without the excluded inference backend ---
   open-webui:

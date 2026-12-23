@@ -1,28 +1,37 @@
-"""The COMPOSE_PROFILES value CI has to use, computed from the compose files.
+"""What CI starts, and what it cannot wait for at first, computed from the compose files.
 
-Usage: ci-profiles.py <group>...   one line per group: all, assistant or others
+Usage: ci-profiles.py <group>...   a COMPOSE_PROFILES= line per group (all, assistant
+                                   or others), then one AFTER_HOOKS= line
 
 Reads `docker compose -f compose.yaml -f compose.test.yaml config --format json`
 on stdin — rendered with every profile enabled, so each service is present with
 its merged `profiles` — and prints the comma-separated list that starts
 everything CI can run, or the half of it a group names: a pull request boots
 `assistant` and `others` side by side, main and Dependabot's boot `all` at once.
+AFTER_HOOKS names the services, of any group, that only their post-start hook
+makes ready.
 
 Computed rather than maintained: the workflow used to carry the list by hand,
 and a hand-written list is how a newly added optional service ends up never
 started in CI with nothing to report it.
 
 `docker compose config` inlines the contents of every env_file, so its output is
-a secret. Only service names and profile names are read out of it, and only
-profile names are ever printed.
+a secret. Only service names, profile names and one label are read out of it, and
+only names are ever printed.
 """
 
 import json
 import sys
 
+from testlib import labels_of
+
 # What compose.test.yaml marks a service with when a runner cannot run it: real
 # credentials, /dev/net/tun, a physical parent interface, gigabytes of weights.
 CI_EXCLUDED = "ci-excluded"
+
+# The label it gives a service that exits, or stays unhealthy, until its
+# post-start hook has run.
+AFTER_HOOKS = "pi-pcloud.ci-ready-after-hooks"
 
 # The catch-all every optional service carries. Never selected: passing it would
 # re-enable precisely the ci-excluded ones, since compose merges profile lists
@@ -126,7 +135,9 @@ def main():
         return 1
 
     for group in groups:
-        print(",".join(group_profiles(group, selected, profiles_of)))
+        print(f"COMPOSE_PROFILES={','.join(group_profiles(group, selected, profiles_of))}")
+    after_hooks = [name for name in sorted(services) if labels_of(services[name]).get(AFTER_HOOKS) == "true"]
+    print(f"AFTER_HOOKS={' '.join(after_hooks)}")
     return 0
 
 

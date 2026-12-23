@@ -6,14 +6,13 @@ name: Dependabot auto-merge
 # pulled a single image.
 #
 # Its reach stops at the profile selection. Everything compose.test.yaml marks
-# `ci-excluded` - gluetun, qbittorrent, kapowarr, tailscale, headplane,
-# beszel-agent, ddns-updater, llama-cpp, piper, parakeet - is dropped by
-# tests/ci-profiles.py before `docker compose pull` runs, and Validate Compose
-# never contacts a registry. Image Architectures does resolve them, so the tag
-# is known to publish an arm64 manifest; what merges unverified is everything
-# that only shows once the container runs - a changed entrypoint, a config
-# format bumped under it, a health check that no longer answers. Except where
-# compose.test.yaml names a contract test: it runs the image, and is required too.
+# `ci-excluded` is dropped by tests/ci-profiles.py before `docker compose pull`
+# runs, and Validate Compose never contacts a registry. Image Architectures does
+# resolve them, so the tag is known to publish an arm64 manifest; what merges
+# unverified is everything that only shows once the container runs - a changed
+# entrypoint, a config format bumped under it, a health check that no longer
+# answers. Except where compose.test.yaml names a contract test: it runs the
+# image, and is required too.
 on: pull_request
 
 # Dependabot-triggered workflows get a read-only GITHUB_TOKEN whatever the

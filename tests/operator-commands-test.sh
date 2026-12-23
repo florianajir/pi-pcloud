@@ -303,23 +303,18 @@ run env sh "$ROT/scripts/rotate-secret.sh" n8n-runner --yes
 ok "  even when that file was missing" \
     "$(grep 'compose up' "$CALLS")" "docker compose up -d --no-deps --pull=never n8n n8n-runners"
 
-# Beszel's hub runs without beszel-agent, whose gate its bootstrap carries.
 printf 'S3_ACCESS_KEY_ID=ak\nS3_SECRET_ACCESS_KEY=sk\n' >>"$ROT/.env"
 mkdir -p "$ROT/config/backrest"
 echo '{"repos":[{"id":"s3","env":["AWS_ACCESS_KEY_ID=old","AWS_SECRET_ACCESS_KEY=old"]}]}' \
     >"$ROT/config/backrest/config.json"
-printf 'import os\nopen(os.environ["CALLS"], "a").write("beszel bootstrap\\n")\n' \
-    >"$ROT/scripts/beszel-agent-bootstrap.py"
-run env STUB_RUNNING="pi-backrest pi-beszel" sh "$ROT/scripts/rotate-secret.sh" s3-keys --yes
+run env STUB_RUNNING=pi-backrest sh "$ROT/scripts/rotate-secret.sh" s3-keys --yes
 ok "an s3-keys rotation succeeds" "$rc" 0
 ok "  restarts Backrest, which reads config.json only then" \
     "$(grep 'compose up' "$CALLS")" "docker compose up -d --force-recreate backrest"
-ok "  and hands the keys to a Beszel hub running without its agent" \
-    "$(grep -c '^beszel bootstrap$' "$CALLS")" 1
-
-echo 'raise SystemExit(1)' >"$ROT/scripts/beszel-agent-bootstrap.py"
-run env STUB_RUNNING="pi-backrest pi-beszel" sh "$ROT/scripts/rotate-secret.sh" s3-keys --yes
-unfinished "an s3-keys rotation Beszel refuses" "beszel-agent-bootstrap.py failed"
+contains "  then re-runs the hooks that hand the keys over" "$calls" \
+    "run-hooks post-start keep-going --only @s3-keys"
+run env COMPOSE_PROFILES=beszel sh "$REPO_DIR/scripts/run-hooks.sh" post-start --only @s3-keys --dry-run
+contains "  Beszel's among them, for a hub running without its agent" "$out" "DRY-RUN: beszel-agent-bootstrap.py"
 
 # Homepage's hook also fails on a Headscale key, so its copy decides.
 cat >"$ROT/scripts/backrest-pre-start.sh" <<'STUB'
