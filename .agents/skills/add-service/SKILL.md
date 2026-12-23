@@ -237,8 +237,10 @@ If the service holds state worth keeping, mount its data read-only into backrest
 `/userdata/<service>` in `compose/compose-monitoring.yaml`. Databases are dumped
 instead: `scripts/backrest-pre-start.sh` adds a `db-backup.sh` hook for every service
 in `SERVICES` (step 4), which writes to `/userdata/<service>/backups`, so mount
-`${DATA_LOCATION}/<service>/backups` there writable. Add
-large regenerable data (thumbnails, transcodes, model caches) to the plan `excludes`.
+`${DATA_LOCATION}/<service>/backups` there writable. A live SQLite database goes
+in `DATABASES` in `scripts/sqlite-backup.sh`: CI's `tests/backup-restore.py` fails on
+one that is in the snapshot without a copy. Add large regenerable data (thumbnails,
+transcodes, model caches) to the plan `excludes`.
 
 ## 9. Homepage
 

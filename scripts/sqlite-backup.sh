@@ -36,7 +36,9 @@ umask 077
 
 DEST="${SQLITE_BACKUP_DIR:-/userdata/sqlite-backups}"
 
-# <name>:<source path>. The name is the output basename, so it must be unique.
+# <name>:<source path>. The name is the output basename, so it must be unique. A
+# path ending in / is for a service with one database per something: every
+# *.sqlite under it is copied to <name>/, at the path it has there.
 DATABASES='
 kavita:/userdata/kavita/kavita.db
 n8n:/userdata/n8n/database.sqlite
@@ -54,8 +56,11 @@ audiobookshelf:/userdata/audiobookshelf/absdatabase.sqlite
 navidrome:/userdata/navidrome/navidrome.db
 agentgateway:/userdata/agentgateway/agentgateway.db
 trilium:/userdata/trilium/document.db
+yubal:/userdata/yubal/yubal/yubal.db
+open-webui-vectors:/userdata/open-webui-data/vector_db/chroma.sqlite3
 aiostreams:/userdata/aiostreams/db.sqlite
 aiometadata:/userdata/aiometadata/db.sqlite
+openclaw:/userdata/openclaw/
 '
 
 mkdir -p "$DEST"
@@ -63,18 +68,16 @@ mkdir -p "$DEST"
 failed=""
 copied=0
 
-# Word splitting on the list is the parse; no entry contains whitespace.
-# shellcheck disable=SC2086
-for entry in $DATABASES; do
-    name="${entry%%:*}"
-    src="${entry#*:}"
+# copy_database <source> <path of the copy in $DEST>
+copy_database() {
+    src="$1"
+    out="$DEST/$2"
 
     # A service that is not in COMPOSE_PROFILES has no database. Not an error.
-    if [ ! -f "$src" ]; then
-        continue
-    fi
+    [ -f "$src" ] || return 0
 
-    tmp="$DEST/.$name.db.tmp"
+    mkdir -p "$(dirname "$out")"
+    tmp="$(dirname "$out")/.$(basename "$out").tmp"
     rm -f "$tmp"
 
     # mode=ro so a bug here can never write to the service's live database,
@@ -89,14 +92,30 @@ for entry in $DATABASES; do
         :
     else
         rm -f "$tmp"
-        failed="$failed $name"
-        continue
+        failed="$failed $2"
+        return 0
     fi
 
     # Rename only after a clean copy: a snapshot that catches the partial write
     # would otherwise replace a good backup with a truncated one.
-    mv "$tmp" "$DEST/$name.db"
+    mv "$tmp" "$out"
     copied=$((copied + 1))
+}
+
+# Word splitting on the list is the parse; no entry contains whitespace.
+# shellcheck disable=SC2086
+for entry in $DATABASES; do
+    name="${entry%%:*}"
+    path="${entry#*:}"
+    case "$path" in
+        */)
+            databases="$(find "$path" -name '*.sqlite')" || failed="$failed $name"
+            for database in $databases; do
+                copy_database "$database" "$name/${database#"$path"}"
+            done
+            ;;
+        *) copy_database "$path" "$name.db" ;;
+    esac
 done
 
 # --- Pi-hole gravity: configuration only ---
