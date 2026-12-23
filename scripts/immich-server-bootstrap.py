@@ -18,8 +18,8 @@ person with a key is skipped.
 """
 
 import hashlib
+import json
 import secrets
-import subprocess
 
 import pilib
 from pilib import (
@@ -27,6 +27,7 @@ from pilib import (
     assistant_secret_dir,
     die,
     directory_lock,
+    docker_curl_status,
     has_secret_file,
     log,
     log_debug,
@@ -47,33 +48,18 @@ FROM "user" WHERE lower(email) = lower(:'email') AND "deletedAt" IS NULL
 RETURNING id;
 """
 DROP_SQL = "DELETE FROM api_key WHERE id = :'key_id';\n"
-# Inside Immich, on its own port, with a call the plugin makes. Prints the
-# HTTP status, or 0 when Immich did not answer at all.
-TRY_KEY = """
-const key = (await new Response(process.stdin).text()).trim();
-const status = await fetch("http://localhost:2283/api/search/metadata", {
-  method: "POST",
-  headers: { "x-api-key": key, "content-type": "application/json" },
-  body: JSON.stringify({ size: 1 }),
-  signal: AbortSignal.timeout(30000),
-}).then((response) => response.status, () => 0);
-console.log(status);
-"""
 
 
 def key_answer(secret):
     """200 when the key works, 401/403 when Immich refuses it, 0 when it did
-    not answer."""
-    try:
-        proc = pilib.docker(
-            "exec", "-i", CONTAINER, "node", "--input-type=module", "-e", TRY_KEY, input=secret, timeout=120
-        )
-    except subprocess.TimeoutExpired:
-        return 0
-    try:
-        return int(proc.stdout.strip().splitlines()[-1])
-    except (IndexError, ValueError):
-        return 0
+    not answer. Tried with a call the plugin makes."""
+    status, _ = docker_curl_status(
+        "POST",
+        "http://immich-server:2283/api/search/metadata",
+        [f"x-api-key: {secret}", "Content-Type: application/json"],
+        json.dumps({"size": 1}),
+    )
+    return status
 
 
 def mint_key(person, key_file):
