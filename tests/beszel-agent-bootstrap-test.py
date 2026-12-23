@@ -13,17 +13,19 @@ from testlib import check, exit_and_stderr, finish, load_script
 bootstrap = load_script("beszel-agent-bootstrap.py")
 
 SETTINGS = "/api/settings"
-WEBHOOK = "/api/collections/user_settings/records/u1"
+USER_SETTINGS = "/api/collections/user_settings/records"
+WEBHOOK = f"{USER_SETTINGS}/u1"
 SYSTEM = "/api/collections/systems/records/s1"
 ALERTS = "/api/beszel/user-alerts"
 RECORDS = {
-    "users": [{"id": "user1"}],
     "systems": [{"id": "s1", "name": "pi", "status": "up", "users": []}],
-    "user_settings": [{"id": "u1", "settings": {"webhooks": ["ntfy://beszel:old@ntfy/monitoring?scheme=http"]}}],
+    "user_settings": [
+        {"id": "u1", "user": "user1", "settings": {"webhooks": ["ntfy://beszel:old@ntfy/monitoring?scheme=http"]}}
+    ],
 }
 
 
-def run(refused=(), unreadable=()):
+def run(refused=(), unreadable=(), empty=(), users=("user1",)):
     """main_passwordless() on an install that already has its agent's
     credentials: its status, the paths written to and the log."""
     written = []
@@ -31,13 +33,16 @@ def run(refused=(), unreadable=()):
     def records(_hub, collection, **_):
         if collection in unreadable:
             raise bootstrap.CurlError([], 22, "HTTP 500")
+        if collection == "users":
+            return [{"id": user} for user in users]
         # A copy: the bootstrap edits the records it patches.
-        return copy.deepcopy(RECORDS[collection])
+        return [] if collection in empty else copy.deepcopy(RECORDS[collection])
 
     def send(_hub, _method, path, _payload):
         written.append(path)
         if path in refused:
             raise bootstrap.CurlError([], 22, "HTTP 400")
+        return {"id": "u1", "settings": {}}
 
     bootstrap.Hub.records, bootstrap.Hub.send = records, send
     rc, log = exit_and_stderr(lambda: sys.exit(bootstrap.main_passwordless(agent_env, "me@example.com", "pw")))
@@ -63,6 +68,16 @@ def main():
 
     rc, written, _ = run(unreadable=["user_settings"])
     check(rc == 1 and ALERTS in written, f"so do webhooks that cannot be read: {written}")
+
+    rc, written, _ = run()
+    check(USER_SETTINGS not in written, f"settings a user already has are not created again: {written}")
+    rc, written, _ = run(empty=["user_settings"])
+    ours = [path for path in written if path.startswith(USER_SETTINGS)]
+    check(rc == 0 and ours == [USER_SETTINGS, WEBHOOK], f"a user with no settings gets them, then the webhook: {ours}")
+    rc, _, _ = run(empty=["user_settings"], refused=[USER_SETTINGS])
+    check(rc == 1, "  and settings the hub refuses fail the hook")
+    rc, written, _ = run(users=["user1", "user2"], refused=[USER_SETTINGS])
+    check(rc == 1 and WEBHOOK in written, f"  once the other users have their webhook: {written}")
 
     rc, _, log = run(refused=[SYSTEM, ALERTS])
     check(rc == 0 and "WARNING" in log, "refused system access and alerts, which carry no credential, only warn")

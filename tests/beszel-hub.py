@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Beszel's hub on the running stack, once its hook has run: its agent is
-connected, and it offers sign-in through Authelia.
+connected, it offers sign-in through Authelia, and it notifies through ntfy.
 
 The agent's health check cannot say the first: it passes on an attempt to
 connect. The hook only warns when it could not set the second.
@@ -27,6 +27,13 @@ def main():
 
     methods = hub.get("/api/collections/users/auth-methods")
     check(bootstrap.has_expected_oidc_provider(methods), "the hub offers sign-in through Authelia")
+
+    # Whether, not which: a webhook carries ntfy's password.
+    notified = [
+        any(webhook.startswith("ntfy://beszel:") for webhook in person["settings"].get("webhooks") or [])
+        for person in hub.records("user_settings")
+    ]
+    check(notified and all(notified), f"the hub notifies everyone it knows through ntfy: {notified}")
 
     finish()
 
