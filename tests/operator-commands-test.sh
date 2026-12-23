@@ -165,16 +165,18 @@ contains "  and headscale restarted" "$calls" "docker compose restart headscale"
 lacks "  leaving a disabled Headplane alone" "$calls" "headplane"
 
 reset yes COMPOSE_PROFILES=headplane
-ok "the Pi enrols on an empty tailnet, before Headplane's agent can" \
-    "$(printf '%s\n' "$calls" | grep -v ' list ' |
-        sed 's/ run .* headplane .*rmSync.*tailscaled\.state.*/ run headplane: agent state removed/')" "$(cat <<'EOF'
+ok "the Pi enrols on an empty tailnet, before Headplane's agent can" "$calls" "$(cat <<'EOF'
 docker compose stop headplane
-docker compose run headplane: agent state removed
+docker compose exec -T headscale headscale nodes list -o json
 docker compose exec -T headscale headscale nodes delete --identifier 1 --force
 docker compose exec -T headscale headscale nodes delete --identifier 2 --force
+docker compose exec -T headscale headscale preauthkeys list -o json
 docker compose exec -T headscale headscale preauthkeys expire --id 7 --force
 docker compose restart headscale
 headscale-init
+docker compose exec -T headscale headscale nodes list -o json
+docker compose stop headplane
+docker compose run --rm --no-deps -T --entrypoint /nodejs/bin/node headplane -e require("node:fs").rmSync("/var/lib/headplane/agent/tailscaled.state", { force: true })
 docker compose start headplane
 EOF
 )"

@@ -38,25 +38,25 @@ headscale_ids() {
 }
 
 # Headplane 0.8.3 never enrols an agent whose node was deleted while it was
-# stopped: it approves one login request after another. Without its state, the
-# agent enrols as on a first start.
-stop_headplane() {
+# stopped, unless the agent's state is gone too. Stopped again first, because
+# headscale-init.sh starts it when it renews its API key.
+start_headplane() {
     compose stop headplane &&
         compose run --rm --no-deps -T --entrypoint /nodejs/bin/node headplane \
-            -e 'require("node:fs").rmSync("/var/lib/headplane/agent/tailscaled.state", { force: true })'
+            -e 'require("node:fs").rmSync("/var/lib/headplane/agent/tailscaled.state", { force: true })' &&
+        compose start headplane
 }
 
 # Best-effort once the first node is deleted: one that will not delete must not
 # keep every preauth key alive.
 reset() {
-    local id="" ids="" complete=1 headplane=0
+    local id="" ids="" complete=1
     echo "⚠️  This will WIPE ALL Headscale nodes, preauth keys, and IP allocations!"
     confirm_or_abort "Are you sure?"
-    # Its agent enrols by itself. Ahead of the Pi, it would take 100.64.0.1, the
-    # DNS server config.yaml.template gives every client.
+    # Headplane's agent enrols by itself, and the Pi has to come first
+    # (headscale-init.sh).
     if service_enabled headplane; then
-        headplane=1
-        stop_headplane || die "could not stop Headplane and its agent; no node was deleted"
+        compose stop headplane || die "Headplane did not stop; no node was deleted"
     fi
     echo "🧹 Deleting all Headscale nodes..."
     ids="$(headscale_ids nodes)" || { echo "  ⚠ could not list the nodes"; complete=0; }
@@ -73,11 +73,13 @@ reset() {
     echo "🧹 Resetting Headscale IP allocations (restarting service)..."
     compose restart headscale || { echo "  ⚠ headscale did not restart"; complete=0; }
     echo "🔐 Enrolling the Pi again..."
-    if ! run_script headscale-init.sh; then
-        echo "  ⚠ the Pi was not enrolled - run the reset again before anything starts Headplane"
+    # Headscale's list too: the hook asks tailscaled, which may not know yet that
+    # its node is gone.
+    if ! { run_script headscale-init.sh && [ -n "$(headscale_ids nodes)" ]; }; then
+        echo "  ⚠ the Pi was not enrolled, so Headplane stays stopped - run the reset again"
         complete=0
-    elif [ "$headplane" -eq 1 ]; then
-        compose start headplane || { echo "  ⚠ Headplane did not start"; complete=0; }
+    elif service_enabled headplane; then
+        start_headplane || { echo "  ⚠ Headplane did not start"; complete=0; }
     fi
     if [ "$complete" -eq 0 ]; then
         echo "❌ Headscale reset incomplete - see the warnings above"
