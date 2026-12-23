@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""The first accounts of a new install, on the running stack: until someone has
+signed in to Open WebUI, and registered with Kavita, their hooks skip most of
+their work.
+
+Usage: first-accounts.py create   before the hooks: those two accounts
+       first-accounts.py check    after them: what they then set up, and that
+                                  Authelia signs people in to both services
+
+Every page is asked of Traefik, as a browser does. It writes accounts, so it
+only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
+"""
+
+import json
+import socket
+import ssl
+import sys
+import urllib.error
+import urllib.request
+from html.parser import HTMLParser
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from testlib import ROOT, SUITE, check, finish, load_script, shell_value
+
+pilib = load_script("pilib.py")
+
+HOST_NAME = pilib.get_env_value("HOST_NAME")
+EMAIL, PASSWORD = pilib.get_env_value("EMAIL"), pilib.get_env_value("PASSWORD")
+AUTHELIA = f"https://auth.{HOST_NAME}"
+KAVITA = f"https://kavita.{HOST_NAME}"
+OPEN_WEBUI = f"https://ai.{HOST_NAME}"
+CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
+TIMEOUT_S = 60
+
+
+def query_of(url):
+    return dict(parse_qsl(urlsplit(url).query))
+
+
+class HiddenForm(HTMLParser):
+    """The form a page submits by itself: where to, and its fields."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.action = ""
+        self.fields = {}
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "form":
+            self.action = attributes.get("action") or ""
+        elif tag == "input" and attributes.get("name"):
+            self.fields[attributes["name"]] = attributes.get("value") or ""
+
+
+class Browser:
+    """What signing in needs of one: cookies, redirects and that form."""
+
+    def __init__(self):
+        https = urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(CI_AUTHORITY)))
+        self.opener = urllib.request.build_opener(https, urllib.request.HTTPCookieProcessor())
+
+    def open(self, request, data=None):
+        """(the address it ends on, the page)."""
+        try:
+            with self.opener.open(request, data, TIMEOUT_S) as response:
+                return response.url, response.read().decode()
+        except urllib.error.HTTPError as error:
+            # Without the query, where Kavita takes its key.
+            address = error.url.partition("?")[0]
+            sys.exit(f"{SUITE}: {address} answered {error.code}: {error.read().decode()[:500]}")
+
+    def json(self, url, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        return json.loads(self.open(urllib.request.Request(url, data, {"Content-Type": "application/json"}))[1])
+
+    def sign_in(self, login_url):
+        """From a service's sign-in link, through Authelia's portal, back to the service."""
+        url, _ = self.open(login_url)
+        flow = query_of(url)
+        if not url.startswith(AUTHELIA) or "flow_id" not in flow:
+            sys.exit(f"{SUITE}: {login_url} led to {url}, not to Authelia's portal")
+        credentials = {"username": EMAIL, "password": PASSWORD, "flow": flow["flow"], "flowID": flow["flow_id"]}
+        answer = self.json(f"{AUTHELIA}/api/firstfactor", credentials)
+        url, page = self.open(answer["data"]["redirect"])
+
+        # Whatever the client's consent_mode, for one that asks for offline_access.
+        if url.startswith(f"{AUTHELIA}/consent/"):
+            flow_id = query_of(url)["flow_id"]
+            asked = self.json(f"{AUTHELIA}/api/oidc/consent?flow_id={flow_id}")["data"]
+            consent = {"flow_id": flow_id, "client_id": asked["client_id"], "consent": True, "claims": asked["claims"]}
+            answer = self.json(f"{AUTHELIA}/api/oidc/consent", consent)
+            url, page = self.open(answer["data"]["redirect_uri"])
+
+        # response_mode=form_post.
+        if url.startswith(AUTHELIA):
+            form = HiddenForm(page)
+            if not form.action:
+                sys.exit(f"{SUITE}: signing in to {login_url} stopped at {url}")
+            url, _ = self.open(form.action, urlencode(form.fields).encode())
+        if "error" in query_of(url):
+            sys.exit(f"{SUITE}: {login_url} refused the sign-in: {url}")
+
+
+def sign_in_to_open_webui():
+    browser = Browser()
+    browser.sign_in(f"{OPEN_WEBUI}/oauth/oidc/login")
+    account = browser.json(f"{OPEN_WEBUI}/api/v1/auths/")
+    seen = (account["email"], account["role"])
+    check(seen == (EMAIL, "admin"), f"Open WebUI's first account is the one signed in with, an admin: {seen}")
+    return browser
+
+
+def create():
+    sign_in_to_open_webui()
+    # Not the LLDAP admin's address: signing in then has an account to provision.
+    owner = {"username": "owner", "email": "owner@example.com", "password": PASSWORD}
+    Browser().json(f"{KAVITA}/api/Account/register", owner)
+
+
+def check_open_webui():
+    tool = "server:" + shell_value("open-webui-bootstrap.sh", "TOOLS_ID")
+    tools = [entry["id"] for entry in sign_in_to_open_webui().json(f"{OPEN_WEBUI}/api/v1/tools/")]
+    check(tool in tools, f"Open WebUI offers the system-status tool: {tools}")
+
+
+def kavita_libraries(browser):
+    return sorted(library["name"] for library in browser.json(f"{KAVITA}/api/Library/libraries"))
+
+
+def check_kavita():
+    wanted = sorted(
+        library["name"] for library in json.loads(shell_value("kavita-library-bootstrap.sh", "DESIRED_LIBRARIES"))
+    )
+
+    owner = Browser()
+    key = pilib.read_stripped(ROOT / "config/homepage/secrets/kavita_api_key")
+    query = urlencode({"apiKey": key, "pluginName": SUITE})
+    token = owner.json(f"{KAVITA}/api/Plugin/authenticate?{query}", {})["token"]
+    owner.opener.addheaders.append(("Authorization", f"Bearer {token}"))
+    seen = kavita_libraries(owner)
+    check(seen == wanted, f"Homepage's key opens Kavita, which has its libraries: {seen}")
+
+    person = Browser()
+    person.sign_in(f"{KAVITA}/oidc/login")
+    email = person.json(f"{KAVITA}/api/Account")["email"]
+    check(email == EMAIL, f"Kavita creates an account for who signs in through Authelia: {email}")
+    seen = kavita_libraries(person)
+    check(seen == wanted, f"and shows it every library: {seen}")
+
+
+def main():
+    commands = {"create": (create,), "check": (check_open_webui, check_kavita)}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        sys.exit(f"usage: {SUITE}.py <create|check>")
+    if not CI_AUTHORITY.exists():
+        sys.exit(f"{SUITE}: no {CI_AUTHORITY}: this is not CI's stack")
+
+    # Every name leads to Traefik.
+    traefik, resolve = pilib.docker_dns_address("traefik"), socket.getaddrinfo
+    socket.getaddrinfo = lambda _host, *args: resolve(traefik, *args)
+
+    for step in commands[sys.argv[1]]:
+        step()
+    finish()
+
+
+if __name__ == "__main__":
+    main()

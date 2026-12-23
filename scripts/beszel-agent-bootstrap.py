@@ -509,8 +509,28 @@ def build_alert_payload(name: str, value, minutes, systems: list[dict], overwrit
     }
 
 
+def ensure_user_settings(hub: Hub) -> tuple[list[dict], bool]:
+    """Every user's settings, created where missing, and whether the hub took
+    them all. Beszel leaves that to the first visit of its page, and until then
+    drops that user's alerts."""
+    created = True
+    records = hub.records("user_settings")
+    known = {record.get("user") for record in records}
+    for user in hub.records("users", fields="id"):
+        if user["id"] in known:
+            continue
+        try:
+            records.append(hub.send("POST", "/api/collections/user_settings/records", {"user": user["id"]}))
+        except CurlError as exc:
+            log_error(f"Failed to create the settings of user id={user['id']}: {exc}")
+            created = False
+            continue
+        log(f"Created the settings of user id={user['id']}")
+    return records, created
+
+
 def configure_ntfy_webhook(hub: Hub) -> bool:
-    """False when the hub refused a user's webhook."""
+    """False when the hub refused a user's settings or webhook."""
     if not NTFY_ENV_FILE.exists():
         log_warn(f"{NTFY_ENV_FILE} not found; skipping Beszel notifications bootstrap")
         return True
@@ -524,13 +544,10 @@ def configure_ntfy_webhook(hub: Hub) -> bool:
     webhook_url = f"ntfy://beszel:{quote(ntfy_password, safe='')}@ntfy/{quote(topic, safe='')}?scheme={NTFY_SCHEME}"
 
     log_debug("Ensuring Beszel notification webhook is configured for all users")
-    records = hub.records("user_settings")
-    if not records:
-        log_warn("No user_settings records found; skipping notifications webhook bootstrap")
+    records, webhooks_set = ensure_user_settings(hub)
     patches = build_user_settings_patches(records, webhook_url)
-    if records and not patches:
+    if webhooks_set and not patches:
         log_debug("Every user already has the ntfy webhook")
-    webhooks_set = True
     for record_id, patch in patches:
         try:
             hub.send("PATCH", f"/api/collections/user_settings/records/{record_id}", patch)
