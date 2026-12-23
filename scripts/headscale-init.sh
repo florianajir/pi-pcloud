@@ -48,6 +48,7 @@ ensure_headplane_oidc_api_key() {
     local key_file="$PROJECT_DIR/config/headplane/headscale_api_key"
     local current_key=""
     local new_key=""
+    local replaced_key_id=""
 
     mkdir -p "$(dirname "$key_file")"
 
@@ -62,11 +63,11 @@ ensure_headplane_oidc_api_key() {
     fi
 
     if [ -n "$current_key" ] && [ "$current_key" != "pending-headscale-api-key" ]; then
-        if ! HEADPLANE_REPLACED_KEY_ID="$(headscale_api_key_to_replace "$current_key")"; then
+        if ! replaced_key_id="$(headscale_api_key_to_replace "$current_key")"; then
             log_error "could not check the Headplane OIDC key in $key_file; if Headscale no longer lists it, remove the file to mint a new one"
             return 1
         fi
-        if [ -z "$HEADPLANE_REPLACED_KEY_ID" ]; then
+        if [ -z "$replaced_key_id" ]; then
             log_debug "Headplane OIDC Headscale API key is valid"
             return 0
         fi
@@ -90,6 +91,8 @@ ensure_headplane_oidc_api_key() {
     fi
     chmod 600 "$key_file" 2>/dev/null || true
     fix_ownership "$key_file"
+    # Only now: a failed renewal leaves Headplane on the old key.
+    HEADPLANE_REPLACED_KEY_ID="$replaced_key_id"
     HEADPLANE_CHANGED=1
     log "Stored Headplane OIDC Headscale API key at $key_file"
 }
@@ -154,8 +157,9 @@ connect_tailscale_if_needed() {
     log "Bootstrapping Tailscale with one-time auth key..."
     # containerboot has already applied the service's TS_EXTRA_ARGS, and
     # `tailscale up` refuses to log in if any of those flags is left out.
+    # Without --timeout it would hold every later hook until TS_BOOT_TIMEOUT.
     docker exec pi-tailscale sh -c \
-        'tailscale up $TS_EXTRA_ARGS --hostname="$TS_HOSTNAME" --auth-key="$1"' \
+        'tailscale up $TS_EXTRA_ARGS --timeout=2m --hostname="$TS_HOSTNAME" --auth-key="$1"' \
         sh "$key"
 
     if docker exec pi-tailscale tailscale status --peers=false >/dev/null 2>&1; then
