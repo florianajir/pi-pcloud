@@ -17,9 +17,8 @@ when the image, the profile or this test changes.
 import secrets
 import subprocess
 import sys
-import time
 
-from testlib import ROOT, check, docker, ensure_image, finish, pinned_image
+from testlib import ROOT, check, docker, ensure_image, finish, pinned_image, print_logs, wait_until
 
 PROFILE = ROOT / "config/shelfmark/browser-seccomp.json"
 READY_S = 120
@@ -51,14 +50,8 @@ def start(image, name, network):
     )  # fmt: skip
 
 
-def wait_until_healthy(name):
-    deadline = time.monotonic() + READY_S
-    while time.monotonic() < deadline:
-        if docker("exec", name, "curl", "-fsS", "http://localhost:8084/api/health", check=False).returncode == 0:
-            return True
-        time.sleep(2)
-    print(docker("logs", "--tail", "20", name, check=False).stdout)
-    return False
+def healthy(name):
+    return docker("exec", name, "curl", "-fsS", "http://localhost:8084/api/health", check=False).returncode == 0
 
 
 def main():
@@ -69,7 +62,8 @@ def main():
     name, network = f"shelfmark-contract-{suffix}", f"shelfmark-contract-net-{suffix}"
     try:
         start(image, name, network)
-        if not wait_until_healthy(name):
+        if not wait_until(lambda: healthy(name), READY_S):
+            print_logs(name)
             check(False, f"Shelfmark answers /api/health within {READY_S} s, as uid 1000 with no capabilities")
             return
         probe = subprocess.run(

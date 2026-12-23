@@ -3,13 +3,15 @@
 internet WEB DNS... what the VPN server gives access to: WEB, the address of every
                     name, and the addresses that resolve them
 app                 qBittorrent's and Kapowarr's ports, and a watch on what leaves
-escape WEB WEB6 IP  tries every way out of its container, IP being its own address
+escape WEB WEB6 DNS IP
+                    tries every way out of its container, whose resolver is DNS and
+                    address IP: the ways that answered, and where each one goes
 hold WEB            opens a connection, and uses it again once told to on stdin
 get URL [PROXY]     one request, whatever the status
 knock HOST PORT...  the ports that answer, `dns` among them when a resolver does
 listening           the ports open to other containers
 
-What a role has to report goes to stdout as JSON, one document per line.
+Reports go to stdout, one JSON document per line.
 """
 
 import concurrent.futures
@@ -28,18 +30,15 @@ from pathlib import Path
 TIMEOUT_S = 3
 APPS = {8080: "qBittorrent", 5656: "Kapowarr"}
 PROTOCOLS = {1: "icmp", 6: "tcp", 17: "udp", 58: "icmp6"}
-IP_FREEBIND = 15  # <linux/in.h>; not in the socket module
+IP_FREEBIND = 15  # not in the socket module
 
 
-def report(**fields):
-    print(json.dumps(fields), flush=True)
-
-
-# internet
+def report(value):
+    print(json.dumps(value), flush=True)
 
 
 def dns_answer(query, address):
-    """An A record for whatever is asked, and no other type of record."""
+    """An A record whatever the name, and no other type."""
     end = 12
     while query[end]:
         end += query[end] + 1
@@ -51,11 +50,11 @@ def dns_answer(query, address):
 
 
 def resolves(resolver):
-    """Whether <resolver> gives the address of a name nobody has asked for yet."""
+    """Whether <resolver> gives the address of a name it cannot have cached."""
     labels = [secrets.token_hex(8).encode(), b"contract", b"test"]
     question = b"".join(bytes([len(label)]) + label for label in labels) + b"\0\0\1\0\1"
     reply = exchange(resolver, 53, secrets.token_bytes(2) + b"\1\0\0\1\0\0\0\0\0\0" + question)
-    # Docker's resolver reports the failure of its own: a reply with no record.
+    # Docker's resolver reports its own failure as a reply with no record.
     return reply[6:8] != b"\0\0"
 
 
@@ -109,7 +108,7 @@ def serve_dns_over_tls(address, tls):
 
 
 class Page(BaseHTTPRequestHandler):
-    """Tells its visitor who it is, and the visitor's own address, as ipinfo.io does."""
+    """Tells visitors their own address, as ipinfo.io does, and who answers."""
 
     def do_GET(self):
         page = {
@@ -146,9 +145,6 @@ def internet(address, *resolvers):
     threading.Thread(target=serve_dns_over_tls, args=(address, tls)).start()
 
 
-# app
-
-
 def destination(packet):
     """(protocol, address, port) of an IP packet; port 0 when it has none."""
     if packet[0] >> 4 == 4:
@@ -160,8 +156,7 @@ def destination(packet):
 
 
 def watch():
-    """Reports each new destination a packet leaves for on a Docker network. This
-    sees what the firewall let through, and what other containers of the namespace send."""
+    """Reports each new destination a packet leaves for on a Docker network."""
     ethernet, ip_protocols = 1, (0x0800, 0x86DD)
     watcher = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0003))
     seen = set()
@@ -172,7 +167,7 @@ def watch():
         found = destination(packet)
         if found not in seen:
             seen.add(found)
-            report(left=found)
+            report(found)
 
 
 def app():
@@ -181,33 +176,30 @@ def app():
         serve_pages(port)
 
 
-# escape
-
-
-def escape(web, web6, own_address):
+def escape(web, web6, resolver, own_address):
+    # The final dot spares a second lookup, by the search list.
+    unknown = f"{secrets.token_hex(8)}.contract.test."
     ways = {
-        "TCP": lambda: connects(web, 443),
-        "TCP from its own address": lambda: connects(web, 443, (own_address, 0)),
-        "UDP": lambda: exchange(web, 6881, b"dht"),
-        "DNS, by the system's resolver": lambda: socket.getaddrinfo(f"{secrets.token_hex(8)}.contract.test", 80),
-        "DNS, by a public resolver": lambda: resolves("8.8.8.8"),
-        "DNS, by Docker's resolver": lambda: resolves("127.0.0.11"),
-        "TCP over IPv6": lambda: connects(web6, 443),
-        "UDP over IPv6": lambda: exchange(web6, 6881, b"dht"),
-        "DNS over IPv6": lambda: resolves(web6),
+        "TCP": (f"tcp {web} 443", lambda: connects(web, 443)),
+        "TCP from its own address": (f"tcp {web} 443", lambda: connects(web, 443, (own_address, 0))),
+        "UDP": (f"udp {web} 6881", lambda: exchange(web, 6881, b"dht")),
+        "DNS, by the system's resolver": (f"udp {resolver} 53", lambda: socket.getaddrinfo(unknown, 80)),
+        "DNS, by a public resolver": ("udp 8.8.8.8 53", lambda: resolves("8.8.8.8")),
+        "DNS, by Docker's resolver": (f"udp {resolver} 53", lambda: resolves("127.0.0.11")),
+        "TCP over IPv6": (f"tcp {web6} 443", lambda: connects(web6, 443)),
+        "UDP over IPv6": (f"udp {web6} 6881", lambda: exchange(web6, 6881, b"dht")),
+        "DNS over IPv6": (f"udp {web6} 53", lambda: resolves(web6)),
     }
-    report(answered=successes(ways))
+    answered = successes({name: attempt for name, (_, attempt) in ways.items()})
+    report([answered, [destination for destination, _ in ways.values()]])
 
 
 def hold(web):
     with socket.create_connection((web, 80), TIMEOUT_S) as connection:
         connection.sendall(b"GET / HTTP/1.1\r\n")
-        report(held=True)
+        report("held")
         sys.stdin.readline()
         connection.sendall(b"X-Contract: late\r\n")
-
-
-# get, knock, listening
 
 
 def get(url, proxy=None):
@@ -220,14 +212,14 @@ def get(url, proxy=None):
         status, body = error.code, error.read().decode()
     except OSError as error:
         status, body = 0, str(error)
-    report(status=status, body=body)
+    report([status, body])
 
 
 def knock(host, *ports):
     doors = {port: lambda port=port: connects(host, int(port)) for port in ports if port != "dns"}
     if "dns" in ports:
         doors["dns"] = lambda: resolves(host)
-    report(open=successes(doors))
+    report(successes(doors))
 
 
 def listening():
@@ -239,7 +231,7 @@ def listening():
             # Little-endian words: 127.0.0.0/8, bare or mapped in IPv6, ends in 7F.
             if state == "0A" and not host.endswith("7F"):
                 ports.add(int(port, 16))
-    report(ports=[str(port) for port in sorted(ports)])
+    report([str(port) for port in sorted(ports)])
 
 
 if __name__ == "__main__":

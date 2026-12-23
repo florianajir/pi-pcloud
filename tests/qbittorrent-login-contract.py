@@ -22,10 +22,9 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
-from testlib import ROOT, check, docker, ensure_image, finish, pinned_image
+from testlib import ROOT, check, docker, ensure_image, finish, pinned_image, print_logs, wait_until
 
 READY_S = 90
 USERNAME = "contract"
@@ -99,15 +98,9 @@ def api(name, path):
     return json.loads(answer.stdout) if answer.returncode == 0 else {}
 
 
-def wait_for_webui(name):
-    deadline = time.monotonic() + READY_S
-    while time.monotonic() < deadline:
-        # compose's own health check.
-        if docker("exec", name, "curl", "-f", "http://localhost:8080/", check=False).returncode == 0:
-            return True
-        time.sleep(1)
-    print(docker("logs", "--tail", "20", name, check=False).stdout)
-    return False
+def healthy(name):
+    # compose's own health check.
+    return docker("exec", name, "curl", "-f", "http://localhost:8080/", check=False).returncode == 0
 
 
 def library_categories():
@@ -167,7 +160,8 @@ def main():
             rendered = hooks.run("qbittorrent-pre-start.sh")
             check(rendered.returncode == 0, f"the pre-start hook renders the config\n{rendered.stderr}")
             start(image, name, Path(tmp) / "data/qbittorrent/qBittorrent")
-            if not wait_for_webui(name):
+            if not wait_until(lambda: healthy(name), READY_S):
+                print_logs(name)
                 check(False, f"the WebUI answers within {READY_S} s")
                 return
             if check_rendered_config(name):

@@ -24,12 +24,13 @@ services:
     profiles: [ci-excluded]
 
   gluetun:
-    # Requires real VPN credentials. tests/gluetun-contract.py runs it instead,
-    # with a VPN server of its own.
+    # Requires real VPN credentials. tests/gluetun-contract.py runs the image, over
+    # OpenVPN only: a WireGuard tunnel is first tried on the host.
     profiles: [ci-excluded]
 
   qbittorrent:
-    # Depends on gluetun which is excluded from CI.
+    # Depends on gluetun which is excluded from CI. tests/qbittorrent-login-contract.py
+    # runs the image.
     profiles: [ci-excluded]
 
   kapowarr:

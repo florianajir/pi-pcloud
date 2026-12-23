@@ -442,9 +442,8 @@ jobs:
         env:
           AGENTGATEWAY_CONTRACT_FROM: HEAD^1
 
-      # The boot below leaves gluetun out, so this is what stands between an
-      # automatic bump and a VPN that leaks. On every run, not only when a file of
-      # gluetun's changed: what it checks also depends on compose's networks.
+      # The boot below leaves gluetun out. On every run, not only when its files
+      # change: the result also depends on compose's networks.
       - name: Check that nothing leaves gluetun's namespace outside the tunnel
         if: matrix.group != 'assistant'
         timeout-minutes: 5

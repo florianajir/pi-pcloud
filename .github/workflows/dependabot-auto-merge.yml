@@ -12,9 +12,8 @@ name: Dependabot auto-merge
 # never contacts a registry. Image Architectures does resolve them, so the tag
 # is known to publish an arm64 manifest; what merges unverified is everything
 # that only shows once the container runs - a changed entrypoint, a config
-# format bumped under it, a health check that no longer answers. qBittorrent and
-# gluetun are the exceptions: their contract checks run the image, the first in a
-# required job of its own, the second in the smoke test.
+# format bumped under it, a health check that no longer answers. Except where
+# compose.test.yaml names a contract test: it runs the image, and is required too.
 on: pull_request
 
 # Dependabot-triggered workflows get a read-only GITHUB_TOKEN whatever the
@@ -46,7 +45,7 @@ jobs:
       #
       # No image is left out. A release that starts and still breaks what the
       # stack relies on is for the contract checks to stop, required like the
-      # others; agentgateway's and gluetun's are steps of the smoke test.
+      # others, as jobs of their own or steps of the smoke test.
       - name: Enable auto-merge for patch and minor bumps
         if: >-
           contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'),
