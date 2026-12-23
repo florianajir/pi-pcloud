@@ -87,5 +87,6 @@ The Makefile is a table of short targets that call `scripts/`. A recipe may guar
 ## Skills
 
 - `add-service` (`.agents/skills/add-service/SKILL.md`): vet a candidate and add it, or wire a standard integration (Traefik, Authelia OIDC, Postgres, Redis, ntfy, Uptime Kuma, Backrest, Homepage, hooks) into an existing service.
+- `implement-issue` (`.agents/skills/implement-issue/SKILL.md`): take an issue to a green pull request (implementation, `/simplify`, `/code-review`, CI; auto-merge with `--merge`), then report what the deployment needs and the follow-ups worth an issue.
 - `docs-audit` (`.agents/skills/docs-audit/SKILL.md`): the periodic documentation sweep.
 - `dependency-upgrade` (`.agents/skills/dependency-upgrade/SKILL.md`): take a bump that did not auto-merge (a major, a digest-only bump, a red CI) through release notes, config compatibility, deprecation cleanup and deployment, and report what is new and worth taking.
