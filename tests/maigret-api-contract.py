@@ -31,7 +31,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from testlib import ensure_image, pinned_image
+from testlib import container_address, ensure_image, pinned_image
 
 ROOT = Path(__file__).resolve().parent.parent
 # The same pattern the plugin reads the token with.
@@ -68,11 +68,7 @@ def start_container(image, name, network):
          "--env", "HOME=/tmp", image],
         capture_output=True, check=True,
     )  # fmt: skip
-    address = subprocess.run(
-        ["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name],
-        capture_output=True, text=True, check=True,
-    ).stdout.strip()  # fmt: skip
-    return f"http://{address}:5000"
+    return f"http://{container_address(name)}:5000"
 
 
 def request(url, data=None, headers=None, timeout=30):

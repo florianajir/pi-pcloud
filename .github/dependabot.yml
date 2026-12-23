@@ -92,8 +92,7 @@ updates:
       include: "scope"
 
   # The two images that pip-install onnxruntime, held on Python 3.14 until it
-  # ships a cp315 wheel. Both are ci-excluded, so CI never builds them and a
-  # base-image bump would auto-merge however broken.
+  # ships a cp315 wheel: until then the bump can only fail tests/speech-contract.py.
   - package-ecosystem: "docker"
     directories:
       - "/config/parakeet"
