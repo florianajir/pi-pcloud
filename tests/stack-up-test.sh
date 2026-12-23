@@ -377,9 +377,8 @@ lacks    "without taking the stack down"        "$out" "DOCKER compose down"
 
 # --- what a caller other than the boot path may ask for ---------------------
 #
-# CI runs the same two phases, and needs two things the unit does not: a hook it
-# cannot run left out, and the bootstraps held to the same standard as the
-# pre-starts, because there a bootstrap that cannot finish is the thing under test.
+# CI runs the same two phases, with the bootstraps held to the same standard as
+# the pre-starts: there, a bootstrap that cannot finish is the thing under test.
 
 # The cases above left two stubs broken on purpose; put every one of them back,
 # so what follows tests run-hooks.sh and not the wreckage of an earlier case.
@@ -409,14 +408,6 @@ contains "and named"                             "$out" "pre-start|post-start"
 run_hooks all post-start sideways
 ok       "an unknown mode is refused"            "$rc" 1
 contains "and named"                             "$out" "blocking or tolerant"
-
-# HOOKS_SKIP leaves one out entirely — and says so, so a list that grew stays
-# visible in the log it was added to keep quiet.
-out="$(HOOKS_SKIP=postgres-bootstrap.sh env -u COMPOSE_PROFILES \
-    sh "$WORK/scripts/run-hooks.sh" post-start 2>&1)"
-lacks    "a skipped hook does not run"           "$out" "HOOK postgres-bootstrap.sh"
-contains "and the skip is logged"                "$out" "postgres-bootstrap.sh skipped (HOOKS_SKIP)"
-contains "the rest still run"                    "$out" "HOOK homepage-widgets-bootstrap.sh"
 
 # The mode the caller asks for wins: the same failing bootstrap that must not
 # stop a boot has to fail a CI run.
