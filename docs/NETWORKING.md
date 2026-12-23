@@ -85,7 +85,7 @@ Every network, its subnet when pinned, and its members. Hand-pinned subnets sit 
 | `nextcloud` | internal | Nextcloud, Postgres, Redis, Backrest | One app and its datastores; Backrest takes the dumps |
 | `immich` | internal | `immich-server`, `immich-machine-learning`, Postgres, Redis, Backrest | Same |
 | `vault` | internal | Vaultwarden, Postgres | Not `auth`, so the vault has no path to LLDAP |
-| `rss`, `forge`, `paperless` | internal | FreshRSS / Forgejo / Paperless-ngx, with Postgres (and Redis for Paperless-ngx) | One app and its datastores |
+| `rss`, `forge`, `paperless`, `digarr` | internal | FreshRSS / Forgejo / Paperless-ngx / digarr, with Postgres (and Redis for Paperless-ngx) | One app and its datastores |
 | `aiometadata` | internal | AIOMetadata, Redis | Redis only: on `auth`, a media addon would have a route to the directory |
 | `ai` | internal | llama.cpp, Piper, Parakeet, agentgateway, Open WebUI, OpenClaw, SearXNG, `system-tools`, Prometheus, Postgres | The model servers and their clients |
 | `assistant` | internal | OpenClaw, Tuwunel, Forgejo, Nextcloud, `immich-server`, Paperless-ngx, maigret, `openclaw-sync`'s helper container | OpenClaw reaches each by name. It sits on `ai`, `assistant` and `openclaw_web` only, all internal, so it has no route to the internet: SearXNG and maigret, also on `frontend`, make the outbound requests ([AI](AI.md#web-search-and-prompt-injection)) |

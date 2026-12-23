@@ -226,7 +226,8 @@ networks:
     driver: bridge
     name: vault
     internal: true
-  # forge, rss, paperless and aiometadata: one service and its datastores.
+  # forge, rss, paperless, digarr and aiometadata: one service and its
+  # datastores.
   # Each service reaches the internet over frontend.
   forge:
     driver: bridge
@@ -239,6 +240,10 @@ networks:
   rss:
     driver: bridge
     name: rss
+    internal: true
+  digarr:
+    driver: bridge
+    name: digarr
     internal: true
   # Redis only - on `auth`, a media addon would have a route to the directory.
   aiometadata:

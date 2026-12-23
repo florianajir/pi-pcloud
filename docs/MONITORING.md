@@ -90,7 +90,7 @@ The group sets the check interval, the retry budget, the ntfy priority and wheth
 | **Internet** | internet, ddns-updater, gluetun, dns resolution, vpn public ip | 60 s | 3 × 30 s | 4 | the group | never |
 | **External Chain** | route checks, TLS certificate | 120 s | 3 × 60 s | 4 | each monitor | every 30 min |
 | **Personal Data** | immich, immich-machine-learning, nextcloud, vaultwarden, kavita, audiobookshelf, navidrome, freshrss, trilium, forgejo, paperless, tuwunel, element, livekit, changedetection, backrest, backup freshness | 120 s | 3 × 60 s | 3 | each monitor | every 30 min |
-| **Media & Downloads** | qbittorrent, aiostreams, aiometadata, stremthru, prowlarr, kapowarr, lidarr, trackhop, yubal, shelfmark, route qbittorrent | 300 s | 2 × 120 s | 2 | the group | never |
+| **Media & Downloads** | qbittorrent, aiostreams, aiometadata, stremthru, prowlarr, kapowarr, lidarr, trackhop, yubal, digarr, shelfmark, route qbittorrent | 300 s | 2 × 120 s | 2 | the group | never |
 | **Tools & Observability** | homepage, beszel, beszel-agent, dockhand, prometheus, grafana, maigret, system-tools | 300 s | 2 × 120 s | 2 | the group | never |
 | **Automation & AI** | n8n, n8n-runners, open-webui, llama-cpp, piper, parakeet, searxng, agentgateway, openclaw, route llm | 300 s | 2 × 120 s | 2 | the group | never |
 

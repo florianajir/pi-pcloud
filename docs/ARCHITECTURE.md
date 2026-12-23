@@ -85,6 +85,7 @@ Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for 
 | **Navidrome** | Music server for `download/music/` and `download/youtube-music/`: web player, per-account playlists, the Subsonic API | users, and Subsonic apps |
 | **Trackhop** | Syncs each person's streaming playlists into their Navidrome account, and sends missing songs to Lidarr | users, one account each |
 | **yubal** | Downloads the songs of followed YouTube Music playlists into `download/youtube-music/`, one file per song | users |
+| **digarr** | Suggests artists and albums from each person's listening, and sends what they approve to Lidarr | users, one account each |
 | **AIOStreams** | Stremio addon: fans a title out to upstream addons, the debrid service and the stack's Prowlarr, then filters and ranks the streams. No catalogue | users, through Stremio |
 | **AIOMetadata** | Catalogs and metadata for Stremio (TMDB, TVDB, MAL, MDBList) | users, through Stremio |
 | **StremThru** | Two features, everything else off (`STREMTHRU_FEATURE` is an allowlist): SideKick edits the Stremio addon collection, which puts AIOMetadata in front of Cinemeta, and Torz adds a hash-list stream source to AIOStreams | the owner; AIOStreams |
@@ -204,14 +205,15 @@ Audiobookshelf mounts `download/audiobooks/` read-only as `/audiobooks`; covers 
 
 **No podcasts:** Audiobookshelf downloads episodes into the library folder, and that mount is `:ro`.
 
-### Music: Lidarr, Navidrome, Trackhop and yubal
+### Music: Lidarr, Navidrome, Trackhop, yubal and digarr
 
-Lidarr fetches albums, Navidrome plays them, Trackhop and yubal bring in playlists. The music itself is not backed up: Backrest keeps Lidarr's database (the artists followed, from which Lidarr can fetch the library again), Navidrome's (accounts, playlists, play counts), Trackhop's data and yubal's playlist list.
+Lidarr fetches albums, Navidrome plays them, Trackhop and yubal bring in playlists, digarr suggests what to add. The music itself is not backed up: Backrest keeps Lidarr's database (the artists followed, from which Lidarr can fetch the library again), Navidrome's (accounts, playlists, play counts), Trackhop's data, yubal's playlist list and digarr's database.
 
 - **Lidarr** searches for the albums and new releases of the artists it follows through the indexers Prowlarr syncs to it; `scripts/lidarr-bootstrap.py` registers it in Prowlarr and gives it the stack's qBittorrent. Its root folder, `download/music/`, is on the same `/downloads` mount as its `lidarr` category, so an import hardlinks a seeding file rather than copying it. Artist search relies on the metadata server the Lidarr project runs: while it is down, adding an artist fails, and the library is unaffected.
 - **Navidrome** reads both music folders read-only and picks new files up through its file watcher. Its first admin, `ADMIN_USER` with `PASSWORD`, is created by the post-start hook `scripts/navidrome-bootstrap.py`; until it runs, the first-run page is open to whoever reaches it from the LAN, and the hook then fails loudly. Playlist import is off (`ND_AUTOIMPORTPLAYLISTS=false`), so yubal's M3U files do not duplicate Trackhop's playlists.
 - **Trackhop** runs in multi-user mode: each person has their own account, streaming connections and syncs. A song the library lacks joins the playlist at the first sync after yubal or Lidarr brings it in; Trackhop asks Lidarr for the album that holds it, not the artist's discography. `scripts/trackhop-bootstrap.py` links each person's Trackhop to Lidarr, reading the people from `${DATA_LOCATION}/trackhop/users/`: someone added later is linked at the next start, or by `make enable trackhop`. YouTube Music goes through Google's YouTube Data API, not the cookie connectors, whose cookies open the whole Google account.
 - **yubal** downloads the new songs of the playlists it follows every night into `download/youtube-music/`, outside Lidarr's root folder, which Lidarr rescans daily and would claim. It uses no cookies, so it reads public and unlisted playlists only. A large playlist's first download spreads over several nights.
+- **digarr** scans the history a person connects, asks the gateway's [`auto`](AI.md#one-name-for-every-client-auto) model for artists once per scan, and queues the suggestions for that person alone; nothing reaches Lidarr before they approve it. `scripts/digarr-bootstrap.py` connects Lidarr and the gateway, makes `ADMIN_USER` an admin, and gives each account a Lidarr target whose `monitorNewItems` is `none`, because digarr's default would also fetch every later release of the artist. Lidarr searches for an approved album once: digarr leaves the artist unmonitored, so Lidarr does not look again for what it did not find, until someone monitors both the artist and the album there. Setup for each person: [Installation](INSTALLATION.md#8-music--artists-accounts-and-playlists).
 
 ### Nextcloud's external storage
 
@@ -304,7 +306,7 @@ On the 16 GB reference Pi, four cores and the RAM are shared by 58 services, a l
 |------|--------|-----|
 | critical | 4096 | Traefik, socket-proxy, Pi-hole, Unbound, Authelia, LLDAP, Postgres, Redis, Headscale, Tailscale, Gluetun, ntfy |
 | normal | 1024 | everything not listed in another tier |
-| batch | 256 | qBittorrent, Prowlarr, Kapowarr, Lidarr, Trackhop, yubal, StremThru, FreshRSS, SearXNG, changedetection.io, Maigret, Trilium, Forgejo, Paperless-ngx, Element Web, Prometheus, Grafana, Backrest |
+| batch | 256 | qBittorrent, Prowlarr, Kapowarr, Lidarr, Trackhop, yubal, digarr, StremThru, FreshRSS, SearXNG, changedetection.io, Maigret, Trilium, Forgejo, Paperless-ngx, Element Web, Prometheus, Grafana, Backrest |
 | idle | 128 | llama.cpp, Piper, Parakeet, immich-machine-learning, Open WebUI, Agentgateway |
 
 The model services want the most CPU and get the least: a DNS answer or a healthcheck blocked behind an inference is what breaks the stack, and an inference that finishes a second later breaks nothing. Weights only count under contention, so this costs nothing on an idle box.

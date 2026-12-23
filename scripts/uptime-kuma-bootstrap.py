@@ -175,6 +175,7 @@ GROUPS = [
             "pi-lidarr",
             "pi-trackhop",
             "pi-yubal",
+            "pi-digarr",
             "pi-shelfmark",
         ],
     },

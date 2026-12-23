@@ -14,7 +14,9 @@ REF = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}|\$([A-Z_][A-Z0-9_]*)")
 
 
 def resolve(value, assignments):
-    """Expand $VAR, ${VAR} and ${VAR:-default}, with PROJECT_DIR as the repository root."""
+    """Expand $VAR, ${VAR} and ${VAR:-default}, with PROJECT_DIR as the repository
+    root and DATA_LOCATION at its default, inside it."""
+    value = value.replace("$(resolve_data_location_path)", "data")
     for _ in range(5):
 
         def expand(match):

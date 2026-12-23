@@ -80,7 +80,7 @@ Enable `openclaw` and set `GEMINI_API_KEY`: see [the family assistant](docs/AI.m
 | **Communication** | Matrix chat: Tuwunel (homeserver) + Element Web, voice and video calls through LiveKit, with the family assistant as `@assistant` |
 | **Network & access** | Traefik, Authelia, LLDAP, Headscale + Headplane, Tailscale |
 | **DNS & filtering** | Pi-hole, Unbound |
-| **Download & media** | qBittorrent, Prowlarr, Kapowarr, Lidarr, Shelfmark, Kavita, Audiobookshelf, Navidrome, Trackhop, yubal, FreshRSS, AIOStreams + AIOMetadata, StremThru, Gluetun |
+| **Download & media** | qBittorrent, Prowlarr, Kapowarr, Lidarr, Shelfmark, Kavita, Audiobookshelf, Navidrome, Trackhop, yubal, digarr, FreshRSS, AIOStreams + AIOMetadata, StremThru, Gluetun |
 | **Notes & knowledge** | Trilium, changedetection.io |
 | **Search** | SearXNG, Maigret (username search) |
 | **AI** | OpenClaw (family assistant), Open WebUI, Agentgateway, llama.cpp, Piper (TTS), Parakeet (STT), system-tools |
@@ -132,6 +132,8 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | The artists and albums browsed, for biographies and similar artists; what a person plays, if they link a scrobbling account | Deezer, ListenBrainz; Last.fm for whoever links it | If `navidrome` runs |
 | The playlists of each connected streaming account, and the title and artist of the songs being matched | The connected services (YouTube Data API for YouTube Music), Deezer's catalogue, MusicBrainz | If `trackhop` runs |
 | The followed YouTube Music playlists and their songs, and each song's title and artist for its lyrics | YouTube, lrclib.net, from the Pi | If `yubal` runs |
+| Each scan's top artists, genres and listening counts, from the history a person connects | The gateway's [`auto`](docs/AI.md#one-name-for-every-client-auto) model: Google Gemini or OpenRouter, unless your own computer answers | If `digarr` runs with `agentgateway` |
+| The artists and albums suggested or searched, for their identity, genres, covers and previews; the requests of each listening account a person links | MusicBrainz, Wikidata, TheAudioDB, Deezer, iTunes; ListenBrainz, Last.fm or Spotify for whoever links it, and Spotify's player in their browser | If `digarr` runs |
 
 Speech-to-text and text-to-speech run on the Pi, for Open WebUI and the assistant alike: no recording and no spoken reply leaves it. Open WebUI's chat on the local model sends nothing out either.
 

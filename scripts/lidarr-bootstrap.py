@@ -16,10 +16,12 @@ import xml.etree.ElementTree as ET
 
 import pilib
 from pilib import (
+    LIDARR,
     PROJECT_DIR,
     container_is_running,
     die,
     docker_curl_json,
+    lidarr_api_key,
     log,
     log_debug,
     service_enabled,
@@ -27,10 +29,8 @@ from pilib import (
 )
 
 LIDARR_CONTAINER = "pi-lidarr"
-LIDARR = "http://pi-lidarr:8686"
 PROWLARR_CONTAINER = "pi-prowlarr"
 PROWLARR = "http://pi-prowlarr:9696"
-ENV_FILE = PROJECT_DIR / "config" / "lidarr" / "lidarr.env"
 QB_ENV_FILE = PROJECT_DIR / "config" / "qbittorrent" / "qbittorrent.env"
 
 # download/ in qBittorrent's and Lidarr's mounts alike; Navidrome reads it.
@@ -158,9 +158,7 @@ def ensure_prowlarr_application(lidarr_key: str) -> None:
 
 
 def main() -> int:
-    key = pilib.read_env_value_from_file(ENV_FILE, "LIDARR__AUTH__APIKEY")
-    if not key:
-        die(f"no LIDARR__AUTH__APIKEY in {ENV_FILE}; lidarr-pre-start.sh writes it")
+    key = lidarr_api_key()
     if not wait_for_health(LIDARR_CONTAINER):
         die("Lidarr did not become healthy")
 
