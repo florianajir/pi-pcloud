@@ -161,9 +161,8 @@ get_env_value_clean() {
     unquote_env_value "$(get_env_value "$1")"
 }
 
-# Set one key of .env, or fail having changed nothing. Every script goes through
-# this: a `sed -i` on the file itself that dies midway can lose any other value
-# in it. `cp -p` carries the mode and owner over, and .env.tmp* is gitignored.
+# Set one key of .env, or fail having changed nothing. The copy sits beside the
+# file, where .env.tmp* is gitignored, so the rename that ends this is atomic.
 # The body is a subshell, so its cleanup trap leaves the caller's own alone.
 # Usage: set_env_value <KEY> <value>
 set_env_value() (
@@ -177,11 +176,10 @@ set_env_value() (
     tmp="$(mktemp "$ENV_FILE.tmp.XXXXXX")" || exit 1
     trap 'rm -f "$tmp"' EXIT
     trap 'exit 1' INT TERM
-    if ! cp -p "$ENV_FILE" "$tmp" ||
-        ! sed -i "s|^$key=.*|$key=$(sed_escape "$value")|" "$tmp"; then
+    sed "s|^$key=.*|$key=$(sed_escape "$value")|" "$ENV_FILE" >"$tmp" || {
         log_error "could not write $key to a copy of $ENV_FILE"
         exit 1
-    fi
+    }
     [ "$(read_env_value_from_file "$tmp" "$key")" = "$value" ] || {
         log_error "$key did not read back as written; $ENV_FILE is untouched"
         exit 1
@@ -193,9 +191,6 @@ set_env_value() (
         exit 1
     }
     mv "$tmp" "$ENV_FILE" || exit 1
-    safe_chmod 600 "$ENV_FILE"
-    # Root's mv would otherwise leave the file unreadable to the account that
-    # owns the checkout.
     fix_ownership "$ENV_FILE"
 )
 
@@ -609,6 +604,12 @@ run_script() {
 
 compose() {
     (cd "$PROJECT_DIR" && docker compose "$@")
+}
+
+# The render as JSON. It holds .env values: pipe it straight into a jq that keeps
+# names and paths. --no-env-resolution, or compose inlines each env_file as well.
+compose_render() {
+    compose config --format json --no-env-resolution 2>/dev/null
 }
 
 # The image compose runs <service> on, for a hook that starts a throwaway

@@ -758,11 +758,4 @@ contains "an @ word selects the shared hooks"       "$err" "HOOK homepage-widget
 lacks    "  still gated on their own service"       "$err" "HOOK grafana-bootstrap.sh"
 lacks    "  and only those it names"                "$err" "HOOK postgres-bootstrap.sh"
 
-run_only kavita post-start keep-going "kavita-oidc-bootstrap.sh pihole-bootstrap.sh"
-contains "a script name selects that hook"          "$err" "kavita bootstrap ran"
-contains "  an ungated one too"                     "$err" "HOOK pihole-bootstrap.sh"
-lacks    "  and not its service's others"           "$err" "HOOK kavita-library-bootstrap.sh"
-run_only "" post-start keep-going kavita-oidc-bootstrap.sh
-lacks    "  still gated on its service"             "$err" "kavita bootstrap ran"
-
 finish

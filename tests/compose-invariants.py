@@ -142,9 +142,15 @@ SKIP_DIRS = {".git", "data", "node_modules", "__pycache__"}
 # targets: the shared hooks scripts/services.sh runs on an enable or on any change.
 HOOK_MARKS = {"@enable", "@change"}
 
-# How a hook's source names each credential it can copy, by rotate-secret.sh target.
+# How a hook's source names each credential it can copy, by rotate-secret.sh
+# target. None: only the hooks of the service it belongs to read it.
 CREDENTIAL_READS = {
     "backrest-auth": r"BACKREST_AUTH_PASSWORD",
+    "beszel-token": None,
+    "n8n-runner": None,
+    "restic-s3": None,
+    "restic-usb": None,
+    "vaultwarden": None,
     "ntfy": r"NTFY_\w+_(?:PASSWORD|TOKEN)\b",
     "postgres-roles": r"postgres_role_password_dir|render_postgres_url|postgres-secrets",
     "qbittorrent": r"QBITTORRENT_PASSWORD",
@@ -807,12 +813,11 @@ def recreate_mapping_gaps(repo_dir, services):
     # A name that stopped being a service is a recreate that silently stops
     # happening, and nothing on the host would say so.
     for entry in sorted(lists["ALSO_RECREATE"]):
-        owner, _, others = entry.partition(":")
-        if not others:
-            messages.append(f"ALSO_RECREATE entry {entry} names nothing to recreate with it; "
-                            "the spelling is <service>:<service>[,<service>]")
+        pair = entry.split(":")
+        if len(pair) != 2:
+            messages.append(f"ALSO_RECREATE entry {entry} is not a <service>:<service> pair")
             continue
-        for name in [owner, *others.split(",")]:
+        for name in pair:
             if name not in services:
                 messages.append(f"ALSO_RECREATE names {name}, which is not a declared service")
 
@@ -908,17 +913,37 @@ def rotation_targets(repo_dir):
     return targets
 
 
-def rotation_mark_gaps(repo_dir):
+def hook_entries(repo_dir):
+    """run-hooks.sh's entries, as (gate words, script)."""
+    source = Path(repo_dir, "scripts/run-hooks.sh").read_text()
+    entries = re.findall(r"^(?:([a-z0-9,@-]+):)?([a-z0-9-]+\.(?:sh|py))$", source, re.M)
+    return [(gate.split(",") if gate else [], script) for gate, script in entries]
+
+
+def redis_dependency_gaps(services):
+    """A service handed the Redis password depends on redis, which is how
+    `make rotate-secret TARGET=redis-auth` finds the services to recreate."""
+    return [
+        f"{name} binds the Redis password without depending on redis, so a rotation leaves it on the old one"
+        for name, service in sorted(services.items())
+        if name != "redis"
+        and "redis" not in service["depends_on"]
+        and any(re.search(r"/redis[_-]password$", source) for source in service["bind_sources"])
+    ]
+
+
+def rotation_mark_gaps(repo_dir, targets):
     """Every hook that reads a rotated credential carries its target's mark.
 
     Without it a rotation leaves that hook's copy on the old value, and nothing
     says so until the consumer is refused. A `.sh` entry may only wrap the `.py`
     of the same name, so both are read.
     """
-    messages = []
-    source = Path(repo_dir, "scripts/run-hooks.sh").read_text()
-    targets = rotation_targets(repo_dir)
-    for gate, script in re.findall(r"^(?:([a-z0-9,@-]+):)?([a-z0-9-]+\.(?:sh|py))$", source, re.M):
+    messages = [
+        f"rotate-secret.sh's {target} is not in CREDENTIAL_READS: say there how a hook names it"
+        for target in sorted(targets.keys() - CREDENTIAL_READS.keys())
+    ]
+    for words, script in hook_entries(repo_dir):
         path = Path(repo_dir, "scripts", script)
         code = "".join(
             re.sub(r"^\s*#.*$", "", source_file.read_text(), flags=re.M)
@@ -926,14 +951,14 @@ def rotation_mark_gaps(repo_dir):
             if source_file.is_file()
         )
         for target, pattern in CREDENTIAL_READS.items():
-            if f"@{target}" in gate.split(",") or script in targets.get(target, ()):
+            if pattern is None or f"@{target}" in words or script in targets.get(target, ()):
                 continue
             if re.search(pattern, code) and (script, target) not in UNMARKED_READERS:
                 messages.append(f"{script} reads the {target} credential: its run-hooks.sh gate must carry @{target}")
     return messages
 
 
-def gate_gaps(repo_dir, services):
+def gate_gaps(repo_dir, services, targets):
     """Every gate names each profile that starts its service, and only profiles.
 
     A gate is what a run-hooks.sh entry or a systemd ExecCondition checks
@@ -948,10 +973,8 @@ def gate_gaps(repo_dir, services):
     """
     messages = []
     gates = []
-    source = Path(repo_dir, "scripts/run-hooks.sh").read_text()
-    marks = HOOK_MARKS | {f"@{target}" for target in rotation_targets(repo_dir)}
-    for gate, script in re.findall(r"^([a-z0-9,@-]+):([a-z0-9-]+\.(?:sh|py))$", source, re.M):
-        words = gate.split(",")
+    marks = HOOK_MARKS | {f"@{target}" for target in targets}
+    for words, script in hook_entries(repo_dir):
         for mark in sorted({word for word in words if word.startswith("@")} - marks):
             messages.append(f"{script} gates on {mark}, which is not one of {', '.join(sorted(marks))}")
         profiles = [word for word in words if not word.startswith("@")]
@@ -1091,7 +1114,12 @@ def main():
     for message in recreate_mapping_gaps(repo_dir, services):
         report("RECREATE", message)
 
-    for message in [*gate_gaps(repo_dir, services), *rotation_mark_gaps(repo_dir)]:
+    targets = rotation_targets(repo_dir)
+    for message in [
+        *gate_gaps(repo_dir, services, targets),
+        *rotation_mark_gaps(repo_dir, targets),
+        *redis_dependency_gaps(services),
+    ]:
         report("GATE", message)
 
     for message in script_image_pins(repo_dir, services):

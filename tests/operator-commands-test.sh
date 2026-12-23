@@ -41,7 +41,6 @@ case "$*" in
         ;;
     *"headscale preauthkeys list -o json") echo '[{"id":7}]' ;;
     *"nodes delete --identifier 1 --force") [ -z "${FAIL_DELETE:-}" ] ;;
-    "compose config --services") printf '%s\n' ${STUB_SERVICES-} ;;
     "compose config --format json --no-env-resolution") printf '%s\n' "${STUB_RENDER-}" ;;
     "compose up -d"*) [ -z "${FAIL_UP:-}" ] ;;
 esac
@@ -212,6 +211,7 @@ STUB
 cat >"$ROT/scripts/run-hooks.sh" <<'STUB'
 #!/bin/sh
 echo "run-hooks $*" >>"$CALLS"
+[ -z "${FAIL_HOOKS:-}" ] || exit 1
 [ "$1" != pre-start ] || printf 'TOKEN=new\n' >"$(dirname "$0")/../config/shelfmark/shelfmark.env"
 STUB
 mkdir -p "$ROT/config/shelfmark" "$ROT/config/authelia"
@@ -219,7 +219,7 @@ printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nUPTIME_KUMA_ADMIN_PASS
     >"$ROT/config/ntfy/ntfy.env"
 printf 'TOKEN=old\n' >"$ROT/config/shelfmark/shelfmark.env"
 printf 'KEY=same\n' >"$ROT/config/authelia/authelia.env"
-# The services loading an env file, as the compose render lists them.
+# The enabled services, as the compose render lists them.
 STUB_RENDER="$(jq -nc --arg root "$ROT/config" '{services: {
     ntfy: {env_file: [{path: "\($root)/ntfy/ntfy.env"}]},
     backrest: {env_file: [{path: "\($root)/ntfy/ntfy.env"}]},
@@ -229,24 +229,24 @@ STUB_RENDER="$(jq -nc --arg root "$ROT/config" '{services: {
     "immich-server": {depends_on: {redis: {}, postgres: {}}},
     n8n: {env_file: [{path: "\($root)/n8n/n8n.env"}], depends_on: {postgres: {}}},
     "n8n-runners": {env_file: [{path: "\($root)/n8n/n8n.env"}]},
-    dockhand: {}}}')"
+    redis: {}}}')"
 export STUB_RENDER
 
-run env FAIL_UP=1 STUB_SERVICES="ntfy backrest dockhand shelfmark" sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
+run env FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 ok "an ntfy rotation that cannot recreate fails" "$rc" 1
 ok "  and puts the old credentials back" "$(cat "$ROT/config/ntfy/ntfy.env")" \
     "$(printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nUPTIME_KUMA_ADMIN_PASSWORD=kept')"
 ok "  the publisher's own copy too" "$(cat "$ROT/config/shelfmark/shelfmark.env")" "TOKEN=old"
-find "$ROT" -name '*.rotate-secret.bak' -delete
+ok "  leaving no other copy of them" "$(find "$ROT" -name '*.rotate-secret.bak' | wc -l | tr -d ' ')" 0
 
-run env STUB_SERVICES="ntfy backrest dockhand shelfmark authelia" sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
+run env sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 ok "an ntfy rotation succeeds" "$rc" 0
 ok "  hands the hook a file without the publisher credentials" \
     "$(cat "$ROT/config/ntfy/ntfy.env.seen")" "UPTIME_KUMA_ADMIN_PASSWORD=kept"
 contains "  re-runs the pre-start hooks that hand a credential over" "$calls" \
     "run-hooks pre-start blocking --only @ntfy"
-ok "  recreates the enabled services whose env file changed, nothing else, pulling nothing" \
-    "$(grep 'compose up' "$CALLS")" "docker compose up -d --no-deps --pull=never ntfy backrest shelfmark"
+ok "  recreates the services whose env file changed, nothing else, pulling nothing" \
+    "$(grep 'compose up' "$CALLS")" "docker compose up -d --no-deps --pull=never ntfy backrest uptime-kuma shelfmark"
 contains "  then re-runs the post-start ones" "$calls" \
     "run-hooks post-start keep-going --only @ntfy"
 ok "  and keeps no backup of the old credentials" \
@@ -259,7 +259,7 @@ printf 'TOKEN=new\n' >"$(dirname "$0")/../config/n8n/n8n.env"
 STUB
 mkdir -p "$ROT/config/n8n"
 printf 'TOKEN=old\n' >"$ROT/config/n8n/n8n.env"
-run env STUB_SERVICES="n8n n8n-runners shelfmark" sh "$ROT/scripts/rotate-secret.sh" n8n-runner --yes
+run env sh "$ROT/scripts/rotate-secret.sh" n8n-runner --yes
 ok "an n8n-runner rotation succeeds" "$rc" 0
 ok "  and recreates the services that load its env file" \
     "$(grep 'compose up' "$CALLS")" "docker compose up -d --no-deps --pull=never n8n n8n-runners"
@@ -274,17 +274,20 @@ secrets="$(dirname "$0")/../data/authelia-config/secrets"
 mkdir -p "$secrets"
 echo new >"$secrets/redis_password"
 STUB
-run env PATH="$WORK/root-bin:$PATH" STUB_SERVICES="redis authelia immich-server n8n shelfmark" \
-    sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
+run env PATH="$WORK/root-bin:$PATH" sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
 ok "a redis-auth rotation succeeds" "$rc" 0
 ok "  recreates redis, re-runs the hooks that copy the password, then recreates what depends on redis" \
     "$(grep -e 'compose up' -e run-hooks "$CALLS")" "docker compose up -d --force-recreate redis
 run-hooks pre-start blocking --only @redis-auth
 docker compose up -d --force-recreate authelia immich-server"
 
-run env PATH="$WORK/root-bin:$PATH" STUB_RENDER="" STUB_SERVICES="redis authelia" \
-    sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
-ok "a redis-auth rotation that cannot list what depends on redis is refused" "$rc" 1
+echo old >"$ROT/data/authelia-config/secrets/redis_password"
+run env PATH="$WORK/root-bin:$PATH" FAIL_HOOKS=1 sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
+ok "a redis-auth rotation failing once redis has the new password fails" "$rc" 1
+ok "  and keeps it" "$(cat "$ROT/data/authelia-config/secrets/redis_password")" new
+
+run env PATH="$WORK/root-bin:$PATH" STUB_RENDER="" sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
+ok "a rotation that cannot render the compose files is refused" "$rc" 1
 lacks "  before it changes anything" "$calls" "compose up"
 
 finish

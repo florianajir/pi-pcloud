@@ -21,8 +21,8 @@
 # a failure like tolerant, then exits 1 and prints the failed hooks on stdout,
 # for scripts/services.sh to end its report on; hooks write to stderr.
 #
-# --only runs just the entries whose gate or script is one of the words given,
-# still in this file's order and still gated: services.sh passes the services
+# --only runs just the entries whose gate holds one of the words given, still in
+# this file's order and still gated: services.sh passes the services
 # `make enable`, `make disable` and `make config` start or reconfigure,
 # rotate-secret.sh the mark of the credential it rotated. --dry-run,
 # which services.sh passes under its own DRY_RUN=1, names each hook that would
@@ -219,13 +219,9 @@ for entry in $list; do
             ;;
     esac
     # gated_on: the services the gate names, comma-separated as
-    # run-if-enabled.sh takes them; picked: whether --only names the script or
-    # a gate word.
+    # run-if-enabled.sh takes them; picked: whether --only names one of its words.
     gated_on=""
     picked=no
-    case " $only " in
-        *" $script "*) picked=yes ;;
-    esac
     IFS=,
     for word in $gate; do
         case " $only " in

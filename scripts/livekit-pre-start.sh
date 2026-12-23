@@ -6,7 +6,7 @@
 # One generated secret under the names each reader takes: Tuwunel's
 # [global.livekit] settings from the environment (it has no *_file variant),
 # LiveKit's "key: secret" pairs from LIVEKIT_KEYS. Tuwunel loads this file too,
-# as an env_file, so changed-services.sh recreates it with LiveKit.
+# so `up -d` recreates both when it changes.
 #
 # A pre-start hook (scripts/run-hooks.sh). Idempotent.
 

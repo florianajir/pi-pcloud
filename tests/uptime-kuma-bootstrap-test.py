@@ -3,15 +3,12 @@
 filed under (a container it cannot place gets no monitor), and which login path
 it takes on the events Uptime Kuma announces."""
 
-import json
-import os
-import subprocess
 import sys
 import tempfile
 import types
 from pathlib import Path
 
-from testlib import ROOT, check, exit_and_stderr, finish, load_script
+from testlib import ROOT, check, exit_and_stderr, finish, load_script, rendered_compose
 
 
 class FakeClient:
@@ -65,17 +62,7 @@ def check_container_services():
 
 def check_container_services_of_the_stack():
     """The line parser finds the containers compose renders."""
-    compose = ["docker", "compose", "--env-file", "/dev/null", "-f", str(ROOT / "compose.yaml")]
-    render = subprocess.run(
-        [*compose, "config", "--format", "json", "--no-env-resolution"],
-        env={**os.environ, "COMPOSE_PROFILES": "all", "DATA_LOCATION": "/nonexistent/uptime-kuma-test"},
-        capture_output=True,
-        text=True,
-    )
-    check(render.returncode == 0, f"compose.yaml renders: {render.stderr}")
-    if render.returncode != 0:
-        return
-    services = json.loads(render.stdout)["services"]
+    services = rendered_compose("all")["services"]
     rendered = {spec["container_name"]: name for name, spec in services.items() if "container_name" in spec}
     parsed = bootstrap.container_services_from_compose(str(ROOT))
     check(bool(rendered), "the render names containers")

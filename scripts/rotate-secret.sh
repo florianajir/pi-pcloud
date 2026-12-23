@@ -16,8 +16,7 @@
 #     its nightly database backup would have failed silently.
 #
 # So each target below states its source of truth and a check that proves the
-# rotation reached its consumers, which it finds where they are declared instead
-# of naming them (see Consumers). --check runs those checks alone, which also
+# rotation reached its consumers. --check runs those checks alone, which also
 # catches drift that no rotation caused.
 #
 # Usage: sh scripts/rotate-secret.sh <target> [--yes] [--check]
@@ -68,7 +67,7 @@ Targets:
   redis-auth      the shared Redis password      -> the secrets dir, valkey's included
                                                     conf, every service using Redis
   postgres-roles  Postgres roles with a password -> the secrets dir, each role and
-                  of their own (vaultwarden)        the service named after it
+                  of their own                      the service named after it
 
 Options:
   --check   report drift between a secret and its consumers; change nothing
@@ -116,7 +115,9 @@ restore_backups() {
     printf '%s' "$BACKED_UP" | while IFS= read -r _rb; do
         [ -n "$_rb" ] || continue
         [ -e "${_rb}${BACKUP_SUFFIX}" ] || continue
-        cp -a "${_rb}${BACKUP_SUFFIX}" "$_rb" && log "restored $_rb"
+        cp -a "${_rb}${BACKUP_SUFFIX}" "$_rb" || continue
+        rm -f "${_rb}${BACKUP_SUFFIX}"
+        log "restored $_rb"
     done
 }
 
@@ -161,29 +162,26 @@ run_post_start_consumers() {
         log_warn "${_failed:-a post-start hook} failed; what it configures may still hold the old credential"
 }
 
-# --no-env-resolution keeps the env files' paths, which compose otherwise inlines.
-compose_render() {
-    compose config --format json --no-env-resolution 2>/dev/null
+# The enabled services, what they load and what they depend on, read once per
+# rotation: "service <name>", "loads <name> <path>", "needs <name> <service>".
+STACK=""
+read_stack() {
+    STACK="$(compose_render | jq -r '.services // {} | to_entries[] | .key as $name
+        | "service \($name)",
+          ((.value.env_file // [])[] | "loads \($name) \(.path? // .)"),
+          ((.value.depends_on // {} | keys[]) | "needs \($name) \(.)")')" || STACK=""
+    [ -n "$STACK" ] || die "could not render the compose files; nothing was changed"
 }
 
-# Every enabled service with each env file it loads, as "<service> <path>".
-env_file_loads() {
-    compose_render | jq -r '.services // {} | to_entries[] | .key as $name
-        | (.value.env_file // [])[] | (.path? // .) | "\($name) \(.)"'
-}
-
-# Every enabled service that depends on <service>, on one line.
-dependents_of() {
-    compose_render | jq -r --arg on "$1" '[.services // {} | to_entries[]
-        | select(.value.depends_on // {} | has($on)) | .key] | join(" ")'
+# Usage: stack <service|loads|needs> - those lines, without the word
+stack() {
+    printf '%s\n' "$STACK" | sed -n "s/^$1 //p"
 }
 
 # Every env file an enabled service loads: a pre-start consumer may copy the
 # credential into any of them, and a failure has to put them all back.
 backup_env_files() {
-    _loaded="$(env_file_loads | cut -d' ' -f2- | sort -u)"
-    [ -n "$_loaded" ] || die "the compose render shows no service loading an env file"
-    for _own in $_loaded; do
+    for _own in $(stack loads | cut -d' ' -f2 | sort -u); do
         backup_path "$_own"
     done
 }
@@ -199,7 +197,7 @@ changed_since_backup() {
 # Only the services loading a changed env file, from the images already there: a
 # rotation must not apply a pending image or spec change elsewhere.
 recreate_env_file_readers() {
-    _recreate="$(env_file_loads | CHANGED="$(changed_since_backup)" awk '
+    _recreate="$(stack loads | CHANGED="$(changed_since_backup)" awk '
         BEGIN { n = split(ENVIRON["CHANGED"], files, "\n"); for (i = 1; i <= n; i++) hit[files[i]] = 1 }
         hit[$2] && !seen[$1]++ { print $1 }')"
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
@@ -240,10 +238,6 @@ backrest_config_patch() {
     fix_ownership "$BACKREST_CONFIG"
 }
 
-enabled_services() {
-    compose config --services 2>/dev/null
-}
-
 recreate_enabled() {
     # `compose up -d <svc>` STARTS a service whose profile is not selected, which
     # would quietly re-enable something the operator turned off. Only touch what
@@ -266,9 +260,8 @@ recreate_enabled() {
     done
     _wanted=""
     _skipped=""
-    _enabled="$(enabled_services)"
     for _svc in "$@"; do
-        if printf '%s\n' "$_enabled" | grep -qx "$_svc"; then
+        if stack service | grep -qx "$_svc"; then
             _wanted="$_wanted $_svc"
         else
             _skipped="$_skipped $_svc"
@@ -594,10 +587,6 @@ rotate_redis_auth() {
     _conf="$(resolve_data_location_path)/redis/redis-auth.conf"
     _copy="$(resolve_data_location_path)/redis/redis-password"
 
-    _clients="$(dependents_of redis)"
-    [ -n "$_clients" ] || die "the compose render shows no service depending on redis"
-
-    backup_env_files
     backup_path "$_dir/redis_password"
     backup_path "$_conf"
     backup_path "$_copy"
@@ -609,11 +598,15 @@ rotate_redis_auth() {
     # enforcing the old password. The hook above has already done this when redis
     # was running; this is the profile-aware pass that also covers it being down.
     recreate_enabled --force redis || fail "could not recreate redis"
+    # Redis enforces the new password from here on, so the old files would lock
+    # every client out: a later failure is fixed by running this target again.
+    ROLLBACK_ENABLED=0
     run_pre_start_consumers
     # --force: most clients read the password from a bind-mounted file, which
     # leaves their service definition unchanged.
-    # shellcheck disable=SC2086  # deliberate word splitting into a service list
-    recreate_enabled --force $_clients || fail "could not recreate the Redis clients: $_clients"
+    # shellcheck disable=SC2046  # deliberate word splitting into a service list
+    recreate_enabled --force $(stack needs | sed -n 's/ redis$//p') ||
+        fail "could not recreate the Redis clients"
 }
 
 rotate_n8n_runner() {
@@ -817,7 +810,7 @@ rotate_qbittorrent() {
 
 rotate_ntfy() {
     _nf="${PROJECT_DIR}/config/ntfy/ntfy.env"
-    env_file_loads | grep -q " $_nf\$" ||
+    stack loads | grep -q " $_nf\$" ||
         die "the compose render shows no service loading the ntfy credentials"
     backup_env_files
     # Drop only the ntfy credentials, never the whole file. ntfy-pre-start.sh also
@@ -862,6 +855,7 @@ fi
 
 log "=== rotating $TARGET ==="
 confirm
+read_stack
 "rotate_$TARGET_FN"
 drop_backups
 log "$TARGET: rotated and verified"

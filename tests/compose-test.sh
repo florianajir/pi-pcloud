@@ -358,6 +358,12 @@ reports() {
     check "$1 (the checker reported nothing)" [ "$_hits" -gt 0 ]
 }
 
+redis_out="$(printf '%s' '{"services": {"cache-user": {"image": "x:1", "volumes": [
+  {"type": "bind", "source": "/srv/redis/redis-password", "target": "/run/x"}]}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")"
+ok "a service handed the Redis password without depending on redis is reported" \
+    "$(printf '%s\n' "$redis_out" | grep -c '^GATE cache-user binds the Redis password without depending on redis')" 1
+
 # An @ word run-hooks.sh does not define is a hook make enable, disable and
 # config never run, so a tree with one misspelt must be reported.
 marked="$(fixture_tree)"

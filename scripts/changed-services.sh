@@ -111,10 +111,8 @@ bind-sources.py update-check.py'
 # later must still recreate postgres, so only the one file is exempt.
 FIRST_INIT_CONFIG='postgres/init-databases.sh'
 
-# Containers a recreate has to drag along that the render cannot show, spelled
-# <service>:<also>[,<also>]. The ones it can show are read off it below. Kept in
-# the same greppable shape as the lists above so tests/compose-invariants.py can
-# read every exception from one place.
+# Containers a recreate has to drag along that the render cannot show, one
+# <service>:<also> pair per word. The ones it can show are read off it below.
 #
 #   - a client that does not reconnect. Authelia, Immich and Nextcloud rebuild
 #     their Redis connection when the server comes back; aiometadata's does
@@ -135,15 +133,6 @@ in_words() {
         [ "$_word" = "$1" ] && return 0
     done
     return 1
-}
-
-# The services ALSO_RECREATE names for <service>, or nothing.
-also_recreated() {
-    for _entry in $ALSO_RECREATE; do
-        case "$_entry" in
-            "$1":*) printf '%s' "${_entry#*:}" | tr ',' ' ' ;;
-        esac
-    done
 }
 
 # The service a script belongs to, by longest name prefixing it, so
@@ -179,7 +168,11 @@ with_coupled() {
     printf '%s' "$1"
     readers_of "config/$1"
     readers_of "service:$1"
-    printf ' %s' "$(also_recreated "$1")"
+    for _entry in $ALSO_RECREATE; do
+        case "$_entry" in
+            "$1":*) printf ' %s' "${_entry#*:}" ;;
+        esac
+    done
 }
 
 # --- resolve ----------------------------------------------------------------
@@ -200,12 +193,12 @@ changed="$(git -C "$PROJECT_DIR" diff --name-only "$rev_a" "$rev_b" -- config/ s
 # One render of every service, which jq reduces to names and paths before
 # anything keeps it: `service <name>`, `<reader> <path>` for a config/ or
 # scripts/ file it reads, `<reader> service:<target>` for a network namespace
-# it joins. --no-env-resolution, or compose inlines each env_file's values.
-# stderr dropped: compose warns once per unset variable, and `make update` calls
-# this before check-env has necessarily been satisfied. An actual failure still
-# surfaces, as the empty list the guard below refuses.
+# it joins.
+# compose_render drops stderr: compose warns once per unset variable, and `make
+# update` calls this before check-env has necessarily been satisfied. An actual
+# failure still surfaces, as the empty list the guard below refuses.
 # shellcheck disable=SC2016 # a jq program, not a shell expansion
-RENDER="$(COMPOSE_PROFILES=all compose config --format json --no-env-resolution 2>/dev/null |
+RENDER="$(COMPOSE_PROFILES=all compose_render |
     jq -r --arg root "$PROJECT_DIR/" '
         .services // {} | to_entries[] | .key as $name | .value as $service
         | "service \($name)",

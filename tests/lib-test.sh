@@ -267,7 +267,7 @@ contains "  naming the fix"               "$(cat "$WORK/said")" "ABSENT is missi
 
 # Another writer landing between the copy and the rename.
 ok "a file changed meanwhile is refused"  "$(
-    cp() { command cp "$@" && echo 'LANDED=1' >>"$ENV_FILE"; }
+    read_env_value_from_file() { echo 'LANDED=1' >>"$ENV_FILE"; echo new; }
     set_value TARGET new
 )" 1
 ok "  keeping what the other one wrote"   "$(cat "$ENV_FILE")" "$(cat "$WORK/before"; echo LANDED=1)"
