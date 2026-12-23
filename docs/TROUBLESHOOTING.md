@@ -120,6 +120,16 @@ Uptime Kuma's `dns resolution` monitor watches this chain ([Monitoring](MONITORI
 
 To get through it in one go, raise `mem_limit` to `8g` and `GOMEMLIMIT` to `6400MiB`, run `docker compose up -d stremthru`, wait until the `imdb_torrent` table in `stremthru.db` stops growing, then put both values back. Do not restart it meanwhile: `parse-torrent` runs every 5 minutes and not at startup. Budget about 5 GB for the volume, all re-downloadable and not backed up.
 
+## Downloads
+
+**Gluetun restarts its VPN several times before the tunnel holds.** The log repeats `startup check: all check tries failed`, with DNS lookups timing out. Usually the servers it draws no longer exist, and the lookup is only the first request lost in a dead tunnel. The list refreshes itself after a day of uptime. To do it at once, for the next start, run this when the tunnel is up:
+
+```bash
+docker exec pi-gluetun /gluetun-entrypoint update -enduser -providers <VPN_SERVICE_PROVIDER>
+```
+
+If no server ever answers, check the credentials in `config/gluetun/gluetun.env` instead.
+
 ## Books and audiobooks
 
 **Shelfmark finds nothing on Direct Download.** Check **Settings → Mirrors**. The stack seeds one mirror (`AA_MIRROR_URL` in `scripts/shelfmark-settings-bootstrap.sh`), into an empty list only, so replace it in the UI when it stops working. A search that stays empty while the log shows it running is usually the challenge solve, which takes a couple of minutes cold.
