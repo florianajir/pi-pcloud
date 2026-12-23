@@ -1,8 +1,8 @@
 #!/bin/sh
 # Bootstrap Prowlarr (idempotent):
 #   1. register qBittorrent as a download client (best-effort, only warns)
-#   2. point a health/update notification at ntfy (fails if Prowlarr refuses it,
-#      so `rotate-secret.sh ntfy` can report the password it left behind)
+#   2. point a health/update notification at ntfy (fails when it cannot, so
+#      `rotate-secret.sh ntfy` can report the password it left behind)
 # Every call runs inside the Prowlarr container: qBittorrent is gluetun:8080 and
 # the Prowlarr API localhost:9696. The API key is read straight from config.xml
 # (rendered by prowlarr-pre-start.sh). A post-start hook, so it runs after
@@ -181,15 +181,12 @@ ensure_download_client() {
     esac
 }
 
-# Prowlarr's Ntfy notification as this stack wants it, from the one on stdin:
-# the schema's template or the stored one.
+# The notification on stdin (the schema's template or the stored one) as this
+# stack wants it. The password stays out of argv, as in ensure_download_client.
 #
-# onGrab stays off: a "grab" is any hit on /api/v1/indexer/{id}/download, and
-# AIOStreams' scraper calls it once per result to read an infoHash out of the
-# .torrent - enough to empty Prowlarr's ntfy bucket and drop health alerts with
-# 42901. Shelfmark and qBittorrent announce the real ones.
-#
-# The password through the environment, not --arg, as in ensure_download_client.
+# onGrab stays off: AIOStreams' scraper triggers one "grab" per search result to
+# read its infoHash, enough to exhaust Prowlarr's ntfy quota and drop health
+# alerts. Shelfmark and qBittorrent announce the real ones.
 # Usage: ntfy_notification <password>
 ntfy_notification() {
     PX_NTFY_PASSWORD="$1" jq -c \
@@ -251,9 +248,9 @@ main() {
     container_is_running "$PROWLARR_CONTAINER" || { log "Prowlarr not running, skipping"; return 0; }
 
     KEY="$(get_api_key)"
-    [ -n "$KEY" ] || { log_warn "could not read Prowlarr API key from config.xml"; return 0; }
+    [ -n "$KEY" ] || { log_error "could not read Prowlarr API key from config.xml"; return 1; }
 
-    wait_for_prowlarr || return 0
+    wait_for_prowlarr || return 1
 
     ensure_download_client
     ensure_ntfy_notification
