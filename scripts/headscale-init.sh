@@ -150,9 +150,9 @@ connect_tailscale_if_needed() {
     # containerboot has already applied the service's TS_EXTRA_ARGS, and
     # `tailscale up` refuses to log in if any of those flags is left out.
     # Without --timeout it would hold every later hook until TS_BOOT_TIMEOUT.
-    docker exec pi-tailscale sh -c \
-        'tailscale up $TS_EXTRA_ARGS --timeout=2m --hostname="$TS_HOSTNAME" --auth-key="$1"' \
-        sh "$key"
+    # The key goes in on stdin: any local account can read a command line.
+    printf '%s' "$key" | docker exec -i pi-tailscale sh -c \
+        'tailscale up $TS_EXTRA_ARGS --timeout=2m --hostname="$TS_HOSTNAME" --auth-key=file:/dev/stdin'
 
     if docker exec pi-tailscale tailscale status --peers=false >/dev/null 2>&1; then
         log "Tailscale bootstrap successful"
