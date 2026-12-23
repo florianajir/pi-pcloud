@@ -283,6 +283,7 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `${DATA_LOCATION}/tuwunel-secrets/` | The registration shared secret, worth an admin token on the homeserver | `tuwunel-pre-start.sh` |
 | `${DATA_LOCATION}/openclaw/secrets/forgejo_token` | The assistant bot's `write:repository` token, mounted only into the throwaway container that syncs its repositories: the agent holds no Forgejo credential | `openclaw-sync.py` |
 | `${DATA_LOCATION}/digarr/digarr.env` | The key that encrypts the credentials in digarr's database, never rotated and backed up beside its dump; the password of its `pi-pcloud` account; the OIDC client secret | `digarr-pre-start.sh` |
+| `${DATA_LOCATION}/qbittorrent/ntfy-authorization` | qBittorrent's ntfy token, for the command it runs on each completed torrent | `qbittorrent-bootstrap.sh` |
 | `config/homepage/secrets/` | Widget API keys | `homepage-pre-start.sh`, `homepage-widgets-bootstrap.sh` |
 | `config/lldap/lldap.env` | `LLDAP_JWT_SECRET` | `lldap-pre-start.sh` |
 | `config/livekit/livekit.env` | The API secret LiveKit and Tuwunel share | `livekit-pre-start.sh` |
@@ -317,6 +318,8 @@ The rendered Headscale and Headplane configs (each holding its OIDC client secre
 **How a secret reaches its container.** As a read-only file mount, a `*_FILE` variable, or a value the hook writes into the service's own configuration (Kavita's `appsettings.json`, Shelfmark's `plugins/security.json`) or pushes through its API (Audiobookshelf). Open WebUI, FreshRSS and Homepage have no `*_FILE` variant and read theirs from a mounted file in an entrypoint wrapper. A value in an `env_file` shows in `docker inspect`: for OIDC client secrets that is AIOStreams, AIOMetadata and digarr (environment-only upstream) and Agentgateway (distroless). Whoever can run `docker inspect` already controls every container.
 
 **A file that carries a secret is `0600` from creation.** lib.sh's `write_secret_file` renders into a `mktemp` file and moves it into place, so no secret ever sits in a world-readable file between a write and a `chmod`.
+
+**An API key or a token in a request header is not on a command line**, which any local account can read in the process table: the hooks hand curl its headers on stdin or through a file descriptor.
 
 **A few secrets are `0644`, each inside a `0700` directory**, because a non-root uid in the container reads them while the hook runs as root under systemd and as the project owner under `make update`, and no single owner suits both: `oidc_grafana_secret.txt` (Grafana, uid 472), the two files under `${DATA_LOCATION}/redis` (Valkey, uid 999; Nextcloud's `www-data` re-reads the password), the Homepage widget keys (also read by Grafana's [API panels](MONITORING.md#panels-that-read-a-services-api)) and the Postgres role passwords (uid 999). The authoritative copy of the Redis password stays `0600`.
 

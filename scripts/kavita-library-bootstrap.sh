@@ -18,7 +18,7 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 
 KAVITA_CONTAINER="${KAVITA_CONTAINER:-pi-kavita}"
-API="http://localhost:5000/api"
+API="http://$KAVITA_CONTAINER:5000/api"
 
 # name, LibraryType, folders (container paths), FileTypeGroup ids, MetadataProvider.
 # LibraryType: Manga=0, Comic=1, Book=2, Images=3, LightNovel=4, ComicVine=5.
@@ -57,15 +57,16 @@ DESIRED_LIBRARIES='[
   {"name":"Magazines","type":1,"folders":["/magazines"],"fileGroupTypes":[1,2,3,4],"metadataProvider":2,"allowMetadataMatching":false,"enableMetadata":false}
 ]'
 
+# Usage: kv_curl <path> [curl args...]
 kv_curl() {
-    docker exec "$KAVITA_CONTAINER" curl -sS "$@"
+    local path="$1"
+    shift
+    docker_curl_raw -sS -H "Authorization: Bearer $TOKEN" "$@" "$API/$path"
 }
 
 # kv_post <path>; JSON body on stdin. Echoes the HTTP status code.
 kv_post() {
-    docker exec -i "$KAVITA_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-        --data @- "$API/$1"
+    kv_curl "$1" -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data @-
 }
 
 # The create and update endpoints take the same DTO; only "id" differs, and update
@@ -100,7 +101,7 @@ library_payload() {
 
 ensure_libraries() {
     local existing="" desired="" name="" current="" id="" code="" drift="" excludes=""
-    existing="$(kv_curl -H "Authorization: Bearer $TOKEN" "$API/Library/libraries" 2>/dev/null)"
+    existing="$(kv_curl Library/libraries 2>/dev/null)"
     printf '%s' "$existing" | jq -e 'type == "array"' >/dev/null 2>&1 || {
         log_warn "could not list Kavita libraries; skipping"
         return 0
@@ -149,13 +150,13 @@ ensure_libraries() {
 # is invisible to them until it is added.
 ensure_oidc_default_libraries() {
     local settings="" ids="" updated="" code=""
-    settings="$(kv_curl -H "Authorization: Bearer $TOKEN" "$API/Settings" 2>/dev/null)"
+    settings="$(kv_curl Settings 2>/dev/null)"
     printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1 || {
         log_warn "could not read Kavita settings; skipping OIDC default libraries"
         return 0
     }
 
-    ids="$(kv_curl -H "Authorization: Bearer $TOKEN" "$API/Library/libraries" 2>/dev/null \
+    ids="$(kv_curl Library/libraries 2>/dev/null \
         | jq -c '[.[].id] | sort')"
     [ -n "$ids" ] || return 0
 

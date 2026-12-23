@@ -1180,11 +1180,29 @@ docker_curl_resolve() {
 }
 
 # docker_curl without -fsS, for a caller that reads an error status itself.
+#
+# Every -H reaches curl through a file descriptor: argv is in the host's process
+# table, where any local `ps` would read the key or token in one. Not through
+# stdin, which is the request body's. Mirrored in pilib.py.
 docker_curl_raw() {
-    local _resolve=""
+    local _resolve="" _headers="" _left="$#"
     _resolve="$(docker_curl_resolve "$@")" || return 6
+    while [ "$_left" -gt 0 ]; do
+        if [ "$1" = -H ]; then
+            _headers="${_headers:+$_headers
+}$2"
+            shift 2
+            _left=$((_left - 2))
+        else
+            set -- "$@" "$1"
+            shift
+            _left=$((_left - 1))
+        fi
+    done
     # shellcheck disable=SC2086  # flag pairs, split on purpose; none holds whitespace
-    curl $CURL_TIMEOUTS $_resolve "$@"
+    curl $CURL_TIMEOUTS $_resolve ${_headers:+-H @/dev/fd/3} "$@" 3<<EOF
+$_headers
+EOF
 }
 
 docker_curl() {

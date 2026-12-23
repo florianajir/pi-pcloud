@@ -459,20 +459,25 @@ def _run_curl(cmd: list[str], stdin: str, timeout: float) -> subprocess.Complete
 def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str:
     """One curl call to a service on DOCKER_CURL_NETWORK; returns stdout.
 
-    A request body is passed on stdin (`--data @-`), never as `-d <payload>`:
-    argv is in the host's process table, where any local `ps` can read it for
-    the length of the call. Every payload this stack sends carries a credential
-    somewhere (a password, an OIDC client secret, an ntfy webhook URL with its
-    password in the userinfo), so there is no variant of this helper that takes
-    a body on the command line.
+    The body and every `-H` go in as a config on stdin, never on the command
+    line: argv is in the host's process table, where any local `ps` can read it
+    for the length of the call, and most of them carry a credential (a password,
+    an OIDC client secret, an API key, a session token).
     """
-    cmd = ["curl", "-fsS", *CURL_TIMEOUTS, *curl_resolve_flags(args)]
+    cmd = ["curl", "-fsS", *CURL_TIMEOUTS, *curl_resolve_flags(args), "--config", "-"]
+    config = []
+    remaining = iter(args)
+    for arg in remaining:
+        if arg == "-H":
+            config.append(f"header = {curl_config_value(next(remaining))}")
+        else:
+            cmd.append(arg)
     if body is not None:
-        cmd += ["--data", "@-"]
-    cmd += list(args)
+        # data-raw, not data: a body starting with @ is not a file name.
+        config.append(f"data-raw = {curl_config_value(body)}")
 
     try:
-        proc = _run_curl(cmd, body if body is not None else "", timeout)
+        proc = _run_curl(cmd, "\n".join(config) + "\n", timeout)
     except subprocess.TimeoutExpired as exc:
         raise CurlError(cmd, -1, "curl did not return") from exc
     except OSError as exc:

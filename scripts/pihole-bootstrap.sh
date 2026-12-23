@@ -62,8 +62,12 @@ dit.whatsapp.net
 "
 
 # Inside the container: it ships curl, and there is no network hop to reach.
+# The session goes in on stdin: argv is in the host's process table.
+# Usage: pihole_curl <sid> <curl args...>
 pihole_curl() {
-    docker exec "$PIHOLE_CONTAINER" curl -sS "$@"
+    local sid="$1"
+    shift
+    printf 'sid: %s\n' "$sid" | docker exec -i "$PIHOLE_CONTAINER" curl -sS -H @- "$@"
 }
 
 # The body is built with jq and piped in on stdin, so the password appears
@@ -92,7 +96,7 @@ get_session() {
 # Usage: present_entries <sid> <endpoint> <jq filter>
 present_entries() {
     local json=""
-    json="$(pihole_curl -f -H "sid: $1" "$PIHOLE_API/$2")" || return 1
+    json="$(pihole_curl "$1" -f "$PIHOLE_API/$2")" || return 1
     printf '%s' "$json" | jq -r "$3"
 }
 
@@ -102,11 +106,10 @@ add_list() {
     local url="$2"
     local response http_code
     # type=block must be a query param, not in the JSON body
-    response=$(pihole_curl \
+    response=$(pihole_curl "$sid" \
         -w "\n%{http_code}" \
         -X POST \
         -H "Content-Type: application/json" \
-        -H "sid: $sid" \
         -d "$(jq -nc --arg a "$url" '{address: $a, comment: "firebog", enabled: true}')" \
         "$PIHOLE_API/lists?type=block" 2>&1)
     http_code=$(printf '%s' "$response" | tail -1)
@@ -123,12 +126,11 @@ add_allow() {
     local sid="$1"
     local domain="$2"
     local http_code
-    http_code=$(pihole_curl \
+    http_code=$(pihole_curl "$sid" \
         -o /dev/null \
         -w "%{http_code}" \
         -X POST \
         -H "Content-Type: application/json" \
-        -H "sid: $sid" \
         -d "$(jq -nc --arg d "$domain" '{domain: $d, comment: "click-redirect allow", enabled: true, groups: [0]}')" \
         "$PIHOLE_API/domains/allow/exact")
     case "$http_code" in
@@ -141,11 +143,10 @@ update_gravity() {
     local sid="$1"
     log "Updating gravity (downloading block lists, this may take a while)..."
     local http_code
-    http_code=$(pihole_curl \
+    http_code=$(pihole_curl "$sid" \
         -o /dev/null \
         -w "%{http_code}" \
         -X POST \
-        -H "sid: $sid" \
         "$PIHOLE_API/action/gravity")
     if [ "${http_code#2}" != "$http_code" ]; then
         log "Gravity update triggered via API (runs in background)"
@@ -178,7 +179,7 @@ main() {
     # Pi-hole caps concurrent API sessions, and an unclosed one holds its seat
     # until it times out: a few restarts in a row would lock the API out.
     SESSION="$sid"
-    trap 'pihole_curl -o /dev/null -X DELETE -H "sid: $SESSION" "$PIHOLE_API/auth" || true' EXIT
+    trap 'pihole_curl "$SESSION" -o /dev/null -X DELETE "$PIHOLE_API/auth" || true' EXIT
 
     local newly_added=0 present=""
     present="$(present_entries "$sid" 'lists?type=block' '.lists[].address')" ||

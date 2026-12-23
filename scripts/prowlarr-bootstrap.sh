@@ -3,10 +3,8 @@
 #   1. register qBittorrent as a download client (best-effort, only warns)
 #   2. point a health/update notification at ntfy (fails when it cannot, so
 #      `rotate-secret.sh ntfy` can report the password it left behind)
-# Every call runs inside the Prowlarr container: qBittorrent is gluetun:8080 and
-# the Prowlarr API localhost:9696. The API key is read straight from config.xml
-# (rendered by prowlarr-pre-start.sh). A post-start hook, so it runs after
-# compose up.
+# The API key is read straight from config.xml (rendered by
+# prowlarr-pre-start.sh). A post-start hook, so it runs after compose up.
 
 set -eu
 
@@ -67,29 +65,21 @@ NTFY_TOPIC="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_TOPIC)"
 NTFY_NOTIFICATION_NAME="ntfy"
 # What Prowlarr's API returns in place of a stored password.
 MASKED_PASSWORD="********"
-API="http://localhost:9696/api/v1"
+API="http://$PROWLARR_CONTAINER:9696/api/v1"
 MAX_RETRIES=60
 RETRY_INTERVAL=5
 
+# Usage: px_curl <path> [curl args...]
 px_curl() {
-    docker exec "$PROWLARR_CONTAINER" curl -sS "$@"
+    local path="$1"
+    shift
+    docker_curl_raw -sS -H "X-Api-Key: $KEY" "$@" "$API/$path"
 }
 
-px_post() {
-    # px_post <path> ; JSON body on stdin. Echoes the HTTP status code.
-    # docker exec needs -i so curl's --data @- actually receives the piped body.
-    local path="$1"
-    docker exec -i "$PROWLARR_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -X POST -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
-        --data @- "$API/$path"
-}
-
-px_put() {
-    # px_put <path> ; JSON body on stdin. Echoes the HTTP status code.
-    local path="$1"
-    docker exec -i "$PROWLARR_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -X PUT -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
-        --data @- "$API/$path"
+# JSON body on stdin. Echoes the HTTP status code.
+# Usage: px_send <method> <path>
+px_send() {
+    px_curl "$2" -o /dev/null -w '%{http_code}' -X "$1" -H "Content-Type: application/json" --data @-
 }
 
 get_api_key() {
@@ -99,7 +89,7 @@ get_api_key() {
 
 wait_for_prowlarr() {
     log_debug "Waiting for Prowlarr API..."
-    if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" px_curl -f -H "X-Api-Key: $KEY" "$API/system/status"; then
+    if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" px_curl system/status -f; then
         log_debug "Prowlarr API is ready"
         return 0
     fi
@@ -128,7 +118,7 @@ ensure_download_client() {
     password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
     [ -n "$user" ] && [ -n "$password" ] || { log_warn "ADMIN_USER or QBITTORRENT_PASSWORD not set; skipping download client"; return 0; }
 
-    existing="$(px_curl -H "X-Api-Key: $KEY" "$API/downloadclient" 2>/dev/null)"
+    existing="$(px_curl downloadclient 2>/dev/null)"
     current="$(printf '%s' "$existing" | jq -c --arg n "$QB_CLIENT_NAME" '.[]? | select(.name==$n)' 2>/dev/null)"
 
     if [ -n "$current" ] && [ "$current" != "null" ]; then
@@ -145,7 +135,7 @@ ensure_download_client() {
             log_debug "qBittorrent download client already present, skipping"
             return 0
         fi
-        code="$(printf '%s' "$updated" | px_put "downloadclient/$id")"
+        code="$(printf '%s' "$updated" | px_send PUT "downloadclient/$id")"
         case "$code" in
             20*) log "Updated qBittorrent download client (host $QB_HOST, library category map)" ;;
             *)   log_warn "qBittorrent downloadclient PUT returned HTTP $code" ;;
@@ -154,7 +144,7 @@ ensure_download_client() {
     fi
 
     # Build the create body from the live schema so field names track the Prowlarr version.
-    schema="$(px_curl -H "X-Api-Key: $KEY" "$API/downloadclient/schema" 2>/dev/null)"
+    schema="$(px_curl downloadclient/schema 2>/dev/null)"
     # The password through the environment, not --arg: jq's argv is in the
     # host's process table for the length of the call.
     payload="$(printf '%s' "$schema" | PX_QB_PASSWORD="$password" jq -c \
@@ -174,7 +164,7 @@ ensure_download_client() {
     ' 2>/dev/null)"
     [ -n "$payload" ] && [ "$payload" != "null" ] || { log_warn "could not build qBittorrent payload from schema"; return 0; }
 
-    code="$(printf '%s' "$payload" | px_post "downloadclient")"
+    code="$(printf '%s' "$payload" | px_send POST downloadclient)"
     case "$code" in
         20*) log "Added qBittorrent download client to Prowlarr (host: $QB_HOST)" ;;
         *)   log_warn "Prowlarr downloadclient POST returned HTTP $code" ;;
@@ -210,7 +200,7 @@ ensure_ntfy_notification() {
     pw="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_PASSWORD)"
     [ -n "$pw" ] || { log_warn "NTFY_PROWLARR_PASSWORD not found in $NTFY_ENV_FILE; skipping ntfy notification"; return 0; }
 
-    existing="$(px_curl -H "X-Api-Key: $KEY" "$API/notification" 2>/dev/null)"
+    existing="$(px_curl notification 2>/dev/null)"
     current="$(printf '%s' "$existing" | jq -c --arg n "$NTFY_NOTIFICATION_NAME" '.[]? | select(.name==$n)' 2>/dev/null)"
 
     if [ -n "$current" ]; then
@@ -218,7 +208,7 @@ ensure_ntfy_notification() {
         # rotated since cannot be told from the current one. forceSave skips the
         # test message Prowlarr otherwise publishes on each save.
         payload="$(printf '%s' "$current" | ntfy_notification "$pw")"
-        code="$(printf '%s' "$payload" | px_put "notification/$(printf '%s' "$current" | jq -r '.id')?forceSave=true")"
+        code="$(printf '%s' "$payload" | px_send PUT "notification/$(printf '%s' "$current" | jq -r '.id')?forceSave=true")"
         case "$code" in
             20*) ;;
             *)   log_error "Prowlarr notification PUT returned HTTP $code"; return 1 ;;
@@ -233,11 +223,11 @@ ensure_ntfy_notification() {
 
     # Prowlarr posts a test notification to ntfy on save, so ntfy must be reachable with
     # the prowlarr user's credentials by then (it is, once ntfy-pre-start ran + ntfy recreated).
-    schema="$(px_curl -H "X-Api-Key: $KEY" "$API/notification/schema" 2>/dev/null)"
+    schema="$(px_curl notification/schema 2>/dev/null)"
     payload="$(printf '%s' "$schema" | jq -c '.[] | select(.implementation == "Ntfy")' 2>/dev/null | ntfy_notification "$pw")"
     [ -n "$payload" ] || { log_error "could not build ntfy payload from schema"; return 1; }
 
-    code="$(printf '%s' "$payload" | px_post "notification")"
+    code="$(printf '%s' "$payload" | px_send POST notification)"
     case "$code" in
         20*) log "Added ntfy notification to Prowlarr (topic: $NTFY_TOPIC)" ;;
         *)   log_error "Prowlarr notification POST returned HTTP $code"; return 1 ;;
