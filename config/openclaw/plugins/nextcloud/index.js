@@ -11,6 +11,10 @@
  * ever deleted, moved, shared or overwritten: files and events are only added,
  * contacts only read.
  *
+ * The family room's agent has an account of its own, listed apart
+ * (calendarAccounts), and gets the calendar tools alone: the whole room reads
+ * its replies.
+ *
  * Every parameter is a plain string: agentgateway hands tool schemas to Gemini
  * as they are, and Gemini rejects JSON-Schema keywords such as
  * exclusiveMinimum - which once failed every request of every agent.
@@ -105,11 +109,25 @@ const MIN_NUMBER_DIGITS = 4;
 const MAX_COUNTRY_CODE_DIGITS = 3;
 const MAX_CONTACTS = 25;
 
-function accountFor(config, agentId) {
-  const user = config?.accounts?.[agentId];
+// How the calendar tools speak of the account they act with.
+const PERSON = {
+  holder: "the person",
+  scope: "their own and those shared with them, such as a family calendar",
+  target: "their default calendar, or one they name, such as a family calendar shared with them",
+};
+const FAMILY_ROOM = {
+  holder: "the family room",
+  scope: "the Family calendar, which every member has in their own Nextcloud, and those a member chose to share with the room",
+  target: "the Family calendar by default, or one a member shares with the room",
+};
+
+function accountFor(config, agentId, toolName) {
+  const roomUser = config?.calendarAccounts?.[agentId];
+  if (roomUser && !Object.hasOwn(CALENDAR_TOOLS, toolName)) return null;
+  const user = roomUser ?? config?.accounts?.[agentId];
   if (!user || !config.tokenDir) return null;
   const secretFile = path.join(config.tokenDir, agentId);
-  return existsSync(secretFile) ? { user, secretFile } : null;
+  return existsSync(secretFile) ? { user, secretFile, wording: roomUser ? FAMILY_ROOM : PERSON } : null;
 }
 
 function remoteSegments(value) {
@@ -585,11 +603,12 @@ function boundedListing(head, entries, { max, none, narrower }) {
 }
 
 function eventsTool({ config, account }) {
+  const { holder, scope } = account.wording;
   return {
     name: "calendar_events",
     label: "Calendar events",
     description:
-      "What is planned (agenda, appointments) in the person's Nextcloud calendars - their own and those shared with them, such as a family calendar - over a run of days, recurring events included. Also names the calendars, for calendar_add_event. Every parameter is optional: by default, the next seven days.",
+      `What is planned (agenda, appointments) in ${holder}'s Nextcloud calendars - ${scope} - over a run of days, recurring events included. Also names the calendars, for calendar_add_event. Every parameter is optional: by default, the next seven days.`,
     parameters: {
       type: "object",
       properties: {
@@ -653,14 +672,14 @@ function eventsTool({ config, account }) {
 async function calendarRefusal(problem, calendars) {
   const names = calendars.filter((calendar) => calendar.writable).map((calendar) => clip(calendar.name, MAX_FIELD_SHOWN));
   const choices = names.length ? `\n${await wrapUntrusted(names.join("\n"), "Nextcloud calendars")}` : " none.";
-  return new Error(`${problem} Nothing was added. The calendars the person can add events to:${choices}`);
+  return new Error(`${problem} Nothing was added. The calendars open to new events:${choices}`);
 }
 
 async function pickCalendar(calendars, wanted) {
   if (!wanted) {
     const writable = calendars.filter((candidate) => candidate.writable);
     const calendar = writable.find((candidate) => candidate.isDefault) ?? writable[0];
-    if (!calendar) throw await calendarRefusal("The person has no calendar they can add an event to.", calendars);
+    if (!calendar) throw await calendarRefusal("There is no calendar to add an event to.", calendars);
     return calendar;
   }
   const key = folded(wanted);
@@ -670,17 +689,18 @@ async function pickCalendar(calendars, wanted) {
     throw await calendarRefusal(`${matches.length ? "Several" : "No"} calendars match "${wanted}".`, calendars);
   }
   if (!matches[0].writable) {
-    throw await calendarRefusal(`The calendar matching "${wanted}" is read-only for the person.`, calendars);
+    throw await calendarRefusal(`The calendar matching "${wanted}" is read-only.`, calendars);
   }
   return matches[0];
 }
 
 function addEventTool({ config, account }) {
+  const { holder, target } = account.wording;
   return {
     name: "calendar_add_event",
     label: "Add calendar event",
     description:
-      "Add an event to one of the person's Nextcloud calendars, on the household's clock: their default calendar, or one they name, such as a family calendar shared with them. Everyone who shares that calendar sees it. An event sends no message: for that, set a reminder. Existing events are never changed or deleted.",
+      `Add an event to one of ${holder}'s Nextcloud calendars, on the household's clock: ${target}. Everyone who shares that calendar sees it. An event sends no message: for that, set a reminder. Existing events are never changed or deleted.`,
     parameters: {
       type: "object",
       properties: {
@@ -695,7 +715,7 @@ function addEventTool({ config, account }) {
         notes: { type: "string", description: "Details worth keeping, if any." },
         calendar: {
           type: "string",
-          description: "A calendar's name as calendar_events gives it. Default: the person's default calendar.",
+          description: "A calendar's name as calendar_events gives it, if not the default one.",
         },
       },
       required: ["title", "start"],
@@ -721,7 +741,7 @@ function addEventTool({ config, account }) {
         ? { allDay: false, start: zonedEpoch(timeZone, start.day, start.time), end: zonedEpoch(timeZone, end.day, end.time) }
         : { allDay: true, startDay: start.day, endDay: shiftDay(end.day, 1) };
       const clock = start.time ? ` (${timeZone})` : "";
-      const where = wanted ? `the calendar matching "${wanted}"` : "the person's default calendar";
+      const where = wanted ? `the calendar matching "${wanted}"` : "the default calendar";
       return textResult(`Added "${title}" to ${where}: ${when(added, timeZone)}${clock}.`, {
         calendar: calendar.name,
         url,
@@ -882,13 +902,13 @@ function contactsTool({ config, account }) {
   };
 }
 
+const CALENDAR_TOOLS = { calendar_events: eventsTool, calendar_add_event: addEventTool };
 const TOOLS = {
   nextcloud_search: searchTool,
   nextcloud_list: listTool,
   nextcloud_fetch: fetchTool,
   nextcloud_save: saveTool,
-  calendar_events: eventsTool,
-  calendar_add_event: addEventTool,
+  ...CALENDAR_TOOLS,
   contacts_search: contactsTool,
 };
 
@@ -900,9 +920,9 @@ export default {
     for (const [name, build] of Object.entries(TOOLS)) {
       api.registerTool(
         (ctx) => {
-          // No account - the family room's agent, someone without Nextcloud -
-          // means no tool at all, rather than one that fails.
-          const account = accountFor(api.pluginConfig, ctx?.agentId);
+          // No account for this tool means no tool at all, rather than one
+          // that fails.
+          const account = accountFor(api.pluginConfig, ctx?.agentId, name);
           if (!account || !ctx?.workspaceDir) return null;
           return build({ config: api.pluginConfig, account, workspaceDir: ctx.workspaceDir });
         },

@@ -1,7 +1,8 @@
 #!/bin/sh
-# Bootstrap Prowlarr (idempotent, best-effort — warns, never fails the start):
-#   1. register qBittorrent as a download client
-#   2. point a health/update notification at ntfy
+# Bootstrap Prowlarr (idempotent):
+#   1. register qBittorrent as a download client (best-effort, only warns)
+#   2. point a health/update notification at ntfy (fails when it cannot, so
+#      `rotate-secret.sh ntfy` can report the password it left behind)
 # Every call runs inside the Prowlarr container: qBittorrent is gluetun:8080 and
 # the Prowlarr API localhost:9696. The API key is read straight from config.xml
 # (rendered by prowlarr-pre-start.sh). A post-start hook, so it runs after
@@ -62,7 +63,10 @@ QB_CATEGORY_MAP='[
 ]'
 NTFY_ENV_FILE="$PROJECT_DIR/config/ntfy/ntfy.env"
 NTFY_URL="http://ntfy"
+NTFY_TOPIC="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_TOPIC)"
 NTFY_NOTIFICATION_NAME="ntfy"
+# What Prowlarr's API returns in place of a stored password.
+MASKED_PASSWORD="********"
 API="http://localhost:9696/api/v1"
 MAX_RETRIES=60
 RETRY_INTERVAL=5
@@ -177,35 +181,17 @@ ensure_download_client() {
     esac
 }
 
-ensure_ntfy_notification() {
-    local pw topic existing schema payload code
-    pw="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_PASSWORD)"
-    [ -n "$pw" ] || { log_warn "NTFY_PROWLARR_PASSWORD not found in $NTFY_ENV_FILE; skipping ntfy notification"; return 0; }
-    topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_TOPIC)"
-
-    existing="$(px_curl -H "X-Api-Key: $KEY" "$API/notification" 2>/dev/null)"
-    if printf '%s' "$existing" | jq -e --arg n "$NTFY_NOTIFICATION_NAME" '.[]? | select(.name==$n)' >/dev/null 2>&1; then
-        log_debug "ntfy notification already present, skipping"
-        return 0
-    fi
-
-    # Prowlarr posts a test notification to ntfy on save, so ntfy must be reachable with
-    # the prowlarr user's credentials by then (it is, once ntfy-pre-start ran + ntfy recreated).
-    schema="$(px_curl -H "X-Api-Key: $KEY" "$API/notification/schema" 2>/dev/null)"
-
-    # onGrab stays off: a "grab" is any hit on /api/v1/indexer/{id}/download, and
-    # AIOStreams' scraper calls it once per result to read an infoHash out of the
-    # .torrent. Measured 2026-09-18..21, 1631 of 1647 grabs were that, not a release
-    # sent anywhere - enough to empty Prowlarr's ntfy bucket and drop 105 messages
-    # with 42901, health alerts among them.
-    #
-    # Nothing is lost: real grabs are announced by Shelfmark and again by qBittorrent
-    # on completion. What stays below is what only Prowlarr can report.
-    payload="$(printf '%s' "$schema" | jq -c \
-        --arg name "$NTFY_NOTIFICATION_NAME" --arg url "$NTFY_URL" --arg topic "$topic" \
-        --arg user "prowlarr" --arg pass "$pw" '
-        (.[] | select(.implementation == "Ntfy"))
-        | .name = $name
+# The notification on stdin (the schema's template or the stored one) as this
+# stack wants it. The password stays out of argv, as in ensure_download_client.
+#
+# onGrab stays off: AIOStreams' scraper triggers one "grab" per search result to
+# read its infoHash, enough to exhaust Prowlarr's ntfy quota and drop health
+# alerts. Shelfmark and qBittorrent announce the real ones.
+# Usage: ntfy_notification <password>
+ntfy_notification() {
+    PX_NTFY_PASSWORD="$1" jq -c \
+        --arg name "$NTFY_NOTIFICATION_NAME" --arg url "$NTFY_URL" --arg topic "$NTFY_TOPIC" --arg user "prowlarr" '
+        .name = $name
         | .onGrab = false
         | .onHealthIssue = true
         | .onHealthRestored = true
@@ -213,16 +199,48 @@ ensure_ntfy_notification() {
         | .fields = ([.fields[]
             | if   .name == "serverUrl" then .value = $url
               elif .name == "userName"  then .value = $user
-              elif .name == "password"  then .value = $pass
+              elif .name == "password"  then .value = $ENV.PX_NTFY_PASSWORD
               elif .name == "topics"    then .value = [$topic]
               else . end])
-    ' 2>/dev/null)"
-    [ -n "$payload" ] && [ "$payload" != "null" ] || { log_warn "could not build ntfy payload from schema"; return 0; }
+    ' 2>/dev/null
+}
+
+ensure_ntfy_notification() {
+    local pw="" existing="" current="" schema="" payload="" code=""
+    pw="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_PASSWORD)"
+    [ -n "$pw" ] || { log_warn "NTFY_PROWLARR_PASSWORD not found in $NTFY_ENV_FILE; skipping ntfy notification"; return 0; }
+
+    existing="$(px_curl -H "X-Api-Key: $KEY" "$API/notification" 2>/dev/null)"
+    current="$(printf '%s' "$existing" | jq -c --arg n "$NTFY_NOTIFICATION_NAME" '.[]? | select(.name==$n)' 2>/dev/null)"
+
+    if [ -n "$current" ]; then
+        # Written on every start: Prowlarr returns the password masked, so one
+        # rotated since cannot be told from the current one. forceSave skips the
+        # test message Prowlarr otherwise publishes on each save.
+        payload="$(printf '%s' "$current" | ntfy_notification "$pw")"
+        code="$(printf '%s' "$payload" | px_put "notification/$(printf '%s' "$current" | jq -r '.id')?forceSave=true")"
+        case "$code" in
+            20*) ;;
+            *)   log_error "Prowlarr notification PUT returned HTTP $code"; return 1 ;;
+        esac
+        if [ "$(printf '%s' "$current" | ntfy_notification "$MASKED_PASSWORD")" = "$current" ]; then
+            log_debug "ntfy notification already present, password written again"
+        else
+            log "Updated Prowlarr's ntfy notification (topic: $NTFY_TOPIC)"
+        fi
+        return 0
+    fi
+
+    # Prowlarr posts a test notification to ntfy on save, so ntfy must be reachable with
+    # the prowlarr user's credentials by then (it is, once ntfy-pre-start ran + ntfy recreated).
+    schema="$(px_curl -H "X-Api-Key: $KEY" "$API/notification/schema" 2>/dev/null)"
+    payload="$(printf '%s' "$schema" | jq -c '.[] | select(.implementation == "Ntfy")' 2>/dev/null | ntfy_notification "$pw")"
+    [ -n "$payload" ] || { log_error "could not build ntfy payload from schema"; return 1; }
 
     code="$(printf '%s' "$payload" | px_post "notification")"
     case "$code" in
-        20*) log "Added ntfy notification to Prowlarr (topic: $topic)" ;;
-        *)   log_warn "Prowlarr notification POST returned HTTP $code" ;;
+        20*) log "Added ntfy notification to Prowlarr (topic: $NTFY_TOPIC)" ;;
+        *)   log_error "Prowlarr notification POST returned HTTP $code"; return 1 ;;
     esac
 }
 
@@ -230,9 +248,9 @@ main() {
     container_is_running "$PROWLARR_CONTAINER" || { log "Prowlarr not running, skipping"; return 0; }
 
     KEY="$(get_api_key)"
-    [ -n "$KEY" ] || { log_warn "could not read Prowlarr API key from config.xml"; return 0; }
+    [ -n "$KEY" ] || { log_error "could not read Prowlarr API key from config.xml"; return 1; }
 
-    wait_for_prowlarr || return 0
+    wait_for_prowlarr || return 1
 
     ensure_download_client
     ensure_ntfy_notification

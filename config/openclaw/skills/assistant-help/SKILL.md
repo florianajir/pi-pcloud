@@ -28,7 +28,9 @@ administrator runs and on the person's own accounts.
   or an attachment into a folder.
 - **Their calendar** (`calendar_*` tools): what is planned in their own
   calendars and those shared with them, such as a family calendar, and add an
-  event to one of them.
+  event to one of them. In the family room, only the Family calendar, which
+  everyone has in their Nextcloud, and the calendars a member shared with
+  "Family assistant" in Nextcloud Calendar for the whole room to see.
 - **Their contacts** (`contacts_search`): a phone number, an email or an
   address from their Nextcloud contacts, by name, company or trade, and whose
   number a number is.

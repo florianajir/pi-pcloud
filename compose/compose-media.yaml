@@ -80,6 +80,10 @@ services:
       # gluetun:8888. Gluetun forwards it only over the VPN interface.
       - HTTPPROXY=on
       - VERSION_INFORMATION=off
+      # The image's server lists can be years old, and each dead server drawn
+      # costs a failed connection. Shorter than the 15 days upstream advises:
+      # the timer starts over with the container.
+      - UPDATER_PERIOD=24h
     env_file:
       - path: ./config/gluetun/gluetun.env
         required: false

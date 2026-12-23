@@ -54,7 +54,7 @@ Once signed in to the chat in Element (web, or Element X on a phone), everyone w
 
 | Capability | Ask, for example | Needs |
 |------------|------------------|-------|
-| **Calendar** — reads and adds events, shared calendars included | "Add the dentist on Tuesday at 9" | Nextcloud |
+| **Calendar** — reads and adds events, shared calendars and the household's Family calendar included | "Add the dentist on Tuesday at 9" | Nextcloud |
 | **Files** — finds, reads and saves files, attachments included | "Find the lease and send it to me" | Nextcloud |
 | **Contacts** — numbers, emails and addresses | "What's the plumber's number?" | Nextcloud |
 | **Photos** — searches by what they show, in any language, and sends the closest; every morning, that day in past years | "Photos of Léa skiing" | Immich |
@@ -66,7 +66,7 @@ Once signed in to the chat in Element (web, or Element X on a phone), everyone w
 | **Memory** — kept per person, versioned with a shared knowledge base | "Remember that Léa is allergic to peanuts" | Forgejo, for the versioning |
 | **Accounts and breaches** — a username search on request, and a weekly check of each person's email address | "Which sites have an account named …?" | Maigret |
 
-- **One agent per person.** Each assistant has its own memory and reaches only its person's accounts, with their permissions. The family room's agent has none of anyone's files, photos or documents.
+- **One agent per person.** Each assistant has its own memory and reaches only its person's accounts, with their permissions. The family room's agent has none of anyone's files, photos or documents, and only the calendars shared with it.
 - **Nothing to run, no route out.** No tool executes code or fetches a URL, its networks are internal, and its config is read-only. What leaves goes through other services: its web searches through SearXNG, its username searches through maigret, and its turns to the model.
 - **A cloud model.** It thinks on Gemini, with OpenRouter as a fallback, so what you send it and what its tools return leave the Pi — listed in [What leaves your network](#what-leaves-your-network). It can use [a model on your own computer](docs/AI.md#a-model-on-your-own-computer) first, whenever that computer is on. Photos it finds go to you, never to the model.
 
@@ -125,6 +125,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | Chats on an OpenRouter model, through the gateway's `/openrouter/v1` route | OpenRouter | If its key is set and a client picks one of its models |
 | Web searches from the chat or the dashboard | The engines SearXNG queries, from the Pi; Wikipedia, Wikidata and OpenStreetMap also get this project's URL in the User-Agent | If `searxng` runs |
 | Torrent and indexer traffic | Your VPN provider, through Gluetun | If a download service runs |
+| A request for the current list of VPN servers | Your VPN provider, through the tunnel | If Gluetun runs, after each day of uptime |
 | Stream lookups from Stremio | Your debrid service and the add-ons AIOStreams queries | If `aiostreams` runs |
 | Book titles and authors searched in Shelfmark | Open Library, plus Google Books and Hardcover when their keys are set; through the VPN when Gluetun runs | If `shelfmark` runs |
 | Artist and album searches, and the MusicBrainz IDs of followed artists | Lidarr's metadata server and the cover-art hosts it links, from the Pi | If `lidarr` runs |
