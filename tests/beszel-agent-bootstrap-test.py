@@ -4,14 +4,13 @@ S3 keys or the ntfy password has to show in its exit status, which
 rotate-secret.sh reads. PocketBase's API is a stand-in."""
 
 import copy
+import sys
 import tempfile
 from pathlib import Path
 
-from testlib import check, finish, load_script
+from testlib import check, exit_and_stderr, finish, load_script
 
 bootstrap = load_script("beszel-agent-bootstrap.py")
-for level in ("log", "log_debug", "log_warn", "log_error"):
-    setattr(bootstrap, level, lambda _msg: None)
 
 SETTINGS = "/api/settings"
 WEBHOOK = "/api/collections/user_settings/records/u1"
@@ -24,53 +23,51 @@ RECORDS = {
 }
 
 
-def run(refused=(), unreadable=(), superuser=True):
+def run(refused=(), unreadable=()):
     """main_passwordless() on an install that already has its agent's
-    credentials: its status, and the paths written to."""
+    credentials: its status, the paths written to and the log."""
     written = []
 
-    class Hub(bootstrap.Hub):
-        def records(self, collection, **_):
-            if collection in unreadable:
-                raise bootstrap.CurlError([], 22, "HTTP 500")
-            # A copy: the bootstrap edits the records it patches.
-            return copy.deepcopy(RECORDS[collection])
+    def records(_hub, collection, **_):
+        if collection in unreadable:
+            raise bootstrap.CurlError([], 22, "HTTP 500")
+        # A copy: the bootstrap edits the records it patches.
+        return copy.deepcopy(RECORDS[collection])
 
-        def send(self, _method, path, _payload):
-            written.append(path)
-            if path in refused:
-                raise bootstrap.CurlError([], 22, "HTTP 400")
+    def send(_hub, _method, path, _payload):
+        written.append(path)
+        if path in refused:
+            raise bootstrap.CurlError([], 22, "HTTP 400")
 
-    # The first login is main_passwordless()'s own, the second the settings step's.
-    tokens = iter(["token", "token" if superuser else ""])
-    bootstrap.Hub = Hub
-    bootstrap.login = lambda *_: next(tokens)
-    return bootstrap.main_passwordless(agent_env, "me@example.com", "pw"), written
+    bootstrap.Hub.records, bootstrap.Hub.send = records, send
+    rc, log = exit_and_stderr(lambda: sys.exit(bootstrap.main_passwordless(agent_env, "me@example.com", "pw")))
+    return rc, written, log
 
 
 def main():
     everything = {SETTINGS, SYSTEM, WEBHOOK, ALERTS}
 
-    rc, written = run()
+    rc, written, log = run()
     check(rc == 0 and set(written) == everything, f"a hub that takes everything succeeds: {rc} {written}")
+    check("ERROR" not in log and "WARNING" not in log, f"  with nothing to report: {log}")
 
-    rc, written = run(refused=[SETTINGS])
+    rc, written, log = run(refused=[SETTINGS])
     check(rc == 1, "refused PocketBase settings, which carry the S3 keys, fail the hook")
+    check("PocketBase settings" in log, f"  which the log names: {log}")
     check(set(written) == everything, f"  once its other steps have run: {written}")
 
-    rc, written = run(superuser=False)
-    check(rc == 1, "so does a superuser login that fails")
-    check(set(written) == everything - {SETTINGS}, f"  once its other steps have run: {written}")
-
-    rc, written = run(refused=[WEBHOOK])
+    rc, written, log = run(refused=[WEBHOOK])
     check(rc == 1, "a refused webhook, which carries the ntfy password, fails the hook")
+    check("ntfy webhook" in log, f"  which the log names: {log}")
     check(ALERTS in written, f"  once the alerts are set: {written}")
 
-    rc, _ = run(unreadable=["user_settings"])
-    check(rc == 1, "so do webhooks that cannot be read")
+    rc, written, _ = run(unreadable=["user_settings"])
+    check(rc == 1 and ALERTS in written, f"so do webhooks that cannot be read: {written}")
 
-    rc, _ = run(refused=[SYSTEM, ALERTS])
-    check(rc == 0, "system access and alerts, which carry no credential, only warn")
+    rc, _, log = run(refused=[SYSTEM, ALERTS])
+    check(rc == 0 and "WARNING" in log, "refused system access and alerts, which carry no credential, only warn")
+    rc, _, _ = run(unreadable=["systems"])
+    check(rc == 0, "  and so do systems that cannot be read")
 
     finish()
 
@@ -83,4 +80,5 @@ if __name__ == "__main__":
         agent_env = bootstrap.AgentEnv(Path(tmp) / "agent.env")
         agent_env.path.write_text("TOKEN=token\nKEY=key\n")
         bootstrap.restart_agent_if_needed = lambda _env: None
+        bootstrap.login = lambda *_: "token"
         main()

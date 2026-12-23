@@ -48,6 +48,7 @@ case "$*" in
     "inspect "*" --format {{range .Config.Env}}"*) printf '%s\n' "${STUB_ENV-}" ;;
     "exec -i pi-redis valkey-cli") echo PONG ;;
     "exec pi-vaultwarden cat /run/secrets/admin_token_hash") echo "${STUB_DIGEST-}" ;;
+    "exec pi-qbittorrent cat /config/qBittorrent/qBittorrent.conf") printf '%s\n' "${STUB_QB_CONF-}" ;;
 esac
 STUB
 
@@ -374,6 +375,26 @@ printf 'TOKEN=old\n' >"$ROT/config/shelfmark/shelfmark.env"
 run env STUB_RUNNING=pi-qbittorrent FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
 unfinished "a qbittorrent rotation that cannot recreate a client" "could not recreate the services"
 contains "  still goes on to the post-start hooks" "$calls" "run-hooks post-start keep-going --only @qbittorrent"
+
+# Its hook also fails on the ntfy notification: only a login qBittorrent does not
+# hold is a reason to put the old password back.
+printf '#!/bin/sh\nexit 1\n' >"$ROT/scripts/qbittorrent-bootstrap.sh"
+qb_conf="$(python3 -c '
+import base64, hashlib
+digest = hashlib.pbkdf2_hmac("sha512", b"new", b"salt", 100000)
+login = ":".join(base64.b64encode(part).decode() for part in (b"salt", digest))
+print(f"[WebUI]\nUsername=admin\nPassword_PBKDF2=\"@ByteArray({login})\"")')"
+printf 'QBITTORRENT_PASSWORD=old\n' >"$ROT/config/qbittorrent/qbittorrent.env"
+run env STUB_RUNNING="pi-qbittorrent pi-lidarr" STUB_QB_CONF="$qb_conf" \
+    sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
+unfinished "a qbittorrent rotation whose hook fails once the login is set" "qbittorrent-bootstrap.sh failed"
+ok "  which stays in qbittorrent.env" "$(cat "$ROT/config/qbittorrent/qbittorrent.env")" "QBITTORRENT_PASSWORD=new"
+
+printf 'QBITTORRENT_PASSWORD=old\n' >"$ROT/config/qbittorrent/qbittorrent.env"
+run env STUB_RUNNING="pi-qbittorrent pi-lidarr" sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
+ok "one whose login qBittorrent does not hold fails" "$rc" 1
+contains "  saying it was aborted" "$out" "rotation aborted"
+ok "  and puts the old password back" "$(cat "$ROT/config/qbittorrent/qbittorrent.env")" "QBITTORRENT_PASSWORD=old"
 
 # A credential in mounted files, which its target only rotates as root.
 mkdir -p "$WORK/root-bin"

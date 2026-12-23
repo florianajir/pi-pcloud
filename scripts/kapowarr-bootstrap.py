@@ -173,7 +173,7 @@ def main():
     try:
         configure_qbittorrent(key)
     except Exception as e:
-        log(f"ERROR: external client step failed (Kapowarr refuses a change while a download uses the client): {e}")
+        log(f"ERROR: external client step failed: {e} (Kapowarr also refuses while a download uses the client)")
         return 1
     return 0
 
