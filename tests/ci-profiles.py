@@ -6,7 +6,7 @@ Reads `docker compose -f compose.yaml -f compose.test.yaml config --format json`
 on stdin — rendered with every profile enabled, so each service is present with
 its merged `profiles` — and prints the comma-separated list that starts
 everything CI can run, or the half of it a group names: a pull request boots
-`assistant` and `others` side by side, main boots `all` at once.
+`assistant` and `others` side by side, main and Dependabot's boot `all` at once.
 
 Computed rather than maintained: the workflow used to carry the list by hand,
 and a hand-written list is how a newly added optional service ends up never

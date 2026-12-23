@@ -265,7 +265,9 @@ jobs:
 
   # A pull request boots the stack in two halves side by side, main in one piece:
   # what only shows with both halves running (a hook, a name clash) fails there.
-  # tests/ci-profiles.py says which half a service is in.
+  # Dependabot's boot in one piece too: once auto-merged they start no run on
+  # main, and the next release takes them. tests/ci-profiles.py says which half a
+  # service is in.
   smoke-test:
     name: Smoke Test (${{ matrix.group }})
     runs-on: ubuntu-latest
@@ -273,7 +275,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["assistant", "others"]' || '["all"]') }}
+        group: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && github.event.pull_request.user.login != 'dependabot[bot]'
+          && '["assistant", "others"]' || '["all"]') }}
     env:
       HOST_NAME: test.local
       ADMIN_USER: testuser

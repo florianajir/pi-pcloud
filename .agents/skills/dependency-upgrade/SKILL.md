@@ -195,11 +195,11 @@ you could not.
 - CI on the PR, Smoke Test Stack Startup included. Dependabot's own run is
   already evidence on the new tag: its smoke log shows every bootstrap call the
   service made (`gh run view <run-id> --log | grep '<service>'`). The line
-  "CI will start these profiles", in the log of each of the two `Smoke Test`
-  jobs, says whether the service ran at all: those in the `ci-excluded` profile
-  never do, so for them the deploy is the first boot — say that in the report
-  and check them first after the deploy. CI starts from an empty install: an
-  upgrade over existing data is never tested there.
+  "CI will start these profiles" in the same log says whether the service ran
+  at all: those in the `ci-excluded` profile never do, so for them the deploy is
+  the first boot — say that in the report and check them first after the
+  deploy. CI starts from an empty install: an upgrade over existing data is
+  never tested there.
 - List what neither CI nor a contract test exercises (an OIDC sign-in, a web UI
   page, a mobile client version, a scheduled job): those become post-deploy
   checks.
