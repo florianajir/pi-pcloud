@@ -192,7 +192,7 @@ An update can be one-way: a gateway may refuse to start on a database a newer ve
 | [Username search](#maigret) and [the weekly check](#the-weekly-check) | `maigret_search` | `maigret` |
 | [Memory and a knowledge base](#memory-and-knowledge-in-forgejo), versioned | memory search | `forgejo` for the versioning |
 
-An agent gets a service's tools once that service runs and, for Nextcloud, Immich and Paperless-ngx, once its person has signed in there: at the next start of the stack, or the next morning for Immich and Paperless-ngx. The family room's agent gets none of those per-person tools, nor maigret's. Asked "what can you do?", the assistant lists the tools it has in that conversation (`config/openclaw/skills/assistant-help`). Enabling or disabling `maigret`, `parakeet`, `piper`, `system-tools`, `immich-server`, `paperless` or `prometheus` re-renders OpenClaw's config and restarts the gateway onto it (the `pi-pcloud.reconfigure-on` label).
+An agent gets a service's tools once that service runs and, for Nextcloud, Immich and Paperless-ngx, once its person has signed in there: at the next start of the stack, or the next morning for Immich and Paperless-ngx. The family room's agent gets none of those per-person tools, nor maigret's, except the calendar tools, on [an account of its own](#the-family-calendar). Asked "what can you do?", the assistant lists the tools it has in that conversation (`config/openclaw/skills/assistant-help`). Enabling or disabling `maigret`, `parakeet`, `piper`, `system-tools`, `immich-server`, `paperless` or `prometheus` re-renders OpenClaw's config and restarts the gateway onto it (the `pi-pcloud.reconfigure-on` label).
 
 | Piece | Where |
 |-------|-------|
@@ -233,6 +233,7 @@ The bootstrap creates one encrypted room, **Family**, bound to an agent of its o
 - **Only when mentioned**: Element's mention pill (type `@Ass` and pick it), a message that starts with "Assistant", or `@room`. A reply to one of its messages is not a mention. The last 20 unmentioned messages go along with the next mention (`historyLimit`), at no extra request, and are lost on restart.
 - **Who.** The room's `users` list is the LLDAP accounts, which is also what lets them run commands there. The room has one session, shared by everyone in it.
 - **Memory.** OpenClaw never injects `MEMORY.md` into a room session, so the room's prompt has the agent keep lasting facts about the household in `USER.md`, which is injected, and other notes in `memory/`. Each person's agent searches the family workspace's `MEMORY.md`, `USER.md` and `memory/` read-only, which makes them a path for text planted in the family agent's notes into a private agent's context; the family agent sees no DM.
+- **Calendar.** While Nextcloud runs, the room reads and adds to [the Family calendar](#the-family-calendar), not to anyone's own.
 
 ### Isolated rather than sandboxed
 
@@ -252,7 +253,7 @@ The image's entrypoint is bypassed: its `openclaw doctor --fix` refreshes plugin
 | Check | When | What it proves |
 |-------|------|----------------|
 | `make openclaw-check` | CI, on a pull request touching the image, the renderer or the plugins | The rendered config validates against the pinned image and its doctor would change nothing (else it prints what, path by path); a tool loop completes against `tests/openclaw-fake-upstream.mjs`, a stand-in for [the Gemini route](#the-model-behind-assistant); every tool that turn offers the model, and every tool a throwaway gateway lists, is denied or accepted; every module the plugins import from the image is there; the reminder guard's rules, the `system_status` topics per agent, and the Immich and Paperless-ngx plugins against stand-ins |
-| CI's stack boot | every pull request | Calendars and contacts against the pinned Nextcloud (`tests/openclaw-calendar-contract.mjs`, `tests/openclaw-contacts-contract.mjs`); the Immich key minted with exactly its permissions; a Paperless-ngx document found and read through the gateway with the handed-over token |
+| CI's stack boot | every pull request | Calendars, the Family calendar's sharing included, and contacts against the pinned Nextcloud (`tests/openclaw-calendar-contract.mjs`, `tests/openclaw-contacts-contract.mjs`); the Immich key minted with exactly its permissions; a Paperless-ngx document found and read through the gateway with the handed-over token |
 | `make smoke` | CI's stack boot | The running Immich's API document still carries every operation, permission and field the plugin uses |
 | `make maigret-check` | CI, when the maigret image or plugin changes | maigret's undocumented scan API, against the pinned image |
 
@@ -310,6 +311,15 @@ Each person's agent works in that person's own Nextcloud through this stack's pl
 - **What it exposes.** The agent holds a person's whole Nextcloud next to untrusted text: web results, documents, photos, someone else's shared events and contacts. The one way out is a web search query; a household rule forbids putting a document's words in one, which is a rule, not a guarantee. Writing can at worst add unwanted files or events.
 - **Fetched copies** go to the workspace's `media/nextcloud/`, kept out of Forgejo and pruned after a week.
 - **Tied to the image.** The plugin imports linkedom and the untrusted-content envelope through the image's export map, and the PDF extractor by absolute path. An image bump that drops one makes that tool fail, not the gateway.
+
+#### The Family calendar
+
+The bootstrap creates a Nextcloud account for the family room's agent, `family-assistant` ("Family assistant"), and a **Family** calendar in it, shared read-write with every person in LLDAP who has signed in to Nextcloud. It appears in their Nextcloud and in the CalDAV apps synced with it, where it is named "Family (Family assistant)", and their own assistant sees it like any shared calendar. The room's agent gets `calendar_events` and `calendar_add_event` on that account, not the file or contact tools.
+
+- **Why an account of its own.** The room reads every reply, and its memory is shared: with the members' app passwords, anyone in the room could ask what another member has planned, and each password opens a whole Nextcloud.
+- **The sharing follows LLDAP**, at every start: a new person gets the calendar once they have signed in to Nextcloud, and someone removed from LLDAP loses it, since their Nextcloud sessions and app passwords outlive the account. Events they added stay. A member who removes the calendar from their list gets it back at the next start.
+- **Showing the room a personal calendar** is the member's choice: in Nextcloud Calendar, share it with "Family assistant". Everyone in the room can then ask about it. Nextcloud never shows the room an event marked private; one marked confidential shows as "Busy" in a read-only share, but in full in a share that allows editing, which also lets the room add events.
+- **Nobody signs in to the account**: Nextcloud generates its password and shows it to no one. The agent's app password sits beside the others, in `secrets/nextcloud/family`; delete that file and restart the stack for a new one.
 
 ### Maigret
 

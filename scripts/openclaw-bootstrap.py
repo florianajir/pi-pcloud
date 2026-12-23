@@ -23,7 +23,8 @@
    every agent's memory index, rebuilt with the gateway stopped when its
    scope changed.
 6. Its Nextcloud side, when Nextcloud runs: an app password per person, which
-   the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with.
+   the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with, and an
+   account for the family room's agent, whose Family calendar everyone shares.
 7. Each person's conversation with the assistant, first in the bot's
    m.direct, which is where OpenClaw sends anything addressed to them.
 
@@ -36,6 +37,7 @@ memory indexes' scope changed, or if the config it runs is not the one last
 rendered. Idempotent: the next start redoes nothing that is already in place.
 """
 
+import base64
 import hashlib
 import hmac
 import json
@@ -44,18 +46,23 @@ import subprocess
 import sys
 import time
 from urllib.parse import quote
+from xml.etree import ElementTree
+from xml.sax.saxutils import escape
 
 import pilib
 from pilib import (
     ASSISTANT_BOT_LOCALPART,
+    FAMILY_NEXTCLOUD_ACCOUNT,
     OPENCLAW_STATE_DIR,
     OPENCLAW_UID,
     TUWUNEL,
     CurlError,
     assistant_matrix_password,
     assistant_people,
+    assistant_secret_dir,
     die,
     docker,
+    docker_curl_status,
     docker_inspect,
     ensure_assistant_rooms,
     fix_ownership,
@@ -65,6 +72,7 @@ from pilib import (
     has_secret_file,
     log,
     log_debug,
+    log_error,
     log_warn,
     matrix_account_exists,
     matrix_api,
@@ -683,10 +691,27 @@ NEXTCLOUD = "pi-nextcloud"
 # What the person sees in Nextcloud's security settings, where they can revoke it.
 NEXTCLOUD_TOKEN_NAME = "Family assistant (OpenClaw)"
 APP_PASSWORD = re.compile(r"^[A-Za-z0-9-]{20,}$")
+# What people see when they share a calendar of theirs with the family room, and
+# beside the Family calendar's name in their own Nextcloud.
+FAMILY_ACCOUNT_NAME = "Family assistant"
+
+
+def occ(*args):
+    return docker("exec", NEXTCLOUD, "php", "occ", *args)
+
+
+def create_family_account():
+    """Nobody signs in to it: the password occ generates is shown to no one."""
+    proc = occ("user:add", "--generate-password", "--display-name", FAMILY_ACCOUNT_NAME, FAMILY_NEXTCLOUD_ACCOUNT)
+    if proc.returncode != 0:
+        log_warn(f"could not create the Nextcloud account {FAMILY_NEXTCLOUD_ACCOUNT}")
+        return False
+    log(f"Created the Nextcloud account {FAMILY_NEXTCLOUD_ACCOUNT}")
+    return True
 
 
 def mint_app_password(account):
-    proc = docker("exec", NEXTCLOUD, "php", "occ", "user:auth-tokens:add", "--name", NEXTCLOUD_TOKEN_NAME, account)
+    proc = occ("user:auth-tokens:add", "--name", NEXTCLOUD_TOKEN_NAME, account)
     lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
     if proc.returncode != 0 or not lines or not APP_PASSWORD.match(lines[-1]):
         return ""
@@ -698,24 +723,130 @@ def ensure_nextcloud_app_passwords(people):
     plugin acts with exactly their rights and nobody else's. A person whose
     Nextcloud account does not exist yet - it is created at their first sign-in
     - gets one at the first start after that. A lost file means a new password;
-    the old one stays listed in their settings until they revoke it."""
+    the old one stays listed in their settings until they revoke it. The family
+    room's agent has an account of its own, created here."""
     if not pilib.container_is_running(NEXTCLOUD):
         return
     token_dir = data_dir() / "secrets" / "nextcloud"
-    for person in people:
-        account = person.get("email")
-        token_file = token_dir / person["agent"]
+    accounts = {person["agent"]: person.get("email") for person in people}
+    if people and family_room_state().get("room_id"):
+        accounts[FAMILY_AGENT] = FAMILY_NEXTCLOUD_ACCOUNT
+    for agent, account in accounts.items():
+        token_file = token_dir / agent
         if not account or has_secret_file(token_file):
             continue
-        if docker("exec", NEXTCLOUD, "php", "occ", "user:info", account).returncode != 0:
+        exists = occ("user:info", account).returncode == 0
+        if not exists and not (agent == FAMILY_AGENT and create_family_account()):
             continue
         secret = mint_app_password(account)
         if not secret:
-            log_warn(f"could not mint {person['agent']}'s Nextcloud app password")
+            log_warn(f"could not mint {agent}'s Nextcloud app password")
             continue
         pilib.write_file_atomic(token_file, secret)
-        hand_to_gateway(token_file, f"{person['agent']}'s Nextcloud app password")
-        log(f"Minted {person['agent']}'s Nextcloud app password")
+        hand_to_gateway(token_file, f"{agent}'s Nextcloud app password")
+        log(f"Minted {agent}'s Nextcloud app password")
+
+
+# Created before Nextcloud is asked for the account's default calendar, which
+# makes it that default: Nextcloud adds a "Personal" one only to an account
+# that has none.
+FAMILY_CALENDAR_URL = f"http://nextcloud/remote.php/dav/calendars/{FAMILY_NEXTCLOUD_ACCOUNT}/family/"
+FAMILY_CALENDAR_NAME = "Family"
+DAV_NAMESPACES = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "oc": "http://owncloud.org/ns"}
+XMLNS = " ".join(f'xmlns:{prefix}="{uri}"' for prefix, uri in DAV_NAMESPACES.items())
+CREATE_CALENDAR = f"""<c:mkcalendar {XMLNS}><d:set><d:prop>
+<d:displayname>{FAMILY_CALENDAR_NAME}</d:displayname>
+<c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>
+</d:prop></d:set></c:mkcalendar>"""
+READ_SHARES = f"<d:propfind {XMLNS}><d:prop><oc:invite/></d:prop></d:propfind>"
+SHAREE_PREFIX = "principal:principals/users/"
+
+
+def family_calendar(secret, method, body):
+    credentials = base64.b64encode(f"{FAMILY_NEXTCLOUD_ACCOUNT}:{secret}".encode()).decode()
+    headers = [f"Authorization: Basic {credentials}", "Content-Type: application/xml", "Depth: 0"]
+    return docker_curl_status(method, FAMILY_CALENDAR_URL, headers, body)
+
+
+def read_family_shares(secret):
+    """Nextcloud's status, and who the calendar is shared with: {account:
+    whether they can write}."""
+    status, payload = family_calendar(secret, "PROPFIND", READ_SHARES)
+    if status != 207:
+        return status, {}
+    return status, {
+        user.findtext("d:href", "", DAV_NAMESPACES).removeprefix(SHAREE_PREFIX): (
+            user.find("oc:access/oc:read-write", DAV_NAMESPACES) is not None
+        )
+        for user in ElementTree.fromstring(payload).iterfind(".//oc:invite/oc:user", DAV_NAMESPACES)
+    }
+
+
+def writers(shares):
+    """Lowercased, to compare with LLDAP's spelling of an email."""
+    return {account.lower() for account, can_write in shares.items() if can_write}
+
+
+def share_request(add, remove):
+    def href(account):
+        return f"<d:href>{SHAREE_PREFIX}{escape(account)}</d:href>"
+
+    changes = [f"<oc:set>{href(account)}<oc:read-write/></oc:set>" for account in add]
+    changes += [f"<oc:remove>{href(account)}</oc:remove>" for account in remove]
+    return f"<oc:share {XMLNS}>{''.join(changes)}</oc:share>"
+
+
+def ensure_family_calendar(people):
+    """The family room's calendar, shared read-write with every person who has
+    a Nextcloud account and nobody else: someone removed from LLDAP keeps their
+    Nextcloud sessions and app passwords, so their share has to go. False when
+    it could not be set up."""
+    if not people or not family_room_state().get("room_id") or not pilib.container_is_running(NEXTCLOUD):
+        return True
+    token_dir = assistant_secret_dir("nextcloud")
+    if token_dir is None:
+        log_debug("This run cannot read the family assistant's app password; leaving its calendar as it is")
+        return True
+    secret = read_stripped(token_dir / FAMILY_AGENT)
+    if not secret:
+        return False
+
+    status, shares = read_family_shares(secret)
+    if status == 404:
+        status, _ = family_calendar(secret, "MKCALENDAR", CREATE_CALENDAR)
+        if status != 201:
+            log_warn(f"Nextcloud answered {status} creating the {FAMILY_CALENDAR_NAME} calendar")
+            return False
+        log(f"Created the {FAMILY_CALENDAR_NAME} calendar")
+        status, shares = read_family_shares(secret)
+    if status != 207:
+        hint = f"; delete {token_dir / FAMILY_AGENT} for a new app password" if status == 401 else ""
+        log_warn(f"Nextcloud answered {status} reading the {FAMILY_CALENDAR_NAME} calendar{hint}")
+        return False
+
+    # Whoever has an app password has an account to share with.
+    accounts = [
+        person["email"] for person in people if person.get("email") and has_secret_file(token_dir / person["agent"])
+    ]
+    add = [account for account in accounts if account.lower() not in writers(shares)]
+    emails = {(person.get("email") or "").lower() for person in people}
+    remove = [account for account in shares if account.lower() not in emails]
+    if not add and not remove:
+        return True
+    status, _ = family_calendar(secret, "POST", share_request(add, remove))
+    if status != 200:
+        log_warn(f"Nextcloud answered {status} sharing the {FAMILY_CALENDAR_NAME} calendar")
+        return False
+    # Nextcloud answers 200 and skips an account it does not know.
+    shared = writers(read_family_shares(secret)[1])
+    for account in add:
+        if account.lower() in shared:
+            log(f"Shared the {FAMILY_CALENDAR_NAME} calendar with {account}")
+        else:
+            log_warn(f"Nextcloud did not share the {FAMILY_CALENDAR_NAME} calendar with {account}")
+    for account in remove:
+        log(f"Stopped sharing the {FAMILY_CALENDAR_NAME} calendar with {account}")
+    return True
 
 
 def main():
@@ -751,14 +882,19 @@ def main():
         restart = True
     ensure_household_rules()
     ensure_nextcloud_app_passwords(assistant_people())
+    calendar_ready = ensure_family_calendar(assistant_people())
     ensure_assistant_rooms(server_name, assistant_people())
     if not restart:
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.
         ensure_room_key_backup()
-    # Last: the assistant answers without it, and everything else is in place.
+    # Last: the assistant answers without them, and everything else is in place.
+    if not calendar_ready:
+        log_error("the family room's calendar is not set up; the next start retries")
     if not indexed:
-        die("memory search still runs on its old indexes; the next start retries")
+        log_error("memory search still runs on its old indexes; the next start retries")
+    if not (calendar_ready and indexed):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
