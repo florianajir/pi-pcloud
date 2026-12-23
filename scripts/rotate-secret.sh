@@ -489,7 +489,7 @@ check_generated_env_file() {
             # The file carries Compose's `$$` escaping; the container's environment
             # carries the single `$` Compose produced from it. Comparing the raw
             # forms reports drift for every bcrypt hash in ntfy.env.
-            _vu="$(printf '%s' "$_v" | sed 's/[$][$]/$/g')"
+            _vu="$(unescape_compose_env_value "$_v")"
             if [ "$_live" != "$_v" ] && [ "$_live" != "$_vu" ]; then
                 log "DRIFT: $3 holds $(fingerprint "$_v") but $_ctr is running with $(fingerprint "$_live") - recreate it with up -d"
                 return 1

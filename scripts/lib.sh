@@ -168,6 +168,11 @@ escape_compose_env_value() {
     printf '%s' "$1" | sed 's/[$]/$$/g'
 }
 
+# The value Compose hands a container for one escaped by the function above.
+unescape_compose_env_value() {
+    printf '%s' "$1" | sed 's/[$][$]/$/g'
+}
+
 # --- Data location ---
 
 # Normalise one data root: strip trailing slashes, then make it absolute

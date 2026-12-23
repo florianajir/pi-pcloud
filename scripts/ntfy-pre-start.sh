@@ -67,9 +67,9 @@ var() {
     eval "printf '%s' \"\${$1}\""
 }
 
-# A value already in the file, with escape_compose_env_value undone.
+# A value already in the file, unescaped.
 stored() {
-    read_env_value_from_file "$OUTPUT_FILE" "$1" | sed 's/[$][$]/$/g'
+    unescape_compose_env_value "$(read_env_value_from_file "$OUTPUT_FILE" "$1")"
 }
 
 env_line() {
