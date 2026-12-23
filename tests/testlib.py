@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,22 +68,39 @@ def labels_of(service):
     return labels
 
 
+def docker(*args, check=True):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
+
+
+def rendered_compose(profiles):
+    """compose.yaml as compose reads it for <profiles>, values of the env_files left out."""
+    compose = ["docker", "compose", "--env-file", "/dev/null", "-f", str(ROOT / "compose.yaml")]
+    rendered = subprocess.run(
+        [*compose, "config", "--format", "json", "--no-env-resolution"],
+        env={**os.environ, "COMPOSE_PROFILES": profiles, "DATA_LOCATION": f"/nonexistent/{SUITE}"},
+        capture_output=True,
+        text=True,
+    )
+    try:
+        return json.loads(rendered.stdout)
+    except json.JSONDecodeError:
+        sys.exit(f"{SUITE}: could not render compose.yaml for {profiles}")
+
+
 def pinned_image(service, override):
     """The image compose.yaml pins for <service>, unless $<override> names one."""
     image = os.environ.get(override, "")
     if image:
         return image
-    compose = ["docker", "compose", "--env-file", "/dev/null", "-f", str(ROOT / "compose.yaml")]
-    rendered = subprocess.run(
-        [*compose, "config", "--format", "json"],
-        env={**os.environ, "COMPOSE_PROFILES": service, "DATA_LOCATION": f"/nonexistent/{SUITE}"},
-        capture_output=True,
-        text=True,
-    )
     try:
-        return json.loads(rendered.stdout)["services"][service]["image"]
-    except (json.JSONDecodeError, KeyError):
+        return rendered_compose(service)["services"][service]["image"]
+    except KeyError:
         sys.exit(f"{SUITE}: could not read the {service} image from compose.yaml")
+
+
+def pinned_python_image():
+    """For a contract's own containers: any pinned image with Python would do."""
+    return pinned_image("searxng", "CONTRACT_PYTHON_IMAGE")
 
 
 def ensure_image(image):
@@ -91,3 +109,38 @@ def ensure_image(image):
     print(f"pulling {image}")
     if subprocess.run(["docker", "pull", "-q", image], capture_output=True).returncode != 0:
         sys.exit(f"{SUITE}: could not pull {image}")
+
+
+def wait_until(condition, timeout_s):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def print_logs(container):
+    logs = docker("logs", "--tail", "30", container, check=False)
+    print(logs.stdout + logs.stderr)
+
+
+def issue_certificate(directory, names):
+    """A CA to trust (ca-cert.pem), and one certificate (cert.pem, key.pem) for all of <names>."""
+
+    def openssl(*args):
+        command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", *args]
+        subprocess.run(command, cwd=directory, capture_output=True, check=True)
+
+    openssl(
+        "-subj", "/CN=contract CA", "-addext", "basicConstraints=critical,CA:true", "-addext", "keyUsage=keyCertSign",
+        "-keyout", "ca-key.pem", "-out", "ca-cert.pem",
+    )  # fmt: skip
+    openssl(
+        "-subj", "/CN=contract", "-addext", "basicConstraints=critical,CA:false",
+        "-addext", "keyUsage=critical,digitalSignature", "-addext", "extendedKeyUsage=serverAuth",
+        "-addext", f"subjectAltName={','.join(f'DNS:{name}' for name in names)}",
+        "-CA", "ca-cert.pem", "-CAkey", "ca-key.pem", "-keyout", "key.pem", "-out", "cert.pem",
+    )  # fmt: skip
+    # Read by containers whose uid is not the runner's.
+    (directory / "ca-cert.pem").chmod(0o644)

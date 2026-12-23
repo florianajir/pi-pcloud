@@ -185,10 +185,8 @@ you could not.
   leaves untouched stay the inventory's job. Skip it on a tag-only bump: there
   is no diff of ours to review.
 - `make lint` and `make test`, after the review's fixes.
-- The service's contract test against the target tag, if it has one:
-  `make openclaw-check image=<ref>`, `make agentgateway-check image=<ref>`,
-  `make qbittorrent-check image=<ref>`, `make shelfmark-check image=<ref>`,
-  `make maigret-check image=<ref>`,
+- The service's contract test against the target tag, if it has one: the
+  `make <service>-check image=<ref>` targets `make help` lists, or
   `TRILIUM_CONTRACT_IMAGE=<ref> sh tests/trilium-api-contract.sh`. Immich's
   public routes are checked against the new OpenAPI document by
   `tests/immich-share-surface.py`, which the smoke test runs.
@@ -196,8 +194,9 @@ you could not.
   already evidence on the new tag: its smoke log shows every bootstrap call the
   service made (`gh run view <run-id> --log | grep '<service>'`). The line
   "CI will start these profiles" in the same log says whether the service ran
-  at all: those in the `ci-excluded` profile never do, so for them the deploy is
-  the first boot — say that in the report and check them first after the
+  at all: those in the `ci-excluded` profile never do, so unless
+  `compose.test.yaml` names a contract test that runs the image, the deploy is
+  their first boot — say that in the report and check them first after the
   deploy. CI starts from an empty install: an upgrade over existing data is
   never tested there.
 - List what neither CI nor a contract test exercises (an OIDC sign-in, a web UI

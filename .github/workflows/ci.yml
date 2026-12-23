@@ -442,6 +442,13 @@ jobs:
         env:
           AGENTGATEWAY_CONTRACT_FROM: HEAD^1
 
+      # The boot below leaves gluetun out. On every run, not only when its files
+      # change: the result also depends on compose's networks.
+      - name: Check that nothing leaves gluetun's namespace outside the tunnel
+        if: matrix.group != 'assistant'
+        timeout-minutes: 5
+        run: python3 tests/gluetun-contract.py
+
       - name: Start the stack
         env:
           MIN_SERVICES: ${{ matrix.group == 'assistant' && 20 || 28 }}

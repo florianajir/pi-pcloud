@@ -125,6 +125,8 @@ chmod 600 config/gluetun/gluetun.env    # cp keeps the template's world-readable
 
 Set `VPN_SERVICE_PROVIDER`, `VPN_TYPE` and your provider's credentials: the template has commented examples, and [Gluetun's provider pages](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers) list the variables each provider needs. Compose starts without the file, but Gluetun then has no tunnel to open and lets nothing through, so the download services have no network.
 
+Neither qBittorrent nor Kapowarr binds to the VPN interface: Gluetun's firewall is what keeps their traffic off your own address. `config/gluetun/iptables-post-rules.txt` completes it for the connections still open when the tunnel goes down, and `make gluetun-check` tests both.
+
 ### Third-party API keys
 
 All optional. Each sends data off the Pi, as listed in the README's [What leaves your network](../README.md#what-leaves-your-network).

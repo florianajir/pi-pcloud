@@ -1,5 +1,5 @@
 # Run by gluetun after its own rules (/iptables/post-rules.txt). Each line
-# inserts at the top of INPUT, so the DROP below ends up under the two ACCEPTs.
+# inserts at the top of its chain, so the INPUT DROP ends up under the two ACCEPTs.
 #
 # 172.30.17.0/24 is the `shelfmark` network (compose.yaml). Shelfmark's browser
 # renders third-party pages, so from there only qBittorrent's WebUI (8080) and the
@@ -8,3 +8,9 @@
 iptables -I INPUT -s 172.30.17.0/24 -j DROP
 iptables -I INPUT -s 172.30.17.0/24 -p tcp --dport 8888 -j ACCEPT
 iptables -I INPUT -s 172.30.17.0/24 -p tcp --dport 8080 -j ACCEPT
+#
+# A tunnel going down loses its routes before its address, and Gluetun accepts
+# established connections on any interface: drop packets whose source address is
+# another interface's. In `raw`, because a match Gluetun cannot parse in `filter`
+# stops it from removing its rules for former VPN servers.
+iptables -t raw -I OUTPUT ! -o lo -m addrtype ! --src-type LOCAL --limit-iface-out -j DROP

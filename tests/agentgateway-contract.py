@@ -25,13 +25,23 @@ import secrets
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from testlib import ROOT, check, ensure_image, finish, pinned_image
+from testlib import (
+    ROOT,
+    check,
+    docker,
+    ensure_image,
+    finish,
+    issue_certificate,
+    pinned_image,
+    pinned_python_image,
+    print_logs,
+    wait_until,
+)
 
 CONFIG = ROOT / "config/agentgateway/config.yaml"
 COMPOSE = "compose/compose-ai.yaml"
@@ -59,10 +69,6 @@ ACCEPTED = {
     "/mcp": {"MCP_API_KEY"},
 }
 TOOL = {"type": "function", "function": {"name": "lookup", "parameters": {"type": "object", "properties": {}}}}
-
-
-def docker(*args, check=True):
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
 
 def previous_version():
@@ -99,26 +105,6 @@ def throwaway_values(*configs):
     return {**values, "HOST_NAME": HOST, "OIDC_COOKIE_SECRET": secrets.token_hex(32)}
 
 
-def issue_certificate(directory):
-    """A CA the gateway is told to trust, and the fake services' certificate."""
-
-    def openssl(*args):
-        command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", *args]
-        subprocess.run(command, cwd=directory, capture_output=True, check=True)
-
-    names = ",".join(f"DNS:{name}" for name in UPSTREAM_NAMES)
-    openssl(
-        "-subj", "/CN=contract CA", "-addext", "basicConstraints=critical,CA:true",
-        "-keyout", "ca-key.pem", "-out", "ca-cert.pem",
-    )  # fmt: skip
-    openssl(
-        "-subj", "/CN=upstreams", "-addext", "basicConstraints=critical,CA:false",
-        "-addext", f"subjectAltName={names}", "-CA", "ca-cert.pem", "-CAkey", "ca-key.pem",
-        "-keyout", "key.pem", "-out", "cert.pem",
-    )  # fmt: skip
-    (directory / "ca-cert.pem").chmod(0o644)
-
-
 class Gateway:
     def __init__(self, name, values, python_image, tls):
         self.name = name
@@ -153,15 +139,15 @@ class Gateway:
         return self.wait()
 
     def wait(self):
-        deadline = time.monotonic() + READY_S
         address = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
-        while time.monotonic() < deadline:
+
+        def serves():
             self.base = f"http://{docker('inspect', '-f', address, self.name).stdout.strip()}:4000"
-            if self.call("/v1/models", "LLM_API_KEY")[0] == 200:
-                return True
-            time.sleep(0.5)
-        logs = docker("logs", "--tail", "20", self.name, check=False)
-        print(logs.stdout + logs.stderr)
+            return self.call("/v1/models", "LLM_API_KEY")[0] == 200
+
+        if wait_until(serves, READY_S):
+            return True
+        print_logs(self.name)
         return False
 
     def call(self, path, key=None, body=None, headers=None):
@@ -415,8 +401,7 @@ def check_upgrade(gateway, image, previous, previous_config, data):
 
 def main():
     image = pinned_image("agentgateway", "AGENTGATEWAY_CONTRACT_IMAGE")
-    # Any pinned image with Python would do for the fake services.
-    python_image = pinned_image("searxng", "AGENTGATEWAY_CONTRACT_PYTHON_IMAGE")
+    python_image = pinned_python_image()
     previous, previous_text = previous_version()
     # A gateway may refuse a newer version's database, and a rollback restores an
     # older one (docs/AI.md): a revert must not fail here for that.
@@ -431,7 +416,7 @@ def main():
         tmp = Path(tmp)
         gateway = Gateway(f"agentgateway-contract-{secrets.token_hex(4)}", values, python_image, tmp)
         try:
-            issue_certificate(tmp)
+            issue_certificate(tmp, UPSTREAM_NAMES)
             gateway.start_upstreams()
             if not gateway.start(image):
                 check(False, f"the gateway serves /v1 within {READY_S} s")
