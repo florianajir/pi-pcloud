@@ -602,8 +602,8 @@ def restart_agent_if_needed(agent_env: AgentEnv) -> None:
     if not agent_env.changed and running:
         log_debug("Agent config unchanged and beszel-agent already running, skipping restart")
         return
-    # rotate-secret.sh runs this for the hub alone, and `up` would start an agent
-    # the operator turned off.
+    # The hub also runs without its agent, and `up` would start one the operator
+    # turned off.
     if not running and not pilib.service_enabled("beszel-agent"):
         log_debug("beszel-agent is not enabled, leaving it stopped")
         return

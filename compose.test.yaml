@@ -18,11 +18,6 @@ services:
     # file pre-start creates.
     profiles: [ci-excluded]
 
-  beszel-agent:
-    # Registers over HUB_URL=https://beszel.$HOST_NAME, and network_mode: host
-    # rules out naming pi-beszel directly instead - no Docker DNS there.
-    profiles: [ci-excluded]
-
   gluetun:
     # Requires real VPN credentials. tests/gluetun-contract.py runs the image, over
     # OpenVPN only: a WireGuard tunnel is first tried on the host.
@@ -93,6 +88,20 @@ services:
       - SSL_CERT_FILE=/ci-tls/ca-cert.pem
     volumes:
       - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
+
+  # --- beszel-agent: reach the hub through CI's Traefik ---
+  beszel-agent:
+    labels:
+      # It exits until its hook has written the token and key it connects with.
+      - "pi-pcloud.ci-ready-after-hooks=true"
+    environment:
+      - SSL_CERT_FILE=/ci-tls/ca-cert.pem
+    volumes:
+      - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
+    # Traefik's address on `frontend`: it publishes no port here, and
+    # network_mode: host has no Docker DNS to find it by name.
+    extra_hosts: !override
+      - "beszel.${HOST_NAME:-pi.lan}:172.30.11.250"
 
   # --- open-webui: run without the excluded inference backend ---
   open-webui:

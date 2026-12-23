@@ -520,13 +520,7 @@ INNEREOF
     recreate_enabled --force backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
 
-    # Not through run-hooks.sh: the hub also runs without beszel-agent, which
-    # gates this hook there, and its nightly backup would keep the old keys.
-    if container_is_running pi-beszel; then
-        run_script beszel-agent-bootstrap.py >/dev/null ||
-            unfinished "beszel-agent-bootstrap.py failed: Beszel's own backup may still use the old keys" \
-                "sudo python3 scripts/beszel-agent-bootstrap.py"
-    fi
+    run_post_start_consumers
 }
 
 check_secret_file() {

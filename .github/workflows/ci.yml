@@ -329,11 +329,11 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           set -euo pipefail
-          profiles="$(DATA_LOCATION=/tmp/pi-pcloud-ci-data COMPOSE_PROFILES=all,ci-excluded \
+          selection="$(DATA_LOCATION=/tmp/pi-pcloud-ci-data COMPOSE_PROFILES=all,ci-excluded \
             docker compose --env-file /dev/null config --format json \
             | python3 tests/ci-profiles.py "$GROUP")"
-          echo "COMPOSE_PROFILES=${profiles}" >> "$GITHUB_ENV"
-          echo "CI will start these profiles: ${profiles}"
+          echo "${selection}" >> "$GITHUB_ENV"
+          echo "CI will start these profiles: ${selection}"
 
       - name: Create CI .env
         run: |
@@ -454,7 +454,9 @@ jobs:
           MIN_SERVICES: ${{ matrix.group == 'assistant' && 20 || 28 }}
         run: |
           set -euo pipefail
-          docker compose up -d --wait --wait-timeout 360 --pull missing --yes
+          # Without those only their hook makes ready: --wait would fail on them.
+          mapfile -t services < <(docker compose config --services | grep -vxF "${AFTER_HOOKS// /$'\n'}")
+          docker compose up -d --wait --wait-timeout 360 --pull missing --yes "${services[@]}"
           docker compose ps
 
           # A floor, not a count: a profile selection that half-breaks still
@@ -482,6 +484,9 @@ jobs:
             docker compose logs --timestamps --tail 40 ${restarting}
             exit 1
           fi
+
+          # Those left out above, for their hook to find as on a first install.
+          docker compose up -d --pull missing --yes
 
       # Before the bootstraps, so this judges init-databases.sh, not the hook
       # that repairs it. The good logins prove the TCP path works, so the
@@ -566,6 +571,16 @@ jobs:
           HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
 
+      # --no-recreate: applying what it wrote is the hook's job, which `up` would
+      # otherwise do in its place.
+      - name: Wait for the services only their hook makes ready
+        if: env.AFTER_HOOKS != ''
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          docker compose up -d --no-deps --no-recreate --wait --wait-timeout 180 ${AFTER_HOOKS}
+
       # Every one of them claims to be idempotent — they run on every single
       # boot — and nothing has ever checked it. A second pass that changes
       # something, or fails on what the first pass wrote, fails here.
@@ -579,6 +594,11 @@ jobs:
       - name: Check Prometheus scrapes every running target
         timeout-minutes: 6
         run: python3 tests/prometheus-targets.py
+
+      - name: Check Beszel's hub sees its agent and offers Authelia
+        if: matrix.group != 'assistant'
+        timeout-minutes: 3
+        run: python3 tests/beszel-hub.py
 
       # The bootstrap skips a person Immich has no account for and exits 0, so
       # an Immich release that stores emails differently would mint no key

@@ -1,20 +1,24 @@
-"""The COMPOSE_PROFILES value CI has to use, computed from the compose files.
+"""What CI starts and when it is ready, computed from the compose files.
 
-Usage: ci-profiles.py <group>...   one line per group: all, assistant or others
+Usage: ci-profiles.py <group>...   two lines per group (all, assistant or others),
+                                   as GITHUB_ENV takes them:
+  COMPOSE_PROFILES=<profile>,...   what starts the group
+  AFTER_HOOKS=<service> ...        those of its services that are ready only once
+                                   their post-start hook has run
 
 Reads `docker compose -f compose.yaml -f compose.test.yaml config --format json`
 on stdin — rendered with every profile enabled, so each service is present with
-its merged `profiles` — and prints the comma-separated list that starts
-everything CI can run, or the half of it a group names: a pull request boots
-`assistant` and `others` side by side, main and Dependabot's boot `all` at once.
+its merged `profiles` — and picks everything CI can run, or the half of it a
+group names: a pull request boots `assistant` and `others` side by side, main and
+Dependabot's boot `all` at once.
 
 Computed rather than maintained: the workflow used to carry the list by hand,
 and a hand-written list is how a newly added optional service ends up never
 started in CI with nothing to report it.
 
 `docker compose config` inlines the contents of every env_file, so its output is
-a secret. Only service names and profile names are read out of it, and only
-profile names are ever printed.
+a secret. Only service names, profile names and one label are read out of it, and
+only names are ever printed.
 """
 
 import json
@@ -23,6 +27,10 @@ import sys
 # What compose.test.yaml marks a service with when a runner cannot run it: real
 # credentials, /dev/net/tun, a physical parent interface, gigabytes of weights.
 CI_EXCLUDED = "ci-excluded"
+
+# The label compose.test.yaml gives a service that exits or stays unhealthy until
+# its post-start hook has run, which `up --wait` would wait for in vain.
+AFTER_HOOKS = "pi-pcloud.ci-ready-after-hooks"
 
 # The catch-all every optional service carries. Never selected: passing it would
 # re-enable precisely the ci-excluded ones, since compose merges profile lists
@@ -64,15 +72,14 @@ def selector(service, profiles):
     return None
 
 
-def group_profiles(group, selected, profiles_of):
-    """The profiles that start `group`, out of {service: the profile CI asks for it with}."""
+def group_services(group, selected, profiles_of):
+    """The optional services of `group`, out of {service: the profile CI asks for it with}."""
     assistant = {name for name in selected if ASSISTANT & set(profiles_of[name])}
-    services = {
+    return {
         "all": set(selected),
         "assistant": assistant | SHARED,
         "others": set(selected) - assistant,
     }[group]
-    return sorted({selected[name] for name in services})
 
 
 def main():
@@ -86,10 +93,11 @@ def main():
     excluded = {name for name, profiles in profiles_of.items() if CI_EXCLUDED in profiles}
 
     # Core services carry no profile at all and start unconditionally.
+    core = {name for name, profiles in profiles_of.items() if not profiles}
     selected = {}
     problems = []
     for name, profiles in sorted(profiles_of.items()):
-        if name in excluded or not profiles:
+        if name in excluded | core:
             continue
         chosen = selector(name, profiles)
         if chosen is None:
@@ -125,8 +133,11 @@ def main():
         print("\n".join(problems), file=sys.stderr)
         return 1
 
+    after_hooks = {name for name, service in services.items() if AFTER_HOOKS in (service.get("labels") or {})}
     for group in groups:
-        print(",".join(group_profiles(group, selected, profiles_of)))
+        started = group_services(group, selected, profiles_of)
+        print(f"COMPOSE_PROFILES={','.join(sorted({selected[name] for name in started}))}")
+        print(f"AFTER_HOOKS={' '.join(sorted(after_hooks & (started | core)))}")
     return 0
 
 
