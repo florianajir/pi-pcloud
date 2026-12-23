@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from testlib import ROOT, check, ensure_image, finish, pinned_image
+from testlib import ROOT, check, docker, ensure_image, finish, pinned_image
 
 PROFILE = ROOT / "config/shelfmark/browser-seccomp.json"
 READY_S = 120
@@ -35,10 +35,6 @@ print("sandbox", bypasser._use_browser_sandbox())
 page = bypasser.get("http://127.0.0.1:8084/", retry=1) or ""
 print("fetched", "<html" in page.lower())
 """
-
-
-def docker(*args, check=True):
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
 
 def start(image, name, network):
