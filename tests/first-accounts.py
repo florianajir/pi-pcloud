@@ -90,7 +90,13 @@ class Browser:
         return json.loads(self.open(urllib.request.Request(url, data, {"Content-Type": "application/json"}))[1])
 
     def sign_in(self, login_url):
-        """From a service's sign-in link, through Authelia's portal, back to the service."""
+        refusal = self.try_to_sign_in(login_url)
+        if refusal:
+            sys.exit(f"{SUITE}: {login_url} refused the sign-in: {refusal}")
+
+    def try_to_sign_in(self, login_url):
+        """From a service's sign-in link, through Authelia's portal, back to the
+        service: the address that carried a refusal, if any."""
         url, _ = self.open(login_url)
         flow = query_of(url)
         if not url.startswith(AUTHELIA) or "flow_id" not in flow:
@@ -113,8 +119,8 @@ class Browser:
             if not form.action:
                 sys.exit(f"{SUITE}: signing in to {login_url} stopped at {url}")
             url, _ = self.open(form.action, urlencode(form.fields).encode())
-        if "error" in query_of(url):
-            sys.exit(f"{SUITE}: {login_url} refused the sign-in: {url}")
+        # Not the last alone: a service may move on to a page that drops the error.
+        return next((address for address in (*self.redirects.seen, url) if "error" in query_of(address)), "")
 
 
 def sign_in_to_open_webui():
@@ -166,13 +172,11 @@ def check_kavita():
 
 def check_beszel():
     # LLDAP comes without an `admin` group, so this account is not in it.
-    callback = f"{BESZEL}/api/oauth2-redirect"
     browser = Browser()
     [provider] = browser.json(f"{BESZEL}/api/collections/users/auth-methods")["oauth2"]["providers"]
-    browser.sign_in(provider["authURL"] + quote(callback, safe=""))
-    # Beszel then leaves for a page that no longer says why.
-    answers = [query_of(url).get("error") for url in browser.redirects.seen if url.startswith(callback)]
-    check(answers == ["access_denied"], f"Authelia refuses Beszel to an account outside `admin`: {answers}")
+    refusal = browser.try_to_sign_in(provider["authURL"] + quote(f"{BESZEL}/api/oauth2-redirect", safe=""))
+    denied = query_of(refusal).get("error") == "access_denied"
+    check(denied, f"Authelia refuses Beszel to an account outside `admin`: {refusal or 'let in'}")
 
 
 def main():

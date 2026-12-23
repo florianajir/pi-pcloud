@@ -510,17 +510,14 @@ def ensure_admin_settings(hub: Hub) -> tuple[list[dict], bool]:
     """Every admin's settings, created where missing, and whether the hub took
     them all. Beszel leaves that to the first visit of its page, and until then
     drops that user's alerts."""
-    admins = [user["id"] for user in hub.records("users", fields="id,role") if user.get("role") == "admin"]
+    admins = {user["id"] for user in hub.records("users", fields="id,role") if user.get("role") == "admin"}
     if not admins:
         log_error("Beszel has no admin to notify through ntfy")
         return [], False
 
     created = True
     records = [record for record in hub.records("user_settings") if record.get("user") in admins]
-    known = {record["user"] for record in records}
-    for user_id in admins:
-        if user_id in known:
-            continue
+    for user_id in admins - {record["user"] for record in records}:
         try:
             records.append(hub.send("POST", "/api/collections/user_settings/records", {"user": user_id}))
         except CurlError as exc:
