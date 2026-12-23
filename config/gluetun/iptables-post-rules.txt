@@ -9,8 +9,8 @@ iptables -I INPUT -s 172.30.17.0/24 -j DROP
 iptables -I INPUT -s 172.30.17.0/24 -p tcp --dport 8888 -j ACCEPT
 iptables -I INPUT -s 172.30.17.0/24 -p tcp --dport 8080 -j ACCEPT
 #
-# Gluetun accepts established connections on every interface, and when a tunnel
-# goes down its routes disappear before its address: for that instant, open
-# connections go on over the Docker network. Drop what leaves by an interface
-# that does not hold its source address.
-iptables -I OUTPUT ! -o lo -m addrtype ! --src-type LOCAL --limit-iface-out -j DROP
+# A tunnel going down loses its routes before its address, and Gluetun accepts
+# established connections on any interface: drop packets whose source address is
+# another interface's. In `raw`, because a match Gluetun cannot parse in `filter`
+# stops it from removing its rules for former VPN servers.
+iptables -t raw -I OUTPUT ! -o lo -m addrtype ! --src-type LOCAL --limit-iface-out -j DROP
