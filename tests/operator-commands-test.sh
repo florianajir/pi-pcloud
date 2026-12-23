@@ -396,6 +396,13 @@ ok "one whose login qBittorrent does not hold fails" "$rc" 1
 contains "  saying it was aborted" "$out" "rotation aborted"
 ok "  and puts the old password back" "$(cat "$ROT/config/qbittorrent/qbittorrent.env")" "QBITTORRENT_PASSWORD=old"
 
+# The hook leaves the login alone then, so it failed on something else.
+printf 'ADMIN_USER=me\n' >"$ROT/.env"
+run env STUB_RUNNING="pi-qbittorrent pi-lidarr" sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
+unfinished "one whose ADMIN_USER is too short for qBittorrent" "qbittorrent-bootstrap.sh failed"
+ok "  goes on with the new password" "$(cat "$ROT/config/qbittorrent/qbittorrent.env")" "QBITTORRENT_PASSWORD=new"
+printf 'ADMIN_USER=admin\n' >"$ROT/.env"
+
 # A credential in mounted files, which its target only rotates as root.
 mkdir -p "$WORK/root-bin"
 printf '#!/bin/sh\necho 0\n' >"$WORK/root-bin/id"

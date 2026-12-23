@@ -821,14 +821,16 @@ rotate_qbittorrent() {
     # the login decides. It can fail after qBittorrent accepted the new login but
     # before it was saved, so the restored file is set back as well.
     if ! run_script qbittorrent-bootstrap.sh >/dev/null; then
-        if ! qbittorrent_credentials_match pi-qbittorrent "$(get_env_value ADMIN_USER)" "$_qp"; then
+        _qu="$(get_env_value ADMIN_USER)"
+        # Under 3 characters, as in check_qbittorrent, it sets no login at all.
+        if [ "${#_qu}" -ge 3 ] && ! qbittorrent_credentials_match pi-qbittorrent "$_qu" "$_qp"; then
             log_error "qbittorrent-bootstrap.sh could not set the new login"
             restore_backups
             run_script qbittorrent-bootstrap.sh >/dev/null ||
                 log_warn "could not set qBittorrent's previous login back; the next start does"
             die "rotation aborted; qBittorrent keeps its previous password"
         fi
-        unfinished "qbittorrent-bootstrap.sh failed, although qBittorrent has the new password" \
+        unfinished "qbittorrent-bootstrap.sh failed, though not on the WebUI login" \
             "sudo sh scripts/qbittorrent-bootstrap.sh"
     fi
     # Once qBittorrent holds the new password, the old file would lock every
