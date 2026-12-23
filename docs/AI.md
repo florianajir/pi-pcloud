@@ -171,9 +171,10 @@ A gateway that starts can still let anyone in, or stop failing over. `make agent
 - each surface takes the keys of [the table above](#three-surfaces-three-different-gates) and refuses every other, and the UI asks for a sign-in;
 - a provider is sent its own key, never a client's;
 - the assistant's tool loop keeps Gemini's signature, a spent quota moves on to the next model, and `local` never asks a cloud provider;
-- `/mcp` lists Trilium's tools, and token use is counted per key.
+- `/mcp` lists Trilium's tools, and token use is counted per key;
+- started again on a database the version before it filled, it still serves the model and the key the admin added in the UI, and [`my-computer`](#a-model-on-your-own-computer) comes first in `auto` and `local`, and is skipped when it fails.
 
-It starts from an empty database, so two things are left to check by hand on a new version: what the admin added in the UI, `my-computer` included, and the migration of the existing database, which an older version may not read back. The nightly snapshot holds a copy ([Backup](BACKUP.md)).
+An update can be one-way: a gateway may refuse to start on a database a newer version wrote. To go back, restore `agentgateway.db` from the last nightly snapshot along with the older image ([Backup](BACKUP.md)).
 
 ## The family assistant (OpenClaw)
 

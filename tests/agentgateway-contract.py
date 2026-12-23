@@ -9,17 +9,21 @@ and its minor versions do change behaviour.
 
 Starts the pinned image with config/agentgateway/config.yaml as it is, every
 `${...}` in it filled with a throwaway value, on a network with no way out where
-agentgateway-fake-upstreams.py answers for every provider. Touches nothing of
-the running stack. CI runs it in the smoke test job; `make agentgateway-check`
-runs it alone, against a candidate with image=.
+agentgateway-fake-upstreams.py answers for every provider. Then starts it again
+on a database the previous version filled, as an update does: image and config
+of the commit $AGENTGATEWAY_CONTRACT_FROM names, HEAD by default. Touches nothing
+of the running stack. CI runs it in the smoke test job, from the commit before;
+`make agentgateway-check` runs it alone, against a candidate with image=.
 """
 
+import hashlib
 import http.client
 import json
 import os
 import re
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -30,6 +34,7 @@ from urllib.parse import parse_qs, urlsplit
 from testlib import ROOT, check, ensure_image, finish, pinned_image
 
 CONFIG = ROOT / "config/agentgateway/config.yaml"
+COMPOSE = "compose/compose-ai.yaml"
 FAKE = ROOT / "tests/agentgateway-fake-upstreams.py"
 READY_S = 60
 HOST = "contract.test"
@@ -42,6 +47,8 @@ GEMMA, FLASH, OLDER_FLASH, LAST = (
     "gemini-3.1-flash-lite",
     "openai/gpt-oss-120b",
 )
+# The model the admin adds in the UI, and what its server calls it.
+COMPUTER, COMPUTER_MODEL = "my-computer", "home/model"
 # docs/AI.md, "Three surfaces, three different gates": the variables whose value
 # opens each one. Every other value of the config has to be refused there.
 ACCEPTED = {
@@ -58,10 +65,27 @@ def docker(*args, check=True):
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
 
-def throwaway_values():
-    """A value for every variable the config names, comments included: the
+def previous_version():
+    """(image, config) of the version an update starts from."""
+    ref = os.environ.get("AGENTGATEWAY_CONTRACT_FROM") or "HEAD"
+
+    def show(path):
+        found = subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{path}"], capture_output=True, text=True)
+        if found.returncode != 0:
+            sys.exit(f"agentgateway-contract: cannot read {path} at {ref}: {found.stderr.strip()}")
+        return found.stdout
+
+    image = re.search(r"^  agentgateway:\n(?:    .*\n|\n)*?    image: (\S+)", show(COMPOSE), re.M)
+    if not image:
+        sys.exit(f"agentgateway-contract: {COMPOSE} pins no agentgateway image at {ref}")
+    return image[1], show(CONFIG.relative_to(ROOT))
+
+
+def throwaway_values(*configs):
+    """A value for every variable the configs name, comments included: the
     gateway expands those too."""
-    values = {name: f"sk-{secrets.token_hex(16)}" for name in re.findall(r"\$\{(\w+)\}", CONFIG.read_text())}
+    names = re.findall(r"\$\{(\w+)\}", "".join(configs))
+    values = {name: f"sk-{secrets.token_hex(16)}" for name in names}
     # 64 hex characters or the gateway exits.
     return {**values, "HOST_NAME": HOST, "OIDC_COOKIE_SECRET": secrets.token_hex(32)}
 
@@ -87,29 +111,37 @@ def issue_certificate(directory):
 
 
 class Gateway:
-    def __init__(self, name, values):
+    def __init__(self, name, values, python_image, tls):
         self.name = name
         self.upstreams = f"{name}-upstreams"
         self.values = values
+        self.python_image = python_image
+        self.tls = tls
         self.base = ""
 
-    def start(self, image, python_image, tls):
+    def start_upstreams(self):
         docker("network", "create", "--internal", self.name)
         aliases = [arg for name in UPSTREAM_NAMES for arg in ("--network-alias", name)]
         docker(
             "run", "-d", "--name", self.upstreams, "--network", self.name, *aliases,
-            "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{tls}:/tls:ro", "-v", f"{FAKE}:/fake.py:ro",
-            "--entrypoint", "python3", python_image, "-u", "/fake.py", "/tls/cert.pem", "/tls/key.pem",
+            "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{self.tls}:/tls:ro", "-v", f"{FAKE}:/fake.py:ro",
+            "--entrypoint", "python3", self.python_image, "-u", "/fake.py", "/tls/cert.pem", "/tls/key.pem",
         )  # fmt: skip
+
+    def start(self, image, config=CONFIG, data=None):
+        """In place of the one running, on the database in <data>, else on a new one."""
+        docker("stop", self.name, check=False)
+        docker("rm", self.name, check=False)
         # Restarted, as in compose: it exits when Authelia does not answer, and the
         # fake one may still be starting.
         environment = [arg for name, value in self.values.items() for arg in ("-e", f"{name}={value}")]
         docker(
             "run", "-d", "--name", self.name, "--network", self.name, "--user", "1000:1000",
-            "--restart", "on-failure:5", "--tmpfs", "/data:mode=1777",
-            "-v", f"{CONFIG}:/config.yaml:ro", "-v", f"{tls}/ca-cert.pem:/ca-cert.pem:ro",
+            "--restart", "on-failure:5", *(["-v", f"{data}:/data"] if data else ["--tmpfs", "/data:mode=1777"]),
+            "-v", f"{config}:/config.yaml:ro", "-v", f"{self.tls}/ca-cert.pem:/ca-cert.pem:ro",
             "-e", "SSL_CERT_FILE=/ca-cert.pem", *environment, image, "-f", "/config.yaml",
         )  # fmt: skip
+        return self.wait()
 
     def wait(self):
         deadline = time.monotonic() + READY_S
@@ -149,6 +181,20 @@ class Gateway:
     def chat(self, surface, key, model, prompt, **extra):
         messages = extra.pop("messages", [{"role": "user", "content": prompt}])
         return self.call(f"{surface}/chat/completions", key, {"model": model, "messages": messages, **extra})
+
+    def declare(self, kind, value):
+        """Adds what the admin would in the UI, through the API behind it: on the
+        gateway's own loopback, where no sign-in stands in the way."""
+        put = (
+            "import sys, urllib.request as r; print(r.urlopen(r.Request(sys.argv[1], sys.argv[2].encode(), "
+            "{'Content-Type': 'application/json'}, method='PUT'), timeout=10).status)"
+        )
+        answer = docker(
+            "run", "--rm", "--network", f"container:{self.name}", "--entrypoint", "python3", self.python_image,
+            "-c", put, f"http://127.0.0.1:15000/api/config/resources/{kind}",
+            json.dumps({"resources": [{"value": value}]}), check=False,
+        )  # fmt: skip
+        check(answer.stdout.strip() == "200", f"the UI's API takes a new {kind}\n{answer.stderr[-500:]}")
 
     def seen(self, prompt):
         """What the fake services received that carries <prompt>, in order."""
@@ -315,19 +361,65 @@ def check_failover(gateway):
     check(asked == [LAST], f"  and a spent model is left alone on the next request (asked {asked})")
 
 
+def computer(name):
+    provider = {"custom": {"formats": [{"type": "completions"}]}}
+    return {
+        "name": name,
+        "provider": provider,
+        "params": {"model": COMPUTER_MODEL, "baseUrl": "http://llama-cpp:8080/v1"},
+    }
+
+
+def check_upgrade(gateway, image, previous, previous_config, data):
+    """What the admin added in the UI is only in the database, which a new
+    version migrates on its first start."""
+    if not gateway.start(previous, previous_config, data):
+        check(False, f"the version to update from, {previous}, serves /v1 within {READY_S} s")
+        return
+    ui_key = f"sk-{secrets.token_hex(16)}"
+    gateway.declare("llm.model", computer(COMPUTER))
+    key_hash = f"sha256:{hashlib.sha256(ui_key.encode()).hexdigest()}"
+    gateway.declare("llm.apiKey", {"keyHash": key_hash, "metadata": {"user": "from-the-ui"}})
+    # For the request log to have rows to migrate.
+    before = text_of(gateway.chat("/v1", ui_key, COMPUTER, "before the update"))
+    check(before == f"answered by {COMPUTER_MODEL}", f"{previous} serves what the UI added ({before})")
+
+    if not gateway.start(image, data=data):
+        check(False, f"the gateway serves /v1 within {READY_S} s on the database of {previous}")
+        return
+    after = text_of(gateway.chat("/v1", ui_key, COMPUTER, "after the update"))
+    check(after == f"answered by {COMPUTER_MODEL}", f"the UI's model and key outlive the update ({after})")
+    for name in ("auto", "local"):
+        answer = text_of(gateway.chat("/v1", "N8N_LLM_KEY", name, f"computer on, {name}"))
+        check(answer == f"answered by {COMPUTER_MODEL}", f"  `{name}` asks the admin's computer first ({answer})")
+    for name, fallback in (("auto", FLASH), ("local", GEMMA)):
+        prompt = f"computer off, {name} fail:{COMPUTER_MODEL}"
+        answer = text_of(gateway.chat("/v1", "N8N_LLM_KEY", name, prompt))
+        asked = {model_of(request) for request in gateway.seen(prompt)}
+        check(answer == f"answered by {fallback}", f"  and `{name}` goes on without it ({answer})")
+        check(asked == {COMPUTER_MODEL, fallback}, f"    asking nobody else (asked {asked})")
+    # On this version too, or the check above would only fail once it is the previous one.
+    gateway.declare("llm.model", computer("added-later"))
+    answer = text_of(gateway.chat("/v1", ui_key, "added-later", "added after the update"))
+    check(answer == f"answered by {COMPUTER_MODEL}", f"a model added since is served ({answer})")
+
+
 def main():
     image = pinned_image("agentgateway", "AGENTGATEWAY_CONTRACT_IMAGE")
     # Any pinned image with Python would do for the fake services.
     python_image = pinned_image("searxng", "AGENTGATEWAY_CONTRACT_PYTHON_IMAGE")
-    ensure_image(image)
-    ensure_image(python_image)
-    print(f"agentgateway-contract: {image}")
-    gateway = Gateway(f"agentgateway-contract-{secrets.token_hex(4)}", throwaway_values())
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            issue_certificate(Path(tmp))
-            gateway.start(image, python_image, tmp)
-            if not gateway.wait():
+    previous, previous_text = previous_version()
+    for needed in (image, python_image, previous):
+        ensure_image(needed)
+    print(f"agentgateway-contract: {image}, then over the database of {previous}")
+    values = throwaway_values(CONFIG.read_text(), previous_text)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        gateway = Gateway(f"agentgateway-contract-{secrets.token_hex(4)}", values, python_image, tmp)
+        try:
+            issue_certificate(tmp)
+            gateway.start_upstreams()
+            if not gateway.start(image):
                 check(False, f"the gateway serves /v1 within {READY_S} s")
                 return
             check_gates(gateway)
@@ -337,12 +429,21 @@ def main():
             check_local(gateway)
             check_mcp(gateway)
             check_usage_labels(gateway)
-            # Last: it sets both Gemini models aside for ten minutes.
+            # Last on this start: it sets both Gemini models aside for ten minutes.
             check_failover(gateway)
-    finally:
-        docker("rm", "-f", "-v", gateway.name, gateway.upstreams, check=False)
-        docker("network", "rm", gateway.name, check=False)
-        finish()
+
+            previous_config = tmp / "previous.yaml"
+            previous_config.write_text(previous_text)
+            previous_config.chmod(0o644)
+            # Open to all: the gateway's uid is not the runner's.
+            data = tmp / "data"
+            data.mkdir()
+            data.chmod(0o777)
+            check_upgrade(gateway, image, previous, previous_config, data)
+        finally:
+            docker("rm", "-f", "-v", gateway.name, gateway.upstreams, check=False)
+            docker("network", "rm", gateway.name, check=False)
+            finish()
 
 
 if __name__ == "__main__":

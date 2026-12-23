@@ -165,7 +165,7 @@ shelfmark-check: ## [image=<ref>] | Run Shelfmark's bypasser with Chrome's sandb
 qbittorrent-check: ## [image=<ref>] | Run qBittorrent's two hooks against the pinned image: the rendered config loaded, the login, categories and notification set, nothing left to change on a second run
 	@QBITTORRENT_CONTRACT_IMAGE="$(image)" python3 tests/qbittorrent-login-contract.py
 
-agentgateway-check: ## [image=<ref>] | Check the gateway's config against the pinned image, with fake providers: which key opens which surface, the assistant's tool loops and failover, MCP
+agentgateway-check: ## [image=<ref>] | Check the gateway's config against the pinned image, with fake providers: which key opens which surface, the assistant's tool loops and failover, MCP, and an update over an existing database
 	@AGENTGATEWAY_CONTRACT_IMAGE="$(image)" python3 tests/agentgateway-contract.py
 
 openclaw-check: ## [image=<ref>] | Check OpenClaw's rendered config against its pinned image: valid, nothing its doctor would migrate, tool loops intact, every tool denied or accepted, every module its plugins import present
