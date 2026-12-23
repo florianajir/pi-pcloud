@@ -1,8 +1,8 @@
 name: Release
 
-# main is the only install channel (install.sh clones it, `make update` pulls
-# it). A release tells watchers that main moved and can be updated to: it is a
-# dated changelog to read before updating, not a version to pin.
+# Publishes main as a dated release once its CI is green, with install.sh
+# attached: releases/latest/download/install.sh is the installer of the latest
+# release. Run it by hand to ship a fix without waiting for the next morning.
 on:
   schedule:
     - cron: "0 6 * * *"
@@ -26,10 +26,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+
       - name: Release main if it moved since the last release and its CI is green
         run: |
           set -euo pipefail
-          tag="v$(date -u +%Y.%m.%d)"
+          today="v$(date -u +%Y.%m.%d)"
           target="$GITHUB_SHA"
           # A release invites every install to update, so main's last push CI
           # must have passed. Commits Dependabot auto-merged after it have no
@@ -50,14 +55,8 @@ jobs:
           esac
           previous="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
           if [ -z "$previous" ]; then
-            gh release create "$tag" --target "$target" --title "$tag" \
+            gh release create "$today" install.sh --target "$target" --title "$today" --latest \
               --notes "First tagged release. Earlier changes are listed in the merged pull requests."
-            exit 0
-          fi
-          # A delayed scheduled run can take the next day's tag; that day's
-          # own run then leaves the new commits to the following one.
-          if [ "$previous" = "$tag" ]; then
-            echo "$tag is already released"
             exit 0
           fi
           ahead="$(gh api "repos/$GH_REPO/compare/$previous...$target" --jq .ahead_by)"
@@ -65,5 +64,10 @@ jobs:
             echo "Nothing merged since $previous"
             exit 0
           fi
-          gh release create "$tag" --target "$target" --title "$tag" \
+          case "$previous" in
+            "$today") tag="$today.1" ;;
+            "$today".*) tag="$today.$((${previous##*.} + 1))" ;;
+            *) tag="$today" ;;
+          esac
+          gh release create "$tag" install.sh --target "$target" --title "$tag" --latest \
             --generate-notes --notes-start-tag "$previous"
