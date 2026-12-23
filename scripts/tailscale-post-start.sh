@@ -6,8 +6,8 @@
 # Background and how to check it: docs/TAILSCALE.md.
 #
 # The mirror is a hardcoded copy of the v4 rules, so a tailscaled that starts
-# managing v6 itself gets overwritten rather than left alone. Re-check on every
-# tailscale image bump.
+# managing v6 itself gets overwritten rather than left alone. tests/tailnet.py
+# compares the two in CI, so a bump that changes the v4 rules fails there.
 #
 # Host-only, never mounted into a container, so sourcing lib.sh is fine here.
 

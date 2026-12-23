@@ -3,10 +3,11 @@
 
 # For a service that reaches CI's Traefik over TLS: the root tests/ci-tls-store.sh
 # issues. Replacing the system bundle rather than appending to it is safe - none
-# of them reaches the public internet here.
+# of them reaches the public internet here. Node reads the second variable.
 x-trust-ci-ca: &trust-ci-ca
   environment:
     - SSL_CERT_FILE=/ci-tls/ca-cert.pem
+    - NODE_EXTRA_CA_CERTS=/ci-tls/ca-cert.pem
   volumes:
     - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
 
@@ -15,17 +16,6 @@ services:
   # These services need special hardware, real credentials, or capabilities that are
   # unavailable on GitHub Actions runners. Each entry says which. Everything
   # absent from this list starts, core services included.
-
-  tailscale:
-    # Requires /dev/net/tun, SYS_MODULE capability, and real VPN auth.
-    profiles: [ci-excluded]
-
-  headplane:
-    # Not a TLS problem. Its config.yaml is written by headscale-init.sh, and
-    # that hook ends in `tailscale up` against pi-tailscale, so main() dies
-    # whatever the certificate does - leaving headplane the empty placeholder
-    # file pre-start creates.
-    profiles: [ci-excluded]
 
   gluetun:
     # Requires real VPN credentials. tests/gluetun-contract.py runs the image, over
@@ -91,6 +81,23 @@ services:
     # network_mode: host has no Docker DNS to find it by name.
     extra_hosts: !override
       - "beszel.${HOST_NAME:-pi.lan}:172.30.11.250"
+
+  # --- tailscale and headplane: reach headscale the same way ---
+  tailscale:
+    <<: *trust-ci-ca
+    labels:
+      # Not logged in until headscale-init.sh enrols it.
+      - "pi-pcloud.ci-ready-after-hooks=true"
+    extra_hosts: !override
+      - "headscale.${HOST_NAME:-pi.lan}:172.30.11.250"
+
+  headplane:
+    <<: *trust-ci-ca
+    labels:
+      # Its config is empty until headscale-init.sh writes it.
+      - "pi-pcloud.ci-ready-after-hooks=true"
+    extra_hosts: !override
+      - "headscale.${HOST_NAME:-pi.lan}:172.30.11.250"
 
   # --- open-webui: run without the excluded inference backend ---
   open-webui:

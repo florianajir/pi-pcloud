@@ -622,7 +622,7 @@ ok "the computed list asks for the optional services" \
 ok "and for the gateway that used to ride in on open-webui's profile" \
     "$(profile_lines | grep -cx 'agentgateway')" 1
 ok "and for none compose.test.yaml excludes" \
-    "$(profile_lines | grep -cxE 'gluetun|qbittorrent|llama-cpp|parakeet|piper|headplane')" 0
+    "$(profile_lines | grep -cxE 'gluetun|qbittorrent|llama-cpp|parakeet|piper')" 0
 ok "and never for the catch-all, which would re-enable them" \
     "$(profile_lines | grep -cx 'all')" 0
 
@@ -634,7 +634,7 @@ ok "and only Prometheus, which checks the services beside it, is in both" \
     "$({ profile_lines 2; profile_lines 3; } | sort | uniq -d)" prometheus
 
 ok "and what only its hook makes ready is named, for CI to wait for later" \
-    "$(printf '%s\n' "$ci_profiles" | sed -n 's/^AFTER_HOOKS=//p' | tr ' ' '\n' | grep -cx 'beszel-agent')" 1
+    "$(printf '%s\n' "$ci_profiles" | sed -n 's/^AFTER_HOOKS=//p')" "beszel-agent headplane tailscale"
 
 # --- and it must refuse a selection that is not sound -----------------------
 #

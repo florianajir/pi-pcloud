@@ -426,15 +426,12 @@ jobs:
             /tmp/pi-pcloud-ci-data/nextcloud-config \
             /tmp/pi-pcloud-ci-data/nextcloud-themes
 
-          # Rendered files `up` does not check here, as it checks a bind with
-          # `create_host_path: false`: headscale binds their directory, and
-          # headplane does not start in CI.
-          test -f ./config/headplane/config.yaml
-          test -f ./config/headplane/headscale_api_key
-          # Authelia mounts its whole secrets directory: no Vaultwarden secret belongs there.
-          test -z "$(find /tmp/pi-pcloud-ci-data/authelia-config/secrets -name 'vaultwarden_admin_token*')"
+          # Rendered files `up` does not check, as it checks a bind with
+          # `create_host_path: false`: headscale binds their directory.
           test -f ./config/headscale/config.yaml
           test -f ./config/headscale/policy.hujson
+          # Authelia mounts its whole secrets directory: no Vaultwarden secret belongs there.
+          test -z "$(find /tmp/pi-pcloud-ci-data/authelia-config/secrets -name 'vaultwarden_admin_token*')"
 
       # After the chmod above, never before it: Traefik refuses an acme.json
       # that is wider than 0600, and `chmod -R a+rX` would make it 0644.
@@ -543,12 +540,6 @@ jobs:
             fi
           done
 
-      # The one thing `up --wait` cannot see: every healthcheck it ran talked to
-      # a container on its own port, and none of them went through Traefik.
-      - name: Probe the reverse proxy
-        timeout-minutes: 8
-        run: sh ./tests/routing-smoke.sh
-
       # Immich creates an account at its owner's first SSO sign-in, which CI
       # never makes. Signing the LLDAP admin's email up as Immich's first user
       # gives immich-server-bootstrap.py someone to mint the assistant's photo
@@ -596,11 +587,9 @@ jobs:
       - name: Run the bootstraps the boot sequence runs
         timeout-minutes: 10
         env:
-          # headscale itself now runs here, but headscale-init.sh ends in
-          # `tailscale up` against a container that needs /dev/net/tun, so
-          # main() dies on it. pihole-bootstrap downloads twenty blocklists and
-          # updates gravity, which is a network flake looking for a home.
-          HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
+          # It downloads twenty blocklists and updates gravity, which is a
+          # network flake looking for a home.
+          HOOKS_SKIP: pihole-bootstrap.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
 
       # The whole stack this time, AFTER_HOOKS included. --no-recreate: applying
@@ -609,14 +598,31 @@ jobs:
         timeout-minutes: 4
         run: docker compose up -d --no-recreate --wait --wait-timeout 180
 
+      # The one thing `up --wait` cannot see: every healthcheck it ran talked to
+      # a container on its own port, and none of them went through Traefik.
+      # Here, since Traefik has no router for a container that is not healthy.
+      - name: Probe the reverse proxy
+        timeout-minutes: 8
+        run: sh ./tests/routing-smoke.sh
+
+      - name: Check the tailnet and Headplane
+        if: matrix.group != 'assistant'
+        timeout-minutes: 4
+        run: python3 tests/tailnet.py
+
       # Every one of them claims to be idempotent — they run on every single
       # boot — and nothing has ever checked it. A second pass that changes
       # something, or fails on what the first pass wrote, fails here.
       - name: Run them again, to prove they are idempotent
         timeout-minutes: 10
         env:
-          HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
+          HOOKS_SKIP: pihole-bootstrap.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
+
+      - name: Check that the second pass enrolled and created nothing more
+        if: matrix.group != 'assistant'
+        timeout-minutes: 4
+        run: python3 tests/tailnet.py
 
       # After the bootstraps, which write the credentials some targets need.
       - name: Check Prometheus scrapes every running target
