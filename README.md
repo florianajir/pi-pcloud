@@ -125,6 +125,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | Chats on an OpenRouter model, through the gateway's `/openrouter/v1` route | OpenRouter | If its key is set and a client picks one of its models |
 | Web searches from the chat or the dashboard | The engines SearXNG queries, from the Pi; Wikipedia, Wikidata and OpenStreetMap also get this project's URL in the User-Agent | If `searxng` runs |
 | Torrent and indexer traffic | Your VPN provider, through Gluetun | If a download service runs |
+| A request for the current list of VPN servers | Your VPN provider, through the tunnel | If Gluetun runs, after each day of uptime |
 | Stream lookups from Stremio | Your debrid service and the add-ons AIOStreams queries | If `aiostreams` runs |
 | Book titles and authors searched in Shelfmark | Open Library, plus Google Books and Hardcover when their keys are set; through the VPN when Gluetun runs | If `shelfmark` runs |
 | Artist and album searches, and the MusicBrainz IDs of followed artists | Lidarr's metadata server and the cover-art hosts it links, from the Pi | If `lidarr` runs |
