@@ -492,6 +492,14 @@ def dependabot_blind_spots(repo_dir):
                 f"that update, or nothing ever bumps the image"
             )
 
+    for name, keys in sorted(dependabot_registries(config).items()):
+        missing = [k for k in ("username", "password") if keys.get(k) is None]
+        if keys.get("type") == "docker-registry" and missing:
+            messages.append(
+                f"registry {name} has no {' or '.join(missing)}: GitHub's validator then "
+                f"ignores the whole dependabot.yml (empty values pull anonymously)"
+            )
+
     compose_named = dependabot_directories(config, "docker-compose")
     for directory in sorted(d for d in needed if not covers(compose_named, d)):
         messages.append(
@@ -642,18 +650,38 @@ def dependabot_directories(config, ecosystem):
     return covered
 
 
+def dependabot_registries(config):
+    """The top-level `registries:` entries, each a map of its keys to their scalars.
+
+    A key with no value maps to None: YAML reads it as null, not as "".
+    """
+    registries = {}
+    top = re.search(r"^registries:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n|#.*\n)*)", config, re.M)
+    keys = None
+    entry_indent = None
+    for line in (top.group(1) if top else "").split("\n"):
+        item = re.match(
+            r"""^([ \t]+)([A-Za-z0-9_-]+):(?:[ \t]+("[^"]*"|'[^']*'|[^\s#].*?))?(?:[ \t]+#.*)?[ \t]*$""", line
+        )
+        if not item:
+            continue
+        indent, key, value = item.group(1), item.group(2), item.group(3)
+        # Entries sit at the block's first indentation, whatever its width:
+        # `username:` with no value would otherwise read as a registry name.
+        entry_indent = entry_indent or indent
+        if indent == entry_indent:
+            keys = registries.setdefault(key, {})
+        elif keys is not None:
+            keys[key] = None if value is None else value.strip("\"'")
+    return registries
+
+
 def dependabot_registry_hosts(config, ecosystem):
     """The hosts of the top-level `registries:` one ecosystem's update lists."""
-    host_of = {}
-    top = re.search(r"^registries:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", config, re.M)
-    name = None
-    for line in (top.group(1) if top else "").split("\n"):
-        entry = re.match(r"^[ \t]+([A-Za-z0-9_-]+):[ \t]*$", line)
-        url = re.match(r'^[ \t]+url:[ \t]*"?([^"\s]+?)"?[ \t]*$', line)
-        if entry:
-            name = entry.group(1)
-        elif url and name:
-            host_of[name] = re.sub(r"^[a-z]+://", "", url.group(1)).split("/", 1)[0]
+    host_of = {
+        name: re.sub(r"^[a-z]+://", "", keys["url"]).split("/", 1)[0]
+        for name, keys in dependabot_registries(config).items() if keys.get("url")
+    }
     names = {n for block in update_blocks(config, ecosystem) for n in listed(block, "registries")}
     if "*" in names:
         names = set(host_of)

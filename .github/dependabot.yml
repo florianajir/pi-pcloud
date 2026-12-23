@@ -1,8 +1,7 @@
 version: 2
-# Image registries off Dependabot's default egress allowlist. Its update jobs
-# run behind a proxy that answers any other host with a 403 ("egress not
-# allowlisted"), and the image is then never bumped. Declaring the registry,
-# without credentials, and listing it on the update is what lets the job in.
+# Image registries off Dependabot's default egress allowlist: a job gets a 403
+# from any host not declared here and listed on its update. GitHub ignores this
+# whole file if an entry lacks username and password; empty ones pull anonymously.
 registries:
   forgejo:
     type: docker-registry
