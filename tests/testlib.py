@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -60,6 +61,15 @@ def load_script(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def shell_value(script, name):
+    """The quoted value scripts/<script> assigns to <name>, for a test to follow the hook."""
+    text = (ROOT / "scripts" / script).read_text(encoding="utf-8")
+    found = re.search(rf"^{name}=(['\"])(.*?)\1", text, re.MULTILINE | re.DOTALL)
+    if not found:
+        sys.exit(f"{SUITE}: scripts/{script} assigns no quoted {name}")
+    return found[2]
 
 
 def serve(handler):
@@ -147,6 +157,19 @@ def wait_until(condition, timeout_s):
             return True
         time.sleep(0.5)
     return False
+
+
+def healthy(service, container):
+    """Whether <service>'s health check in compose, a CMD, passes in <container>."""
+    command = service["healthcheck"]["test"][1:]
+    return docker("exec", container, *command, check=False).returncode == 0
+
+
+def run_sh(project, *args, **variables):
+    """`sh <args>`, with lib.sh working on the directory <project> instead of this checkout."""
+    paths = {"PROJECT_DIR": str(project), "ENV_FILE": str(project / ".env")}
+    env = {**os.environ, **paths, "LOG_LEVEL": "info", **variables}
+    return subprocess.run(["sh", *args], capture_output=True, text=True, env=env)
 
 
 def container_address(container):

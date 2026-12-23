@@ -16,15 +16,13 @@ lib.sh or this test changes.
 
 import ipaddress
 import json
-import os
 import re
 import secrets
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
-from testlib import ROOT, check, docker, ensure_image, finish, pinned_image, print_logs, wait_until
+from testlib import ROOT, check, docker, ensure_image, finish, pinned_image, print_logs, run_sh, shell_value, wait_until
 
 READY_S = 90
 USERNAME = "contract"
@@ -64,14 +62,7 @@ class Hooks:
         shutil.copy(ROOT / TEMPLATE, project / TEMPLATE)
 
     def sh(self, *args):
-        env = {
-            **os.environ,
-            "PROJECT_DIR": str(self.project),
-            "ENV_FILE": str(self.project / ".env"),
-            "QB_CONTAINER": self.container,
-            "LOG_LEVEL": "info",
-        }
-        return subprocess.run(["sh", *args], capture_output=True, text=True, env=env)
+        return run_sh(self.project, *args, QB_CONTAINER=self.container)
 
     def run(self, name):
         return self.sh(str(ROOT / "scripts" / name))
@@ -106,9 +97,8 @@ def healthy(name):
 
 def library_categories():
     """The bootstrap's own list, "<name>:<save path>" separated by spaces."""
-    script = (ROOT / "scripts/qbittorrent-bootstrap.sh").read_text()
-    entries = re.search(r'^LIBRARY_CATEGORIES="(.+)"$', script, re.M)[1].split()
-    return dict(entry.split(":", 1) for entry in entries)
+    entries = shell_value("qbittorrent-bootstrap.sh", "LIBRARY_CATEGORIES")
+    return dict(entry.split(":", 1) for entry in entries.split())
 
 
 def check_rendered_config(name):

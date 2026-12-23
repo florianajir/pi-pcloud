@@ -622,7 +622,7 @@ ok "the computed list asks for the optional services" \
 ok "and for the gateway that used to ride in on open-webui's profile" \
     "$(profile_lines | grep -cx 'agentgateway')" 1
 ok "and for none compose.test.yaml excludes" \
-    "$(profile_lines | grep -cxE 'gluetun|qbittorrent|llama-cpp|parakeet|piper|headplane')" 0
+    "$(profile_lines | grep -cxE 'gluetun|qbittorrent|llama-cpp|parakeet|piper')" 0
 ok "and never for the catch-all, which would re-enable them" \
     "$(profile_lines | grep -cx 'all')" 0
 

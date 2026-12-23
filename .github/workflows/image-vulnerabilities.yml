@@ -72,9 +72,9 @@ jobs:
       - name: List the images the stack runs
         run: |
           set -euo pipefail
-          # Every profile, ci-excluded included: gluetun, headscale and tailscale
-          # run on the Pi even though a runner cannot start them, so they are
-          # exactly as worth scanning as the rest.
+          # Every profile, ci-excluded included: those services run on the Pi
+          # even though a runner cannot start them, so they are exactly as
+          # worth scanning as the rest.
           #
           # Services compose builds are left out deliberately. What could carry
           # a CVE is the base image their Dockerfile names, and dependabot

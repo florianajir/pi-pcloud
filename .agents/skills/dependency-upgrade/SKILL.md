@@ -199,9 +199,9 @@ you could not.
   their first boot — say that in the report and check them first after the
   deploy. CI starts from an empty install: an upgrade over existing data is
   never tested there.
-- List what neither CI nor a contract test exercises (an OIDC sign-in, a web UI
-  page, a mobile client version, a scheduled job): those become post-deploy
-  checks.
+- List what neither CI nor a contract test exercises (an OIDC sign-in
+  `tests/first-accounts.py` does not make, a web UI page, a mobile client
+  version, a scheduled job): those become post-deploy checks.
 
 ## 7. Merge and deploy — ask first
 

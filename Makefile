@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check shelfmark-check qbittorrent-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check shelfmark-check qbittorrent-check kapowarr-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -127,6 +127,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/ntfy-pre-start-test.sh
 	@sh tests/backrest-pre-start-test.sh
 	@sh tests/postgres-bootstrap-test.sh
+	@sh tests/pihole-bootstrap-test.sh
 	@sh tests/prowlarr-bootstrap-test.sh
 	@sh tests/qbittorrent-bootstrap-test.sh
 	@sh tests/changedetection-bootstrap-test.sh
@@ -171,6 +172,9 @@ shelfmark-check: ## [image=<ref>] | Run Shelfmark's bypasser with Chrome's sandb
 
 qbittorrent-check: ## [image=<ref>] | Run qBittorrent's two hooks against the pinned image: the rendered config loaded, the login, categories and notification set, nothing left to change on a second run
 	@QBITTORRENT_CONTRACT_IMAGE="$(image)" python3 tests/qbittorrent-login-contract.py
+
+kapowarr-check: ## [image=<ref>] | Run Kapowarr's hook against the pinned image, next to the pinned qBittorrent: root folders, settings and download client read back from its API, nothing left to change on a second run
+	@KAPOWARR_CONTRACT_IMAGE="$(image)" python3 tests/kapowarr-contract.py
 
 gluetun-check: ## [image=<ref>] | Check the VPN gateway's config against the pinned image, with a throwaway VPN server: traffic leaves by the tunnel, nothing leaves once it is cut, who reaches which port, the HTTP proxy and the public IP
 	@GLUETUN_CONTRACT_IMAGE="$(image)" python3 tests/gluetun-contract.py

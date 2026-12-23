@@ -78,7 +78,7 @@ sudo ip6tables-legacy -t filter -S ts-forward   # or ip6tables-nft, whichever ho
 sudo ip6tables-legacy -t nat    -S ts-postrouting
 ```
 
-The mirror is a hardcoded copy of the IPv4 rules, so a `tailscaled` that starts managing IPv6 itself would be overwritten: re-check the script whenever the `tailscale/tailscale` image is bumped.
+The mirror is a hardcoded copy of the IPv4 rules: a `tailscaled` that starts managing IPv6 itself would be overwritten. CI enrols a node and compares the two (`tests/tailnet.py`), so a `tailscale/tailscale` bump that changes the IPv4 rules fails there.
 
 ## Managing users and devices
 

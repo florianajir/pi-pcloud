@@ -68,11 +68,14 @@ openssl req -newkey rsa:2048 -nodes \
     -subj "/CN=${DOMAIN}" >/dev/null 2>&1
 
 # Apex and wildcard: the traefik and headscale routers name both in
-# tls.domains, and every other host is one label deep.
+# tls.domains, and every other host is one label deep. The key identifiers are
+# what Python 3.13 and later refuse a certificate without.
 cat > "$WORK/leaf.ext" <<EXT
 subjectAltName = DNS:${DOMAIN}, DNS:*.${DOMAIN}
 extendedKeyUsage = serverAuth
 basicConstraints = critical,CA:false
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
 EXT
 
 openssl x509 -req -in "$WORK/leaf.csr" \

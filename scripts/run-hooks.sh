@@ -29,11 +29,6 @@
 # run instead of running it; an option rather than the variable, so a runner
 # that lost it refuses the call instead of running the hooks.
 #
-# HOOKS_SKIP is a space-separated list of script names to leave out entirely,
-# for a caller that cannot satisfy one at all — CI has no headscale container to
-# talk to. It is not a way to quieten a hook that fails: each skip is logged, so
-# a list that grew stays visible in the log it was added to hide from.
-#
 # An entry is "script.sh", or "service:script.sh" to gate it on that optional
 # service being selected in COMPOSE_PROFILES. It may name several, comma-
 # separated, for a service more than one profile starts - agentgateway runs
@@ -196,14 +191,6 @@ hook_problem() {
     failed="$failed $1"
 }
 
-hook_skipped() {
-    for _skip in ${HOOKS_SKIP:-}; do
-        [ "$_skip" = "$1" ] || continue
-        return 0
-    done
-    return 1
-}
-
 case "$phase" in
     pre-start) list="$PRE_START_HOOKS" ;;
     post-start) list="$POST_START_HOOKS" ;;
@@ -236,11 +223,6 @@ for entry in $list; do
     done
     unset IFS
     [ -z "$only" ] || [ "$picked" = yes ] || continue
-
-    if hook_skipped "$script"; then
-        log "$script skipped (HOOKS_SKIP)"
-        continue
-    fi
 
     # Gate before the script is looked at: the unit's `run-if-enabled.sh <svc>
     # <cmd>` returned 0 for a disabled service without ever reaching it.
