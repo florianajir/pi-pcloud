@@ -240,18 +240,8 @@ def check_sqlite():
         check(result.stdout.strip() == "ok", f"{copy} is sound: {(result.stdout + result.stderr).strip()[:500]}")
 
 
-def check_nextcloud():
-    """As its web server sees it, which has to read the config.php the hook edits."""
-    if not pilib.container_is_running("pi-nextcloud"):
-        return
-    answer = docker("exec", "pi-nextcloud", "curl", "-sS", "http://localhost/status.php").stdout
-    serving = '"installed":true' in answer and '"maintenance":false' in answer
-    check(serving, f"Nextcloud is out of maintenance mode: {answer[:500]}")
-
-
 def main():
     snapshot = run_plan(plan_hooks())
-    check_nextcloud()
     restore(snapshot)
     check_postgres()
     check_sqlite()

@@ -10,9 +10,6 @@
 # optional:
 #   ${SERVICE}_SQL_BACKUP_DIR   — backup directory (default /userdata/<service>/backups)
 #   ${SERVICE}_SQL_BACKUP_KEEP  — number of backups to retain (default 7)
-#
-# Nextcloud is in maintenance mode for the length of its dump, set in its
-# config.php and restored after.
 
 set -eu
 
@@ -74,15 +71,12 @@ mkdir -p "$BACKUP_DIR"
 # A failed pg_dump exits under `set -e` leaving its partial *.bak.tmp, which the
 # prune below never matches - one per failing night, inside a restic snapshot.
 tmp_file=""
-restore_maintenance=0
 cleanup() {
     [ -z "$tmp_file" ] || rm -f "$tmp_file"
-    [ "$restore_maintenance" = "1" ] || return 0
-    set_maintenance_state "$original_state" || true
 }
 trap cleanup EXIT INT TERM
 
-# --- Nextcloud maintenance mode ---
+# --- Nextcloud configuration ---
 # No config.php and an empty database: Nextcloud was never installed, and failing
 # would cancel the whole snapshot. With tables in it, the file is lost, and a
 # snapshot without it must not pass for a good one.
@@ -94,29 +88,6 @@ if [ "$SERVICE" = "nextcloud" ] && [ ! -f "$CONFIG_FILE" ]; then
         echo "The nextcloud database has tables, but its config file is missing: $CONFIG_FILE" >&2
         exit 1
     fi
-fi
-
-if [ "$SERVICE" = "nextcloud" ] && [ -f "$CONFIG_FILE" ]; then
-    current_maintenance_state() {
-        state="$(sed -n "s/.*'maintenance' => \(true\|false\).*/\1/p" "$CONFIG_FILE" | head -n1 || true)"
-        [ -n "$state" ] || state="false"
-        printf '%s' "$state"
-    }
-
-    set_maintenance_state() {
-        target_state="$1"
-        if grep -Eq "'maintenance' => (true|false)" "$CONFIG_FILE"; then
-            sed -E -i "s/'maintenance' => (true|false)/'maintenance' => ${target_state}/" "$CONFIG_FILE"
-        else
-            # sed -i, like above, keeps the owner and mode Nextcloud reads it with.
-            sed -i "s/^);[[:space:]]*\$/  'maintenance' => ${target_state},\n&/" "$CONFIG_FILE"
-        fi
-        echo "Nextcloud maintenance mode set to ${target_state}"
-    }
-
-    original_state="$(current_maintenance_state)"
-    restore_maintenance=1
-    set_maintenance_state true
 fi
 
 # --- Dump ---
@@ -131,12 +102,6 @@ tmp_file=""
 unset PGPASSWORD
 
 echo "${SERVICE} PostgreSQL backup created: ${out_file}"
-
-# --- Restore nextcloud maintenance state ---
-if [ "$restore_maintenance" = "1" ]; then
-    set_maintenance_state "$original_state"
-    restore_maintenance=0
-fi
 
 # --- Prune ---
 case "$KEEP_COUNT" in
