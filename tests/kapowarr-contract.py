@@ -8,14 +8,15 @@ extract_issue_ranges would merge by itself, and Kavita would then open archives
 of archives.
 
 Runs the hook twice against the pinned image, sharing the namespace of a
-qBittorrent named `gluetun`, as on the host, on a network with no way out.
-Touches nothing of the running stack. Run with `make kapowarr-check`.
+qBittorrent named `gluetun`, as on the host, on a network with no way out. The
+stack's two qBittorrent hooks configure that one. Touches nothing of the running
+stack. Run with `make kapowarr-check`.
 """
 
-import base64
-import hashlib
 import os
+import re
 import secrets
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -36,27 +37,20 @@ from testlib import (
 
 READY_S = 90
 USERNAME = "contract"
-PASSWORD = "contract-password"
+TEMPLATE = Path("config/qbittorrent/qBittorrent.conf.template")
 
 
 def write_project(project):
-    """What the hook reads, and a qBittorrent.conf with that login. Not the stack's
-    template, whose AuthSubnetWhitelist could let Kapowarr in without it."""
-    salt = b"contract"
-    digest = hashlib.pbkdf2_hmac("sha512", PASSWORD.encode(), salt, 100_000)
-    stored = ":".join(base64.b64encode(part).decode() for part in (salt, digest))
-    files = {
-        ".env": f"ADMIN_USER={USERNAME}\n",
-        "config/qbittorrent/qbittorrent.env": f"QBITTORRENT_PASSWORD={PASSWORD}\n",
-        "qBittorrent/qBittorrent.conf": (
-            "[LegalNotice]\nAccepted=true\n\n"
-            f'[WebUI]\nUsername={USERNAME}\nPassword_PBKDF2="@ByteArray({stored})"\n'
-        ),
-    }
-    for name, text in files.items():
-        path = project / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+    (project / TEMPLATE.parent).mkdir(parents=True)
+    shutil.copy(ROOT / TEMPLATE, project / TEMPLATE)
+    # Only qBittorrent's own hook skips the login: Kapowarr has to sign in.
+    settings = f"ADMIN_USER={USERNAME}\nDATA_LOCATION={project}/data\nALLOW_IP_RANGES=127.0.0.1/32\n"
+    (project / ".env").write_text(settings)
+
+
+def generated_password(project):
+    generated = (project / "config/qbittorrent/qbittorrent.env").read_text()
+    return re.search(r"^QBITTORRENT_PASSWORD=(.+)$", generated, re.M)[1]
 
 
 def create(service, name, image, *options):
@@ -73,18 +67,14 @@ def wait_healthy(service, name):
     return ready
 
 
-def run_hook(project, container):
-    hook = run_sh(
-        project,
-        str(ROOT / "scripts/kapowarr-bootstrap.sh"),
-        KAPOWARR_CONTAINER=container,
-        SELECTED_SERVICES="gluetun qbittorrent kapowarr",
-    )
-    # Both: the .py logs to stdout, lib.sh to stderr.
+def run_hook(project, name, **containers):
+    """(exit status, output): kapowarr-bootstrap.py logs to stdout, lib.sh to stderr."""
+    selected = "gluetun qbittorrent kapowarr"
+    hook = run_sh(project, str(ROOT / "scripts" / name), SELECTED_SERVICES=selected, **containers)
     return hook.returncode, hook.stdout + hook.stderr
 
 
-def check_configured(hook, key):
+def check_configured(hook, key, password):
     """Against the hook's own lists, so that a setting added there is checked here."""
 
     def read(path):
@@ -105,7 +95,7 @@ def check_configured(hook, key):
         "enabled": True,
         "base_url": hook.QB_BASE_URL,
         "username": USERNAME,
-        "password": PASSWORD,
+        "password": password,
     }
     found = [{name: client.get(name) for name in expected} for client in read("/externalclients")]
     check(found == [expected], f"qBittorrent is the one download client, as the hook sends it (found {found})")
@@ -124,9 +114,11 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             write_project(project)
+            status, output = run_hook(project, "qbittorrent-pre-start.sh")
+            check(status == 0, f"qBittorrent's pre-start hook renders its config\n{output}")
             docker("network", "create", "--internal", network)
             create(qbittorrent, client, qbittorrent["image"], "--network", network, "--network-alias", "gluetun")
-            docker("cp", str(project / "qBittorrent"), f"{client}:/config/")
+            docker("cp", str(project / "data/qbittorrent/qBittorrent"), f"{client}:/config/")
             docker("start", client)
             # Only the folders compose mounts: Kapowarr refuses a root folder that does not exist.
             folders = [f"--tmpfs={volume['target']}" for volume in kapowarr["volumes"]]
@@ -135,6 +127,8 @@ def main():
             if not (wait_healthy(qbittorrent, client) and wait_healthy(kapowarr, app)):
                 return
 
+            status, output = run_hook(project, "qbittorrent-bootstrap.sh", QB_CONTAINER=client)
+            check(status == 0, f"qBittorrent's bootstrap sets its login\n{output}")
             hook = load_script("kapowarr-bootstrap.py")
             hook.BASE = f"http://{container_address(client)}:5656/api"
             key = hook.wait_for_api_key(3)
@@ -143,11 +137,11 @@ def main():
                 # The hook would retry for five minutes, twice.
                 return
 
-            status, output = run_hook(project, app)
+            status, output = run_hook(project, "kapowarr-bootstrap.sh", KAPOWARR_CONTAINER=app)
             check(status == 0 and "WARNING" not in output, f"the hook configures Kapowarr (exit {status})\n{output}")
-            status, output = run_hook(project, app)
+            status, output = run_hook(project, "kapowarr-bootstrap.sh", KAPOWARR_CONTAINER=app)
             check(status == 0 and not output, f"a second run finds nothing to change (exit {status})\n{output}")
-            check_configured(hook, key)
+            check_configured(hook, key, generated_password(project))
     finally:
         docker("rm", "-f", "-v", app, client, check=False)
         docker("network", "rm", network, check=False)
