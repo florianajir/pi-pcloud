@@ -105,7 +105,7 @@ class Lab:
         inhibit = "com.docker.network.bridge.inhibit_ipv4=true"
         self.gateway = self.create_network("frontend", "-o", inhibit)
         self.create_network("shelfmark", "--internal")
-        self.start_peer("internet", "frontend", WEB)
+        self.start_peer("internet", "frontend", WEB, *INTERNET)
         self.start_gluetun()
         self.start_peer("app", "gluetun")
         self.start_peer("neighbour", "frontend", command="app")

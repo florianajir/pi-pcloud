@@ -1,6 +1,7 @@
 """Everyone gluetun-contract.py puts around gluetun, one role per container:
 
-internet WEB        what the VPN server gives access to, answering for every name
+internet WEB DNS... what the VPN server gives access to: WEB, the address of every
+                    name, and the addresses that resolve them
 app                 qBittorrent's and Kapowarr's ports, and a watch on what leaves
 escape WEB WEB6 IP  tries every way out of its container, IP being its own address
 hold WEB            opens a connection, and uses it again once told to on stdin
@@ -17,7 +18,6 @@ import json
 import secrets
 import socket
 import ssl
-import struct
 import sys
 import threading
 import urllib.error
@@ -28,6 +28,7 @@ from pathlib import Path
 TIMEOUT_S = 3
 APPS = {8080: "qBittorrent", 5656: "Kapowarr"}
 PROTOCOLS = {1: "icmp", 6: "tcp", 17: "udp", 58: "icmp6"}
+IP_FREEBIND = 15  # <linux/in.h>; not in the socket module
 
 
 def report(**fields):
@@ -84,16 +85,14 @@ def successes(attempts):
         return [name for name, success in zip(attempts, outcomes, strict=True) if success]
 
 
-def serve_dns_datagrams(address):
+def serve_dns_datagrams(resolver, address):
     server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    # Answers have to leave from the address that was asked.
-    server.setsockopt(socket.IPPROTO_IP, socket.IP_PKTINFO, 1)
-    server.bind(("0.0.0.0", 53))
+    # The container gets <resolver>'s address later, with the VPN server.
+    server.setsockopt(socket.IPPROTO_IP, IP_FREEBIND, 1)
+    server.bind((resolver, 53))
     while True:
-        query, ancillary, _, client = server.recvmsg(4096, 64)
-        asked = ancillary[0][2][8:12]
-        source = [(socket.IPPROTO_IP, socket.IP_PKTINFO, struct.pack("I4s4s", 0, asked, asked))]
-        server.sendmsg([dns_answer(query, address)], source, 0, client)
+        query, client = server.recvfrom(4096)
+        server.sendto(dns_answer(query, address), client)
 
 
 def serve_dns_over_tls(address, tls):
@@ -136,12 +135,14 @@ def serve_pages(port, tls=None):
     threading.Thread(target=server.serve_forever).start()
 
 
-def internet(address):
+def internet(address, *resolvers):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain("/tls/cert.pem", "/tls/key.pem")
     serve_pages(80)
     serve_pages(443, tls)
-    threading.Thread(target=serve_dns_datagrams, args=(address,)).start()
+    for resolver in resolvers:
+        threading.Thread(target=serve_dns_datagrams, args=(resolver, address)).start()
     threading.Thread(target=serve_dns_over_tls, args=(address, tls)).start()
 
 
