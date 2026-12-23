@@ -16,8 +16,8 @@
 #     its nightly database backup would have failed silently.
 #
 # So each target below states its source of truth and a check that proves the
-# rotation reached its consumers. --check runs those checks alone, which also
-# catches drift that no rotation caused.
+# rotation reached its consumers. Every rotation ends on that check; --check runs
+# it alone, which also catches drift that no rotation caused.
 #
 # Usage: sh scripts/rotate-secret.sh <target> [--yes] [--check]
 #        sh scripts/rotate-secret.sh --list
@@ -92,13 +92,14 @@ TARGET_FN="$(printf '%s' "$TARGET" | tr '-' '_')"
 # --- Rollback bookkeeping -----------------------------------------------------
 #
 # Every file this script is about to edit is copied first, and restored as a set
-# if a verification fails. The exception is spelled out where it applies: once
-# `restic key passwd` has run, the repository only accepts the *new* password,
-# so putting the old one back in .env would be the opposite of a repair.
+# if a step fails - until ROLLBACK_ENABLED=0. From there something accepts only
+# the new value, so putting the old one back would be the opposite of a repair.
+# recreate_enabled sets it; a target that commits earlier sets it itself.
 
 BACKUP_SUFFIX=".bak.rotate-secret"
 BACKED_UP=""
 ROLLBACK_ENABLED=1
+UNFINISHED=""
 
 # A missing file is listed too: one the rotation creates counts as changed.
 backup_path() {
@@ -130,12 +131,39 @@ drop_backups() {
     BACKED_UP=""
 }
 
+# For a consumer that fails once others hold the new value: rolling back would
+# break those, so the rotation carries on and ends on a report naming it.
+# Usage: unfinished <what may not have the new credential> [command that repairs it]
+unfinished() {
+    UNFINISHED="$UNFINISHED
+     - $1${2:+
+       run: $2}"
+}
+
+end_rotation() {
+    drop_backups
+    [ -z "$UNFINISHED" ] ||
+        die "$TARGET: rotated, but not everywhere; the new credential stays in place, do not restore the old one.$UNFINISHED"
+    log "$TARGET: rotated and verified"
+}
+
 fail() {
+    if [ "$ROLLBACK_ENABLED" -eq 0 ]; then
+        unfinished "$*"
+        end_rotation
+    fi
     log_error "$*"
-    [ "$ROLLBACK_ENABLED" -eq 1 ] || die "rotation incomplete; the new credential stays in place"
     log "Rolling back."
     restore_backups
     die "rotation aborted; nothing should have changed"
+}
+
+# For a step the next ones do not depend on: past the point of no return, the
+# rotation still has to reach the consumers after it.
+# Usage: as unfinished
+fail_or_unfinished() {
+    [ "$ROLLBACK_ENABLED" -eq 0 ] || fail "$1"
+    unfinished "$@"
 }
 
 confirm() {
@@ -153,15 +181,18 @@ fingerprint() {
 # that load an env file or depend on Redis come from the compose render.
 
 run_pre_start_consumers() {
-    run_script run-hooks.sh pre-start blocking --only "@$TARGET" >/dev/null ||
-        fail "a pre-start hook that copies the credential failed"
+    _failed="$(run_script run-hooks.sh pre-start keep-going --only "@$TARGET")" ||
+        fail_or_unfinished "failed pre-start hooks: ${_failed:-@$TARGET}" "make rotate-secret TARGET=$TARGET"
 }
 
-# Only warns: these hooks also fail on what the rotation did not touch (a
-# Headscale key), and what they configure is a database no backup here restores.
+# Never rolls back: what these hooks configure is a database no backup here
+# restores.
 run_post_start_consumers() {
-    _failed="$(run_script run-hooks.sh post-start keep-going --only "@$TARGET")" ||
-        log_warn "${_failed:-a post-start hook} failed; what it configures may still hold the old credential"
+    _failed="$(run_script run-hooks.sh post-start keep-going --only "@$TARGET")" && return 0
+    # It fails only on its Headscale key, and the check compares its copy.
+    [ "$_failed" != homepage-widgets-bootstrap.sh ] || return 0
+    unfinished "failed post-start hooks: ${_failed:-@$TARGET}" \
+        "sudo sh scripts/run-hooks.sh post-start keep-going --only @$TARGET"
 }
 
 # The enabled services, what they load and what they depend on, read once per
@@ -173,6 +204,9 @@ read_stack() {
           ((.value.env_file // [])[] | "loads \($name) \(.path? // .)"),
           ((.value.depends_on // {} | keys[]) | "needs \($name) \(.)")')" || STACK=""
     [ -n "$STACK" ] || die "could not render the compose files; nothing was changed"
+    # For service_selected, here and in the hooks: each would render again.
+    SELECTED_SERVICES="$(stack service)"
+    export SELECTED_SERVICES
 }
 
 # Usage: stack <service|loads|needs> - those lines, without the word
@@ -206,7 +240,8 @@ recreate_env_file_readers() {
         hit[$2] && !seen[$1]++ { print $1 }')"
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
     recreate_enabled --no-deps --pull=never $_recreate ||
-        fail "could not recreate the services that read the credential: $_recreate"
+        fail_or_unfinished "could not recreate the services that read the credential: $_recreate" \
+            "make rotate-secret TARGET=$TARGET"
 }
 
 # --- Backrest -----------------------------------------------------------------
@@ -265,7 +300,7 @@ recreate_enabled() {
     _wanted=""
     _skipped=""
     for _svc in "$@"; do
-        if stack service | grep -qx "$_svc"; then
+        if service_selected "$_svc"; then
             _wanted="$_wanted $_svc"
         else
             _skipped="$_skipped $_svc"
@@ -276,6 +311,7 @@ recreate_enabled() {
     # up -d, never restart: env_file values are frozen when the container is created.
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
     compose up -d $_flags $_wanted >/dev/null 2>&1 || return 1
+    ROLLBACK_ENABLED=0
     log "recreated:$_wanted"
 }
 
@@ -353,9 +389,9 @@ rotate_backrest_auth() {
     rm -f "${PROJECT_DIR}/config/backrest/backrest.env"
     run_script backrest-pre-start.sh >/dev/null || fail "backrest-pre-start.sh failed"
     recreate_enabled backrest || fail "could not recreate backrest"
-    wait_for_health "$BACKREST_CONTAINER" 60 2 || fail "backrest did not become healthy"
+    # The check only compares files, so it would not notice.
+    wait_for_health "$BACKREST_CONTAINER" 60 2 || unfinished "$BACKREST_CONTAINER did not become healthy"
     run_post_start_consumers
-    check_backrest_auth || fail "Homepage's copy still disagrees after the bootstrap"
 }
 
 check_restic() {
@@ -413,15 +449,11 @@ rotate_restic() {
     ROLLBACK_ENABLED=0
 
     backrest_config_patch '(.repos[] | select(.id==$r) | .password) = $p' --arg r "$_repo" --arg p "$_new"
-    recreate_enabled backrest ||
-        die "config.json is updated but backrest would not restart - run: docker compose up -d backrest"
+    # --force here and for s3-keys: Backrest reads config.json, in a mounted
+    # directory, only when it starts.
+    recreate_enabled --force backrest ||
+        fail "config.json is updated but backrest would not restart - run: docker compose up -d --force-recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
-
-    if ! check_restic "$_repo" "$_envkey"; then
-        die "The new password is in .env and in the repository, but verification failed.
-     Do NOT restore an old .env: the repository only accepts the new value.
-     Check config.json's repo '$_repo' against ${_envkey} in .env."
-    fi
 }
 
 rotate_restic_s3() { rotate_restic s3 BACKREST_S3_REPO_PASSWORD; }
@@ -485,16 +517,16 @@ INNEREOF
             if startswith("AWS_ACCESS_KEY_ID=")     then "AWS_ACCESS_KEY_ID=" + $ak
           elif startswith("AWS_SECRET_ACCESS_KEY=") then "AWS_SECRET_ACCESS_KEY=" + $sk
           else . end)' --arg ak "$_ak" --arg sk "$_sk"
-    recreate_enabled backrest || fail "could not recreate backrest"
+    recreate_enabled --force backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
 
     # Not through run-hooks.sh: the hub also runs without beszel-agent, which
     # gates this hook there, and its nightly backup would keep the old keys.
     if container_is_running pi-beszel; then
         run_script beszel-agent-bootstrap.py >/dev/null ||
-            log_warn "beszel-agent-bootstrap.py failed; Beszel may still hold the old keys"
+            unfinished "beszel-agent-bootstrap.py failed: Beszel's own backup may still use the old keys" \
+                "sudo python3 scripts/beszel-agent-bootstrap.py"
     fi
-    check_s3_keys || fail "verification failed after propagating the keys"
 }
 
 check_secret_file() {
@@ -557,8 +589,23 @@ check_n8n_runner() {
     check_generated_env_file "${PROJECT_DIR}/config/n8n/n8n.env" N8N_RUNNERS_AUTH_TOKEN "n8n.env" pi-n8n
 }
 
+# The container keeps the digest file it was created with, so a rotation that did
+# not recreate it leaves the old token valid.
 check_vaultwarden() {
-    check_secret_file "$(resolve_data_location_path)/vaultwarden-secrets/vaultwarden_admin_token" "the Vaultwarden admin token"
+    _dir="$(resolve_data_location_path)/vaultwarden-secrets"
+    check_secret_file "$_dir/vaultwarden_admin_token" "the Vaultwarden admin token" || return "$?"
+    container_is_running pi-vaultwarden || return 0
+    if [ ! -r "$_dir/vaultwarden_admin_token_hash" ]; then
+        log "UNKNOWN: the token's digest is not readable as $(id -un); re-run with sudo"
+        return 2
+    fi
+    if docker exec pi-vaultwarden cat /run/secrets/admin_token_hash 2>/dev/null |
+        cmp -s - "$_dir/vaultwarden_admin_token_hash"; then
+        log "OK: pi-vaultwarden runs with the token's digest"
+        return 0
+    fi
+    log "DRIFT: pi-vaultwarden runs with another digest - recreate it with up -d --force-recreate"
+    return 1
 }
 
 check_ntfy() {
@@ -607,20 +654,12 @@ rotate_redis_auth() {
     # enforcing the old password. The hook above has already done this when redis
     # was running; this is the profile-aware pass that also covers it being down.
     recreate_enabled --force redis || fail "could not recreate redis"
-    # Redis enforces the new password from here on, so the old files would lock
-    # every client out: a later failure is fixed by running this target again.
-    ROLLBACK_ENABLED=0
-    # One client's hook failing must not lock the others out of Redis, so it is
-    # reported only once they are recreated.
-    _hooks_rc=0
-    _failed="$(run_script run-hooks.sh pre-start keep-going --only "@$TARGET")" || _hooks_rc=$?
+    run_pre_start_consumers
     # --force: most clients read the password from a bind-mounted file, which
     # leaves their service definition unchanged.
     # shellcheck disable=SC2046  # deliberate word splitting into a service list
     recreate_enabled --force $(stack needs | sed -n 's/ redis$//p') ||
         fail "could not recreate the Redis clients"
-    [ "$_hooks_rc" -eq 0 ] ||
-        fail "${_failed:-a pre-start hook} failed; what it configures may still hold the old Redis password"
 }
 
 rotate_n8n_runner() {
@@ -641,7 +680,8 @@ rotate_vaultwarden() {
     rm -f "$_dir/vaultwarden_admin_token" "$_dir/vaultwarden_admin_token_hash"
     run_script vaultwarden-pre-start.sh >/dev/null || fail "vaultwarden-pre-start.sh failed"
     [ -s "$_dir/vaultwarden_admin_token" ] || fail "the token was not regenerated"
-    recreate_enabled vaultwarden || fail "could not recreate vaultwarden"
+    # --force: the digest it reads is a bind-mounted file.
+    recreate_enabled --force vaultwarden || fail "could not recreate vaultwarden"
 }
 
 # Over the container's own service name: pg_hba trusts localhost without a
@@ -707,12 +747,12 @@ rotate_postgres_roles() {
         # restore its old file; the roles not yet altered still get theirs back.
         rm -f "$_dir/$_role$BACKUP_SUFFIX"
     done
+    ROLLBACK_ENABLED=0
 
     run_pre_start_consumers
     # --force: the files changed, the service definitions did not.
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
-    recreate_enabled --force $_roles || fail "could not recreate:$_roles"
-    check_postgres_roles || fail "a role does not accept the password in its file"
+    recreate_enabled --force $_roles || fail "could not recreate: $_roles"
 }
 
 rotate_beszel_token() {
@@ -770,10 +810,21 @@ check_qbittorrent() {
 # Usage: arr_set_qbittorrent_password <name> <container> <port> <api key> <password>
 arr_set_qbittorrent_password() {
     _url="http://$2:$3/api/v1/downloadclient"
-    container_is_running "$2" || { log "$1 is not running; left alone"; return 0; }
-    [ -n "$4" ] || { log_warn "no $1 API key; its qBittorrent client keeps the old password"; return 0; }
+    _again="make rotate-secret TARGET=$TARGET"
+    if ! service_selected "${2#pi-}"; then
+        log "$1 is not enabled; left alone"
+        return 0
+    fi
+    if ! container_is_running "$2"; then
+        unfinished "$1 is stopped: start it, its qBittorrent client keeps the old password" "$_again"
+        return 0
+    fi
+    # -s: without it, jq succeeds on the empty output of a failed curl.
     _client="$(docker_curl -H "X-Api-Key: $4" "$_url" 2>/dev/null |
-        jq -c '.[]? | select(.name=="qBittorrent")' 2>/dev/null)"
+        jq -sc '.[0][] | select(.name=="qBittorrent")' 2>/dev/null)" || {
+        unfinished "$1's API did not list its download clients: qBittorrent's may keep the old password" "$_again"
+        return 0
+    }
     [ -n "$_client" ] || { log "$1 has no qBittorrent download client; nothing to update"; return 0; }
     # Through the environment, not --arg: jq's argv is in the host's process
     # table for the length of the call.
@@ -781,10 +832,10 @@ arr_set_qbittorrent_password() {
         '.fields = [.fields[] | if .name=="password" then .value=$ENV.RS_QB_PASSWORD else . end]' |
         docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
             -H "X-Api-Key: $4" -H 'Content-Type: application/json' --data @- \
-            "$_url/$(printf '%s' "$_client" | jq -r '.id')" 2>/dev/null)"
+            "$_url/$(printf '%s' "$_client" | jq -r '.id')" 2>/dev/null)" || _code="${_code:-000}"
     case "$_code" in
         20*) log "updated $1's qBittorrent download client" ;;
-        *) log_warn "$1 refused the new qBittorrent password (HTTP $_code); set it under Settings -> Download Clients" ;;
+        *) unfinished "$1 did not take the new qBittorrent password (HTTP $_code)" "$_again" ;;
     esac
 }
 
@@ -819,7 +870,6 @@ rotate_qbittorrent() {
         "$(docker exec pi-prowlarr cat /config/config.xml 2>/dev/null | arr_api_key_from_xml)" "$_qp"
     arr_set_qbittorrent_password Lidarr pi-lidarr 8686 \
         "$(read_env_value_from_file "${PROJECT_DIR}/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)" "$_qp"
-    check_qbittorrent || fail "verification failed after rotating the qBittorrent password"
 }
 
 rotate_ntfy() {
@@ -832,7 +882,7 @@ rotate_ntfy() {
     # Uptime Kuma stores its own hash in its database and its bootstrap has to log
     # in with the old value to disable auth. Regenerating it locks the bootstrap
     # out for good, with the only copy of the old password in a backup this script
-    # deletes on success.
+    # deletes at the end.
     if [ -s "$_nf" ]; then
         _keep="$(mktemp "${_nf}.XXXXXX")" || fail "mktemp failed"
         grep -v -E '^NTFY_[A-Z_]*(PASSWORD|TOKEN|HASH)=' "$_nf" > "$_keep" || true
@@ -871,5 +921,5 @@ log "=== rotating $TARGET ==="
 confirm
 read_stack
 "rotate_$TARGET_FN"
-drop_backups
-log "$TARGET: rotated and verified"
+"check_$TARGET_FN" || unfinished "the check above did not pass"
+end_rotation
