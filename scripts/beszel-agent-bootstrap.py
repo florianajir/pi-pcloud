@@ -395,15 +395,16 @@ def build_s3_settings() -> dict:
     }
 
 
-def configure_pocketbase_settings(email: str, password: str) -> None:
+def configure_pocketbase_settings(email: str, password: str) -> bool:
     token = login("_superusers", email, password)
     if not token:
-        log_warn("Could not authenticate as Beszel superuser; skipping PocketBase settings")
-        return
+        log_error("Could not authenticate as Beszel superuser; PocketBase settings not applied")
+        return False
     # Sent on every start: GET /api/settings redacts the SMTP and S3 secrets, so
     # a rotated one cannot be told from the one in place.
     Hub(token).send("PATCH", "/api/settings", build_pocketbase_settings_payload())
     log_debug("PocketBase settings reasserted from .env (its secrets cannot be read back to compare)")
+    return True
 
 
 # --- System visibility ---
@@ -518,15 +519,17 @@ def build_alert_payload(name: str, value, minutes, systems: list[dict], overwrit
     }
 
 
-def configure_ntfy_webhook_and_alerts(hub: Hub) -> None:
+def configure_ntfy_webhook_and_alerts(hub: Hub) -> bool:
+    """False when a user's webhook was refused. An alert that was only warns: it
+    carries no credential."""
     if not NTFY_ENV_FILE.exists():
         log_warn(f"{NTFY_ENV_FILE} not found; skipping Beszel notifications bootstrap")
-        return
+        return True
 
     ntfy_password = pilib.read_env_value_from_file(NTFY_ENV_FILE, "NTFY_BESZEL_PASSWORD")
     if not ntfy_password:
         log_warn("NTFY_BESZEL_PASSWORD missing; skipping Beszel notifications bootstrap")
-        return
+        return True
     topic = pilib.read_env_value_from_file(NTFY_ENV_FILE, "NTFY_BESZEL_TOPIC") or DEFAULT_NTFY_TOPIC
 
     webhook_url = f"ntfy://beszel:{quote(ntfy_password, safe='')}@ntfy/{quote(topic, safe='')}?scheme={NTFY_SCHEME}"
@@ -538,11 +541,13 @@ def configure_ntfy_webhook_and_alerts(hub: Hub) -> None:
     patches = build_user_settings_patches(records, webhook_url)
     if records and not patches:
         log_debug("Every user already has the ntfy webhook")
+    webhooks_set = True
     for record_id, patch in patches:
         try:
             hub.send("PATCH", f"/api/collections/user_settings/records/{record_id}", patch)
         except CurlError as exc:
-            log_warn(f"Failed to configure ntfy webhook for user_settings id={record_id}: {exc}")
+            log_error(f"Failed to configure ntfy webhook for user_settings id={record_id}: {exc}")
+            webhooks_set = False
             continue
         log(f"Configured ntfy webhook for user_settings id={record_id}")
 
@@ -550,7 +555,7 @@ def configure_ntfy_webhook_and_alerts(hub: Hub) -> None:
     systems = hub.records("systems", fields="id")
     if not systems:
         log_debug("No systems found yet; skipping resource alert bootstrap")
-        return
+        return webhooks_set
 
     # Off by default: the thresholds below are a floor, and a value edited in the
     # UI is a deliberate choice this hook must not undo on the next start.
@@ -571,6 +576,7 @@ def configure_ntfy_webhook_and_alerts(hub: Hub) -> None:
             hub.send("POST", "/api/beszel/user-alerts", payload)
         except CurlError as exc:
             log_warn(f"Failed to configure the {name} alert: {exc}")
+    return webhooks_set
 
 
 # --- Agent ---
@@ -628,36 +634,34 @@ def restart_agent_if_needed(agent_env: AgentEnv) -> None:
 # --- Main ---
 
 
-def reconcile_hub(email: str, password: str, hub: Hub, tolerate_notifications: bool = False) -> None:
+def reconcile_hub(email: str, password: str, hub: Hub) -> bool:
     """Everything that is not the agent's credentials, in the order the hub
-    wants it.
+    wants it, each step whatever became of the one before.
 
     Run on every path through main(), including the one a healthy passwordless
     install takes on every start: without it the S3 credentials and SMTP
     settings in .env are only ever applied at first bootstrap, and a rotated S3
     key leaves Beszel's own nightly backups failing silently.
 
-    The two settings steps are best-effort. The notification step is not, except
-    on the path that returns early with credentials it already had: a bootstrap
-    that cannot reach the hub's notification API is the thing under test when CI
-    runs the post-start phase in blocking mode.
+    False when the hub did not take the PocketBase settings or the ntfy webhook:
+    rotate-secret.sh reads it from the exit status, to report the S3 keys or the
+    ntfy password left behind. System access is best-effort.
     """
+    settings_applied = notifications_applied = False
     try:
-        configure_pocketbase_settings(email, password)
+        settings_applied = configure_pocketbase_settings(email, password)
     except CurlError as exc:
-        log_warn(f"Could not reconcile PocketBase settings: {exc}")
+        log_error(f"Could not reconcile PocketBase settings: {exc}")
     try:
         sync_system_user_access(hub)
     except CurlError as exc:
         log_warn(f"Could not sync system access: {exc}")
 
-    if not tolerate_notifications:
-        configure_ntfy_webhook_and_alerts(hub)
-        return
     try:
-        configure_ntfy_webhook_and_alerts(hub)
+        notifications_applied = configure_ntfy_webhook_and_alerts(hub)
     except CurlError as exc:
-        log_warn(f"Could not configure notifications: {exc}")
+        log_error(f"Could not configure notifications: {exc}")
+    return settings_applied and notifications_applied
 
 
 def main() -> int:
@@ -713,9 +717,10 @@ def main_passwordless(agent_env: AgentEnv, email: str, password: str) -> int:
             log(f"Seeded KEY in {agent_env.path} from environment")
 
     if agent_env.get("TOKEN") and agent_env.get("KEY"):
-        reconcile_hub(email, password, hub, tolerate_notifications=True)
-        restart_agent_if_needed(agent_env)
         log_debug(f"Using existing agent TOKEN/KEY from {agent_env.path}")
+        restart_agent_if_needed(agent_env)
+        if not reconcile_hub(email, password, hub):
+            return 1
         log_debug("Bootstrap completed successfully")
         return 0
 
@@ -734,7 +739,8 @@ def main_passwordless(agent_env: AgentEnv, email: str, password: str) -> int:
     if not persist_agent_config(agent_env, universal_token, hub_public_key):
         return 1
     restart_agent_if_needed(agent_env)
-    reconcile_hub(email, password, hub)
+    if not reconcile_hub(email, password, hub):
+        return 1
     log("Bootstrap completed successfully (superuser fallback in passwordless mode)")
     return 0
 
@@ -758,7 +764,8 @@ def main_password_auth(agent_env: AgentEnv, email: str, password: str) -> int:
     if not persist_agent_config(agent_env, universal_token, hub_public_key):
         return 1
     restart_agent_if_needed(agent_env)
-    reconcile_hub(email, password, hub)
+    if not reconcile_hub(email, password, hub):
+        return 1
     log_debug("Bootstrap completed successfully")
     return 0
 

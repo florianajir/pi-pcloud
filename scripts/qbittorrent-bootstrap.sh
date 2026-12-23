@@ -102,7 +102,8 @@ ensure_credentials() {
 # Configure the "run external program on torrent completion" hook to POST the finished
 # torrent name to ntfy. qBittorrent tokenises the command itself and substitutes %N as a
 # single argument (spaces-safe), running curl directly — no shell, no quoting hazard.
-# Idempotent: only writes when the stored program differs. Best-effort (warns, no die).
+# Idempotent: only writes when the stored program differs. Returns 1 when qBittorrent
+# refuses it, so `rotate-secret.sh ntfy` can report the token it left behind.
 configure_autorun() {
     local token topic program current prefs http_code
     token="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_QBITTORRENT_TOKEN)"
@@ -125,7 +126,8 @@ configure_autorun() {
     if [ "$http_code" = "200" ]; then
         log "Configured qBittorrent on-completion ntfy notification"
     else
-        log_warn "qBittorrent autorun setPreferences returned HTTP $http_code"
+        log_error "qBittorrent autorun setPreferences returned HTTP $http_code"
+        return 1
     fi
 }
 
@@ -211,13 +213,15 @@ ensure_library_categories() {
 }
 
 main() {
+    local failed=0
     wait_until "the qBittorrent WebUI" "$MAX_RETRIES" "$RETRY_INTERVAL" qb_curl -f "$QB_API/app/webapiVersion"
 
-    configure_autorun
+    configure_autorun || failed=1
     configure_category_relocation
     ensure_library_categories
-    # Last, as it can fail the start: the steps above are best-effort.
+    # Last, as it can end the script.
     ensure_credentials
+    [ "$failed" -eq 0 ] || return 1
     log_debug "qBittorrent bootstrap complete"
 }
 
