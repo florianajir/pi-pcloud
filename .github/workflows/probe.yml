@@ -1,0 +1,16 @@
+name: Probe (temporary)
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          uname -r
+          grep -E "XTABLES_LEGACY|IP_NF_IPTABLES|IP_NF_FILTER|IP6_NF_FILTER|IP_NF_NAT|IP6_NF_NAT" "/boot/config-$(uname -r)" || true
+          find "/lib/modules/$(uname -r)" -name 'ip*table*' | sort || true
+          lsmod | grep -E '^ip6?_?table' || echo "none loaded"
+          for m in iptable_filter iptable_nat ip6table_filter ip6table_nat; do sudo modprobe "$m" && echo "$m loaded" || echo "$m refused"; done
+          for b in iptables-legacy iptables-nft ip6tables-legacy ip6tables-nft; do sudo "$b" -t nat -S >/dev/null 2>&1 && echo "$b ok" || echo "$b fails"; done
