@@ -378,8 +378,8 @@ lacks    "without taking the stack down"        "$out" "DOCKER compose down"
 # --- what a caller other than the boot path may ask for ---------------------
 #
 # CI runs the same two phases, and needs two things the unit does not: a hook it
-# cannot run left out, and the bootstraps held to the same standard as the pre-starts, because there a
-# bootstrap that cannot finish is the thing under test.
+# cannot run left out, and the bootstraps held to the same standard as the
+# pre-starts, because there a bootstrap that cannot finish is the thing under test.
 
 # The cases above left two stubs broken on purpose; put every one of them back,
 # so what follows tests run-hooks.sh and not the wreckage of an earlier case.
