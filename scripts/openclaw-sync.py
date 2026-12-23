@@ -133,27 +133,10 @@ def forgejo_owner(users):
 
 
 def forgejo_api(token, method, path, body=None):
-    """One call from inside Forgejo, as (status, parsed body). The token reaches
-    the shell by variable name (`docker exec -e NAME`) and curl through a
-    here-document on fd 3 - in curl's own argv it would be on the host's
-    process table too - and the status rides on the last line of the output."""
-    script = (
-        'curl -sS -w "\\n%{http_code}" -H @/dev/fd/3 '
-        '-H "Content-Type: application/json" -X "$1" "http://localhost:3000/api/v1$2"'
-        + (" --data @-" if body is not None else "")
-        + " 3<<EOF\nAuthorization: token $FJ_TOKEN\nEOF\n"
-    )
-    proc = docker(
-        "exec", "-i", "-e", "FJ_TOKEN", FORGEJO, "sh", "-c", script, "sh", method, path,
-        input=json.dumps(body) if body is not None else "",
-        env={**os.environ, "FJ_TOKEN": token},
-    )  # fmt: skip
-    payload, _, status = proc.stdout.rpartition("\n")
-    try:
-        parsed = json.loads(payload) if payload.strip() else None
-    except json.JSONDecodeError:
-        parsed = None
-    return int(status.strip() or 0), parsed
+    """One API call, as (status, parsed body); status 0 when Forgejo did not
+    answer, None for an empty body."""
+    status, parsed = pilib.bearer_api("http://forgejo:3000/api/v1", token, method, path, body)
+    return status, parsed or None
 
 
 def drop_provisioning_token(owner):

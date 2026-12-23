@@ -260,9 +260,7 @@ def has_secret_file(path) -> bool:
 # --- Docker ---
 
 
-def docker(
-    *args: str, input: str | None = None, env: dict | None = None, timeout: float | None = 600
-) -> subprocess.CompletedProcess:
+def docker(*args: str, input: str | None = None, timeout: float | None = 600) -> subprocess.CompletedProcess:
     """One docker CLI call, its output captured as text and its status left to
     the caller, its stdin `input` or nothing - never the operator's terminal.
     Raises subprocess.TimeoutExpired past `timeout`: the hooks run under a
@@ -274,7 +272,6 @@ def docker(
         stdin=subprocess.DEVNULL if input is None else None,
         capture_output=True,
         text=True,
-        env=env,
         timeout=timeout,
         check=False,
     )
