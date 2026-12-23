@@ -37,6 +37,28 @@ headscale_ids() {
     printf '%s' "$json" | jq -r '.[]?.id'
 }
 
+# The Pi's own node: one that would not delete must not pass for it.
+pi_is_enrolled() {
+    local json=""
+    json="$(compose exec -T headscale headscale nodes list -o json)" || return 1
+    printf '%s' "$json" | jq -e 'any(.[]?; .name == "tailscale")' >/dev/null
+}
+
+# Retried: until tailscaled knows its node is gone the hook finds it connected,
+# and its container restarts when it does, which can cut the hook short.
+# Usage: enrol_pi   (1: the Pi is not enrolled, 2: it is, but the hook failed)
+enrol_pi() {
+    local tries=4 status=0
+    while [ "$tries" -gt 0 ]; do
+        status=0
+        run_script headscale-init.sh || status=2
+        if pi_is_enrolled; then return "$status"; fi
+        tries=$((tries - 1))
+        sleep 5
+    done
+    return 1
+}
+
 # Headplane 0.8.3 never enrols an agent whose node was deleted while it was
 # stopped, unless the agent's state is gone too. Stopped again first, because
 # headscale-init.sh starts it when it renews its API key.
@@ -50,7 +72,7 @@ start_headplane() {
 # Best-effort once the first node is deleted: one that will not delete must not
 # keep every preauth key alive.
 reset() {
-    local id="" ids="" complete=1
+    local id="" ids="" complete=1 enrolled=0
     echo "⚠️  This will WIPE ALL Headscale nodes, preauth keys, and IP allocations!"
     confirm_or_abort "Are you sure?"
     # Headplane's agent enrols by itself, and the Pi has to come first
@@ -73,13 +95,21 @@ reset() {
     echo "🧹 Resetting Headscale IP allocations (restarting service)..."
     compose restart headscale || { echo "  ⚠ headscale did not restart"; complete=0; }
     echo "🔐 Enrolling the Pi again..."
-    # Headscale's list too: the hook asks tailscaled, which may not know yet that
-    # its node is gone.
-    if ! { run_script headscale-init.sh && [ -n "$(headscale_ids nodes)" ]; }; then
+    enrol_pi || enrolled=$?
+    if [ "$enrolled" -eq 2 ]; then
+        echo "  ⚠ the Pi is enrolled, but headscale-init.sh failed - see its error above"
+        complete=0
+    fi
+    if [ "$enrolled" -eq 1 ]; then
         echo "  ⚠ the Pi was not enrolled, so Headplane stays stopped - run the reset again"
         complete=0
-    elif service_enabled headplane; then
-        start_headplane || { echo "  ⚠ Headplane did not start"; complete=0; }
+    else
+        # Deleting its node restarted tailscaled, which cleared these rules.
+        run_script tailscale-post-start.sh ||
+            { echo "  ⚠ the exit node's IPv6 rules were not restored"; complete=0; }
+        if service_enabled headplane; then
+            start_headplane || { echo "  ⚠ Headplane did not start"; complete=0; }
+        fi
     fi
     if [ "$complete" -eq 0 ]; then
         echo "❌ Headscale reset incomplete - see the warnings above"

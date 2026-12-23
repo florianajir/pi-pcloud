@@ -73,11 +73,14 @@ def check_ipv6_rules(node):
         check(expected and mirrored == expected, f"{chain} is the same in IPv6: {mirrored}, not {expected}")
 
 
-def check_nothing_twice(enrolled):
+def check_enrolled_once():
+    enrolments = [key for key in headscale("preauthkeys") if key.get("acl_tags") == ["tag:router"]]
+    check(len(enrolments) == 1, f"one key was minted to enrol the Pi, not {len(enrolments)}")
+
+
+def check_nothing_twice():
     users = [user["name"] for user in headscale("users")]
     check(users == [get_env_value("EMAIL")], f"one user, the administrator: {users}")
-    enrolments = [key for key in headscale("preauthkeys") if key.get("acl_tags") == ["tag:router"]]
-    check(len(enrolments) == enrolled, f"{enrolled} key(s) minted to enrol the Pi, not {len(enrolments)}")
     api_keys = len(headscale("apikeys"))
     check(api_keys == 2, f"two API keys, Headplane's and Homepage's, not {api_keys}")
 
@@ -95,7 +98,9 @@ def main():
         check_ipv6_rules(node)
     # Headplane enrols its agent itself, with the API key and the config from the hook.
     online_node("headplane-agent")
-    check_nothing_twice(enrolled=2 if "--after-reset" in sys.argv else 1)
+    if "--after-reset" not in sys.argv:
+        check_enrolled_once()
+    check_nothing_twice()
     check_no_reusable_key()
     finish()
 
