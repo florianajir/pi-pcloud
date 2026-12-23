@@ -44,7 +44,7 @@ case "$*" in
     "compose config --format json --no-env-resolution") printf '%s\n' "${STUB_RENDER-}" ;;
     "compose up -d"*) [ -z "${FAIL_UP:-}" ] ;;
     "ps --format {{.Names}}") printf '%s\n' ${STUB_RUNNING-} ;;
-    "inspect --format {{if .State.Health}}"*) echo healthy ;;
+    "inspect --format {{if .State.Health}}"*) echo "${STUB_HEALTH-healthy}" ;;
     "inspect "*" --format {{range .Config.Env}}"*) printf '%s\n' "${STUB_ENV-}" ;;
     "exec -i pi-redis valkey-cli") echo PONG ;;
     "exec pi-vaultwarden cat /run/secrets/admin_token_hash") echo "${STUB_DIGEST-}" ;;
@@ -264,7 +264,7 @@ ok "an ntfy rotation succeeds" "$rc" 0
 ok "  hands the hook a file without the publisher credentials" \
     "$(cat "$ROT/config/ntfy/ntfy.env.seen")" "UPTIME_KUMA_ADMIN_PASSWORD=kept"
 contains "  re-runs the pre-start hooks that hand a credential over" "$calls" \
-    "run-hooks pre-start blocking --only @ntfy"
+    "run-hooks pre-start keep-going --only @ntfy"
 ok "  recreates the services whose env file changed, nothing else, pulling nothing" \
     "$(grep 'compose up' "$CALLS")" "docker compose up -d --no-deps --pull=never ntfy backrest uptime-kuma shelfmark"
 contains "  then re-runs the post-start ones" "$calls" \
@@ -334,6 +334,13 @@ echo old >"$ROT/config/homepage/secrets/backrest_password"
 run env STUB_RUNNING=pi-backrest FAIL_POST_START=homepage-widgets-bootstrap.sh \
     sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
 unfinished "a backrest-auth rotation Homepage missed" "the check above did not pass"
+echo new >"$ROT/config/homepage/secrets/backrest_password"
+mkdir -p "$WORK/no-wait"
+printf '#!/bin/sh\n' >"$WORK/no-wait/sleep"
+chmod +x "$WORK/no-wait/sleep"
+run env PATH="$WORK/no-wait:$PATH" STUB_RUNNING=pi-backrest STUB_HEALTH=starting \
+    sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
+unfinished "a backrest-auth rotation Backrest does not come back from" "pi-backrest did not become healthy"
 
 # The admin token's digest is a mounted file: the container has to be recreated.
 cat >"$ROT/scripts/vaultwarden-pre-start.sh" <<'STUB'
@@ -363,6 +370,12 @@ run env STUB_RUNNING="pi-qbittorrent pi-lidarr" sh "$ROT/scripts/rotate-secret.s
 unfinished "a qbittorrent rotation with Prowlarr stopped" "Prowlarr is stopped"
 contains "  and names Lidarr too" "$out" "Lidarr's API did not list its download clients"
 
+printf 'TOKEN=old\n' >"$ROT/config/shelfmark/shelfmark.env"
+run env STUB_RUNNING="pi-qbittorrent pi-lidarr" FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
+unfinished "a qbittorrent rotation that cannot recreate a client" "could not recreate the services"
+contains "  still goes on to the others" "$out" "Prowlarr is stopped"
+contains "  and to the post-start hooks" "$calls" "run-hooks post-start keep-going --only @qbittorrent"
+
 # A credential in mounted files, which its target only rotates as root.
 mkdir -p "$WORK/root-bin"
 printf '#!/bin/sh\necho 0\n' >"$WORK/root-bin/id"
@@ -387,6 +400,21 @@ unfinished "a redis-auth rotation failing once redis has the new password" "fail
 ok "  which stays in the secrets directory" "$(cat "$ROT/data/authelia-config/secrets/redis_password")" new
 contains "  after recreating the clients, which would otherwise be locked out" "$calls" \
     "docker compose up -d --force-recreate authelia immich-server"
+
+# Once the roles are altered, a hook that fails must not leave their services on
+# the old passwords.
+mkdir -p "$ROT/config/postgres"
+echo 'OWN_PASSWORD_SERVICES="vaultwarden authelia"' >"$ROT/config/postgres/init-databases.sh"
+cat >"$ROT/scripts/postgres-pre-start.sh" <<'STUB'
+#!/bin/sh
+roles="$(dirname "$0")/../data/postgres-secrets/roles"
+mkdir -p "$roles"
+for role in vaultwarden authelia; do echo new >"$roles/$role"; done
+STUB
+run env STUB_RUNNING=pi-postgres FAIL_HOOKS=1 sh "$ROT/scripts/rotate-secret.sh" postgres-roles --yes
+unfinished "a postgres-roles rotation whose hooks fail" "failed pre-start hooks: @postgres-roles"
+contains "  after recreating the services named after the roles" "$calls" \
+    "docker compose up -d --force-recreate vaultwarden authelia"
 
 run env PATH="$WORK/root-bin:$PATH" STUB_RENDER="" sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
 ok "a rotation that cannot render the compose files is refused" "$rc" 1

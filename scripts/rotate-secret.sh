@@ -158,6 +158,14 @@ fail() {
     die "rotation aborted; nothing should have changed"
 }
 
+# For a step the next ones do not depend on: past the point of no return, the
+# rotation still has to reach the consumers after it.
+# Usage: as unfinished
+fail_or_unfinished() {
+    [ "$ROLLBACK_ENABLED" -eq 0 ] || fail "$1"
+    unfinished "$@"
+}
+
 confirm() {
     [ "$ASSUME_YES" -eq 1 ] || confirm_or_abort "Rotate $TARGET?"
 }
@@ -173,8 +181,8 @@ fingerprint() {
 # that load an env file or depend on Redis come from the compose render.
 
 run_pre_start_consumers() {
-    run_script run-hooks.sh pre-start blocking --only "@$TARGET" >/dev/null ||
-        fail "a pre-start hook that copies the credential failed"
+    _failed="$(run_script run-hooks.sh pre-start keep-going --only "@$TARGET")" ||
+        fail_or_unfinished "failed pre-start hooks: ${_failed:-@$TARGET}" "make rotate-secret TARGET=$TARGET"
 }
 
 # Never rolls back: what these hooks configure is a database no backup here
@@ -232,7 +240,8 @@ recreate_env_file_readers() {
         hit[$2] && !seen[$1]++ { print $1 }')"
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
     recreate_enabled --no-deps --pull=never $_recreate ||
-        fail "could not recreate the services that read the credential: $_recreate"
+        fail_or_unfinished "could not recreate the services that read the credential: $_recreate" \
+            "make rotate-secret TARGET=$TARGET"
 }
 
 # --- Backrest -----------------------------------------------------------------
@@ -380,7 +389,8 @@ rotate_backrest_auth() {
     rm -f "${PROJECT_DIR}/config/backrest/backrest.env"
     run_script backrest-pre-start.sh >/dev/null || fail "backrest-pre-start.sh failed"
     recreate_enabled backrest || fail "could not recreate backrest"
-    wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
+    # The check only compares files, so it would not notice.
+    wait_for_health "$BACKREST_CONTAINER" 60 2 || unfinished "$BACKREST_CONTAINER did not become healthy"
     run_post_start_consumers
 }
 
@@ -644,9 +654,7 @@ rotate_redis_auth() {
     # enforcing the old password. The hook above has already done this when redis
     # was running; this is the profile-aware pass that also covers it being down.
     recreate_enabled --force redis || fail "could not recreate redis"
-    # One client's hook failing must not lock the others out of Redis.
-    _failed="$(run_script run-hooks.sh pre-start keep-going --only "@$TARGET")" ||
-        unfinished "failed pre-start hooks: ${_failed:-@$TARGET}" "make rotate-secret TARGET=$TARGET"
+    run_pre_start_consumers
     # --force: most clients read the password from a bind-mounted file, which
     # leaves their service definition unchanged.
     # shellcheck disable=SC2046  # deliberate word splitting into a service list
