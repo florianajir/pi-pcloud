@@ -142,20 +142,6 @@ fingerprint() {
     printf '%s' "$1" | sha256sum | cut -c1-12
 }
 
-# --- .env ---------------------------------------------------------------------
-
-env_set_key() {
-    # env_set_key <KEY> <value>; verifies by reading the value back.
-    _key="$1"
-    _val="$2"
-    grep -q "^${_key}=" "$ENV_FILE" || fail "${_key}= not found in .env"
-    sed -i "s|^${_key}=.*|${_key}=$(sed_escape "$_val")|" "$ENV_FILE" ||
-        fail "could not write ${_key} to .env"
-    [ "$(get_env_value "$_key")" = "$_val" ] ||
-        fail "${_key} did not read back as written - .env may be corrupt"
-    log "wrote ${_key} to .env ($(fingerprint "$_val"))"
-}
-
 # --- Backrest -----------------------------------------------------------------
 
 backrest_repo_json() {
@@ -353,7 +339,8 @@ rotate_restic() {
     # .env first, deliberately: `restic key passwd` removes the old key, so from
     # that moment the new value is the only way into the repository. Persisted
     # before it can be lost is the whole safety property of this target.
-    env_set_key "$_envkey" "$_new"
+    set_env_value "$_envkey" "$_new" || fail "could not write $_envkey to .env"
+    log "wrote $_envkey to .env ($(fingerprint "$_new"))"
 
     if ! restic_key_passwd "$_repo" "$_new"; then
         fail "restic key passwd failed on '$_repo'"

@@ -161,6 +161,44 @@ get_env_value_clean() {
     unquote_env_value "$(get_env_value "$1")"
 }
 
+# Set one key of .env, or fail having changed nothing. Every script goes through
+# this: a `sed -i` on the file itself that dies midway can lose any other value
+# in it. `cp -p` carries the mode and owner over, and .env.tmp* is gitignored.
+# The body is a subshell, so its cleanup trap leaves the caller's own alone.
+# Usage: set_env_value <KEY> <value>
+set_env_value() (
+    key="$1"
+    value="$2"
+
+    grep -q "^$key=" "$ENV_FILE" || {
+        log_error "$key is missing from $ENV_FILE; add its line from .env.dist"
+        exit 1
+    }
+    tmp="$(mktemp "$ENV_FILE.tmp.XXXXXX")" || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    trap 'exit 1' INT TERM
+    if ! cp -p "$ENV_FILE" "$tmp" ||
+        ! sed -i "s|^$key=.*|$key=$(sed_escape "$value")|" "$tmp"; then
+        log_error "could not write $key to a copy of $ENV_FILE"
+        exit 1
+    fi
+    [ "$(read_env_value_from_file "$tmp" "$key")" = "$value" ] || {
+        log_error "$key did not read back as written; $ENV_FILE is untouched"
+        exit 1
+    }
+    # The timer behind wan-allowlist-sync.sh can write while an operator command
+    # does: replacing the file would revert whatever landed since the copy.
+    [ "$(grep -v "^$key=" "$ENV_FILE")" = "$(grep -v "^$key=" "$tmp")" ] || {
+        log_error "$ENV_FILE changed while $key was being written; left alone, run this again"
+        exit 1
+    }
+    mv "$tmp" "$ENV_FILE" || exit 1
+    safe_chmod 600 "$ENV_FILE"
+    # Root's mv would otherwise leave the file unreadable to the account that
+    # owns the checkout.
+    fix_ownership "$ENV_FILE"
+)
+
 # Compose interpolates env_file values, so a literal '$' has to be doubled or it
 # would be eaten as the start of a variable reference. Every hook that renders a
 # generated env_file puts its values through this.

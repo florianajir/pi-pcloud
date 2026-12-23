@@ -695,6 +695,13 @@ ok       "a completed enable keeps its .env write"  "$rc" 0
 contains "  starting the service"                   "$out" "up -d kavita"
 contains "  and leaving it enabled"                 ",$(written_line)," ",kavita,"
 
+# No line to rewrite: nothing may start on a selection the next boot would not find.
+: >"$ENV_FILE"
+out="$(sh "$WORK/scripts/services.sh" enable kavita 2>&1)" && rc=0 || rc=$?
+ok       "a missing COMPOSE_PROFILES line fails the enable" "$rc" 1
+contains "  naming the fix"                         "$out" "COMPOSE_PROFILES is missing from $ENV_FILE; add its line"
+lacks    "  before anything starts"                 "$out" "up -d"
+
 # --- a failed post-start hook is the last thing the run says -----------------
 #
 # Post-start hooks are tolerated, so a bootstrap that died half-way used to be

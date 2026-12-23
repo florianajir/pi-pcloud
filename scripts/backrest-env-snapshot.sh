@@ -3,9 +3,8 @@
 # CONDITION_SNAPSHOT_START hook.
 #
 # Why a copy and not a bind mount of ./.env: a single-FILE bind mount pins the
-# inode. Every writer in this repo replaces .env rather than rewriting it -
-# services.sh's write_profiles and rotate-password.sh both use `sed -i`, which
-# writes a temp file and renames, and most editors do the same. Neither
+# inode. lib.sh's set_env_value, the one writer in this repo, renames a copy
+# over .env rather than rewriting it, and most editors do the same. Neither
 # recreates backrest, so the container would keep the pre-edit inode and every
 # later snapshot would silently ship a stale .env. Reading it by name out of a
 # read-only mount of the project directory picks up whatever is there now.

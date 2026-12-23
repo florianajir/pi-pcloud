@@ -667,14 +667,9 @@ main() {
         log "Backed up .env to $BACKUP_FILE"
 
         log "=== Writing new PASSWORD to .env ==="
-        if ! grep -q '^PASSWORD=' "$ENV_FILE"; then
-            die "PASSWORD= line not found in .env; restore from $BACKUP_FILE and check manually"
-        fi
-        if sed -i "s|^PASSWORD=.*|PASSWORD=$(sed_escape "$NEW_PASSWORD")|" "$ENV_FILE" && [ "$(get_env_value PASSWORD)" = "$NEW_PASSWORD" ]; then
-            note "✔ Updated PASSWORD in .env"
-        else
-            die "Failed to update PASSWORD in .env (or the write didn't verify) - restore from $BACKUP_FILE and check manually"
-        fi
+        set_env_value PASSWORD "$NEW_PASSWORD" ||
+            die "Could not write the new PASSWORD to .env - nothing was changed"
+        note "✔ Updated PASSWORD in .env"
     fi
 
     log "=== LLDAP admin account (the SSO master credential) ==="

@@ -91,42 +91,6 @@ label_has_member() {
     return 1
 }
 
-# Rewrite one .env key, or die having changed nothing. Through a copy,
-# not in place: a sed that dies midway leaves a truncated .env, and every
-# interpolated value in the compose files with it. .env.tmp* is gitignored, and
-# `cp -p` carries the 0600 mode and owner across so the mv cannot widen them.
-write_env_key() {
-    local key="$1"
-    local desired="$2"
-    local tmp_env="$ENV_FILE.tmp.$$"
-
-    trap 'rm -f "$tmp_env" "$tmp_env.a" "$tmp_env.b"' EXIT INT TERM
-    cp -p "$ENV_FILE" "$tmp_env" || die "could not copy $ENV_FILE"
-
-    grep -q "^$key=" "$tmp_env" || die "$key is missing from $ENV_FILE; add its line from .env.dist"
-    sed -i "s|^$key=.*|$key=$(sed_escape "$desired")|" "$tmp_env" \
-        || die "could not rewrite $key"
-
-    [ "$(unquote_env_value "$(read_env_value_from_file "$tmp_env" "$key")")" = "$desired" ] \
-        || die "$key did not land as $desired, leaving $ENV_FILE untouched"
-
-    # rotate-password.sh and rotate-secret.sh edit .env in place. Replacing the
-    # file wholesale would silently revert a rotation that landed since the copy
-    # above, so refuse unless everything except this one line still matches.
-    grep -v "^$key=" "$ENV_FILE" > "$tmp_env.a" || true
-    grep -v "^$key=" "$tmp_env" > "$tmp_env.b" || true
-    cmp -s "$tmp_env.a" "$tmp_env.b" \
-        || die "$ENV_FILE changed while this ran - leaving it alone, the next run retries"
-
-    mv "$tmp_env" "$ENV_FILE" || die "could not replace $ENV_FILE"
-    trap - EXIT INT TERM
-    rm -f "$tmp_env.a" "$tmp_env.b"
-    safe_chmod 600 "$ENV_FILE"
-    # The timer runs this as root, whose mv would otherwise leave the file
-    # unreadable to the account that owns the checkout.
-    fix_ownership "$ENV_FILE"
-}
-
 # This line's public IPv4 as a /32. Returns non-zero, with a reason logged, when
 # it could not be determined - never an empty value, which now means "clear".
 desired_hairpin_ip() {
@@ -230,7 +194,7 @@ sync_key() {
             label_has_owned_member "$APPLIED" "$owns" || return 0
             log "$key is unset but traefik still carries it - reapplying"
         else
-            write_env_key "$key" ""
+            set_env_value "$key" "" || exit 1
             log "$key: $current -> <unset>"
         fi
         NEEDS_APPLY=1
@@ -242,7 +206,7 @@ sync_key() {
     fi
 
     if [ "$current" != "$desired" ]; then
-        write_env_key "$key" "$desired"
+        set_env_value "$key" "$desired" || exit 1
         log "$key: ${current:-<unset>} -> $desired"
     fi
     NEEDS_APPLY=1
