@@ -830,7 +830,7 @@ def ensure_family_calendar(people):
         log(f"Created the {FAMILY_CALENDAR_NAME} calendar")
         status, shares = read_family_shares(secret)
     if status != 207:
-        hint = f"; delete {token_dir / FAMILY_AGENT} for a new app password" if status == 401 else ""
+        hint = "; see docs/AI.md (The Family calendar) for a new app password" if status == 401 else ""
         log_warn(f"Nextcloud answered {status} reading the {FAMILY_CALENDAR_NAME} calendar{hint}")
         return False
 
