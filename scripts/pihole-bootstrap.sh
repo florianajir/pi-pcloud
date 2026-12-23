@@ -39,7 +39,6 @@ https://v.firebog.net/hosts/Prigent-Crypto.txt
 https://raw.githubusercontent.com/FadeMind/hosts.extras/master/add.Risk/hosts
 https://phishing.army/download/phishing_army_blocklist_extended.txt
 https://raw.githubusercontent.com/Spam404/lists/master/main-blacklist.txt
-https://urlhaus.abuse.ch/downloads/hostfile/
 "
 
 # Click-redirect and CNAME collateral: domains the block lists catch as ad
