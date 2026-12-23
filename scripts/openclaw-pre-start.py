@@ -74,13 +74,15 @@ ADMINS_FILE = "admins.json"
 # mention pill: OpenClaw would otherwise derive a pattern from the agent's
 # name and wake on the word anywhere in a sentence.
 FAMILY_MENTION_PATTERNS = [r"^\s*@?assistant\b"]
-# Unmentioned room messages kept in memory and handed over with the next
-# mention, so "what do you think?" has something to refer to. No request of
-# its own; lost on restart.
-ROOM_HISTORY_LIMIT = 20
+# How long a thread keeps its conversation, and in the family room the
+# assistant's attention, after its last message.
+THREAD_IDLE_MINUTES = 7 * 24 * 60
 FAMILY_ROOM_PROMPT = (
     "This is the family's shared room. Several family members write here, and each message says who "
     "sent it: answer that person, by name. Everything said here is seen by every member of the room. "
+    "You receive the messages that mention you, and then all those of the thread your answer opened. In "
+    "that thread nobody mentions you again: a message that answers your question, corrects you or adds "
+    "something is for you, so act on it. Stay silent only when people there talk to each other. "
     "Your workspace is the family's shared memory. Keep lasting facts about the family - who is who, "
     "birthdays, preferences, decisions - in USER.md, not MEMORY.md: in this room USER.md is part of your "
     "context and MEMORY.md is not. Other notes go in memory/. Before answering about something said or "
@@ -215,13 +217,27 @@ def rooms_for(people, server_name, family_room):
         "groups": {
             family_room: {
                 "users": matrix_ids(people, server_name),
-                # Every accepted room message gets a reply, so without a mention
-                # each one would be a model turn and an answer.
-                "requireMention": True,
+                # Every accepted message gets a reply: room-threads filters them.
+                "requireMention": False,
                 "systemPrompt": FAMILY_ROOM_PROMPT,
             }
         },
-        "historyLimit": ROOM_HISTORY_LIMIT,
+        # An answer opens a thread on the message it answers.
+        "threadReplies": "always",
+        # room-threads carries the messages before a mention: OpenClaw drops
+        # from its own history those a plugin stopped.
+        "historyLimit": 0,
+    }
+
+
+def room_threads_plugin(family_room):
+    """Which family room messages get an answer: a mention, and what follows in
+    the thread it opens until that thread has been quiet for a while."""
+    return {
+        "enabled": True,
+        # Gives the model the messages that came before the mention.
+        "hooks": {"allowConversationAccess": True},
+        "config": {"room": family_room, "idleMinutes": THREAD_IDLE_MINUTES},
     }
 
 
@@ -459,10 +475,12 @@ def render_config(
     locale="en-US",
 ):
     server_name = f"chat.{host_name}"
+    room_threads = room_threads_plugin(family_room) if people and family_room else None
     household_plugins = [
         "nextcloud",
         "agentgateway",
         "reminder-guard",
+        *(["room-threads"] if room_threads else []),
         *(["maigret"] if maigret else []),
         *(["system-status"] if system_tools else []),
         "immich",
@@ -532,7 +550,12 @@ def render_config(
         **({"bindings": bindings} if bindings else {}),
         # After a quiet hour the next message is nearly always a new subject, and a
         # long-lived session resends its history with every request.
-        "session": {"dmScope": "per-channel-peer", "reset": {"mode": "idle", "idleMinutes": 60}},
+        "session": {
+            "dmScope": "per-channel-peer",
+            "reset": {"mode": "idle", "idleMinutes": 60},
+            # A thread is one subject, picked up again the next day.
+            "resetByType": {"thread": {"mode": "idle", "idleMinutes": THREAD_IDLE_MINUTES}},
+        },
         "hooks": {
             "internal": {
                 "entries": {
@@ -712,6 +735,7 @@ def render_config(
                 "nextcloud": nextcloud_plugin(people if nextcloud else [], timezone, family_room),
                 "agentgateway": {"enabled": True},
                 "reminder-guard": reminder_guard_plugin(people, server_name, timezone),
+                **({"room-threads": room_threads} if room_threads else {}),
                 "matrix": {"enabled": True},
                 "memory-core": {"config": {"dreaming": {"enabled": False}}},
                 # Skills are saved when asked, never by a background review of
@@ -747,6 +771,8 @@ def render_config(
                 "dm": {
                     "policy": "allowlist",
                     "allowFrom": matrix_ids(people, server_name),
+                    # Answered in the conversation itself, unlike the room.
+                    "threadReplies": "inbound",
                 },
             }
         },

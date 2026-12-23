@@ -1,0 +1,26 @@
+{
+  "id": "room-threads",
+  "name": "room-threads",
+  "description": "Answers a mention in a thread, then every message of that thread, and nothing else in the room.",
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "room",
+      "idleMinutes"
+    ],
+    "properties": {
+      "room": {
+        "type": "string"
+      },
+      "idleMinutes": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  }
+}
