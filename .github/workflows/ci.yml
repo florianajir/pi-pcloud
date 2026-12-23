@@ -242,18 +242,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # qBittorrent is not in the boot below (it needs gluetun), so this is
-      # what stands between an automatic bump and a host that cannot start.
+      # Neither is in the boot below (both need gluetun), so this is what stands
+      # between an automatic bump and a host where they do not work.
       - name: Check whether the image or what configures it changed
         id: scope
         run: |
           set -euo pipefail
           # All of lib.sh: most lines of the hash check never name qBittorrent,
           # so -G would miss an edit to them, and the test takes seconds.
-          if [ -n "$(git diff --name-only -G 'qbittorrent' "${BASE_SHA}...HEAD" -- compose/)" ] \
+          if [ -n "$(git diff --name-only -G 'qbittorrent|kapowarr' "${BASE_SHA}...HEAD" -- compose/)" ] \
               || ! git diff --quiet "${BASE_SHA}...HEAD" -- \
                 config/qbittorrent/ scripts/qbittorrent-pre-start.sh scripts/qbittorrent-bootstrap.sh \
-                scripts/lib.sh tests/qbittorrent-login-contract.py tests/testlib.py; then
+                scripts/kapowarr-bootstrap.sh scripts/kapowarr-bootstrap.py scripts/lib.sh \
+                tests/qbittorrent-login-contract.py tests/kapowarr-contract.py tests/testlib.py; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
@@ -262,6 +263,12 @@ jobs:
       - name: Run its two hooks against the pinned image
         if: steps.scope.outputs.changed == 'true'
         run: python3 tests/qbittorrent-login-contract.py
+
+      # In this job rather than one of its own: main already requires it, and
+      # Kapowarr signs in to the same qBittorrent image.
+      - name: Run Kapowarr's hook against the pinned image
+        if: steps.scope.outputs.changed == 'true'
+        run: python3 tests/kapowarr-contract.py
 
   # The boot below leaves out Piper and Parakeet, both built on the host: a base
   # image with no wheel for onnxruntime would surface at the next `make update`.
