@@ -180,6 +180,7 @@ FIXTURES = {
             "immich": True,
             "paperless": True,
             "prometheus": True,
+            "nextcloud": True,
         },
     ),
 }

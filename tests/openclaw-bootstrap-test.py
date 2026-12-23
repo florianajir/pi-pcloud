@@ -18,8 +18,9 @@ from testlib import check, exit_and_stderr, finish, load_script
 bootstrap = load_script("openclaw-bootstrap.py")
 
 
-def run_main(reindex_status, calendar_ready=True):
-    """main() with a memory scope that changed: (exit status, the steps taken)."""
+def run_main(reindex_status, calendar_ready=True, nextcloud=True):
+    """main() with a memory scope that changed and Nextcloud's container up:
+    (exit status, the steps taken)."""
     steps = []
 
     def step(name, result=None):
@@ -54,6 +55,7 @@ def run_main(reindex_status, calendar_ready=True):
             setattr(bootstrap, name, stub)
         bootstrap.pilib.wait_for_container = bootstrap.pilib.wait_for_health = lambda *_args: True
         bootstrap.pilib.container_is_running = lambda _name: True
+        bootstrap.pilib.service_enabled = lambda _service: nextcloud
         status, _ = exit_and_stderr(bootstrap.main)
         return status, steps, (Path(work) / bootstrap.MEMORY_SCOPE_FILE).exists()
 
@@ -169,6 +171,9 @@ def main():
     status, steps, _ = run_main(reindex_status=0, calendar_ready=False)
     check(status == 1, f"a calendar that cannot be set up fails the bootstrap: exit {status}")
     check(steps == everything, f"a calendar that cannot be set up skips no other step: {steps}")
+    status, steps, _ = run_main(reindex_status=0, nextcloud=False)
+    check(status == 0, f"a Nextcloud being disabled fails nothing: exit {status}")
+    check(not {"nextcloud", "calendar"} & set(steps), f"nor is it set up again while still up: {steps}")
     finish()
 
 

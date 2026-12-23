@@ -527,7 +527,7 @@ services:
       - "homepage.icon=mdi-robot-outline"
       - "homepage.href=https://chat.${HOST_NAME:-pi.lan}"
       - "homepage.description=Family assistant, @assistant in the chat"
-      - "pi-pcloud.reconfigure-on=maigret parakeet piper system-tools immich-server paperless prometheus"
+      - "pi-pcloud.reconfigure-on=maigret parakeet piper system-tools nextcloud immich-server paperless prometheus"
       # The Control UI, an admin surface: Authelia's rule for this host admits
       # the admin group alone, and the gateway checks the uid again.
       - "traefik.enable=true"
