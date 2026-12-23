@@ -4,13 +4,76 @@ permissions:
   contents: read
 jobs:
   probe:
+    name: ${{ matrix.case }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [baseline, no-exit-node, mirror-changed, headplane-no-key, enrols-twice, race]
+    env:
+      CASE: ${{ matrix.case }}
+      HOST_NAME: test.local
+      COMPOSE_FILE: compose.yaml:compose.test.yaml
+      COMPOSE_PROFILES: headplane
+      COMPOSE_PROGRESS: quiet
+      COMPOSE_ANSI: never
     steps:
-      - run: |
-          uname -r
-          grep -E "XTABLES_LEGACY|IP_NF_IPTABLES|IP_NF_FILTER|IP6_NF_FILTER|IP_NF_NAT|IP6_NF_NAT" "/boot/config-$(uname -r)" || true
-          find "/lib/modules/$(uname -r)" -name 'ip*table*' | sort || true
-          lsmod | grep -E '^ip6?_?table' || echo "none loaded"
-          for m in iptable_filter iptable_nat ip6table_filter ip6table_nat; do sudo modprobe "$m" && echo "$m loaded" || echo "$m refused"; done
-          for b in iptables-legacy iptables-nft ip6tables-legacy ip6tables-nft; do sudo "$b" -t nat -S >/dev/null 2>&1 && echo "$b ok" || echo "$b fails"; done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - name: Boot the services involved
+        run: |
+          set -euo pipefail
+          sudo modprobe -a iptable_filter iptable_nat
+          keys="$(sed -n "/^DOCKER_ADDRESS_POOL_JSON='/,/^}'\$/p" install.sh | sed "1s/^DOCKER_ADDRESS_POOL_JSON='//; \$s/'\$//")"
+          echo "$keys" | sudo tee /etc/docker/daemon.json >/dev/null
+          sudo systemctl restart docker
+          printf '%s\n' HOST_NAME=test.local ADMIN_USER=admin EMAIL=test@example.com PASSWORD=testpassword123 \
+            HOST_LAN_IP=192.168.1.100 TIMEZONE=UTC CLOUDFLARE_ZONE_ID=x CLOUDFLARE_DNS_API_TOKEN=x \
+            DATA_LOCATION=/tmp/pi-pcloud-ci-data HOST_LAN_SUBNET6= WAN_HAIRPIN_IP= COMPOSE_PROFILES=headplane > .env
+          case "$CASE" in
+            no-exit-node) sed -i '/"exitNode"/d' config/headscale/policy.hujson.template ;;
+            mirror-changed) sed -i '/^-A ts-forward -s \$TS_ULA6/d' scripts/tailscale-post-start.sh ;;
+            headplane-no-key) sed -i '/HEADPLANE_OIDC__HEADSCALE_API_KEY_PATH/d' compose/compose-network.yaml ;;
+            enrols-twice) sed -i 's/if docker exec pi-tailscale tailscale status --peers=false >.dev.null 2>&1; then$/if false; then/; s/tailscale up \$TS_EXTRA_ARGS/tailscale up --force-reauth $TS_EXTRA_ARGS/' scripts/headscale-init.sh ;;
+          esac
+          git diff --stat
+          sh scripts/run-hooks.sh pre-start
+          chmod -R a+rX /tmp/pi-pcloud-ci-data
+          sudo --preserve-env=COMPOSE_FILE,COMPOSE_PROFILES python3 scripts/bind-sources.py
+          sh tests/ci-tls-store.sh /tmp/pi-pcloud-ci-data/traefik/letsencrypt /tmp/pi-pcloud-ci-data/traefik/ci-tls
+          docker compose up -d --wait --wait-timeout 240 --yes traefik headscale homepage
+          docker compose up -d --no-deps tailscale headplane
+      - name: Hooks and checks
+        if: matrix.case != 'race'
+        run: |
+          set -uo pipefail
+          for pass in 1 2; do
+            echo "== pass $pass"
+            for hook in headscale-init.sh tailscale-post-start.sh homepage-widgets-bootstrap.sh; do
+              LOG_LEVEL=debug sh "scripts/$hook" || echo "$hook exited $?"
+            done
+            time python3 tests/tailnet.py || echo "tailnet.py exited $?"
+          done
+          for t in "filter -S ts-input" "filter -S ts-forward" "nat -S ts-postrouting"; do
+            # shellcheck disable=SC2086
+            for b in iptables-legacy ip6tables-legacy; do echo "-- $b $t"; sudo $b -t $t; done
+          done
+      - name: Race the hook against the container's restart
+        if: matrix.case == 'race'
+        run: |
+          set -uo pipefail
+          sh scripts/headscale-init.sh || echo "first exited $?"
+          for delay in 0 0.2 0.5 1 2; do
+            docker compose rm -sf tailscale >/dev/null 2>&1; docker volume rm pi-pcloud_tailscale_state >/dev/null 2>&1
+            docker compose up -d --no-deps tailscale; sleep "$delay"
+            sh scripts/headscale-init.sh > out 2>&1; echo "== $delay s after a start: exit $?"; grep -iE 'failed|error|successful' out | cut -c1-200
+          done
+          docker compose rm -sf tailscale >/dev/null 2>&1; docker volume rm pi-pcloud_tailscale_state >/dev/null 2>&1
+          docker compose up -d --no-deps tailscale; sleep 75
+          docker inspect -f 'restarts after 75 s without a login: {{.RestartCount}}' pi-tailscale
+          docker logs --timestamps pi-tailscale 2>&1 | grep -E 'boot:|failed to auth|exiting' | cut -c1-220 | tail -12
+      - name: Logs
+        if: always()
+        run: docker compose logs --tail 40 headplane tailscale || true
