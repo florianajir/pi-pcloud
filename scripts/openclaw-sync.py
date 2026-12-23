@@ -47,7 +47,6 @@ from pilib import (
     OPENCLAW_UID,
     die,
     docker,
-    docker_curl_status,
     fix_ownership,
     gateway_image_and_volume,
     get_env_value,
@@ -136,16 +135,8 @@ def forgejo_owner(users):
 def forgejo_api(token, method, path, body=None):
     """One API call, as (status, parsed body); status 0 when Forgejo did not
     answer, None for an empty body."""
-    status, payload = docker_curl_status(
-        method,
-        f"http://forgejo:3000/api/v1{path}",
-        [f"Authorization: token {token}", "Content-Type: application/json"],
-        None if body is None else json.dumps(body),
-    )
-    try:
-        return status, json.loads(payload) if payload.strip() else None
-    except json.JSONDecodeError:
-        return status, None
+    status, parsed = pilib.bearer_api("http://forgejo:3000/api/v1", token, method, path, body)
+    return status, parsed or None
 
 
 def drop_provisioning_token(owner):
