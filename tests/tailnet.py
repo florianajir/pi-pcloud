@@ -80,6 +80,11 @@ def check_nothing_twice():
     check(api_keys == 2, f"two API keys, Headplane's and Homepage's, not {api_keys}")
 
 
+def check_no_reusable_key():
+    reusable = [key["id"] for key in headscale("preauthkeys") if key.get("reusable")]
+    check(not reusable, f"no preauth key registers more than one device: {reusable}")
+
+
 def main():
     node = online_node("tailscale")
     if node:
@@ -89,6 +94,7 @@ def main():
     # Headplane enrols its agent itself, with the API key and the config from the hook.
     online_node("headplane-agent")
     check_nothing_twice()
+    check_no_reusable_key()
     finish()
 
 

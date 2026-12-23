@@ -14,7 +14,6 @@ headscale:
 integration:
   agent:
     enabled: true
-    pre_authkey: "__HEADPLANE_AGENT__PRE_AUTHKEY__"
 
   docker:
     enabled: true

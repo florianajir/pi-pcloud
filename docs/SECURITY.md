@@ -300,7 +300,7 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `config/aiometadata/aiometadata.env` | `ADMIN_KEY`, the admin bypass when the provider is unreachable, which also signs the artwork-proxy URLs; `REDIS_URL` with the password inlined; the OIDC client secret | `aiometadata-pre-start.sh` |
 | `config/aiometadata/api-keys.env` | The provider keys, which you paste in; seeded commented out and never rewritten | `aiometadata-pre-start.sh` |
 
-The rendered Headscale and Headplane configs (each holding its OIDC client secret, Headplane's also a reusable pre-auth key) and `qBittorrent.conf` carry secrets too. Every file under `config/` above is gitignored.
+The rendered Headscale config (its OIDC client secret), Headplane's (the secret that signs its session cookies) and `qBittorrent.conf` carry secrets too. Every file under `config/` above is gitignored.
 
 **The gateway's keys** (`${DATA_LOCATION}/agentgateway/secrets/`), independent of `PASSWORD` because `llm.<HOST_NAME>` carries no forward-auth. `make api-keys` prints the three a client presents (`llm_api_key`, `agent_api_key`, `mcp_api_key`):
 

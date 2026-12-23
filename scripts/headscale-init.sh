@@ -1,6 +1,7 @@
 #!/bin/sh
-# Auto-initialization script for Headscale + Tailscale + Headplane
-# Runs automatically on first start, creates user and performs one-time Tailscale bootstrap with a short-lived preauthkey, then initializes Headplane config with a long-lived reusable preauthkey.
+# Post-start hook for Headscale, the Pi's Tailscale node and Headplane. Does what
+# is missing: creates EMAIL's Headscale user, enrols the Pi with a one-time
+# preauthkey, and writes Headplane's API key and config.
 
 set -eu
 
@@ -98,7 +99,6 @@ ensure_headplane_oidc_api_key() {
 }
 
 init_headplane_config() {
-    local user_id="$1"
     local config_dir="$PROJECT_DIR/config/headplane"
     local template="$config_dir/config.yaml.template"
     local config="$config_dir/config.yaml"
@@ -112,23 +112,9 @@ init_headplane_config() {
     COOKIE_SECRET=$(openssl rand -hex 16)
     HEADSCALE_URL="https://headscale.${HOST_NAME}"
 
-    log "Creating preauthkey for Headplane agent (reusable, expires in 1 year)..."
-    HEADPLANE_AUTHKEY=$(docker exec pi-headscale "$HEADSCALE_BIN" preauthkeys create \
-        --user "$user_id" \
-        --reusable \
-        --expiration 8760h \
-        --output json 2>/dev/null | \
-        grep -o '"key": *"[^"]*"' | sed 's/"key": *"\([^"]*\)"/\1/')
-
-    if [ -z "$HEADPLANE_AUTHKEY" ]; then
-        log_error "Failed to create Headplane agent preauthkey"
-        return 1
-    fi
-
     sed \
         -e "s|__COOKIE_SECRET__|$(sed_escape "${COOKIE_SECRET}")|g" \
         -e "s|__HEADSCALE_URL__|$(sed_escape "${HEADSCALE_URL}")|g" \
-        -e "s|__HEADPLANE_AGENT__PRE_AUTHKEY__|$(sed_escape "${HEADPLANE_AUTHKEY}")|g" \
         "$template" | write_secret_file "$config" || {
         log_error "could not write $config"
         return 1
@@ -140,12 +126,18 @@ init_headplane_config() {
 }
 
 connect_tailscale_if_needed() {
-    local user_id="$1"
+    local user_id=""
     local key=""
 
     if docker exec pi-tailscale tailscale status --peers=false >/dev/null 2>&1; then
         log_debug "Tailscale already connected"
         return 0
+    fi
+
+    user_id=$(get_user_id)
+    if [ -z "$user_id" ]; then
+        log_error "Failed to get user ID"
+        return 1
     fi
 
     key=$(create_preauthkey "$user_id")
@@ -158,9 +150,9 @@ connect_tailscale_if_needed() {
     # containerboot has already applied the service's TS_EXTRA_ARGS, and
     # `tailscale up` refuses to log in if any of those flags is left out.
     # Without --timeout it would hold every later hook until TS_BOOT_TIMEOUT.
-    docker exec pi-tailscale sh -c \
-        'tailscale up $TS_EXTRA_ARGS --timeout=2m --hostname="$TS_HOSTNAME" --auth-key="$1"' \
-        sh "$key"
+    # The key goes in on stdin: any local account can read a command line.
+    printf '%s' "$key" | docker exec -i pi-tailscale sh -c \
+        'tailscale up $TS_EXTRA_ARGS --timeout=2m --hostname="$TS_HOSTNAME" --auth-key=file:/dev/stdin'
 
     if docker exec pi-tailscale tailscale status --peers=false >/dev/null 2>&1; then
         log "Tailscale bootstrap successful"
@@ -192,22 +184,16 @@ main() {
 
     create_user
 
-    USER_ID=$(get_user_id)
-    if [ -z "$USER_ID" ]; then
-        die "Failed to get user ID"
-    fi
-    log_debug "Using user ID: $USER_ID"
-
     if ! wait_for_container "pi-tailscale" "$MAX_RETRIES" "$RETRY_INTERVAL"; then
         die "Tailscale container did not become ready"
     fi
 
     # Before Headplane, whose agent enrols itself: the first node gets 100.64.0.1,
     # the DNS server config.yaml.template gives every client.
-    connect_tailscale_if_needed "$USER_ID"
+    connect_tailscale_if_needed
 
     ensure_headplane_oidc_api_key || key_failed=1
-    init_headplane_config "$USER_ID" || log_warn "the Headplane UI may need manual setup"
+    init_headplane_config || log_warn "the Headplane UI may need manual setup"
 
     if [ "$HEADPLANE_CHANGED" -eq 1 ]; then
         log "Restarting Headplane container to apply its config and Headscale API key..."
