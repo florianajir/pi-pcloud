@@ -126,12 +126,18 @@ init_headplane_config() {
 }
 
 connect_tailscale_if_needed() {
-    local user_id="$1"
+    local user_id=""
     local key=""
 
     if docker exec pi-tailscale tailscale status --peers=false >/dev/null 2>&1; then
         log_debug "Tailscale already connected"
         return 0
+    fi
+
+    user_id=$(get_user_id)
+    if [ -z "$user_id" ]; then
+        log_error "Failed to get user ID"
+        return 1
     fi
 
     key=$(create_preauthkey "$user_id")
@@ -178,19 +184,13 @@ main() {
 
     create_user
 
-    USER_ID=$(get_user_id)
-    if [ -z "$USER_ID" ]; then
-        die "Failed to get user ID"
-    fi
-    log_debug "Using user ID: $USER_ID"
-
     if ! wait_for_container "pi-tailscale" "$MAX_RETRIES" "$RETRY_INTERVAL"; then
         die "Tailscale container did not become ready"
     fi
 
     # Before Headplane, whose agent enrols itself: the first node gets 100.64.0.1,
     # the DNS server config.yaml.template gives every client.
-    connect_tailscale_if_needed "$USER_ID"
+    connect_tailscale_if_needed
 
     ensure_headplane_oidc_api_key || key_failed=1
     init_headplane_config || log_warn "the Headplane UI may need manual setup"
