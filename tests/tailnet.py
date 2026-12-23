@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""The tailnet on the running stack, once its hooks have run: the Pi's node is
+online with its routes approved, the exit node's IPv6 rules match the IPv4 ones,
+and Headplane works with the config and the API key it was given.
+
+CI runs it after each pass of the hooks: the second must add nothing.
+"""
+
+import json
+import re
+import subprocess
+
+from testlib import ROOT, check, docker, finish, load_script, wait_until
+
+get_env_value = load_script("pilib.py").get_env_value
+
+ONLINE_TIMEOUT_S = 90
+TAILNET4, TAILNET6 = "100.64.0.0/10", "fd7a:115c:a1e0::/48"
+# ChromeOS's containers: the one IPv4 rule with no IPv6 counterpart.
+CHROMEOS = "100.115.92.0/23"
+CHAINS = (("filter", "ts-input"), ("filter", "ts-forward"), ("nat", "ts-postrouting"))
+
+
+def headscale(what):
+    return json.loads(docker("exec", "pi-headscale", "headscale", what, "list", "--output", "json").stdout) or []
+
+
+def online_node(name):
+    """The one node called <name>, checked to be alone and online; {} when there is none."""
+
+    def nodes():
+        return [node for node in headscale("nodes") if node["name"] == name]
+
+    online = wait_until(lambda: any(node.get("online") for node in nodes()), ONLINE_TIMEOUT_S)
+    found = nodes()
+    check(online and len(found) == 1, f"one {name} node, and it is online: {[node.get('online') for node in found]}")
+    return found[0] if found else {}
+
+
+def rules(command, table, chain):
+    listed = subprocess.run(["sudo", command, "-t", table, "-S", chain], capture_output=True, text=True)
+    return [rule for rule in listed.stdout.splitlines() if rule.startswith("-A ")]
+
+
+def check_dns_server(node):
+    template = (ROOT / "config/headscale/config.yaml.template").read_text()
+    servers = re.findall(r"^ +global:\n +- (\S+)$", template, re.MULTILINE)
+    check(servers == node["ip_addresses"][:1], f"clients' DNS server {servers} is the Pi: {node['ip_addresses']}")
+
+
+def check_routes(node):
+    subnet = get_env_value("HOST_LAN_SUBNET") or "192.168.1.0/24"
+    expected = {subnet, f"{get_env_value('HOST_LAN_IP')}/32", "0.0.0.0/0", "::/0"}
+    approved = set(node.get("approved_routes", []))
+    check(approved == expected, f"the policy approved {sorted(expected)}: {sorted(approved)}")
+
+
+def check_ipv6_rules(node):
+    address4, address6 = node["ip_addresses"]
+    backend = next((name for name in ("legacy", "nft") if rules(f"iptables-{name}", *CHAINS[-1])), None)
+    check(backend, "tailscaled installed its IPv4 rules")
+    if not backend:
+        return
+    for table, chain in CHAINS:
+        expected = [
+            rule.replace(TAILNET4, TAILNET6).replace(f"{address4}/32", f"{address6}/128")
+            for rule in rules(f"iptables-{backend}", table, chain)
+            if CHROMEOS not in rule
+        ]
+        mirrored = rules(f"ip6tables-{backend}", table, chain)
+        check(expected and mirrored == expected, f"{chain} is the same in IPv6: {mirrored}, not {expected}")
+
+
+def check_nothing_twice():
+    users = [user["name"] for user in headscale("users")]
+    check(users == [get_env_value("EMAIL")], f"one user, the administrator: {users}")
+    enrolments = [key for key in headscale("preauthkeys") if key.get("acl_tags") == ["tag:router"]]
+    check(len(enrolments) == 1, f"one key was minted to enrol the Pi, not {len(enrolments)}")
+    api_keys = len(headscale("apikeys"))
+    check(api_keys == 2, f"two API keys, Headplane's and Homepage's, not {api_keys}")
+
+
+def main():
+    node = online_node("tailscale")
+    if node:
+        check_dns_server(node)
+        check_routes(node)
+        check_ipv6_rules(node)
+    # Headplane enrols its agent itself, with the API key and the config from the hook.
+    online_node("headplane-agent")
+    check_nothing_twice()
+    finish()
+
+
+if __name__ == "__main__":
+    main()

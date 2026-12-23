@@ -304,6 +304,9 @@ services:
       # then its logs go to Tailscale.
       - TS_TAILSCALED_EXTRA_ARGS=--port=41641 --no-logs-no-support
       - TS_HOSTNAME=tailscale
+      # Without a login by then (1 min by default), the container restarts, and
+      # cuts short the one headscale-init.sh is making. Longer than a first start.
+      - TS_BOOT_TIMEOUT=15m
     extra_hosts:
       - "headscale.${HOST_NAME:-pi.lan}:${HOST_LAN_IP:-192.168.1.30}"
       # Traefik's ingress6 address. Without an IPv6 answer, every netcheck logs

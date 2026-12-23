@@ -123,7 +123,7 @@ ran() {
 # Every hook run-hooks.sh declares, in the order a boot with everything
 # selected runs them.
 declared_hooks="$(ran "$(for phase in pre-start post-start; do
-    COMPOSE_PROFILES=all HOOKS_SKIP="" sh "$WORK/scripts/run-hooks.sh" "$phase" --dry-run 2>&1
+    COMPOSE_PROFILES=all sh "$WORK/scripts/run-hooks.sh" "$phase" --dry-run 2>&1
 done)")"
 # The live section stubs exactly these, so an empty list would run real hooks.
 [ -n "$declared_hooks" ] || {
