@@ -93,7 +93,7 @@ jobs:
       - name: Run installer test suites
         run: make test
 
-  # The other jobs run on amd64 runners, so nothing they do says whether an
+  # Every job but Speech Contract runs on amd64, so nothing they do says whether an
   # image exists for the architecture the stack runs on. Dependabot's patch and
   # minor bumps merge themselves on those checks, and an image published for
   # amd64 alone would surface only at the next `make update` on the Pi.
@@ -262,6 +262,38 @@ jobs:
       - name: Run its two hooks against the pinned image
         if: steps.scope.outputs.changed == 'true'
         run: python3 tests/qbittorrent-login-contract.py
+
+  # The boot below leaves out Piper and Parakeet, both built on the host: a base
+  # image with no wheel for onnxruntime would surface at the next `make update`.
+  speech:
+    name: Speech Contract
+    # The Pi's architecture: a wheel can be missing for arm64 alone.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    # Nothing to compare against on a push; skipped passes a required check.
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The builds download about 840 MB of voices and weights.
+      - name: Check whether an image or its test changed
+        id: scope
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet "${BASE_SHA}...HEAD" -- \
+              config/piper/ config/parakeet/ tests/speech-contract.py tests/testlib.py; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+      - name: Build both images and have one transcribe the other
+        if: steps.scope.outputs.changed == 'true'
+        run: python3 tests/speech-contract.py
 
   # A pull request boots the stack in two halves side by side, main in one piece:
   # what only shows with both halves running (a hook, a name clash) fails there.
