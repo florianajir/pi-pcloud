@@ -96,21 +96,22 @@ TARGET_FN="$(printf '%s' "$TARGET" | tr '-' '_')"
 # `restic key passwd` has run, the repository only accepts the *new* password,
 # so putting the old one back in .env would be the opposite of a repair.
 
-BACKUP_SUFFIX=".rotate-secret.bak"
+BACKUP_SUFFIX=".bak.rotate-secret"
 BACKED_UP=""
 ROLLBACK_ENABLED=1
 
+# A missing file is listed too: one the rotation creates counts as changed.
 backup_path() {
     _bp="$1"
-    [ -e "$_bp" ] || return 0
-    cp -a "$_bp" "${_bp}${BACKUP_SUFFIX}" || die "could not back up $_bp"
-    safe_chmod 600 "${_bp}${BACKUP_SUFFIX}"
+    if [ -e "$_bp" ]; then
+        cp -a "$_bp" "${_bp}${BACKUP_SUFFIX}" || die "could not back up $_bp"
+        safe_chmod 600 "${_bp}${BACKUP_SUFFIX}"
+    fi
     BACKED_UP="$BACKED_UP$_bp
 "
 }
 
 restore_backups() {
-    [ "$ROLLBACK_ENABLED" -eq 1 ] || { log "rollback disabled past this point; leaving files as they are"; return 0; }
     [ -n "$BACKED_UP" ] || return 0
     printf '%s' "$BACKED_UP" | while IFS= read -r _rb; do
         [ -n "$_rb" ] || continue
@@ -131,6 +132,7 @@ drop_backups() {
 
 fail() {
     log_error "$*"
+    [ "$ROLLBACK_ENABLED" -eq 1 ] || die "rotation incomplete; the new credential stays in place"
     log "Rolling back."
     restore_backups
     die "rotation aborted; nothing should have changed"
@@ -186,10 +188,12 @@ backup_env_files() {
     done
 }
 
-# The backed-up files whose content no longer matches their backup.
+# The backed-up files whose content no longer matches their backup, and those
+# created since.
 changed_since_backup() {
     printf '%s' "$BACKED_UP" | while IFS= read -r _cf; do
         [ -n "$_cf" ] || continue
+        [ -e "$_cf" ] || [ -e "${_cf}${BACKUP_SUFFIX}" ] || continue
         cmp -s "$_cf" "${_cf}${BACKUP_SUFFIX}" || printf '%s\n' "$_cf"
     done
 }
@@ -484,7 +488,12 @@ INNEREOF
     recreate_enabled backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
 
-    run_post_start_consumers
+    # Not through run-hooks.sh: the hub also runs without beszel-agent, which
+    # gates this hook there, and its nightly backup would keep the old keys.
+    if container_is_running pi-beszel; then
+        run_script beszel-agent-bootstrap.py >/dev/null ||
+            log_warn "beszel-agent-bootstrap.py failed; Beszel may still hold the old keys"
+    fi
     check_s3_keys || fail "verification failed after propagating the keys"
 }
 
@@ -601,12 +610,17 @@ rotate_redis_auth() {
     # Redis enforces the new password from here on, so the old files would lock
     # every client out: a later failure is fixed by running this target again.
     ROLLBACK_ENABLED=0
-    run_pre_start_consumers
+    # One client's hook failing must not lock the others out of Redis, so it is
+    # reported only once they are recreated.
+    _hooks_rc=0
+    _failed="$(run_script run-hooks.sh pre-start keep-going --only "@$TARGET")" || _hooks_rc=$?
     # --force: most clients read the password from a bind-mounted file, which
     # leaves their service definition unchanged.
     # shellcheck disable=SC2046  # deliberate word splitting into a service list
     recreate_enabled --force $(stack needs | sed -n 's/ redis$//p') ||
         fail "could not recreate the Redis clients"
+    [ "$_hooks_rc" -eq 0 ] ||
+        fail "${_failed:-a pre-start hook} failed; what it configures may still hold the old Redis password"
 }
 
 rotate_n8n_runner() {

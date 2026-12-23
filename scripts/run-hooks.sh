@@ -152,7 +152,7 @@ POST_START_HOOKS='
 @enable:postgres-bootstrap.sh
 headscale-init.sh
 tailscale-post-start.sh
-beszel-agent,@ntfy,@s3-keys:beszel-agent-bootstrap.py
+beszel-agent,@ntfy:beszel-agent-bootstrap.py
 dockhand,@ntfy:dockhand-oidc-bootstrap.sh
 nextcloud:nextcloud-oidc-bootstrap.sh
 forgejo:forgejo-oidc-bootstrap.sh
