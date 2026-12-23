@@ -143,8 +143,6 @@ def configure_qbittorrent(key):
         )
         log("Added qBittorrent external client")
     elif any(existing.get(k) != body[k] for k in ("base_url", "username", "password")):
-        # Kapowarr refuses the update while a download uses the client; the
-        # next start retries.
         call("PUT", f"/externalclients/{existing['id']}", params={"api_key": key}, body=body)
         log("Updated qBittorrent external client")
     else:
@@ -154,8 +152,8 @@ def configure_qbittorrent(key):
 def main():
     key = wait_for_api_key(60)
     if not key:
-        log("WARNING: could not obtain API key; skipping")
-        return 0
+        log("ERROR: could not obtain the API key")
+        return 1
 
     # Each step is guarded on its own: a Kapowarr version that renamed one
     # endpoint should not cost the stack the other two.
@@ -175,7 +173,8 @@ def main():
     try:
         configure_qbittorrent(key)
     except Exception as e:
-        log(f"WARNING: external client step failed: {e}")
+        log(f"ERROR: external client step failed: {e} (Kapowarr also refuses while a download uses the client)")
+        return 1
     return 0
 
 

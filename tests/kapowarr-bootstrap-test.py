@@ -8,13 +8,16 @@ bootstrap = load_script("kapowarr-bootstrap.py")
 bootstrap.log = lambda _msg: None
 wait_for_api_key = bootstrap.wait_for_api_key
 bootstrap.wait_for_api_key = lambda _n: "key"
-bootstrap.configure_root_folders = bootstrap.configure_settings = lambda _key: None
+steps = []
+bootstrap.configure_root_folders = lambda _key: steps.append("root folders")
+bootstrap.configure_settings = lambda _key: steps.append("settings")
 
 CURRENT = {"id": 3, "title": "qBittorrent", "base_url": bootstrap.QB_BASE_URL, "username": "admin", "password": "qb"}
 
 
 def run(clients, fail=False, password="qb"):
     """main() against a stand-in for `call`: its status, and the writes it made."""
+    steps.clear()
     writes = []
 
     def call(method, path, params=None, body=None):
@@ -53,7 +56,8 @@ def main():
     _, writes = run([{**CURRENT, "base_url": "http://localhost:8080"}])
     check(requests(writes) == [("PUT", "/externalclients/3")], f"a start converges the client's URL: {writes}")
 
-    _, writes = run([CURRENT], password="rotated")
+    rc, writes = run([CURRENT], password="rotated")
+    check(rc == 0, "a Kapowarr that takes the password succeeds")
     check(requests(writes) == [("PUT", "/externalclients/3")], f"a start converges a rotated password: {writes}")
     rewritten = writes[0][2]
     check(rewritten["password"] == "rotated" and rewritten["enabled"] is True, "  with every field the PUT requires")
@@ -62,7 +66,12 @@ def main():
     check(rc == 0 and writes == [], f"without qBittorrent's password, no client is added: {writes}")
 
     rc, _ = run([CURRENT], fail=True)
-    check(rc == 0, "a Kapowarr that refuses only warns")
+    check(rc == 1, "a Kapowarr that refuses the client fails the hook, which rotate-secret.sh reports")
+    check(steps == ["root folders", "settings"], f"  once its other steps have run: {steps}")
+
+    bootstrap.wait_for_api_key = lambda _n: None
+    rc, writes = run([CURRENT], password="rotated")
+    check(rc == 1 and writes == [], f"so does a Kapowarr that gives no API key: {writes}")
 
     sleeps = []
     bootstrap.time.sleep = sleeps.append

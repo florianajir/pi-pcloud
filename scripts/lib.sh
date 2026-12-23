@@ -847,7 +847,7 @@ changedetection_api_key() {
 # file when the store commits, so a hot `make enable changedetection` asks for
 # it while the file is still absent. Waiting beats "retrying next start": on an
 # enable there is no next start until someone runs one.
-# Usage: wait_for_cmd 15 2 changedetection_has_api_key
+# Usage: wait_until <what> 15 2 changedetection_has_api_key
 changedetection_has_api_key() {
     [ -n "$(changedetection_api_key "$@")" ]
 }

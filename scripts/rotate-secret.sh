@@ -817,14 +817,21 @@ rotate_qbittorrent() {
     _qp="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
     [ -n "$_qp" ] || fail "qbittorrent-pre-start.sh did not generate a password"
     run_pre_start_consumers
-    # The bootstrap can fail after qBittorrent accepted the new login, so the
-    # restored file is set back as well.
+    # The bootstrap also fails when only its ntfy notification was refused, so
+    # the login decides. It can fail after qBittorrent accepted the new login but
+    # before it was saved, so the restored file is set back as well.
     if ! run_script qbittorrent-bootstrap.sh >/dev/null; then
-        log_error "qbittorrent-bootstrap.sh could not set the new login"
-        restore_backups
-        run_script qbittorrent-bootstrap.sh >/dev/null ||
-            log_warn "could not set qBittorrent's previous login back; the next start does"
-        die "rotation aborted; qBittorrent keeps its previous password"
+        _qu="$(get_env_value ADMIN_USER)"
+        # Under 3 characters, as in check_qbittorrent, it sets no login at all.
+        if [ "${#_qu}" -ge 3 ] && ! qbittorrent_credentials_match pi-qbittorrent "$_qu" "$_qp"; then
+            log_error "qbittorrent-bootstrap.sh could not set the new login"
+            restore_backups
+            run_script qbittorrent-bootstrap.sh >/dev/null ||
+                log_warn "could not set qBittorrent's previous login back; the next start does"
+            die "rotation aborted; qBittorrent keeps its previous password"
+        fi
+        unfinished "qbittorrent-bootstrap.sh failed, though not on the WebUI login" \
+            "sudo sh scripts/qbittorrent-bootstrap.sh"
     fi
     # Once qBittorrent holds the new password, the old file would lock every
     # client out: a failure from here on is fixed by running this target again.

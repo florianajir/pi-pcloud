@@ -10,7 +10,8 @@
 # is world-readable in the host's process table for the length of the call.
 #
 # A post-start hook (scripts/run-hooks.sh), so it runs after docker compose up.
-# Best-effort: warns, never fails the start.
+# Fails when Kapowarr did not take qBittorrent's login, so that `rotate-secret.sh
+# qbittorrent` can report it; the other settings only warn.
 
 set -eu
 

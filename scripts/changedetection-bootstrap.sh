@@ -9,7 +9,9 @@
 # wins. The list is written back whole, so a hand-edited one keeps its other
 # entries and only an ntfy URL to the same route under an older token is dropped.
 #
-# A post-start hook (scripts/run-hooks.sh). Idempotent.
+# A post-start hook (scripts/run-hooks.sh). Idempotent. Fails when the running
+# service did not take the URL, so `rotate-secret.sh ntfy` can report the token
+# it left behind.
 
 set -eu
 
@@ -43,19 +45,12 @@ seed_notification_url() {
         return 0
     }
 
-    # Waited for, not read once: the token only reaches the datastore file when
-    # the store commits, which a first start does shortly *after* Flask starts
-    # answering. "Retrying next start" is no answer on `make enable`, where this
-    # start is the only one there will be.
-    if ! wait_for_cmd 15 2 changedetection_has_api_key; then
-        log_warn "could not read changedetection.io's API token; retrying next start"
-        return 0
-    fi
+    wait_until "changedetection.io's API token" 15 2 changedetection_has_api_key || return 1
     key="$(changedetection_api_key)"
 
     existing="$(docker_curl -H "x-api-key: $key" "$CHANGEDETECTION_URL/api/v1/notifications" 2>/dev/null)" || {
-        log_warn "changedetection.io did not answer /api/v1/notifications; retrying next start"
-        return 0
+        log_error "changedetection.io did not answer /api/v1/notifications"
+        return 1
     }
 
     # The whole list, PUT: a POST only adds, so a rotated token would leave the
@@ -69,17 +64,14 @@ seed_notification_url() {
             + [$url]) as $want
         | if ($have | sort) == ($want | sort) then empty else {notification_urls: $want} end
     ' 2>/dev/null)" || {
-        log_warn "changedetection.io answered /api/v1/notifications with no notification list; retrying next start"
-        return 0
+        log_error "changedetection.io answered /api/v1/notifications with no notification list"
+        return 1
     }
     if [ -z "$wanted" ]; then
         log_debug "ntfy is already changedetection.io's default notification target"
         return 0
     fi
 
-    # The one failure reported rather than swallowed: everything above can
-    # legitimately not be there yet, but a PUT refused by a service that just
-    # answered the GET is a bug. Tolerated on boot, fatal in CI.
     printf '%s' "$wanted" \
         | docker_curl_stdin -X PUT -H "x-api-key: $key" -H 'Content-Type: application/json' \
             "$CHANGEDETECTION_URL/api/v1/notifications" >/dev/null 2>&1 || {
@@ -99,10 +91,7 @@ main() {
     }
 
     # Flask answers well before the first healthcheck probe says so.
-    wait_for_http_endpoint "$CHANGEDETECTION_URL/" "changedetection.io" 30 2 || {
-        log_warn "changedetection.io did not answer in time; retrying next start"
-        return 0
-    }
+    wait_for_http_endpoint "$CHANGEDETECTION_URL/" "changedetection.io" 30 2 || return 1
 
     seed_notification_url
 
