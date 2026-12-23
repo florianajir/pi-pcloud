@@ -1219,13 +1219,15 @@ docker_curl_stdin() {
     docker_curl_raw -fsS --data @- "$@"
 }
 
-# Sends the JSON on stdin and echoes the HTTP status, whatever it is.
+# Sends the JSON on stdin and echoes the HTTP status, whatever it is: a service
+# that did not answer in time is no status (000), for the caller to report, not a
+# failure that would end a `set -e` script at its `code="$(...)"`.
 # Usage: docker_curl_send_json <method> <curl args...>
 docker_curl_send_json() {
     local method="$1"
     shift
     docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X "$method" \
-        -H 'Content-Type: application/json' --data @- "$@"
+        -H 'Content-Type: application/json' --data @- "$@" || true
 }
 
 # Usage: api_send_json_stdin <method> <base_url> <path> [cookie]  (body on stdin)
