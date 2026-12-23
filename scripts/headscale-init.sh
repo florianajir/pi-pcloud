@@ -1,6 +1,7 @@
 #!/bin/sh
-# Auto-initialization script for Headscale + Tailscale + Headplane
-# Runs automatically on first start, creates user and performs one-time Tailscale bootstrap with a short-lived preauthkey, then initializes Headplane config with a long-lived reusable preauthkey.
+# Post-start hook for Headscale, the Pi's Tailscale node and Headplane. Does what
+# is missing: creates EMAIL's Headscale user, enrols the Pi with a one-time
+# preauthkey, and writes Headplane's API key and config.
 
 set -eu
 
@@ -98,7 +99,6 @@ ensure_headplane_oidc_api_key() {
 }
 
 init_headplane_config() {
-    local user_id="$1"
     local config_dir="$PROJECT_DIR/config/headplane"
     local template="$config_dir/config.yaml.template"
     local config="$config_dir/config.yaml"
@@ -112,23 +112,9 @@ init_headplane_config() {
     COOKIE_SECRET=$(openssl rand -hex 16)
     HEADSCALE_URL="https://headscale.${HOST_NAME}"
 
-    log "Creating preauthkey for Headplane agent (reusable, expires in 1 year)..."
-    HEADPLANE_AUTHKEY=$(docker exec pi-headscale "$HEADSCALE_BIN" preauthkeys create \
-        --user "$user_id" \
-        --reusable \
-        --expiration 8760h \
-        --output json 2>/dev/null | \
-        grep -o '"key": *"[^"]*"' | sed 's/"key": *"\([^"]*\)"/\1/')
-
-    if [ -z "$HEADPLANE_AUTHKEY" ]; then
-        log_error "Failed to create Headplane agent preauthkey"
-        return 1
-    fi
-
     sed \
         -e "s|__COOKIE_SECRET__|$(sed_escape "${COOKIE_SECRET}")|g" \
         -e "s|__HEADSCALE_URL__|$(sed_escape "${HEADSCALE_URL}")|g" \
-        -e "s|__HEADPLANE_AGENT__PRE_AUTHKEY__|$(sed_escape "${HEADPLANE_AUTHKEY}")|g" \
         "$template" | write_secret_file "$config" || {
         log_error "could not write $config"
         return 1
@@ -207,7 +193,7 @@ main() {
     connect_tailscale_if_needed "$USER_ID"
 
     ensure_headplane_oidc_api_key || key_failed=1
-    init_headplane_config "$USER_ID" || log_warn "the Headplane UI may need manual setup"
+    init_headplane_config || log_warn "the Headplane UI may need manual setup"
 
     if [ "$HEADPLANE_CHANGED" -eq 1 ]; then
         log "Restarting Headplane container to apply its config and Headscale API key..."
