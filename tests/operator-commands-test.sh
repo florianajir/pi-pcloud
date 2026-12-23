@@ -357,24 +357,23 @@ ok "  and forces the recreate its mounted digest needs" \
 run env STUB_RUNNING=pi-vaultwarden STUB_DIGEST=old sh "$ROT/scripts/rotate-secret.sh" vaultwarden --yes
 unfinished "a vaultwarden rotation the container missed" "the check above did not pass"
 
-# Prowlarr is stopped, Lidarr runs without answering.
+# Prowlarr and Lidarr are stopped: their hooks write the password when they start.
 cat >"$ROT/scripts/qbittorrent-pre-start.sh" <<'STUB'
 #!/bin/sh
 printf 'QBITTORRENT_PASSWORD=new\n' >"$(dirname "$0")/../config/qbittorrent/qbittorrent.env"
 STUB
 printf '#!/bin/sh\n' >"$ROT/scripts/qbittorrent-bootstrap.sh"
-mkdir -p "$ROT/config/qbittorrent" "$ROT/config/lidarr"
+mkdir -p "$ROT/config/qbittorrent"
 printf 'QBITTORRENT_PASSWORD=old\n' >"$ROT/config/qbittorrent/qbittorrent.env"
-printf 'LIDARR__AUTH__APIKEY=key\n' >"$ROT/config/lidarr/lidarr.env"
-run env STUB_RUNNING="pi-qbittorrent pi-lidarr" sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
-unfinished "a qbittorrent rotation with Prowlarr stopped" "Prowlarr is stopped"
-contains "  and names Lidarr too" "$out" "Lidarr's API did not list its download clients"
+run env STUB_RUNNING=pi-qbittorrent sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
+ok "a qbittorrent rotation with Prowlarr and Lidarr stopped succeeds" "$rc" 0
+contains "  running the hooks that hand the password over" "$calls" \
+    "run-hooks post-start keep-going --only @qbittorrent"
 
 printf 'TOKEN=old\n' >"$ROT/config/shelfmark/shelfmark.env"
-run env STUB_RUNNING="pi-qbittorrent pi-lidarr" FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
+run env STUB_RUNNING=pi-qbittorrent FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
 unfinished "a qbittorrent rotation that cannot recreate a client" "could not recreate the services"
-contains "  still goes on to the others" "$out" "Prowlarr is stopped"
-contains "  and to the post-start hooks" "$calls" "run-hooks post-start keep-going --only @qbittorrent"
+contains "  still goes on to the post-start hooks" "$calls" "run-hooks post-start keep-going --only @qbittorrent"
 
 # A credential in mounted files, which its target only rotates as root.
 mkdir -p "$WORK/root-bin"

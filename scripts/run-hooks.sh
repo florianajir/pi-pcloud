@@ -159,9 +159,9 @@ nextcloud:nextcloud-oidc-bootstrap.sh
 forgejo:forgejo-oidc-bootstrap.sh
 pihole-bootstrap.sh
 qbittorrent,@ntfy:qbittorrent-bootstrap.sh
-prowlarr,@ntfy:prowlarr-bootstrap.sh
+prowlarr,@ntfy,@qbittorrent:prowlarr-bootstrap.sh
 kapowarr,@qbittorrent:kapowarr-bootstrap.sh
-lidarr:lidarr-bootstrap.py
+lidarr,@qbittorrent:lidarr-bootstrap.py
 uptime-kuma,@change,@ntfy:uptime-kuma-bootstrap.sh
 kavita:kavita-oidc-bootstrap.sh
 kavita:kavita-library-bootstrap.sh

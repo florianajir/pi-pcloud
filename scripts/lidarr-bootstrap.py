@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Post-start for Lidarr: the music root folder, qBittorrent as its download
 client, and Lidarr as an application in Prowlarr, which then pushes it every
-indexer. Idempotent: each is created when missing and corrected only where a
-field this script owns differs.
+indexer. Idempotent: each is created when missing and corrected where a field
+this script owns differs. The download client is written on every start: Lidarr
+returns its password masked, so one rotated since cannot be told from the
+current one.
 
 The download client and the application are built from the live schemas, so
-their field names follow the installed versions. The qBittorrent password stored
-in Lidarr is the one qbittorrent-pre-start.sh generates, which
-`rotate-secret.sh qbittorrent` updates; it is never compared here, since Lidarr
-returns it masked.
+their field names follow the installed versions.
 """
 
 import json
@@ -24,6 +23,7 @@ from pilib import (
     lidarr_api_key,
     log,
     log_debug,
+    log_error,
     service_enabled,
     wait_for_health,
 )
@@ -103,22 +103,27 @@ def ensure_download_client(key: str) -> None:
     if not (user and password):
         die(f"ADMIN_USER or {QB_ENV_FILE}'s QBITTORRENT_PASSWORD is not set; cannot register qBittorrent in Lidarr")
 
+    readable = {**QB_FIELDS, "username": user}
+    desired = {**readable, "password": password}
     current = next((c for c in api(LIDARR, key, "GET", "downloadclient") if c.get("name") == QB_NAME), None)
     if current is None:
-        client = with_fields(
-            schema_for(LIDARR, key, "downloadclient", "QBittorrent"),
-            {**QB_FIELDS, "username": user, "password": password},
-        )
+        client = with_fields(schema_for(LIDARR, key, "downloadclient", "QBittorrent"), desired)
         api(LIDARR, key, "POST", "downloadclient", {**client, "name": QB_NAME, "enable": True})
         log(f"Added qBittorrent ({QB_FIELDS['host']}) to Lidarr")
         return
 
+    # qBittorrent refuses such a name and keeps its own login, which only the
+    # operator can have entered here.
+    if len(user) < 3:
+        readable = desired = QB_FIELDS
+
+    # forceSave skips the login test, which a qBittorrent that is down would fail.
+    api(LIDARR, key, "PUT", f"downloadclient/{current['id']}?forceSave=true", with_fields(current, desired))
     values = field_values(current)
-    if all(values.get(k) == v for k, v in QB_FIELDS.items()):
-        log_debug("Lidarr's qBittorrent download client already configured")
-        return
-    api(LIDARR, key, "PUT", f"downloadclient/{current['id']}", with_fields(current, QB_FIELDS))
-    log("Updated Lidarr's qBittorrent download client")
+    if all(values.get(k) == v for k, v in readable.items()):
+        log_debug("Lidarr's qBittorrent download client already configured, password written again")
+    else:
+        log("Updated Lidarr's qBittorrent download client")
 
 
 def prowlarr_api_key() -> str:
@@ -158,24 +163,37 @@ def ensure_prowlarr_application(lidarr_key: str) -> None:
 
 
 def main() -> int:
+    if not container_is_running(LIDARR_CONTAINER):
+        log("Lidarr is not running, skipping")
+        return 0
+
     key = lidarr_api_key()
     if not wait_for_health(LIDARR_CONTAINER):
         die("Lidarr did not become healthy")
 
     # A disabled service is never registered: both servers test a connection
     # before they save one.
-    try:
-        ensure_root_folder(key)
-        if service_enabled("qbittorrent"):
-            ensure_download_client(key)
-        else:
-            log_debug("qbittorrent is not enabled; leaving Lidarr's download clients alone")
-        if service_enabled("prowlarr") and container_is_running(PROWLARR_CONTAINER):
-            ensure_prowlarr_application(key)
-        else:
-            log_debug("prowlarr is not running; Lidarr gets no indexers from it")
-    except pilib.CurlError as exc:
-        die(f"Lidarr bootstrap failed: {exc}")
+    steps = [ensure_root_folder]
+    if service_enabled("qbittorrent"):
+        steps.append(ensure_download_client)
+    else:
+        log_debug("qbittorrent is not enabled; leaving Lidarr's download clients alone")
+    if service_enabled("prowlarr") and container_is_running(PROWLARR_CONTAINER):
+        steps.append(ensure_prowlarr_application)
+    else:
+        log_debug("prowlarr is not running; Lidarr gets no indexers from it")
+
+    # Each on its own: a refused root folder must not keep a rotated password
+    # from the download client.
+    failed = False
+    for step in steps:
+        try:
+            step(key)
+        except pilib.CurlError as exc:
+            log_error(f"{step.__name__} failed: {exc}")
+            failed = True
+    if failed:
+        die("Lidarr bootstrap failed")
     return 0
 
 
