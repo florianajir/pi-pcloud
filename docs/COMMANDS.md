@@ -56,7 +56,7 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `git pull` updates it
 
 | Command | What it does |
 |---------|--------------|
-| `make lint` | Every static check CI runs: shell syntax and `shellcheck -s dash`, `yamllint`, `ruff`, the docs invariants, `hadolint`, `actionlint`, `zizmor` (workflow and Dependabot security, offline) and a `gitleaks` history scan. A gate whose tool is missing is skipped; `LINT_STRICT=1` makes a skip fail |
+| `make lint` | Every static check CI runs: shell syntax and `shellcheck -s dash`, `yamllint`, `ruff`, the docs invariants, `hadolint`, `actionlint`, `zizmor` (workflow and Dependabot security, offline) and a `gitleaks` history scan. A gate whose tool is missing is skipped; `LINT_STRICT=1` makes a skip fail. The `gitleaks` gate also fails when it scans no commit, in a shallow clone, or when git cannot read the whole history |
 | `make test` | The test suites, against temporary copies and throwaway containers; changes neither the host nor the running stack |
 | `make smoke` | Probe the running stack through Traefik: every router loaded, LAN admitted and outside refused, forward-auth routers redirecting to the portal without a session, TLS ciphers, Immich's share links. Attaches Traefik to a temporary network; restarts and writes nothing |
 | `make maigret-check [image=<ref>]` | Contract test of the scan API the assistant's maigret plugin drives, against the pinned image or a candidate ([AI](AI.md#maigret)). Pulls the image and reaches github.com |

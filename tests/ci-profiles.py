@@ -35,10 +35,20 @@ CATCH_ALL = "all"
 # one to make a failure go away.
 MIN_PROFILES = 15
 
-# The assistant and what its checks act on. Whatever else these profiles start
-# comes with them, and every service they leave out is in `others`, so a new one
-# is booted without being listed here.
-ASSISTANT = {"forgejo", "immich-machine-learning", "immich-server", "nextcloud", "openclaw", "paperless"}
+# The assistant and what its checks act on, plus n8n, whose Google Drive import
+# is checked against the same Paperless. Whatever else these profiles start comes
+# with them, and every service they leave out is in `others`, so a new one is
+# booted without being listed here.
+ASSISTANT = {
+    "forgejo",
+    "immich-machine-learning",
+    "immich-server",
+    "n8n",
+    "n8n-runners",
+    "nextcloud",
+    "openclaw",
+    "paperless",
+}
 
 # In both groups: each has metrics tests/prometheus-targets.py checks.
 SHARED = {"prometheus"}
