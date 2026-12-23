@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""qBittorrent's WebUI login, as qbittorrent-bootstrap.sh sets and checks it.
+"""qBittorrent as its two hooks leave it: the config qbittorrent-pre-start.sh
+renders is the one it loads, and qbittorrent-bootstrap.sh configures it.
 
-The bootstrap sets the login through setPreferences without signing in, which
-the AuthSubnetWhitelist allows from 127.0.0.1, then reads the PBKDF2 hash back
-from qBittorrent.conf (lib.sh qbittorrent_credentials_match) since that bypass
-accepts any password. qBittorrent is not part of the CI boot (it needs gluetun),
-so a bump that moved the file, the section or the hash format would surface as
-a failed start on the host, after an automatic merge.
+The bootstrap signs in nowhere: the AuthSubnetWhitelist lets 127.0.0.1 in, so it
+checks the login by reading the PBKDF2 hash back from qBittorrent.conf. And its
+other steps only warn when they fail. qBittorrent is not part of the CI boot (it
+needs gluetun), so a bump that renamed a setting, moved a section of the file or
+changed the hash would surface on the host, after an automatic merge.
 
-Starts the pinned image in its own container, with no network. Touches nothing
-of the running stack. Run with `make qbittorrent-check`, which CI runs when the
-image, lib.sh's qBittorrent helpers or this test changes.
+Runs both hooks against the pinned image, in a throwaway project and a container
+with no network. Touches nothing of the running stack. Run with
+`make qbittorrent-check`, which CI runs when the image, a hook, the template,
+lib.sh or this test changes.
 """
 
 import json
 import os
+import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 import time
@@ -25,53 +28,131 @@ from testlib import ROOT, check, ensure_image, finish, pinned_image
 
 READY_S = 90
 USERNAME = "contract"
-# '+', '&' and a space: the characters a form body would mangle.
-PASSWORD = f"pw+&{secrets.token_hex(4)} x"
-CONF = "/config/qBittorrent/qBittorrent.conf"
-SEED = "[LegalNotice]\nAccepted=true\n\n[WebUI]\nAuthSubnetWhitelist=127.0.0.1/32\nAuthSubnetWhitelistEnabled=true\n"
+TEMPLATE = Path("config/qbittorrent/qBittorrent.conf.template")
+# qbittorrent-pre-start.sh's NO_BYPASS_SUBNET: Shelfmark has to sign in.
+SHELFMARK_SUBNET = "172.30.17."
+# What the template sets, under the names the API gives it.
+RENDERED = {
+    "add_stopped_enabled": False,
+    "torrent_stop_condition": "None",
+    "save_path": "/downloads",
+    "temp_path": "/downloads/incomplete",
+    "queueing_enabled": True,
+    "listen_port": 6881,
+    "bypass_auth_subnet_whitelist_enabled": True,
+    "web_ui_reverse_proxy_enabled": True,
+    "web_ui_reverse_proxies_list": "172.30.11.250/32",
+}
 
 
-def docker(*args, check=True, stdin=None):
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check, input=stdin)
+def docker(*args, check=True):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
 
-def start(image, name):
-    docker("create", "--name", name, "--network", "none", "-e", "PUID=1000", "-e", "PGID=1000", image)
-    with tempfile.TemporaryDirectory() as tmp:
-        seed = Path(tmp) / "qBittorrent"
-        seed.mkdir()
-        (seed / "qBittorrent.conf").write_text(SEED)
-        docker("cp", str(seed), f"{name}:/config/")
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+class Hooks:
+    """The stack's own scripts, pointed at a project made for the occasion."""
+
+    def __init__(self, project, container):
+        self.project = project
+        self.container = container
+        self.ntfy_token = secrets.token_hex(8)
+        write(project / ".env", f"ADMIN_USER={USERNAME}\nDATA_LOCATION={project}/data\n")
+        write(project / "config/ntfy/ntfy.env", f"NTFY_QBITTORRENT_TOKEN={self.ntfy_token}\n")
+        (project / TEMPLATE.parent).mkdir(parents=True)
+        shutil.copy(ROOT / TEMPLATE, project / TEMPLATE)
+
+    def sh(self, *args):
+        env = {
+            **os.environ,
+            "PROJECT_DIR": str(self.project),
+            "ENV_FILE": str(self.project / ".env"),
+            "QB_CONTAINER": self.container,
+            "LOG_LEVEL": "info",
+        }
+        return subprocess.run(["sh", *args], capture_output=True, text=True, env=env)
+
+    def run(self, name):
+        return self.sh(str(ROOT / "scripts" / name))
+
+    def password(self):
+        generated = (self.project / "config/qbittorrent/qbittorrent.env").read_text()
+        return re.search(r"^QBITTORRENT_PASSWORD=(.+)$", generated, re.M)[1]
+
+    def login_is(self, username, password):
+        script = '. "$1/scripts/lib.sh" && qbittorrent_credentials_match "$2" "$3" "$4"'
+        return self.sh("-c", script, "sh", str(ROOT), self.container, username, password).returncode == 0
+
+
+def start(image, name, config):
+    docker(
+        "create", "--name", name, "--network", "none", "-e", "PUID=1000", "-e", "PGID=1000",
+        "-e", "WEBUI_PORT=8080", "-e", "TORRENTING_PORT=6881", image,
+    )  # fmt: skip
+    docker("cp", str(config), f"{name}:/config/")
     docker("start", name)
+
+
+def api(name, path):
+    answer = docker("exec", name, "curl", "-fsS", f"http://127.0.0.1:8080/api/v2/{path}", check=False)
+    return json.loads(answer.stdout) if answer.returncode == 0 else {}
 
 
 def wait_for_webui(name):
     deadline = time.monotonic() + READY_S
     while time.monotonic() < deadline:
-        probe = ["exec", name, "curl", "-fsS", "http://127.0.0.1:8080/api/v2/app/webapiVersion"]
-        if docker(*probe, check=False).returncode == 0:
+        # compose's own health check.
+        if docker("exec", name, "curl", "-f", "http://localhost:8080/", check=False).returncode == 0:
             return True
-        time.sleep(2)
+        time.sleep(1)
     print(docker("logs", "--tail", "20", name, check=False).stdout)
     return False
 
 
-def set_login(name):
-    prefs = json.dumps({"web_ui_username": USERNAME, "web_ui_password": PASSWORD})
-    result = docker(
-        "exec", "-i", name, "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
-        "-H", "Referer: http://127.0.0.1:8080", "--data-urlencode", "json@-",
-        "http://127.0.0.1:8080/api/v2/app/setPreferences",
-        stdin=prefs, check=False,
-    )  # fmt: skip
-    return result.stdout.strip()
+def library_categories():
+    """The bootstrap's own list, "<name>:<save path>" separated by spaces."""
+    script = (ROOT / "scripts/qbittorrent-bootstrap.sh").read_text()
+    entries = re.search(r'^LIBRARY_CATEGORIES="(.+)"$', script, re.M)[1].split()
+    return dict(entry.split(":", 1) for entry in entries)
 
 
-def matches(name, username, password):
-    script = '. "$1/scripts/lib.sh" && qbittorrent_credentials_match "$2" "$3" "$4"'
-    env = {**os.environ, "PROJECT_DIR": str(ROOT)}
-    args = ["sh", "-c", script, "sh", str(ROOT), name, username, password]
-    return subprocess.run(args, capture_output=True, env=env).returncode == 0
+def check_rendered_config(name):
+    """False when 127.0.0.1 is not let in: the bootstrap would retry for minutes."""
+    preferences = api(name, "app/preferences")
+    check(preferences, "127.0.0.1 reads the preferences without signing in")
+    if not preferences:
+        return False
+    for key, expected in RENDERED.items():
+        found = preferences.get(key)
+        found = found.rstrip("/") if key.endswith("_path") and found else found
+        check(found == expected, f"the template's {key} is loaded: {expected!r} (found {found!r})")
+    whitelist = preferences.get("bypass_auth_subnet_whitelist", "")
+    check("127.0.0.1/32" in whitelist, f"the login bypass covers 127.0.0.1 (found {whitelist!r})")
+    check(SHELFMARK_SUBNET not in whitelist, f"  and not Shelfmark's network (found {whitelist!r})")
+    return True
+
+
+def check_bootstrap(hooks, name):
+    first = hooks.run("qbittorrent-bootstrap.sh")
+    check(first.returncode == 0, f"the bootstrap succeeds\n{first.stderr}")
+    password = hooks.password()
+    check(hooks.login_is(USERNAME, password), "the saved login is ADMIN_USER and the generated password")
+    check(not hooks.login_is(USERNAME, password + "!"), "  and not another password")
+    check(not hooks.login_is("someone", password), "  nor another username")
+
+    preferences = api(name, "app/preferences")
+    check(preferences.get("category_changed_tmm_enabled") is True, "a new category moves the torrent's files")
+    check(preferences.get("autorun_enabled") is True, "a finished torrent runs a program")
+    check(hooks.ntfy_token in preferences.get("autorun_program", ""), "  which notifies ntfy with its token")
+    found = {category: entry.get("savePath") for category, entry in api(name, "torrents/categories").items()}
+    check(found == library_categories(), f"each library has its category and folder (found {found})")
+
+    second = hooks.run("qbittorrent-bootstrap.sh")
+    check(second.returncode == 0 and not second.stderr, f"a second run finds nothing to change\n{second.stderr}")
 
 
 def main():
@@ -80,22 +161,19 @@ def main():
     print(f"qbittorrent-login-contract: {image}")
     name = f"qbittorrent-contract-{secrets.token_hex(4)}"
     try:
-        start(image, name)
-        if not wait_for_webui(name):
-            check(False, f"the WebUI answers within {READY_S} s")
-            return
-        code = set_login(name)
-        check(code == "200", f"setPreferences from 127.0.0.1 is accepted without signing in (HTTP {code})")
-        # The bootstrap's own wait: qBittorrent saves the file a few seconds later.
-        deadline = time.monotonic() + 15
-        while not matches(name, USERNAME, PASSWORD) and time.monotonic() < deadline:
-            time.sleep(1)
-        check(matches(name, USERNAME, PASSWORD), f"within 15 s, {CONF} holds a hash the password verifies against")
-        check(not matches(name, USERNAME, PASSWORD + "!"), "  and another password does not")
-        check(not matches(name, "someone", PASSWORD), "  nor another username")
+        with tempfile.TemporaryDirectory() as tmp:
+            hooks = Hooks(Path(tmp), name)
+            rendered = hooks.run("qbittorrent-pre-start.sh")
+            check(rendered.returncode == 0, f"the pre-start hook renders the config\n{rendered.stderr}")
+            start(image, name, Path(tmp) / "data/qbittorrent/qBittorrent")
+            if not wait_for_webui(name):
+                check(False, f"the WebUI answers within {READY_S} s")
+                return
+            if check_rendered_config(name):
+                check_bootstrap(hooks, name)
     finally:
         docker("rm", "-f", "-v", name, check=False)
-    finish()
+        finish()
 
 
 if __name__ == "__main__":

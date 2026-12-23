@@ -12,7 +12,8 @@ name: Dependabot auto-merge
 # never contacts a registry. Image Architectures does resolve them, so the tag
 # is known to publish an arm64 manifest; what merges unverified is everything
 # that only shows once the container runs - a changed entrypoint, a config
-# format bumped under it, a health check that no longer answers.
+# format bumped under it, a health check that no longer answers. qBittorrent is
+# the exception: its contract check runs the image and is required too.
 on: pull_request
 
 # Dependabot-triggered workflows get a read-only GITHUB_TOKEN whatever the
@@ -36,25 +37,19 @@ jobs:
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98  # v3.1.0
 
       # Majors stay manual, and so does anything Dependabot cannot compare as
-      # semver - a digest-only bump reports an empty update-type, which matches
-      # neither entry. On a grouped pull request the output is the highest
-      # change among its members, so a major cannot ride in beside a patch.
+      # semver, which reports an empty update-type. A rebuild of the same tag is
+      # a patch when the tag is a bare version (`9`, `5.3.1`), and empty when it
+      # carries a `v` or a suffix, as Postgres's does. On a grouped pull request
+      # the output is the highest change among its members, so a major cannot
+      # ride in beside a patch.
       #
-      # OpenClaw merges like the rest although each release moves what its agents
-      # may do: the required OpenClaw Config Contract check fails on a tool
-      # neither denied nor accepted, and on a setting its doctor would move or drop.
-      #
-      # Two images stay manual whatever the bump. agentgateway's minors change
-      # behaviour (1.7 encrypts MCP sessions, 1.8 redefines `passthrough`) and
-      # its distroless image has no healthcheck to fail. qBittorrent is
-      # ci-excluded, and a minor can migrate the settings layout its config
-      # template and bootstrap read, as 5.3 did with the [WebUI] section.
+      # No image is left out. A release that starts and still breaks what the
+      # stack relies on is for the contract checks to stop, required like the
+      # others; agentgateway's is a step of the smoke test.
       - name: Enable auto-merge for patch and minor bumps
         if: >-
           contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'),
           steps.metadata.outputs.update-type)
-          && !contains(steps.metadata.outputs.dependency-names, 'agentgateway')
-          && !contains(steps.metadata.outputs.dependency-names, 'linuxserver/qbittorrent')
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}

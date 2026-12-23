@@ -164,6 +164,17 @@ Every OpenAI credential in n8n therefore goes through the gateway: add a provide
 - **The image is distroless**: no shell, no curl, so no healthcheck. Uptime Kuma's container monitor proves the process lives and its `route llm` monitor that it answers; dependents wait on `service_started`. It fetches Authelia's OIDC discovery document at startup and exits when that fails. Its secrets come through an `env_file`, frozen at container creation: after a key changes, `docker compose up -d agentgateway`, not `restart`.
 - **`${…}` references are expanded over the raw file, comments included**: one written in a comment fails the start with `error looking key '…' up`.
 
+### Checking a new version
+
+A gateway that starts can still let anyone in, or stop failing over. `make agentgateway-check` runs `config/agentgateway/config.yaml` as it is on the pinned image, or on `image=<ref>`, with throwaway keys and a stand-in for every provider (`tests/agentgateway-fake-upstreams.py`), and CI does the same before each boot of the stack:
+
+- each surface takes the keys of [the table above](#three-surfaces-three-different-gates) and refuses every other, and the UI asks for a sign-in;
+- a provider is sent its own key, never a client's;
+- the assistant's tool loop keeps Gemini's signature, a spent quota moves on to the next model, and `local` never asks a cloud provider;
+- `/mcp` lists Trilium's tools, and token use is counted per key.
+
+It starts from an empty database, so two things are left to check by hand on a new version: what the admin added in the UI, `my-computer` included, and the migration of the existing database, which an older version may not read back. The nightly snapshot holds a copy ([Backup](BACKUP.md)).
+
 ## The family assistant (OpenClaw)
 
 `@assistant:chat.<HOST_NAME>` is a bot account on the stack's Matrix server, driven by [OpenClaw](https://github.com/openclaw/openclaw). Anyone in LLDAP can open a direct chat with it from Element, encrypted or not, and mention it in the family room the bootstrap creates. It sets the reminders people ask for; its other background features — the heartbeat, triggers and memory consolidation ("dreaming") — are off.
