@@ -217,9 +217,7 @@ def rooms_for(people, server_name, family_room):
         "groups": {
             family_room: {
                 "users": matrix_ids(people, server_name),
-                # Every accepted room message gets a reply: room-threads stops
-                # the ones that neither mention the assistant nor belong to a
-                # thread it answers in.
+                # Every accepted message gets a reply: room-threads filters them.
                 "requireMention": False,
                 "systemPrompt": FAMILY_ROOM_PROMPT,
             }
@@ -477,11 +475,12 @@ def render_config(
     locale="en-US",
 ):
     server_name = f"chat.{host_name}"
+    room_threads = room_threads_plugin(family_room) if people and family_room else None
     household_plugins = [
         "nextcloud",
         "agentgateway",
         "reminder-guard",
-        *(["room-threads"] if people and family_room else []),
+        *(["room-threads"] if room_threads else []),
         *(["maigret"] if maigret else []),
         *(["system-status"] if system_tools else []),
         "immich",
@@ -736,7 +735,7 @@ def render_config(
                 "nextcloud": nextcloud_plugin(people if nextcloud else [], timezone, family_room),
                 "agentgateway": {"enabled": True},
                 "reminder-guard": reminder_guard_plugin(people, server_name, timezone),
-                **({"room-threads": room_threads_plugin(family_room)} if people and family_room else {}),
+                **({"room-threads": room_threads} if room_threads else {}),
                 "matrix": {"enabled": True},
                 "memory-core": {"config": {"dreaming": {"enabled": False}}},
                 # Skills are saved when asked, never by a background review of

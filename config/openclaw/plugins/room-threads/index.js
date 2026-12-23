@@ -1,12 +1,7 @@
 /**
- * The family room's conversations, one thread each: a mention opens a thread
- * on the message that made it, and the assistant answers every message added
- * there without another mention.
- *
- * Matrix has no setting for it: requireMentionInBotThreads covers only the
- * threads the bot started, and these start with a person's message. So the
- * config lets every message of the room in (requireMention: false), and this
- * hook stops the ones nobody addressed to the assistant before the model.
+ * Matrix's requireMentionInBotThreads covers only the threads the bot started,
+ * and these start with a person's message: the config lets every room message
+ * in, and this hook stops the ones not addressed to the assistant.
  */
 
 const MAX_THREADS = 1000;
@@ -56,18 +51,18 @@ export default {
       async ({ ctx }) => {
         if (ctx.Provider !== "matrix" || ctx.GroupId !== room) return undefined;
         const { MessageSid: message, MessageThreadId: thread } = ctx;
+        const place = thread === message ? "room" : thread;
         const open = await isOpen(thread);
-        if (!open && !ctx.WasMentioned) {
-          // A command (//tts on) needs no mention.
-          if (ctx.CommandSource === "text") return undefined;
-          overheard.push({ message, thread, sender: ctx.SenderName, body: ctx.BodyForAgent });
+        // A command needs no mention, and //new may carry a question.
+        if (!open && !ctx.WasMentioned && ctx.CommandSource !== "text") {
+          overheard.push({ message, place, sender: ctx.SenderName, body: ctx.BodyForAgent });
           overheard = overheard.slice(-MAX_OVERHEARD);
           return IGNORE;
         }
         await keepOpen(thread);
-        if (!open) {
-          const startsThread = thread === message;
-          const before = overheard.filter((said) => (startsThread ? said.thread === said.message : said.thread === thread));
+        if (!open && ctx.WasMentioned) {
+          // The message a thread starts from was said in the room.
+          const before = overheard.filter((said) => said.place === place || said.message === place);
           if (before.length) contexts.set(ctx.SessionKey, overheardText(before));
         }
         return undefined;

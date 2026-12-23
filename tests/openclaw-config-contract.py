@@ -857,7 +857,10 @@ console.log(JSON.stringify(results));
 """
 
 
-def said(message, body, thread=None, room="!family:chat.test.local", **fields):
+FAMILY_ROOM = FIXTURES["household with a family room"][1]
+
+
+def said(message, body, thread=None, room=FAMILY_ROOM, **fields):
     return {
         "GroupId": room,
         "MessageSid": message,
@@ -884,6 +887,7 @@ THREADS_SAID = [
     ),
     ("the room after that", said("$6", "who has the keys?"), False, (), ()),
     ("a command", said("$7", "/tts on", CommandSource="text"), True, (), ()),
+    ("a message added to the command's thread", said("$10", "in French", "$7"), True, (), ()),
     ("a message added to the thread after a restart", {**said("$8", "thanks", "$3"), "restart": True}, True, (), ()),
     ("a private conversation", said("$9", "hello", room=None), True, (), ()),
 ]
@@ -930,8 +934,7 @@ def unregistered_threads_hooks(image, config):
 
 def check_room_threads(image):
     """True when the family room's agent answers mentions and their threads
-    only. The room lets every message in, so without the plugin's hook the
-    assistant would answer all of the family's conversation."""
+    only."""
     people, family_room, _ = FIXTURES["household with a family room"]
     config = pre_start.render_config(people, "test.local", "UTC", family_room)
     failed = threads_failures(image, config) + unregistered_threads_hooks(image, config)
