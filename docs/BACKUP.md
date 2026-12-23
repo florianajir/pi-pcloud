@@ -80,7 +80,7 @@ that runs `db-backup.sh <database>` counts, so one edited in the Backrest UI (an
 shell, an extra argument, a different error policy) is kept as it is. A hook deleted in
 the UI comes back on the next start; a dump stops for good only once its database is
 removed from `SERVICES` and its hook deleted. A failed `nextcloud` or `vaultwarden` dump fails the run; a failure of the
-others does not stop it. Nextcloud is in maintenance mode for the length of its dump.
+others does not stop it.
 
 | Database | Dumps under `DATA_LOCATION` | Kept |
 |----------|-----------------------------|------|
