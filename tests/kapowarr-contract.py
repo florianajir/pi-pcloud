@@ -8,17 +8,14 @@ extract_issue_ranges would merge by itself, and Kavita would then open archives
 of archives.
 
 Runs the hook twice against the pinned image, sharing the namespace of a
-qBittorrent named `gluetun`, as on the host, on a network with no way out. That
-qBittorrent lets no address in without the login. Touches nothing of the running
-stack. Run with `make kapowarr-check`, which CI runs when either image, the hook,
-lib.sh or this test changes.
+qBittorrent named `gluetun`, as on the host, on a network with no way out.
+Touches nothing of the running stack. Run with `make kapowarr-check`.
 """
 
 import base64
 import hashlib
 import os
 import secrets
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -29,25 +26,28 @@ from testlib import (
     docker,
     ensure_image,
     finish,
+    healthy,
     load_script,
-    pinned_image,
     print_logs,
     rendered_compose,
+    run_sh,
     wait_until,
 )
 
 READY_S = 90
 USERNAME = "contract"
+PASSWORD = "contract-password"
 
 
-def write_project(project, password):
-    """What the hook reads, and the config of a qBittorrent with that login."""
-    salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, 100_000)
+def write_project(project):
+    """What the hook reads, and a qBittorrent.conf with that login. Not the stack's
+    template, whose AuthSubnetWhitelist could let Kapowarr in without it."""
+    salt = b"contract"
+    digest = hashlib.pbkdf2_hmac("sha512", PASSWORD.encode(), salt, 100_000)
     stored = ":".join(base64.b64encode(part).decode() for part in (salt, digest))
     files = {
         ".env": f"ADMIN_USER={USERNAME}\n",
-        "config/qbittorrent/qbittorrent.env": f"QBITTORRENT_PASSWORD={password}\n",
+        "config/qbittorrent/qbittorrent.env": f"QBITTORRENT_PASSWORD={PASSWORD}\n",
         "qBittorrent/qBittorrent.conf": (
             "[LegalNotice]\nAccepted=true\n\n"
             f'[WebUI]\nUsername={USERNAME}\nPassword_PBKDF2="@ByteArray({stored})"\n'
@@ -66,36 +66,26 @@ def create(service, name, image, *options):
 
 
 def wait_healthy(service, name):
-    """By compose's own health check, a CMD for both services."""
-    command = service["healthcheck"]["test"][1:]
-    healthy = wait_until(lambda: docker("exec", name, *command, check=False).returncode == 0, READY_S)
-    if not healthy:
+    ready = wait_until(lambda: healthy(service, name), READY_S)
+    if not ready:
         print_logs(name)
-    check(healthy, f"{name} is healthy within {READY_S} s")
-    return healthy
+    check(ready, f"{name} is healthy within {READY_S} s")
+    return ready
 
 
 def run_hook(project, container):
-    env = {
-        **os.environ,
-        "PROJECT_DIR": str(project),
-        "ENV_FILE": str(project / ".env"),
-        "KAPOWARR_CONTAINER": container,
-        "SELECTED_SERVICES": "gluetun qbittorrent kapowarr",
-        "LOG_LEVEL": "info",
-    }
-    hook = subprocess.run(["sh", str(ROOT / "scripts/kapowarr-bootstrap.sh")], capture_output=True, text=True, env=env)
+    hook = run_sh(
+        project,
+        str(ROOT / "scripts/kapowarr-bootstrap.sh"),
+        KAPOWARR_CONTAINER=container,
+        SELECTED_SERVICES="gluetun qbittorrent kapowarr",
+    )
+    # Both: the .py logs to stdout, lib.sh to stderr.
     return hook.returncode, hook.stdout + hook.stderr
 
 
-def check_configured(address, password):
+def check_configured(hook, key):
     """Against the hook's own lists, so that a setting added there is checked here."""
-    hook = load_script("kapowarr-bootstrap.py")
-    hook.BASE = f"http://{address}:5656/api"
-    key = hook.wait_for_api_key(1)
-    check(key, "Kapowarr gives its API key without a login")
-    if not key:
-        return
 
     def read(path):
         return hook.call("GET", path, params={"api_key": key})[1]["result"]
@@ -108,8 +98,6 @@ def check_configured(address, password):
         found = settings.get(name, "no such setting")
         check(hook.settings_match(found, desired), f"{name} is {desired!r} (found {found!r})")
 
-    clients = read("/externalclients")
-    check(len(clients) == 1, f"qBittorrent is the one download client (found {len(clients)})")
     expected = {
         "title": "qBittorrent",
         "client_type": "qBittorrent",
@@ -117,29 +105,28 @@ def check_configured(address, password):
         "enabled": True,
         "base_url": hook.QB_BASE_URL,
         "username": USERNAME,
+        "password": PASSWORD,
     }
-    for client in clients:
-        found = {name: client.get(name) for name in expected}
-        check(found == expected, f"  with the fields the hook sends (found {found})")
-        check(client.get("password") == password, "  and qBittorrent's password")
+    found = [{name: client.get(name) for name in expected} for client in read("/externalclients")]
+    check(found == [expected], f"qBittorrent is the one download client, as the hook sends it (found {found})")
 
 
 def main():
-    image = pinned_image("kapowarr", "KAPOWARR_CONTRACT_IMAGE")
     services = rendered_compose("kapowarr,qbittorrent")["services"]
     kapowarr, qbittorrent = services["kapowarr"], services["qbittorrent"]
+    image = os.environ.get("KAPOWARR_CONTRACT_IMAGE") or kapowarr["image"]
     ensure_image(image)
     ensure_image(qbittorrent["image"])
     print(f"kapowarr-contract: {image}")
     network = f"kapowarr-contract-{secrets.token_hex(4)}"
     app, client = f"{network}-kapowarr", f"{network}-qbittorrent"
-    password = secrets.token_hex(16)
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            write_project(Path(tmp), password)
+            project = Path(tmp)
+            write_project(project)
             docker("network", "create", "--internal", network)
             create(qbittorrent, client, qbittorrent["image"], "--network", network, "--network-alias", "gluetun")
-            docker("cp", f"{tmp}/qBittorrent", f"{client}:/config/")
+            docker("cp", str(project / "qBittorrent"), f"{client}:/config/")
             docker("start", client)
             # Only the folders compose mounts: Kapowarr refuses a root folder that does not exist.
             folders = [f"--tmpfs={volume['target']}" for volume in kapowarr["volumes"]]
@@ -148,11 +135,19 @@ def main():
             if not (wait_healthy(qbittorrent, client) and wait_healthy(kapowarr, app)):
                 return
 
-            status, output = run_hook(Path(tmp), app)
+            hook = load_script("kapowarr-bootstrap.py")
+            hook.BASE = f"http://{container_address(client)}:5656/api"
+            key = hook.wait_for_api_key(3)
+            check(key, "Kapowarr gives its API key without a login")
+            if not key:
+                # The hook would retry for five minutes, twice.
+                return
+
+            status, output = run_hook(project, app)
             check(status == 0 and "WARNING" not in output, f"the hook configures Kapowarr (exit {status})\n{output}")
-            status, output = run_hook(Path(tmp), app)
+            status, output = run_hook(project, app)
             check(status == 0 and not output, f"a second run finds nothing to change (exit {status})\n{output}")
-            check_configured(container_address(client), password)
+            check_configured(hook, key)
     finally:
         docker("rm", "-f", "-v", app, client, check=False)
         docker("network", "rm", network, check=False)

@@ -24,6 +24,7 @@ from testlib import (
     docker,
     ensure_image,
     finish,
+    healthy,
     issue_certificate,
     pinned_image,
     pinned_python_image,
@@ -180,8 +181,7 @@ class Lab:
         return wait_until(lambda: docker(*exists, check=False).returncode == 1, READY_S)
 
     def healthy(self):
-        command = self.gluetun["healthcheck"]["test"][1:]
-        return docker("exec", self.name("gluetun"), *command, check=False).returncode == 0
+        return healthy(self.gluetun, self.name("gluetun"))
 
     def ask(self, role, *command):
         return json.loads(docker("exec", self.name(role), "python3", "/peers.py", *command).stdout)

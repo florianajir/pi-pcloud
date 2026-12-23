@@ -149,6 +149,19 @@ def wait_until(condition, timeout_s):
     return False
 
 
+def healthy(service, container):
+    """Whether <service>'s health check in compose, a CMD, passes in <container>."""
+    command = service["healthcheck"]["test"][1:]
+    return docker("exec", container, *command, check=False).returncode == 0
+
+
+def run_sh(project, *args, **variables):
+    """`sh <args>`, with lib.sh working on the directory <project> instead of this checkout."""
+    paths = {"PROJECT_DIR": str(project), "ENV_FILE": str(project / ".env")}
+    env = {**os.environ, **paths, "LOG_LEVEL": "info", **variables}
+    return subprocess.run(["sh", *args], capture_output=True, text=True, env=env)
+
+
 def container_address(container):
     """Its IP address on the one network it is attached to."""
     template = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"

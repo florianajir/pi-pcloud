@@ -242,25 +242,26 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Neither is in the boot below (both need gluetun), so this is what stands
-      # between an automatic bump and a host where they do not work.
-      - name: Check whether the image or what configures it changed
+      # qBittorrent and Kapowarr are not in the boot below (they need gluetun), so
+      # this is what stands between an automatic bump and a host where they do not
+      # work.
+      - name: Check whether an image or what configures it changed
         id: scope
         run: |
           set -euo pipefail
-          # All of lib.sh: most lines of the hash check never name qBittorrent,
-          # so -G would miss an edit to them, and the test takes seconds.
-          if [ -n "$(git diff --name-only -G 'qbittorrent|kapowarr' "${BASE_SHA}...HEAD" -- compose/)" ] \
-              || ! git diff --quiet "${BASE_SHA}...HEAD" -- \
-                config/qbittorrent/ scripts/qbittorrent-pre-start.sh scripts/qbittorrent-bootstrap.sh \
-                scripts/kapowarr-bootstrap.sh scripts/kapowarr-bootstrap.py scripts/lib.sh \
-                tests/qbittorrent-login-contract.py tests/kapowarr-contract.py tests/testlib.py; then
+          # All of compose-media.yaml and lib.sh: a mount or a line of the hash
+          # check need not name its service, and both tests take seconds.
+          if ! git diff --quiet "${BASE_SHA}...HEAD" -- \
+              compose/compose-media.yaml config/qbittorrent/ \
+              scripts/qbittorrent-pre-start.sh scripts/qbittorrent-bootstrap.sh \
+              scripts/kapowarr-bootstrap.sh scripts/kapowarr-bootstrap.py scripts/lib.sh \
+              tests/qbittorrent-login-contract.py tests/kapowarr-contract.py tests/testlib.py; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
-      - name: Run its two hooks against the pinned image
+      - name: Run qBittorrent's two hooks against the pinned image
         if: steps.scope.outputs.changed == 'true'
         run: python3 tests/qbittorrent-login-contract.py
 
