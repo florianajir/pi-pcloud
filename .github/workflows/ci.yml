@@ -93,9 +93,9 @@ jobs:
       - name: Run installer test suites
         run: make test
 
-  # Every job but Speech Contract runs on amd64, so nothing they do says whether an
+  # The smoke test boots the stack on amd64 runners, so it does not say whether an
   # image exists for the architecture the stack runs on. Dependabot's patch and
-  # minor bumps merge themselves on those checks, and an image published for
+  # minor bumps merge themselves on that check, and an image published for
   # amd64 alone would surface only at the next `make update` on the Pi.
   image-architectures:
     name: Image Architectures
@@ -279,13 +279,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # The builds download about 840 MB of voices and weights.
-      - name: Check whether an image or its test changed
+      # Not on a change to testlib.py, which the other contracts exercise: the
+      # builds download about 840 MB of voices and weights.
+      - name: Check whether an image or its settings changed
         id: scope
         run: |
           set -euo pipefail
-          if ! git diff --quiet "${BASE_SHA}...HEAD" -- \
-              config/piper/ config/parakeet/ tests/speech-contract.py tests/testlib.py; then
+          if [ -n "$(git diff --name-only -G 'PIPER_|PARAKEET_' "${BASE_SHA}...HEAD" -- compose/)" ] \
+              || ! git diff --quiet "${BASE_SHA}...HEAD" -- \
+                config/piper/ config/parakeet/ tests/speech-contract.py; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:

@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlsplit
 from testlib import (
     ROOT,
     check,
+    container_address,
     docker,
     ensure_image,
     finish,
@@ -139,10 +140,8 @@ class Gateway:
         return self.wait()
 
     def wait(self):
-        address = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
-
         def serves():
-            self.base = f"http://{docker('inspect', '-f', address, self.name).stdout.strip()}:4000"
+            self.base = f"http://{container_address(self.name)}:4000"
             return self.call("/v1/models", "LLM_API_KEY")[0] == 200
 
         if wait_until(serves, READY_S):

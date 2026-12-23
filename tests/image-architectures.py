@@ -2,8 +2,8 @@
 """Refuse an image reference the Raspberry Pi could not run.
 
 Reads a unified diff on stdin, takes the image references it *adds*, and asks
-each registry which platforms that reference resolves to. CI runs on amd64
-runners, so `docker compose pull` proves nothing about the architecture the
+each registry which platforms that reference resolves to. CI boots the stack on
+amd64 runners, so `docker compose pull` proves nothing about the architecture the
 stack actually runs on: an image published for amd64 alone passes every other
 check and only fails at the next `make update`.
 

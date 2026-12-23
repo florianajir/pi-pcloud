@@ -55,8 +55,7 @@ services:
     profiles: [ci-excluded]
 
   parakeet:
-    # Same as piper, tests/speech-contract.py included: the build bakes in ~660MB
-    # of Parakeet weights, and nothing else in the stack depends on it being up.
+    # Same as piper, with ~660MB of Parakeet weights.
     profiles: [ci-excluded]
 
   # --- headscale, agentgateway and forgejo: trust the CI certificate authority ---

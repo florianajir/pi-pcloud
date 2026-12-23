@@ -149,6 +149,12 @@ def wait_until(condition, timeout_s):
     return False
 
 
+def container_address(container):
+    """Its IP address on the one network it is attached to."""
+    template = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
+    return docker("inspect", "-f", template, container).stdout.strip()
+
+
 def print_logs(container):
     logs = docker("logs", "--tail", "30", container, check=False)
     print(logs.stdout + logs.stderr)
