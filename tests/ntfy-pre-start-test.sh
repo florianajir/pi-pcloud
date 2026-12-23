@@ -63,10 +63,10 @@ value_of() {
 # The credential keys the NTFY_PUBLISHERS table asks for, read out of the hook.
 expected_keys() {
     sed -n "/^NTFY_PUBLISHERS='/,/^'/p" "$WORK/scripts/ntfy-pre-start.sh" |
-        awk -F'|' 'NF == 4 {
+        awk -F'|' 'NF == 3 {
             key = toupper($1); gsub("-", "_", key)
             print "NTFY_" key "_PASSWORD"; print "NTFY_" key "_HASH"
-            if ($4 != "") print "NTFY_" key "_TOKEN"
+            if ($3 != "") print "NTFY_" key "_TOKEN"
         }' | sort
 }
 
@@ -80,6 +80,9 @@ run_hook
 ok "a fresh install gets a credential for every publisher in the table" \
     "$(credential_keys | tr '\n' ' ')" "$(expected_keys | tr '\n' ' ')"
 contains "  and the admin's hash" "$(cat "$RENDERED")" 'NTFY_ADMIN_HASH=$$2y$$10$$test-placeholder-password'
+ok "  its topic, the one it may write to" \
+    "$(grep -oE '^NTFY_[A-Z_]+_TOPIC=.*' "$RENDERED" | sed 's/^NTFY_//; s/_TOPIC=/:/' | tr 'A-Z_' 'a-z-' | sort)" \
+    "$(value_of NTFY_AUTH_ACCESS | tr ',' '\n' | sed 's/:rw$//' | sort)"
 ok "  readable by its owner only" "$(stat -c %a "$RENDERED")" 600
 ok "  from one compose render" "$(calls_matching 'compose config')" 1
 cp "$RENDERED" "$WORK/first"
@@ -118,14 +121,5 @@ ok "  and every token" "$(value_of NTFY_AUTH_TOKENS | grep -o 'tk_minted' | wc -
     "$(expected_keys | grep -c _TOKEN)"
 ok "  from one compose render" "$(calls_matching 'compose config')" 1
 ok "  and leaves the topics as they were" "$(grep '_TOPIC=' "$RENDERED")" "$(grep '_TOPIC=' "$WORK/first")"
-
-# --- a TOPIC_KEYS entry for no publisher -------------------------------------------
-
-sed -i "s/^TOPIC_KEYS='/TOPIC_KEYS='NTFY_GHOST_TOPIC=ghost /" "$WORK/scripts/ntfy-pre-start.sh"
-cp "$RENDERED" "$WORK/before-ghost"
-if run_hook; then status=0; else status=$?; fi
-ok "a TOPIC_KEYS entry naming no publisher fails the hook" "$status" 1
-contains "  and says which" "$(cat "$WORK/log")" "TOPIC_KEYS names ghost, which is no ntfy publisher"
-ok "  leaving the file as it was" "$(cmp -s "$RENDERED" "$WORK/before-ghost" && echo same)" same
 
 finish

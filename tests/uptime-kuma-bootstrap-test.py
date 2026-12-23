@@ -8,7 +8,7 @@ import tempfile
 import types
 from pathlib import Path
 
-from testlib import check, exit_and_stderr, finish, load_script
+from testlib import ROOT, check, exit_and_stderr, finish, load_script, rendered_compose
 
 
 class FakeClient:
@@ -58,6 +58,16 @@ def check_container_services():
     check(found.get("pi-commented") == "commented", f"a key followed by a comment: {found}")
     check("pi-lookalike" not in found, f"a key under an x- block is no service: {found}")
     check(list(found) == ["pi-plain", "pi-anchored", "pi-commented"], f"in file order: {list(found)}")
+
+
+def check_container_services_of_the_stack():
+    """The line parser finds the containers compose renders."""
+    services = rendered_compose("all")["services"]
+    rendered = {spec["container_name"]: name for name, spec in services.items() if "container_name" in spec}
+    parsed = bootstrap.container_services_from_compose(str(ROOT))
+    check(bool(rendered), "the render names containers")
+    differing = sorted(parsed.items() ^ rendered.items())
+    check(not differing, f"the parser and the render disagree on: {differing}")
 
 
 def announced_by(*events):
@@ -131,6 +141,7 @@ def check_login_paths():
 
 def main():
     check_container_services()
+    check_container_services_of_the_stack()
     check_login_wait()
     check_login_paths()
     finish()

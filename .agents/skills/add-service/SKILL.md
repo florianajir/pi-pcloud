@@ -192,7 +192,9 @@ the service its file from `postgres_role_password_dir` (that one file mounted al
 
 Reuse the shared `redis` (valkey) for cache/sessions instead of a new container.
 Point the service at host `redis` and make sure both containers share an internal
-network — add it to `redis`'s `networks` list if none matches.
+network — add it to `redis`'s `networks` list if none matches. Depend on `redis`
+being healthy: `make rotate-secret TARGET=redis-auth` recreates the services that do.
+A pre-start hook that copies the password carries `@redis-auth` (step 10).
 
 ## Language models (agentgateway)
 
@@ -202,20 +204,16 @@ directly: base URL `http://agentgateway:4000/v1` on the `ai` network, model `aut
 what it sends must not reach a cloud provider, [as long as the admin's own model
 entries keep it home](../../../docs/AI.md#what-must-stay-home-local). Give it a key of its own:
 generate it in `scripts/agentgateway-pre-start.sh` and accept it, with a `user`,
-under `llm.policies.apiKey.keys` in `config/agentgateway/config.yaml`. If a pre-start
-hook copies the key into the service's env file, add the service to `ALSO_RECREATE`
-in `scripts/changed-services.sh`.
+under `llm.policies.apiKey.keys` in `config/agentgateway/config.yaml`.
 
 ## 6. ntfy
 
 For services that can push notifications, add one line to `NTFY_PUBLISHERS` in
 `scripts/ntfy-pre-start.sh`: the account, the topic matching the alert class
-(monitoring / downloads / security / watches), the hooks that hand the credential
-over, and a token label if the service signs in with a token rather than a
-password. That line is the account, its access rule, and its place in
-`make rotate-secret TARGET=ntfy`, which re-runs the hooks it names and recreates
-the services loading an env file that changed. Its hook reads
-`NTFY_<SERVICE>_PASSWORD` (or `_TOKEN`) and `NTFY_<TOPIC>_TOPIC` from
+(monitoring / downloads / security / watches), and a token label if the service
+signs in with a token rather than a password. That line is the account and its
+access rule. A hook that hands the credential over carries `@ntfy` (step 10) and reads
+`NTFY_<SERVICE>_PASSWORD` (or `_TOKEN`) and `NTFY_<SERVICE>_TOPIC` from
 `config/ntfy/ntfy.env`; a service that takes them from its environment instead
 loads the file whole:
 
@@ -273,14 +271,20 @@ disable` and `make config` run its entries gated on the services they toggle,
 in the same order. A core service's hook that writes something for every
 optional service carries `@enable` in its gate when an enabled service reads it
 at start (an OIDC client secret), `@change` when it follows any enable or
-disable (a widget key, a monitor).
+disable (a widget key, a monitor). A hook that copies a credential
+`make rotate-secret` rotates, to where a service reads it, carries `@<target>`
+beside its service (`shelfmark,@ntfy,@qbittorrent:shelfmark-pre-start.sh`): the
+rotation re-runs it, then recreates the services loading an env file that changed.
+`tests/compose-invariants.py` reports a missing mark; for a credential new to
+rotation, add how a hook names it to `CREDENTIAL_READS` there.
 
 The `<service>-` prefix is not cosmetic: `scripts/changed-services.sh` reads it
 to decide which containers `make update` has to recreate when a pull rewrites
 the script. Same for the config tree — call it `config/<service>/`. Another
-service that reads it through an `env_file`, a bind mount or `network_mode:
-service:` is recreated with it, read off the compose render; a coupling compose
-cannot show goes in `ALSO_RECREATE` there. A file matching neither is answered
+service tied to it by a bind mount or `network_mode: service:` is recreated with
+it, read off the compose render; one that loads its `env_file` is recreated by
+`up -d` when a value changes; a coupling compose cannot show goes in
+`ALSO_RECREATE` there. A file matching neither is answered
 with "recreate everything", a full-stack down/up on every update that touches
 it, and `tests/compose-invariants.py` fails the build rather than let that ship.
 If what a hook writes depends on whether another optional service runs (OpenClaw

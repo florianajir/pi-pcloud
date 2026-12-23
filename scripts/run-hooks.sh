@@ -21,10 +21,10 @@
 # a failure like tolerant, then exits 1 and prints the failed hooks on stdout,
 # for scripts/services.sh to end its report on; hooks write to stderr.
 #
-# --only runs just the entries whose gate or script is one of the words given,
-# still in this file's order and still gated: services.sh passes the services
+# --only runs just the entries whose gate holds one of the words given, still in
+# this file's order and still gated: services.sh passes the services
 # `make enable`, `make disable` and `make config` start or reconfigure,
-# rotate-secret.sh the scripts that hand a rotated credential over. --dry-run,
+# rotate-secret.sh the mark of the credential it rotated. --dry-run,
 # which services.sh passes under its own DRY_RUN=1, names each hook that would
 # run instead of running it; an option rather than the variable, so a runner
 # that lost it refuses the call instead of running the hooks.
@@ -43,8 +43,10 @@
 # always-on service that writes something for every optional one, which --only
 # then runs whichever service changes. @enable runs before an enabled service
 # starts (its OIDC client secret, its Postgres role), @change after any service
-# is enabled or disabled (its widget key, its monitor). A full start ignores
-# both.
+# is enabled or disabled (its widget key, its monitor). @<target>, a target of
+# rotate-secret.sh, marks a hook that copies that credential where a consumer
+# reads it: a rotation re-runs those once it has a new value. A full start
+# ignores them all.
 #
 # The extension is load-bearing: lib.sh's run_script picks python3 for a .py
 # and sh for everything else, so a hook that changes language changes its
@@ -112,10 +114,10 @@ homepage-pre-start.sh
 immich-server:immich-server-pre-start.sh
 headscale-pre-start.sh
 postgres-pre-start.sh
-lldap-pre-start.sh
+@postgres-roles:lldap-pre-start.sh
 backrest-pre-start.sh
 ntfy-pre-start.sh
-vaultwarden:vaultwarden-pre-start.sh
+vaultwarden,@postgres-roles:vaultwarden-pre-start.sh
 freshrss:freshrss-pre-start.sh
 searxng,open-webui,openclaw:searxng-pre-start.sh
 trilium:trilium-pre-start.sh
@@ -124,16 +126,16 @@ element,tuwunel,openclaw:element-pre-start.sh
 livekit,tuwunel,openclaw:livekit-pre-start.sh
 qbittorrent:qbittorrent-pre-start.sh
 prowlarr:prowlarr-pre-start.sh
-shelfmark:shelfmark-pre-start.sh
+shelfmark,@ntfy,@qbittorrent:shelfmark-pre-start.sh
 lidarr:lidarr-pre-start.sh
 digarr:digarr-pre-start.sh
-paperless:paperless-pre-start.py
+paperless,@postgres-roles,@redis-auth:paperless-pre-start.py
 nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh
 agentgateway,open-webui,openclaw:agentgateway-pre-start.sh
 openclaw:openclaw-pre-start.py
 aiostreams:aiostreams-pre-start.sh
-aiometadata:aiometadata-pre-start.sh
+aiometadata,@redis-auth:aiometadata-pre-start.sh
 n8n,n8n-runners:n8n-pre-start.sh
 '
 
@@ -151,16 +153,16 @@ POST_START_HOOKS='
 @enable:postgres-bootstrap.sh
 headscale-init.sh
 tailscale-post-start.sh
-beszel-agent:beszel-agent-bootstrap.py
-dockhand:dockhand-oidc-bootstrap.sh
+beszel-agent,@ntfy:beszel-agent-bootstrap.py
+dockhand,@ntfy:dockhand-oidc-bootstrap.sh
 nextcloud:nextcloud-oidc-bootstrap.sh
 forgejo:forgejo-oidc-bootstrap.sh
 pihole-bootstrap.sh
-qbittorrent:qbittorrent-bootstrap.sh
-prowlarr:prowlarr-bootstrap.sh
-kapowarr:kapowarr-bootstrap.sh
+qbittorrent,@ntfy:qbittorrent-bootstrap.sh
+prowlarr,@ntfy:prowlarr-bootstrap.sh
+kapowarr,@qbittorrent:kapowarr-bootstrap.sh
 lidarr:lidarr-bootstrap.py
-uptime-kuma,@change:uptime-kuma-bootstrap.sh
+uptime-kuma,@change,@ntfy:uptime-kuma-bootstrap.sh
 kavita:kavita-oidc-bootstrap.sh
 kavita:kavita-library-bootstrap.sh
 shelfmark:shelfmark-settings-bootstrap.sh
@@ -174,10 +176,10 @@ openclaw:openclaw-bootstrap.py
 immich-server:immich-server-bootstrap.py
 openclaw:openclaw-morning-photos-bootstrap.py
 paperless:paperless-bootstrap.py
-changedetection:changedetection-bootstrap.sh
+changedetection,@ntfy:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n,n8n-runners:n8n-bootstrap.py
-@change:homepage-widgets-bootstrap.sh
+@change,@backrest-auth,@qbittorrent:homepage-widgets-bootstrap.sh
 grafana,@change:grafana-bootstrap.sh
 '
 
@@ -219,13 +221,9 @@ for entry in $list; do
             ;;
     esac
     # gated_on: the services the gate names, comma-separated as
-    # run-if-enabled.sh takes them; picked: whether --only names the script or
-    # a gate word.
+    # run-if-enabled.sh takes them; picked: whether --only names one of its words.
     gated_on=""
     picked=no
-    case " $only " in
-        *" $script "*) picked=yes ;;
-    esac
     IFS=,
     for word in $gate; do
         case " $only " in

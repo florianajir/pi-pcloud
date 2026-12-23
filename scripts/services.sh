@@ -58,23 +58,13 @@ in_lines() {
     printf '%s\n' "$1" | grep -qx "$2"
 }
 
-# Shared with rollback_profiles below, so restoring a value cannot drift from
-# writing one.
-put_profiles_line() {
-    if grep -qE '^COMPOSE_PROFILES=' "$ENV_FILE"; then
-        sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=$(sed_escape "$1")|" "$ENV_FILE"
-    else
-        printf 'COMPOSE_PROFILES=%s\n' "$1" >> "$ENV_FILE"
-    fi
-}
-
-# Rewrite (or append) the COMPOSE_PROFILES line. Dry mode prints instead.
+# Rewrite the COMPOSE_PROFILES line. Dry mode prints instead.
 write_profiles() {
     if is_dry_run; then
         echo "DRY-RUN: would write to $ENV_FILE: COMPOSE_PROFILES=$1"
         return 0
     fi
-    put_profiles_line "$1"
+    set_env_value COMPOSE_PROFILES "$1" || exit 1
     echo "✏️  Updated COMPOSE_PROFILES in $(basename "$ENV_FILE")"
 }
 
@@ -107,9 +97,14 @@ rollback_profiles() {
     # usually 0 - and exiting 0 from a run that just undid its own .env write
     # reports the enable as done. Reaching here at all means it was not.
     [ "$_rc" -ne 0 ] || _rc=1
-    put_profiles_line "${_profiles_backup#=}"
+    _previous="${_profiles_backup#=}"
     _profiles_backup=""
-    echo "↩️  Restored the previous COMPOSE_PROFILES in $(basename "$ENV_FILE")" >&2
+    [ "$(get_env_value_clean COMPOSE_PROFILES)" != "$_previous" ] || exit "$_rc"
+    if set_env_value COMPOSE_PROFILES "$_previous"; then
+        echo "↩️  Restored the previous COMPOSE_PROFILES in $(basename "$ENV_FILE")" >&2
+    else
+        log_error "could not restore COMPOSE_PROFILES, which was: ${_previous:-<empty>}"
+    fi
     exit "$_rc"
 }
 

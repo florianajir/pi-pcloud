@@ -110,7 +110,7 @@ def test_flow(work):
     check_script.STATE_DIR = work / "state"
     check_script.ANNOUNCED_FILE = work / "state" / "announced"
     check_script.NTFY_ENV_FILE = work / "ntfy.env"
-    (work / "ntfy.env").write_text("NTFY_UPDATE_CHECK_PASSWORD=p\"a\\ss\nNTFY_MONITORING_TOPIC=monitoring\n")
+    (work / "ntfy.env").write_text("NTFY_UPDATE_CHECK_PASSWORD=p\"a\\ss\nNTFY_UPDATE_CHECK_TOPIC=monitoring\n")
     pilib.PROJECT_DIR = work / "checkout"
     git_checkout(pilib.PROJECT_DIR)
 

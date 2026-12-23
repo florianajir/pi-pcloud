@@ -9,7 +9,9 @@
 #
 # Two sources, and no metadata of its own: the naming convention says who owns
 # a path (config/<service>/, scripts/<service>-*), and the compose render says
-# who else reads it (an env_file, a bind mount, a shared network namespace).
+# who else depends on it (a bind mount, a shared network namespace). An env_file
+# is not one of them: its values are part of the spec, so the `up -d` that runs
+# first has already recreated its readers if a hook rendered different ones.
 # tests/compose-invariants.py fails the build when a file stops following the
 # convention. Silence would be the dangerous outcome - a config nothing
 # recreates is a config nothing reads - so every unrecognised path answers ALL.
@@ -109,24 +111,16 @@ bind-sources.py update-check.py'
 # later must still recreate postgres, so only the one file is exempt.
 FIRST_INIT_CONFIG='postgres/init-databases.sh'
 
-# config/<dir> trees owned by a service not named after the directory, spelled
-# <dir>:<service>[,<service>]: immich-server-pre-start.sh renders config/immich
-# into the file Immich reads. Kept in the same greppable shape as the lists
-# above so tests/compose-invariants.py can read every exception from one place.
-CONFIG_DIR_ALIASES='immich:immich-server'
-
-# Containers a recreate has to drag along that the render cannot show, spelled
-# <service>:<also>[,<also>]. The ones it can show are read off it below.
+# Containers a recreate has to drag along that the render cannot show, one
+# <service>:<also> pair per word. The ones it can show are read off it below.
 #
-#   - agentgateway-pre-start.sh mints keys that n8n's and openclaw's own
-#     pre-start hooks copy into their env_files: neither reads config/agentgateway.
 #   - a client that does not reconnect. Authelia, Immich and Nextcloud rebuild
 #     their Redis connection when the server comes back; aiometadata's does
 #     not, and /health/live never touches the cache - so recreating redis alone
 #     leaves it healthy with no cache and no sign-in sessions, which is SSO
-#     down with nothing pointing at the pull.
-ALSO_RECREATE='agentgateway:n8n,openclaw
-redis:aiometadata'
+#     down with nothing pointing at the pull. `depends_on.restart` cannot say
+#     it: compose ignores it when `up` names the server and not the client.
+ALSO_RECREATE='redis:aiometadata'
 
 # --- helpers ----------------------------------------------------------------
 
@@ -137,33 +131,6 @@ in_words() {
     # shellcheck disable=SC2086 # deliberate word splitting of the list
     for _word in $2; do
         [ "$_word" = "$1" ] && return 0
-    done
-    return 1
-}
-
-# The service a config/ directory belongs to, or the empty string for one no
-# service reads. May name several.
-#
-# `if`, not `in_words ... && printf`: an AND-list is exempt from set -e, but the
-# status it leaves is the one the `owners=$(...)` assignment below inherits, and
-# a failed assignment is not exempt. Written the short way, this aborted the
-# whole script on the first config/ directory naming no service - the case that
-# has to reach the ALL answer.
-config_dir_readers() {
-    alias_readers "$1" "$CONFIG_DIR_ALIASES" && return 0
-    if in_words "$1" "$KNOWN"; then printf '%s' "$1"; fi
-}
-
-# The services an alias entry names for <name>; fails when no entry does.
-# Usage: alias_readers <name> <aliases>
-alias_readers() {
-    for _alias in $2; do
-        case "$_alias" in
-            "$1":*)
-                printf '%s' "${_alias#*:}" | tr ',' ' '
-                return 0
-                ;;
-        esac
     done
     return 1
 }
@@ -181,8 +148,8 @@ script_owner() {
     printf '%s' "$_owner"
 }
 
-# The services the render shows reading <path> or anything under it, through
-# an env_file or a bind mount, or joining the network namespace service:<name>.
+# The services the render shows binding <path> or anything under it, or joining
+# the network namespace service:<name>.
 # A file bound on its own pins the inode it had when the container was created,
 # and git replaces a changed file with a new one, so only a recreate shows the
 # reader the pulled version.
@@ -192,8 +159,7 @@ readers_of() {
 }
 
 # A service plus every container that keeps reading what it wrote when it is
-# recreated alone: the readers of its config/ tree (env_file values are frozen
-# at creation, so even a restart keeps the old ones), those in its network
+# recreated alone: those that bind its config/ tree, those in its network
 # namespace (resolved to a container id at creation), and its ALSO_RECREATE
 # entry. Applied to the owner rather than to the path, so a coupling holds
 # however the change arrived - through the config tree or through the hook
@@ -202,7 +168,11 @@ with_coupled() {
     printf '%s' "$1"
     readers_of "config/$1"
     readers_of "service:$1"
-    printf ' %s' "$(alias_readers "$1" "$ALSO_RECREATE" || true)"
+    for _entry in $ALSO_RECREATE; do
+        case "$_entry" in
+            "$1":*) printf ' %s' "${_entry#*:}" ;;
+        esac
+    done
 }
 
 # --- resolve ----------------------------------------------------------------
@@ -223,19 +193,17 @@ changed="$(git -C "$PROJECT_DIR" diff --name-only "$rev_a" "$rev_b" -- config/ s
 # One render of every service, which jq reduces to names and paths before
 # anything keeps it: `service <name>`, `<reader> <path>` for a config/ or
 # scripts/ file it reads, `<reader> service:<target>` for a network namespace
-# it joins. --no-env-resolution, or compose inlines each env_file's values and
-# drops its path.
-# stderr dropped: compose warns once per unset variable, and `make update` calls
-# this before check-env has necessarily been satisfied. An actual failure still
-# surfaces, as the empty list the guard below refuses.
+# it joins.
+# compose_render drops stderr: compose warns once per unset variable, and `make
+# update` calls this before check-env has necessarily been satisfied. An actual
+# failure still surfaces, as the empty list the guard below refuses.
 # shellcheck disable=SC2016 # a jq program, not a shell expansion
-RENDER="$(COMPOSE_PROFILES=all compose config --format json --no-env-resolution 2>/dev/null |
+RENDER="$(COMPOSE_PROFILES=all compose_render |
     jq -r --arg root "$PROJECT_DIR/" '
         .services // {} | to_entries[] | .key as $name | .value as $service
         | "service \($name)",
-          ([($service.env_file // [])[] | if type == "object" then .path else . end]
-           + [($service.volumes // [])[] | select(type == "object" and .type == "bind") | .source]
-           | .[] | strings | select(startswith($root)) | .[($root | length):]
+          (($service.volumes // [])[] | select(type == "object" and .type == "bind") | .source
+           | strings | select(startswith($root)) | .[($root | length):]
            | select(startswith("config/") or startswith("scripts/"))
            | "\($name) \(.)"),
           ($service.network_mode // "" | select(startswith("service:")) | "\($name) \(.)")
@@ -266,7 +234,7 @@ for path in $changed; do
             _dir="${_rel%%/*}"
             in_words "$_dir" "$HOST_CONFIG_DIRS" && continue
             in_words "$_dir" "$ALWAYS_ALL_CONFIG_DIRS" && { echo ALL; exit 0; }
-            owners="$(config_dir_readers "$_dir")"
+            ! in_words "$_dir" "$KNOWN" || owners="$_dir"
             readers="$(readers_of "config/$_dir")"
             ;;
         scripts/*)

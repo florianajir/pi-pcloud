@@ -695,6 +695,13 @@ ok       "a completed enable keeps its .env write"  "$rc" 0
 contains "  starting the service"                   "$out" "up -d kavita"
 contains "  and leaving it enabled"                 ",$(written_line)," ",kavita,"
 
+# No line to rewrite: nothing may start on a selection the next boot would not find.
+: >"$ENV_FILE"
+out="$(sh "$WORK/scripts/services.sh" enable kavita 2>&1)" && rc=0 || rc=$?
+ok       "a missing COMPOSE_PROFILES line fails the enable" "$rc" 1
+contains "  naming the fix"                         "$out" "COMPOSE_PROFILES is missing from $ENV_FILE; add its line"
+lacks    "  before anything starts"                 "$out" "up -d"
+
 # --- a failed post-start hook is the last thing the run says -----------------
 #
 # Post-start hooks are tolerated, so a bootstrap that died half-way used to be
@@ -750,12 +757,5 @@ run_only kavita post-start keep-going @change
 contains "an @ word selects the shared hooks"       "$err" "HOOK homepage-widgets-bootstrap.sh"
 lacks    "  still gated on their own service"       "$err" "HOOK grafana-bootstrap.sh"
 lacks    "  and only those it names"                "$err" "HOOK postgres-bootstrap.sh"
-
-run_only kavita post-start keep-going "kavita-oidc-bootstrap.sh pihole-bootstrap.sh"
-contains "a script name selects that hook"          "$err" "kavita bootstrap ran"
-contains "  an ungated one too"                     "$err" "HOOK pihole-bootstrap.sh"
-lacks    "  and not its service's others"           "$err" "HOOK kavita-library-bootstrap.sh"
-run_only "" post-start keep-going kavita-oidc-bootstrap.sh
-lacks    "  still gated on its service"             "$err" "kavita bootstrap ran"
 
 finish

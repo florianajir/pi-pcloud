@@ -63,7 +63,7 @@ QB_CATEGORY_MAP='[
 ]'
 NTFY_ENV_FILE="$PROJECT_DIR/config/ntfy/ntfy.env"
 NTFY_URL="http://ntfy"
-NTFY_TOPIC="downloads"
+NTFY_TOPIC="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_TOPIC)"
 NTFY_NOTIFICATION_NAME="ntfy"
 # What Prowlarr's API returns in place of a stored password.
 MASKED_PASSWORD="********"

@@ -161,11 +161,49 @@ get_env_value_clean() {
     unquote_env_value "$(get_env_value "$1")"
 }
 
+# Set one key of .env, or fail having changed nothing. The copy sits beside the
+# file, where .env.tmp* is gitignored, so the rename that ends this is atomic.
+# The body is a subshell, so its cleanup trap leaves the caller's own alone.
+# Usage: set_env_value <KEY> <value>
+set_env_value() (
+    key="$1"
+    value="$2"
+
+    grep -q "^$key=" "$ENV_FILE" || {
+        log_error "$key is missing from $ENV_FILE; add its line from .env.dist"
+        exit 1
+    }
+    tmp="$(mktemp "$ENV_FILE.tmp.XXXXXX")" || exit 1
+    trap 'rm -f "$tmp"' EXIT
+    trap 'exit 1' INT TERM
+    sed "s|^$key=.*|$key=$(sed_escape "$value")|" "$ENV_FILE" >"$tmp" || {
+        log_error "could not write $key to a copy of $ENV_FILE"
+        exit 1
+    }
+    [ "$(read_env_value_from_file "$tmp" "$key")" = "$value" ] || {
+        log_error "$key did not read back as written; $ENV_FILE is untouched"
+        exit 1
+    }
+    # The timer behind wan-allowlist-sync.sh can write while an operator command
+    # does: replacing the file would revert whatever landed since the copy.
+    [ "$(grep -v "^$key=" "$ENV_FILE")" = "$(grep -v "^$key=" "$tmp")" ] || {
+        log_error "$ENV_FILE changed while $key was being written; left alone, run this again"
+        exit 1
+    }
+    mv "$tmp" "$ENV_FILE" || exit 1
+    fix_ownership "$ENV_FILE"
+)
+
 # Compose interpolates env_file values, so a literal '$' has to be doubled or it
 # would be eaten as the start of a variable reference. Every hook that renders a
 # generated env_file puts its values through this.
 escape_compose_env_value() {
     printf '%s' "$1" | sed 's/[$]/$$/g'
+}
+
+# The value Compose hands a container for one escaped by the function above.
+unescape_compose_env_value() {
+    printf '%s' "$1" | sed 's/[$][$]/$/g'
 }
 
 # --- Data location ---
@@ -566,6 +604,12 @@ run_script() {
 
 compose() {
     (cd "$PROJECT_DIR" && docker compose "$@")
+}
+
+# The render as JSON. It holds .env values: pipe it straight into a jq that keeps
+# names and paths. --no-env-resolution, or compose inlines each env_file as well.
+compose_render() {
+    compose config --format json --no-env-resolution 2>/dev/null
 }
 
 # The image compose runs <service> on, for a hook that starts a throwaway

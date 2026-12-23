@@ -62,7 +62,7 @@ Authorization-code flow: the service redirects to Authelia, which authenticates 
 |--------|---------|--------|
 | Nextcloud | `user_oidc` `endSessionEndpoint`. Its trailing `&ignored=` absorbs the `?post_logout_redirect_uri=…` that `user_oidc` appends, which would otherwise corrupt `rd` | `scripts/nextcloud-oidc-bootstrap.sh` |
 | Audiobookshelf | `authOpenIDLogoutURL` | `scripts/audiobookshelf-bootstrap.sh` |
-| Immich | `oauth.endSessionEndpoint` | `config/immich/oauth-config.yaml.template` |
+| Immich | `oauth.endSessionEndpoint` | `config/immich-server/oauth-config.yaml.template` |
 | Open WebUI | `WEBUI_AUTH_SIGNOUT_REDIRECT_URL` | `compose/compose-ai.yaml` |
 | Grafana | `GF_AUTH_SIGNOUT_REDIRECT_URL`, whose `rd` ends in `/login?disableAutoLogin`: with auto-login, a bare `/login` signs straight back in | `compose/compose-monitoring.yaml` |
 
@@ -328,7 +328,7 @@ The rendered Headscale and Headplane configs (each holding its OIDC client secre
 
 The one Valkey instance holds Authelia's sessions (database 1), Immich's and Nextcloud's caches, AIOMetadata's sign-in sessions and Paperless-ngx's task queue (database 2). Every container on `auth`, `immich`, `nextcloud`, `aiometadata` and `paperless` can open `redis:6379`, and one that could reach an unauthenticated session store could read or forge an SSO session. So `requirepass` is set on the `default` user; a per-service ACL user would protect nothing while `default` answered without a password.
 
-The password is generated, not `PASSWORD`, so `rotate-password.sh` needs no multi-service restart. `make rotate-secret TARGET=redis-auth` recreates Valkey first, then every consumer — by force, since only a bind-mounted file changed. A consumer left on the old password fails every call with `NOAUTH`; for AIOMetadata that means SSO down.
+The password is generated, not `PASSWORD`, so `rotate-password.sh` needs no multi-service restart. `make rotate-secret TARGET=redis-auth` recreates Valkey first, then every service that depends on it — by force, since for most of them only a bind-mounted file changed. A consumer left on the old password fails every call with `NOAUTH`; for AIOMetadata that means SSO down.
 
 | Consumer | How it reads the password |
 |----------|---------------------------|

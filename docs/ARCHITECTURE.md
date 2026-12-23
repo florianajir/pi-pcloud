@@ -64,7 +64,7 @@ Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for 
 | **Tailscale** | The Pi's own tailnet node; advertises the LAN and an exit node | tailnet devices |
 | **Nextcloud** | Files, sharing, collaboration; also mounts the libraries ([below](#nextclouds-external-storage)) | users |
 | **Immich** | Photo and video library | users |
-| **immich-machine-learning** | Immich's ML worker: faces, OCR, multilingual CLIP search (`config/immich/config.yaml`) | Immich only |
+| **immich-machine-learning** | Immich's ML worker: faces, OCR, multilingual CLIP search (`config/immich-server/config.yaml`) | Immich only |
 | **Paperless-ngx** | Document archive: OCR in `DEFAULT_LANGUAGE` plus English, full-text search, originals filed as `<year>/<correspondent>/<title>`; Celery's broker on Redis database 2 | users, its mobile apps, the assistant |
 | **Vaultwarden** | Bitwarden-compatible password manager | Bitwarden clients |
 | **Forgejo** | Git forge: repositories and LFS objects on disk, the rest in Postgres. HTTPS only, since `:22` is the Pi's own sshd | users, in a browser and over `git` or `/api/v1` with a token |

@@ -241,6 +241,43 @@ if [ "$(id -u)" != 0 ]; then
     ok "  and left as it was"            "$(cat "$LOCKED")" keep
 fi
 
+# --- set_env_value ---------------------------------------------------------------
+
+# Usage: set_value <KEY> <value> - prints the status; the message goes to $WORK/said.
+set_value() {
+    local rc=0
+    set_env_value "$@" 2>"$WORK/said" || rc=$?
+    echo "$rc"
+}
+
+printf '# a comment\nFIRST=1\nTARGET=old\nTARGET_LONGER=kept\nLAST=a|b&c\\d\n' >"$ENV_FILE"
+chmod 640 "$ENV_FILE"
+AWKWARD='x|y&z\w=v,1'
+ok "set_env_value succeeds"               "$(set_value TARGET "$AWKWARD")" 0
+ok "  writes the value as given"          "$(value_of "$ENV_FILE" TARGET)" "$AWKWARD"
+ok "  touches no other line"              "$(grep -v '^TARGET=' "$ENV_FILE")" \
+    "$(printf '# a comment\nFIRST=1\nTARGET_LONGER=kept\nLAST=a|b&c\\d')"
+ok "  and leaves it to its owner only"    "$(stat -c %a "$ENV_FILE")" 600
+ok "an empty value clears the key"        "$(set_value TARGET "")" 0
+ok "  keeping its line"                   "$(grep -c '^TARGET=$' "$ENV_FILE")" 1
+
+cp "$ENV_FILE" "$WORK/before"
+ok "a key with no line is refused"        "$(set_value ABSENT x)" 1
+contains "  naming the fix"               "$(cat "$WORK/said")" "ABSENT is missing from $ENV_FILE; add its line"
+
+# Another writer landing between the copy and the rename.
+ok "a file changed meanwhile is refused"  "$(
+    read_env_value_from_file() { echo 'LANDED=1' >>"$ENV_FILE"; echo new; }
+    set_value TARGET new
+)" 1
+ok "  keeping what the other one wrote"   "$(cat "$ENV_FILE")" "$(cat "$WORK/before"; echo LANDED=1)"
+ok "  and no copy is left behind"         "$(find "$WORK" -maxdepth 1 -name '*.tmp.*' | wc -l | tr -d ' ')" 0
+ok "the caller's own EXIT trap survives"  "$(
+    trap 'echo cleaned' EXIT
+    set_env_value TARGET new
+)" cleaned
+rm -f "$ENV_FILE"
+
 # --- confirm_or_abort ----------------------------------------------------------
 
 # Usage: answer <input or "EOF"> - prints the status, then the output.

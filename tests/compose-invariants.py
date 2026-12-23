@@ -138,9 +138,33 @@ DEPENDABOT_DEFAULT_REGISTRIES = {"docker.io", "ghcr.io", "lscr.io"}
 # gitignored DATA_LOCATION default, neither of which can hold a build context.
 SKIP_DIRS = {".git", "data", "node_modules", "__pycache__"}
 
-# The words a run-hooks.sh gate may carry besides profiles: the shared hooks
-# scripts/services.sh runs on an enable or on any change.
+# The words a run-hooks.sh gate may carry besides profiles and rotate-secret.sh's
+# targets: the shared hooks scripts/services.sh runs on an enable or on any change.
 HOOK_MARKS = {"@enable", "@change"}
+
+# How a hook's source names each credential it can copy, by rotate-secret.sh
+# target. None: only the hooks of the service it belongs to read it.
+CREDENTIAL_READS = {
+    "backrest-auth": r"BACKREST_AUTH_PASSWORD",
+    "beszel-token": None,
+    "n8n-runner": None,
+    "restic-s3": None,
+    "restic-usb": None,
+    "vaultwarden": None,
+    "ntfy": r"NTFY_\w+_(?:PASSWORD|TOKEN)\b",
+    "postgres-roles": r"postgres_role_password_dir|render_postgres_url|postgres-secrets",
+    "qbittorrent": r"QBITTORRENT_PASSWORD",
+    "redis-auth": r"redis[_-]password",
+    "s3-keys": r"S3_SECRET_ACCESS_KEY",
+}
+
+# Hooks that read a credential without its mark, by (script, target).
+UNMARKED_READERS = {
+    ("backrest-pre-start.sh", "s3-keys"): "the target patches config.json itself",
+    ("lidarr-bootstrap.py", "qbittorrent"): "the target updates Lidarr's client through its API",
+    ("postgres-bootstrap.sh", "postgres-roles"): "the target alters the roles itself",
+    ("prowlarr-bootstrap.sh", "qbittorrent"): "the target updates Prowlarr's client through its API",
+}
 
 def yaml_files(base):
     """Every YAML file directly in one directory, both spellings of the suffix.
@@ -750,7 +774,7 @@ def recreate_exceptions(repo_dir):
         # tracked_files() returning None outside a checkout.
         return None
     names = ("HOST_CONFIG_DIRS", "ALWAYS_ALL_CONFIG_DIRS", "SHARED_START_PATH",
-             "HOST_ONLY", "FIRST_INIT_CONFIG", "CONFIG_DIR_ALIASES", "ALSO_RECREATE")
+             "HOST_ONLY", "FIRST_INIT_CONFIG", "ALSO_RECREATE")
     found = {}
     for name in names:
         match = re.search(rf"^{name}='([^']*)'", source, re.M | re.S)
@@ -787,30 +811,14 @@ def recreate_mapping_gaps(repo_dir, services):
     if any(value is None for value in lists.values()):
         return messages
 
-    aliased = {}
-    for entry in sorted(lists["CONFIG_DIR_ALIASES"]):
-        directory, _, readers = entry.partition(":")
-        if not readers:
-            messages.append(f"CONFIG_DIR_ALIASES entry {entry} names no reader; "
-                            "the spelling is <dir>:<service>[,<service>]")
-            continue
-        aliased[directory] = readers.split(",")
-        if not Path(repo_dir, "config", directory).is_dir():
-            messages.append(f"CONFIG_DIR_ALIASES maps config/{directory}, which does not exist")
-        for reader in aliased[directory]:
-            if reader not in services:
-                messages.append(f"CONFIG_DIR_ALIASES gives config/{directory} to {reader}, "
-                                "but no such service is declared")
-
     # A name that stopped being a service is a recreate that silently stops
     # happening, and nothing on the host would say so.
     for entry in sorted(lists["ALSO_RECREATE"]):
-        owner, _, others = entry.partition(":")
-        if not others:
-            messages.append(f"ALSO_RECREATE entry {entry} names nothing to recreate with it; "
-                            "the spelling is <service>:<service>[,<service>]")
+        pair = entry.split(":")
+        if len(pair) != 2:
+            messages.append(f"ALSO_RECREATE entry {entry} is not a <service>:<service> pair")
             continue
-        for name in [owner, *others.split(",")]:
+        for name in pair:
             if name not in services:
                 messages.append(f"ALSO_RECREATE names {name}, which is not a declared service")
 
@@ -835,15 +843,14 @@ def recreate_mapping_gaps(repo_dir, services):
     config_dirs = {path.split("/")[1] for path in tracked
                    if path.startswith("config/") and path.count("/") >= 2}
     for directory in sorted(config_dirs):
-        if directory in services or directory in aliased or directory in bound_dirs:
+        if directory in services or directory in bound_dirs:
             continue
         if directory in lists["HOST_CONFIG_DIRS"] or directory in lists["ALWAYS_ALL_CONFIG_DIRS"]:
             continue
         messages.append(
             f"config/{directory} matches no service, so every change under it restarts the whole stack; "
             "rename it after the service that reads it, or add it to HOST_CONFIG_DIRS "
-            "(applied without a container), ALWAYS_ALL_CONFIG_DIRS (only a restart applies it) "
-            "or CONFIG_DIR_ALIASES (owned by a differently-named service) "
+            "(applied without a container) or ALWAYS_ALL_CONFIG_DIRS (only a restart applies it) "
             "in scripts/changed-services.sh"
         )
     for name in ("HOST_CONFIG_DIRS", "ALWAYS_ALL_CONFIG_DIRS"):
@@ -897,7 +904,62 @@ def recreate_mapping_gaps(repo_dir, services):
     return messages
 
 
-def gate_gaps(repo_dir, services):
+def rotation_targets(repo_dir):
+    """rotate-secret.sh's targets, each with the hooks it runs by name."""
+    source = Path(repo_dir, "scripts/rotate-secret.sh").read_text()
+    targets = {}
+    for target in re.findall(r"^  ([a-z][a-z0-9-]*)  ", source, re.M):
+        body = re.search(rf"^rotate_{target.replace('-', '_')}\(\) \{{\n(.*?)^\}}", source, re.M | re.S)
+        targets[target] = set(re.findall(r"run_script (\S+)", body.group(1))) if body else set()
+    return targets
+
+
+def hook_entries(repo_dir):
+    """run-hooks.sh's entries, as (gate words, script)."""
+    source = Path(repo_dir, "scripts/run-hooks.sh").read_text()
+    entries = re.findall(r"^(?:([a-z0-9,@-]+):)?([a-z0-9-]+\.(?:sh|py))$", source, re.M)
+    return [(gate.split(",") if gate else [], script) for gate, script in entries]
+
+
+def redis_dependency_gaps(services):
+    """A service handed the Redis password depends on redis, which is how
+    `make rotate-secret TARGET=redis-auth` finds the services to recreate."""
+    return [
+        f"{name} binds the Redis password without depending on redis, so a rotation leaves it on the old one"
+        for name, service in sorted(services.items())
+        if name != "redis"
+        and "redis" not in service["depends_on"]
+        and any(re.search(r"/redis[_-]password$", source) for source in service["bind_sources"])
+    ]
+
+
+def rotation_mark_gaps(repo_dir, targets):
+    """Every hook that reads a rotated credential carries its target's mark.
+
+    Without it a rotation leaves that hook's copy on the old value, and nothing
+    says so until the consumer is refused. A `.sh` entry may only wrap the `.py`
+    of the same name, so both are read.
+    """
+    messages = [
+        f"rotate-secret.sh's {target} is not in CREDENTIAL_READS: say there how a hook names it"
+        for target in sorted(targets.keys() - CREDENTIAL_READS.keys())
+    ]
+    for words, script in hook_entries(repo_dir):
+        path = Path(repo_dir, "scripts", script)
+        code = "".join(
+            re.sub(r"^\s*#.*$", "", source_file.read_text(), flags=re.M)
+            for source_file in (path.with_suffix(".sh"), path.with_suffix(".py"))
+            if source_file.is_file()
+        )
+        for target, pattern in CREDENTIAL_READS.items():
+            if pattern is None or f"@{target}" in words or script in targets.get(target, ()):
+                continue
+            if re.search(pattern, code) and (script, target) not in UNMARKED_READERS:
+                messages.append(f"{script} reads the {target} credential: its run-hooks.sh gate must carry @{target}")
+    return messages
+
+
+def gate_gaps(repo_dir, services, targets):
     """Every gate names each profile that starts its service, and only profiles.
 
     A gate is what a run-hooks.sh entry or a systemd ExecCondition checks
@@ -908,15 +970,14 @@ def gate_gaps(repo_dir, services):
     profile carries is a typo that skips it everywhere. A run-hooks.sh entry is
     for the service its script is named after (the longest prefix), a unit for
     the services its gate names; an unknown @ word drops a hook from every
-    enable and change.
+    enable, change and rotation.
     """
     messages = []
     gates = []
-    source = Path(repo_dir, "scripts/run-hooks.sh").read_text()
-    for gate, script in re.findall(r"^([a-z0-9,@-]+):([a-z0-9-]+\.(?:sh|py))$", source, re.M):
-        words = gate.split(",")
-        for mark in sorted({word for word in words if word.startswith("@")} - HOOK_MARKS):
-            messages.append(f"{script} gates on {mark}, which is not one of {', '.join(sorted(HOOK_MARKS))}")
+    marks = HOOK_MARKS | {f"@{target}" for target in targets}
+    for words, script in hook_entries(repo_dir):
+        for mark in sorted({word for word in words if word.startswith("@")} - marks):
+            messages.append(f"{script} gates on {mark}, which is not one of {', '.join(sorted(marks))}")
         profiles = [word for word in words if not word.startswith("@")]
         owners = [name for name in services if script.startswith(f"{name}-")]
         gates.append((script, profiles, [max(owners, key=len)] if owners and profiles else []))
@@ -1054,7 +1115,12 @@ def main():
     for message in recreate_mapping_gaps(repo_dir, services):
         report("RECREATE", message)
 
-    for message in gate_gaps(repo_dir, services):
+    targets = rotation_targets(repo_dir)
+    for message in [
+        *gate_gaps(repo_dir, services, targets),
+        *rotation_mark_gaps(repo_dir, targets),
+        *redis_dependency_gaps(services),
+    ]:
         report("GATE", message)
 
     for message in script_image_pins(repo_dir, services):

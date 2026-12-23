@@ -35,7 +35,7 @@ A new major lands in a new directory beside the current one, and the upgrade **n
      -c 'cat /usr/share/postgresql/*/extension/vchord.control'
    ```
 
-   `vchord.control` sets `superuser = true`, so the `immich` role, deliberately not a superuser, cannot install or update it. `scripts/postgres-bootstrap.sh` runs `ALTER EXTENSION ... UPDATE` as `postgres` on every start, which keeps vchord bumps *within* a major hands-off. For the same reason Immich's own `pg_dumpall` backup is off in `config/immich/config.yaml`; leave it off.
+   `vchord.control` sets `superuser = true`, so the `immich` role, deliberately not a superuser, cannot install or update it. `scripts/postgres-bootstrap.sh` runs `ALTER EXTENSION ... UPDATE` as `postgres` on every start, which keeps vchord bumps *within* a major hands-off. For the same reason Immich's own `pg_dumpall` backup is off in `config/immich-server/config.yaml`; leave it off.
 
 3. **Bump the Backrest client in the same change.** `config/backrest/Dockerfile` pins `postgresqlNN-client`, which `scripts/db-backup.sh` dumps with. A client older than the server refuses to dump, so an unbumped Backrest fails every nightly snapshot from the first night after the cutover.
 

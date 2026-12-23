@@ -17,7 +17,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/scripts" "$WORK/config/ntfy" "$WORK/bin"
 cp "$REPO_DIR/scripts/prowlarr-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 printf 'ADMIN_USER=admin\n' >"$WORK/.env"
-printf 'NTFY_PROWLARR_PASSWORD=rotated\n' >"$WORK/config/ntfy/ntfy.env"
+printf 'NTFY_PROWLARR_PASSWORD=rotated\nNTFY_PROWLARR_TOPIC=downloads\n' >"$WORK/config/ntfy/ntfy.env"
 
 # STORED: the notifications Prowlarr holds; WRITE_STATUS: its answer to a write;
 # API_KEY: the one in its config.xml.

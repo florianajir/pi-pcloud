@@ -1202,7 +1202,7 @@ def main():
     # Topic comes from ntfy.env so it stays in sync with the ACL that
     # scripts/ntfy-pre-start.sh grants this user; the tiers differ by priority,
     # not by topic.
-    ntfy_topic = ntfy_env.get("NTFY_MONITORING_TOPIC") or "monitoring"
+    ntfy_topic = ntfy_env.get("NTFY_UPTIME_KUMA_TOPIC") or "monitoring"
     ntfy_url = "http://pi-ntfy"
     kuma_url = env("UPTIME_KUMA_URL", "http://pi-uptime-kuma:3001")
 

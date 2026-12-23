@@ -141,15 +141,6 @@ answer "the longest service name owns a script"    "beszel-agent" \
 
 # --- the couplings the render shows ------------------------------------------
 
-# ntfy.env is an env_file for backrest and uptime-kuma, and env_file values are
-# frozen at container creation: a restart keeps the old token.
-answer "an env_file drags its readers along" "backrest ntfy uptime-kuma" \
-    config/ntfy/ntfy.env
-
-# The env file is gitignored, so a pull only ever shows the hook that writes it.
-answer "so does the hook that writes one" "livekit tuwunel" \
-    scripts/livekit-pre-start.sh
-
 answer "a config tree another service binds" "headplane headscale" \
     scripts/headscale-pre-start.sh
 
@@ -162,14 +153,10 @@ answer "a shared namespace does too" "gluetun kapowarr qbittorrent" \
 # file had at creation; git replaces a changed file with a new inode.
 answer "a bound script recreates the service that runs it" "backrest" scripts/db-backup.sh
 
-# --- the couplings it cannot show --------------------------------------------
-
-# agentgateway-pre-start.sh mints the keys n8n's and openclaw's own pre-start
-# hooks copy into their env_files.
-answer "a key another hook copies" "agentgateway n8n openclaw" \
-    scripts/agentgateway-pre-start.sh
-
-answer "a config tree another service's hook renders" "immich-server" config/immich/config.yaml
+# livekit.env is an env_file for tuwunel too, which `up -d` recreates when the
+# hook renders different values; named here, it would be recreated for nothing.
+answer "an env_file's other readers are left to up -d" "livekit" \
+    scripts/livekit-pre-start.sh
 
 # --- nothing to recreate -----------------------------------------------------
 
@@ -255,7 +242,7 @@ if [ ! -s "$REAL_CACHE" ]; then
     # an absolute one. It is never created.
     env -i PATH="$PATH" HOME="$HOME" COMPOSE_PROFILES=all DATA_LOCATION=/nonexistent/changed-services-test \
         "$REAL_DOCKER" compose --env-file /dev/null config --format json --no-env-resolution 2>/dev/null |
-        jq '{services: (.services | map_values({env_file, volumes, network_mode}))}' >"$REAL_CACHE"
+        jq '{services: (.services | map_values({volumes, network_mode}))}' >"$REAL_CACHE"
 fi
 case "$*" in
     "compose config --format json --no-env-resolution") cat "$REAL_CACHE" ;;
@@ -272,18 +259,13 @@ real() {
 if [ -z "$REAL_DOCKER" ]; then
     ok "docker is installed, for the real render" "" "docker"
 else
-    real "real: ntfy.env's readers"              "backrest ntfy uptime-kuma" scripts/ntfy-pre-start.sh
-    real "real: n8n.env's"                       "n8n n8n-runners" scripts/n8n-pre-start.sh
-    real "real: livekit.env's"                   "livekit tuwunel" scripts/livekit-pre-start.sh
-    real "real: config/headscale's"              "headplane headscale" scripts/headscale-pre-start.sh
+    real "real: ntfy.env's readers are left to up -d" "ntfy" scripts/ntfy-pre-start.sh
+    real "real: config/headscale's readers"      "headplane headscale" scripts/headscale-pre-start.sh
     real "real: config/homepage's"               "grafana homepage system-tools" \
         scripts/homepage-pre-start.sh
     real "real: gluetun's network namespace"     "gluetun kapowarr qbittorrent" config/gluetun/x.conf
     real "real: backrest's bound hooks"          "backrest" scripts/db-backup.sh scripts/sqlite-backup.sh
-    real "real: agentgateway's copied keys"      "agentgateway n8n openclaw" \
-        scripts/agentgateway-pre-start.sh
     real "real: redis's client that never reconnects" "aiometadata redis" config/redis/x.conf
-    real "real: the Immich config"               "immich-server" config/immich/config.yaml
 fi
 
 finish
