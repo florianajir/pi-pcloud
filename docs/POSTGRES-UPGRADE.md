@@ -1,6 +1,6 @@
 # PostgreSQL major upgrades
 
-Nine services share one PostgreSQL cluster: `immich`, `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`, `forgejo` and `paperless`. A major version bump moves all nine at once, or none.
+Every Postgres-backed service shares one cluster, each with a role and a database of its own (`SERVICES` in `config/postgres/init-databases.sh`). A major version bump moves them all at once, or none.
 
 It is a **dump and restore**, not `pg_upgrade`: the `ghcr.io/immich-app/postgres` image ships one major's binaries, and `pg_upgrade` needs both. The restore also rebuilds the vchord indexes at the new extension version, which Immich asks for after any vchord change anyway.
 
@@ -8,7 +8,7 @@ It is a **dump and restore**, not `pg_upgrade`: the `ghcr.io/immich-app/postgres
 
 ## Never start the stack on the new compose file first
 
-The data directory moves with the major (below), so a start on the new checkout finds nothing at the new path and initialises an empty cluster, in which `config/postgres/init-databases.sh` creates all nine roles and all nine *empty* databases. Every service then connects — to nothing: Nextcloud reports itself uninstalled, Immich re-runs its migrations, and both start writing. The old data is intact, but you now have two divergent clusters to merge instead of one to migrate.
+The data directory moves with the major (below), so a start on the new checkout finds nothing at the new path and initialises an empty cluster, in which `config/postgres/init-databases.sh` creates every role and every database, *empty*. Every service then connects — to nothing: Nextcloud reports itself uninstalled, Immich re-runs its migrations, and both start writing. The old data is intact, but you now have two divergent clusters to merge instead of one to migrate.
 
 Between checking out the new compose file and the end of `make pg-upgrade`, run only the commands on this page: not `make start`, `make restart`, `make update` or `make update-images`. If the host reboots mid-procedure, `pi-pcloud.service` starts the stack on its own: run the migration before anything else.
 
@@ -69,7 +69,7 @@ docker exec pi-postgres psql -U postgres -Atc 'SHOW server_version;'
 make pg-upgrade to=$(grep -m1 'image: ghcr.io/immich-app/postgres:' compose/compose-core.yaml | awk '{print $2}')
 ```
 
-`make pg-upgrade` then, in order: pulls the target image; **stops only the Postgres-backed services**, plus Backrest so no scheduled dump fires mid-window; dumps the roles and the nine databases; counts every row of every table; stops Postgres; restores into a throwaway container on the new data directory; runs `ANALYZE` per database; **re-counts every table and compares the two lists whole**; and only then writes `compose/compose-core.yaml`. The counts are exact `count(*)`, not the `n_live_tup` estimate, which can be stale on small tables and would read as data loss on a perfect migration.
+`make pg-upgrade` then, in order: pulls the target image; **stops only the Postgres-backed services**, plus Backrest so no scheduled dump fires mid-window; dumps the roles and every database; counts every row of every table; stops Postgres; restores into a throwaway container on the new data directory; runs `ANALYZE` per database; **re-counts every table and compares the two lists whole**; and only then writes `compose/compose-core.yaml`. The counts are exact `count(*)`, not the `n_live_tup` estimate, which can be stale on small tables and would read as data loss on a perfect migration.
 
 Pi-hole, Unbound, Headscale and Tailscale use no Postgres and keep running, so tailnet devices resolve and route throughout. The window costs the stopped services and SSO logins, since Authelia is down. The writers stop *before* the dump, so nothing written meanwhile is missing from the new cluster.
 
@@ -124,7 +124,7 @@ In order: each check exercises a different failure, and the first two gate the r
 | 5 | **Vaultwarden** | Unlock the vault and open an entry | Its migrations did not run cleanly against restored data |
 | 6 | **Nextcloud** | `docker exec -u www-data pi-nextcloud php occ status`, then `docker exec -u www-data pi-nextcloud php occ db:add-missing-indices` | Expect `installed: true` and no index added; a `dbpassword` mismatch shows here first |
 | 7 | **Open WebUI** | Open a past conversation, not just the login page | It reads an empty database instead of the restored history |
-| 8 | Backups | Run the Backrest plan by hand; all nine `db-backup.sh` hooks must succeed | Backrest still has the old client: step 5 did not rebuild it |
+| 8 | Backups | Run the Backrest plan by hand; every `db-backup.sh` hook must succeed | Backrest still has the old client: step 5 did not rebuild it |
 | 9 | Row counts | Already compared by the script; `--keep-dumps` keeps `counts.before` and `counts.after` for a second look | — |
 
 Once all nine pass, delete the old cluster. It is the rollback and cannot be regenerated, so keep it until you are sure:

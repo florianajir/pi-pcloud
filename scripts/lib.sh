@@ -665,7 +665,7 @@ selected_services() {
     compose config --services 2>/dev/null
 }
 
-# Usage: service_selected <service>
+# Mirrored in pilib.py. Usage: service_selected <service>
 service_selected() {
     selected_services | grep -qx "$1"
 }

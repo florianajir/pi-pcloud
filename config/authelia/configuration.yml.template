@@ -175,6 +175,13 @@ __OIDC_PRIVATE_KEY__
         rules:
           - policy: 'two_factor'
             subject: 'group:admin'
+    claims_policies:
+      # digarr names an account after these and never calls UserInfo, where
+      # Authelia puts them by default.
+      digarr:
+        id_token:
+          - preferred_username
+          - email
     enable_client_debug_messages: false
     cors:
       endpoints:
@@ -707,6 +714,30 @@ __OIDC_PRIVATE_KEY__
           - authorization_code
         # What Tuwunel's own Authelia guide registers
         # (docs/authentication/providers/authelia.md).
+        token_endpoint_auth_method: client_secret_post
+
+      - client_id: digarr
+        client_name: digarr
+        client_secret: '{{ secret "/config/secrets/oidc_digarr_secret_hash" }}'
+        public: false
+        authorization_policy: one_factor
+        consent_mode: implicit
+        claims_policy: digarr
+        redirect_uris:
+          - 'https://discover.__HOST_NAME__/api/v1/auth/oidc/callback'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        # No `groups`: digarr reads no role from it, so digarr-bootstrap.py
+        # makes ADMIN_USER its admin.
+        scopes:
+          - openid
+          - profile
+          - email
+        response_types:
+          - code
+        grant_types:
+          - authorization_code
+        # openid-client v6's default when it is given a bare secret.
         token_endpoint_auth_method: client_secret_post
 
       - client_id: grafana

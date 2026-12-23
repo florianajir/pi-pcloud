@@ -19,9 +19,10 @@ import subprocess
 
 import pilib
 from pilib import (
-    PROJECT_DIR,
+    LIDARR,
     curl_config_value,
     die,
+    lidarr_api_key,
     log,
     log_debug,
     log_warn,
@@ -31,8 +32,6 @@ from pilib import (
 )
 
 TRACKHOP_CONTAINER = "pi-trackhop"
-LIDARR_URL = "http://pi-lidarr:8686"
-LIDARR_ENV_FILE = PROJECT_DIR / "config" / "lidarr" / "lidarr.env"
 # Trackhop's own rule for a user name, so a stray folder is never passed on.
 PERSON_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}")
 # The command's exit status when Trackhop refuses it. Without "API and command
@@ -102,7 +101,7 @@ def save_lidarr_link(person: str | None, key: str) -> None:
         url, token = local["url"], local["key"]
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
         raise TrackhopError(f"{folder}/cli.json holds no address and key ({type(exc).__name__})", -1) from exc
-    body = json.dumps({"lidarrUrl": LIDARR_URL, "lidarrApiKey": key})
+    body = json.dumps({"lidarrUrl": LIDARR, "lidarrApiKey": key})
     config = (
         f"url = {curl_config_value(url + '/api/v1/settings')}\n"
         'request = "PATCH"\n'
@@ -115,7 +114,7 @@ def save_lidarr_link(person: str | None, key: str) -> None:
 
 def ensure_lidarr_link(person: str | None, key: str) -> None:
     current = settings(person)
-    if current.get("lidarrUrl") == LIDARR_URL and current.get("lidarrApiKeySet"):
+    if current.get("lidarrUrl") == LIDARR and current.get("lidarrApiKeySet"):
         log_debug(f"{label(person)} is already linked to Lidarr")
         return
     # Automatic sending stays off: Lidarr fetches the whole album of each song
@@ -134,9 +133,7 @@ def main() -> int:
         if not service_enabled("lidarr"):
             log_debug("lidarr is not enabled; Trackhop sends missing songs nowhere")
             return 0
-        key = pilib.read_env_value_from_file(LIDARR_ENV_FILE, "LIDARR__AUTH__APIKEY")
-        if not key:
-            die(f"no LIDARR__AUTH__APIKEY in {LIDARR_ENV_FILE}; lidarr-pre-start.sh writes it")
+        key = lidarr_api_key()
         ensure_lidarr_link(None, key)
         for person in people():
             try:

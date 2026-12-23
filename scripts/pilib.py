@@ -26,7 +26,7 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 from urllib.parse import quote, urlsplit
 
 # --- Project paths (lib.sh's SCRIPT_DIR / PROJECT_DIR / ENV_FILE) ---
@@ -146,6 +146,14 @@ def service_enabled(service: str) -> bool:
     value lives in one script."""
     proc = subprocess.run(["/bin/sh", str(SCRIPT_DIR / "run-if-enabled.sh"), service], capture_output=True, check=False)
     return proc.returncode == 0
+
+
+def service_selected(service: str) -> bool:
+    """Whether the stack runs the service, even as another's dependency, which
+    service_enabled cannot see. Mirrors lib.sh: stack-up.sh and services.sh
+    export the answer to their hooks."""
+    selected = os.environ.get("SELECTED_SERVICES") or compose("config", "--services").stdout
+    return service in selected.split()
 
 
 def resolve_data_location_path() -> Path:
@@ -519,6 +527,21 @@ def docker_curl_status(method: str, url: str, headers: list[str], body: str | No
     return (int(status) if status.isdigit() else 0), payload
 
 
+def bearer_api(base: str, token: str, method: str, path: str, body=None) -> tuple[int, Any]:
+    """docker_curl_status with an access token and JSON both ways: (status,
+    parsed body), {} for a body that is not JSON."""
+    status, payload = docker_curl_status(
+        method,
+        base + path,
+        [f"Authorization: Bearer {token}", "Content-Type: application/json"],
+        None if body is None else json.dumps(body),
+    )
+    try:
+        return status, json.loads(payload) if payload.strip() else {}
+    except json.JSONDecodeError:
+        return status, {}
+
+
 def ntfy_publish(user: str, password: str, topic: str, title: str, priority: str, tags: str, message: str,
                  click: str = "") -> bool:  # fmt: skip
     """Publish to ntfy from the host; False when the notification did not go
@@ -549,6 +572,25 @@ def ntfy_publish(user: str, password: str, topic: str, title: str, priority: str
     return False
 
 
+# --- Keys other services' hooks generate ---
+
+LIDARR = "http://pi-lidarr:8686"
+
+
+def lidarr_api_key() -> str:
+    env_file = PROJECT_DIR / "config" / "lidarr" / "lidarr.env"
+    return read_env_value_from_file(env_file, "LIDARR__AUTH__APIKEY") or die(
+        f"no LIDARR__AUTH__APIKEY in {env_file}; lidarr-pre-start.sh writes it"
+    )
+
+
+def gateway_key(consumer: str) -> str:
+    """The key agentgateway accepts from one of its clients."""
+    key_file = resolve_data_location_path() / "agentgateway" / "secrets" / f"{consumer}_llm_key"
+    key = read_stripped(key_file) or die(f"no key in {key_file}; agentgateway-pre-start.sh writes it")
+    return f"sk-{key}"
+
+
 # --- Matrix ---
 
 # Tuwunel's client-server API, as DOCKER_CURL_NETWORK reaches it.
@@ -556,18 +598,8 @@ TUWUNEL = "http://tuwunel:8008"
 
 
 def matrix_api(token: str, method: str, path: str, body=None) -> tuple[int, dict]:
-    """One client-server call, as (status, parsed body); status 0 when Tuwunel
-    did not answer."""
-    status, payload = docker_curl_status(
-        method,
-        TUWUNEL + path,
-        [f"Authorization: Bearer {token}", "Content-Type: application/json"],
-        None if body is None else json.dumps(body),
-    )
-    try:
-        return status, json.loads(payload) if payload.strip() else {}
-    except json.JSONDecodeError:
-        return status, {}
+    """One client-server call, as bearer_api answers it."""
+    return bearer_api(TUWUNEL, token, method, path, body)
 
 
 def matrix_login(user_id: str, password: str, device_name: str) -> str:

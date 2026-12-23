@@ -45,6 +45,7 @@ from pilib import (
     assistant_people,
     die,
     fix_ownership,
+    gateway_key,
     get_env_value,
     hand_to_gateway,
     log,
@@ -112,18 +113,10 @@ def ensure_env_file():
     the LLM key is copied from agentgateway's on every run, so a rotation there
     reaches the assistant at the next `up -d` (env_file values are frozen at
     container creation)."""
-    key_file = resolve_data_location_path() / "agentgateway" / "secrets" / "openclaw_llm_key"
-    try:
-        llm_key = key_file.read_text(encoding="utf-8").strip()
-    except OSError:
-        die(f"{key_file} is missing: agentgateway-pre-start.sh must run first")
-    if not llm_key:
-        die(f"{key_file} is empty")
-
     values = {
         GATEWAY_PASSWORD: read_env_value_from_file(ENV_FILE, GATEWAY_PASSWORD) or secrets.token_hex(32),
         MATRIX_PASSWORD: read_env_value_from_file(ENV_FILE, MATRIX_PASSWORD) or secrets.token_hex(32),
-        LLM_KEY: f"sk-{llm_key}",
+        LLM_KEY: gateway_key("openclaw"),
     }
     rendered = "".join(f"{name}={value}\n" for name, value in values.items())
     try:

@@ -128,6 +128,7 @@ qbittorrent:qbittorrent-pre-start.sh
 prowlarr:prowlarr-pre-start.sh
 shelfmark,@ntfy,@qbittorrent:shelfmark-pre-start.sh
 lidarr:lidarr-pre-start.sh
+digarr:digarr-pre-start.sh
 paperless,@postgres-roles,@redis-auth:paperless-pre-start.py
 nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh
@@ -168,6 +169,7 @@ shelfmark:shelfmark-settings-bootstrap.sh
 audiobookshelf:audiobookshelf-bootstrap.sh
 navidrome:navidrome-bootstrap.py
 trackhop:trackhop-bootstrap.py
+digarr:digarr-bootstrap.py
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
 openclaw:openclaw-bootstrap.py

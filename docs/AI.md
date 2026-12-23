@@ -71,7 +71,7 @@ They share port 4000 and the `llm.<HOST_NAME>` router, which carries only `frame
 | Surface | Gate | Keys accepted |
 |---------|------|---------------|
 | `/ui` | `ui.policies.oidc`: Authelia's `agentgateway` client, `admin_only` (the `admin` group, 2FA) | — |
-| `/v1` | `llm.policies.apiKey`, `mode: strict` | Open WebUI's, Trilium's, n8n's, and keys created in the UI; OpenClaw's for the model [`my-computer`](#a-model-on-your-own-computer) alone |
+| `/v1` | `llm.policies.apiKey`, `mode: strict` | Open WebUI's, Trilium's, n8n's, digarr's, and keys created in the UI; OpenClaw's for the model [`my-computer`](#a-model-on-your-own-computer) alone |
 | `/openrouter/v1` | the route's own `apiKey`, strict | Open WebUI's and the agent key |
 | `/assistant/v1` | its own `apiKey`, strict | OpenClaw's, and the gateway's own for [`auto`](#one-name-for-every-client-auto) |
 | `/local/v1` | its own `apiKey`, strict | the gateway's own alone, for [`local`](#what-must-stay-home-local) |
@@ -91,6 +91,7 @@ The gateway runs the OIDC flow itself (authorization code with PKCE, callback `h
 | `agent_api_key` | Tools on other machines | `/openrouter/v1` |
 | `trilium_llm_key` | Trilium's AI assistant | `/v1` |
 | `n8n_llm_key` | n8n's AI nodes | `/v1` |
+| `digarr_llm_key` | digarr's recommendations; after a rotation, `make enable digarr` hands it the new key | `/v1` |
 | `openclaw_llm_key` | OpenClaw, and the gateway calling itself for the assistant's first choice | `/assistant/v1`, and `my-computer` on `/v1` |
 | `self_llm_key` | The gateway alone, calling itself for [`auto`](#one-name-for-every-client-auto) and [`local`](#what-must-stay-home-local) | `/assistant/v1`, `/local/v1`, and `my-computer` on `/v1` |
 | `mcp_api_key` | MCP clients | `/mcp` |
