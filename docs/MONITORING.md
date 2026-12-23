@@ -30,7 +30,7 @@ One topic per reading mode, so each can be muted, scheduled or exempted from do-
 
 ## Beszel — the hardware
 
-`https://beszel.<HOST_NAME>`, LAN-only, Authelia SSO only (password login is disabled). The agent runs on the host network and opens a WebSocket *to* the hub through Traefik; an `extra_hosts` entry pins `beszel.<HOST_NAME>` to `HOST_LAN_IP`, so it connects from the host's own LAN address and clears the `lan` allowlist.
+`https://beszel.<HOST_NAME>`, LAN-only, Authelia SSO only (password login is disabled), for the `admin` group with two factors. The agent runs on the host network and opens a WebSocket *to* the hub through Traefik; an `extra_hosts` entry pins `beszel.<HOST_NAME>` to `HOST_LAN_IP`, so it connects from the host's own LAN address and clears the `lan` allowlist.
 
 `scripts/beszel-agent-bootstrap.py` configures the hub from `.env` on every start: SMTP, S3 storage and backups, the trusted proxy header, the Authelia OIDC client, the ntfy webhook and these alerts:
 
@@ -42,6 +42,8 @@ One topic per reading mode, so each can be muted, scheduled or exempted from do-
 | Disk | 85% | 5 min |
 
 Only the temperature alert is set from `.env`; the other three are constants in the script. An alert edited in the UI is kept unless `BESZEL_TEMP_ALERT_OVERWRITE=true`. `make doctor` and the `anomalies` chat topic judge disk, memory and temperature against the same default values (constants in `config/system-tools/app.py`), so the terminal and the phone agree.
+
+The webhook goes to the accounts whose role in Beszel is `admin`, the only ones it lets notify an internal address. The account created from `EMAIL` has that role; one created by signing in does not, until it is given at `https://beszel.<HOST_NAME>/_/`.
 
 A system that stops reporting is caught by Uptime Kuma's `beszel-agent` monitor, not by a Beszel alert. Beszel's own database is in the `beszel_data` volume, covered by Backrest and by its own PocketBase snapshots ([Backups](BACKUP.md#beszel-pocketbase-snapshots)).
 

@@ -30,7 +30,7 @@ def main():
         any(webhook.startswith("ntfy://beszel:") for webhook in person["settings"].get("webhooks") or [])
         for person in hub.records("user_settings")
     ]
-    check(notified and all(notified), f"the hub notifies everyone it knows through ntfy: {notified}")
+    check(notified and all(notified), f"the hub notifies its admin through ntfy: {notified}")
 
     finish()
 

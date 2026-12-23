@@ -255,7 +255,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Beszel
         client_secret: '{{ secret "/config/secrets/oidc_beszel_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: admin_only
         consent_mode: implicit
         require_pkce: true
         pkce_challenge_method: S256
