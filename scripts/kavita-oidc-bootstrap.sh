@@ -92,9 +92,8 @@ sync_oidc_policy() {
         return 0
     fi
 
-    code="$(printf '%s' "$desired" | docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X POST \
-        -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-        --data @- "$KAVITA_URL_DOCKER/api/Settings")"
+    code="$(printf '%s' "$desired" | docker_curl_send_json POST -H "Authorization: Bearer $token" \
+        "$KAVITA_URL_DOCKER/api/Settings")"
     case "$code" in
         20*) log "Applied Kavita settings (role sync off, no Admin in default roles, usage statistics off)" ;;
         *)   log_warn "updating Kavita settings returned HTTP $code" ;;

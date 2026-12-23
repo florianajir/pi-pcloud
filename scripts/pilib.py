@@ -465,19 +465,16 @@ def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str
     an OIDC client secret, an API key, a session token).
     """
     cmd = ["curl", "-fsS", *CURL_TIMEOUTS, *curl_resolve_flags(args), "--config", "-"]
-    config = []
+    headers = []
     remaining = iter(args)
     for arg in remaining:
-        if arg == "-H":
-            config.append(f"header = {curl_config_value(next(remaining))}")
+        if arg in ("-H", "--header"):
+            headers.append(next(remaining))
         else:
             cmd.append(arg)
-    if body is not None:
-        # data-raw, not data: a body starting with @ is not a file name.
-        config.append(f"data-raw = {curl_config_value(body)}")
 
     try:
-        proc = _run_curl(cmd, "\n".join(config) + "\n", timeout)
+        proc = _run_curl(cmd, curl_config(headers, body), timeout)
     except subprocess.TimeoutExpired as exc:
         raise CurlError(cmd, -1, "curl did not return") from exc
     except OSError as exc:
@@ -488,12 +485,21 @@ def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str
     return proc.stdout
 
 
-def curl_config_value(value: str) -> str:
-    """A value for a config curl reads with --config, which keeps a credential
-    off every argv: quoted, with the quote, the backslash and the line breaks
-    escaped, since a raw newline would end the value."""
+def _curl_config_value(value: str) -> str:
+    """Quoted, with the quote, the backslash and the line breaks escaped, since
+    a raw newline would end the value."""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return '"' + escaped.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + '"'
+
+
+def curl_config(headers: list[str], body: str | None = None, **options: str) -> str:
+    """What a curl run with `--config -` reads on stdin, which keeps a
+    credential off every argv. `options` are curl's own long ones (url, user)."""
+    lines = [*options.items(), *(("header", header) for header in headers)]
+    if body is not None:
+        # data-raw, not data-binary: a body starting with @ is not a file name.
+        lines.append(("data-raw", body))
+    return "".join(f"{name} = {_curl_config_value(value)}\n" for name, value in lines)
 
 
 def docker_curl_json(*args: str, body: str | None = None, timeout: float = 60):
@@ -513,14 +519,10 @@ def docker_curl_status(method: str, url: str, headers: list[str], body: str | No
     """One call to a service on DOCKER_CURL_NETWORK, as (status, body); status 0
     when it did not answer. curl takes its options as a config on stdin, so a
     credential in a header is in no argv on the host's process table."""
-    config = [f"url = {curl_config_value(url)}", f"request = {curl_config_value(method)}"]
-    config += [f"header = {curl_config_value(header)}" for header in headers]
-    if body is not None:
-        config.append(f"data-binary = {curl_config_value(body)}")
     try:
         proc = _run_curl(
             ["curl", "-sS", *CURL_TIMEOUTS, *curl_resolve_flags([url]), "-w", "\\n%{http_code}", "--config", "-"],
-            "\n".join(config) + "\n", 60,
+            curl_config(headers, body, url=url, request=method), 60,
         )  # fmt: skip
     except (CurlError, subprocess.TimeoutExpired):
         return 0, ""
@@ -559,10 +561,7 @@ def ntfy_publish(user: str, password: str, topic: str, title: str, priority: str
         base_url = f"http://{addresses[0]}"
 
     headers = [f"Title: {title}", f"Priority: {priority}", f"Tags: {tags}"] + ([f"Click: {click}"] if click else [])
-    config = f"user = {curl_config_value(f'{user}:{password}')}\n"
-    config += "".join(f"header = {curl_config_value(h)}\n" for h in headers)
-    # data-raw, not data-binary: a message starting with @ is not a file name.
-    config += f"data-raw = {curl_config_value(message)}\n"
+    config = curl_config(headers, message, user=f"{user}:{password}")
     cmd = ["curl", "-fsS", "-K", "-", "--retry", "3", "--max-time", "15", "-o", "/dev/null", f"{base_url}/{topic}"]
     try:
         proc = subprocess.run(cmd, input=config, capture_output=True, text=True, timeout=120, check=False)

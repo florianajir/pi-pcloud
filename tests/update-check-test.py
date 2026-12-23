@@ -6,11 +6,10 @@ import json
 import os
 import subprocess
 import tempfile
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-from testlib import check, finish, load_script
+from testlib import check, finish, load_script, serve
 
 check_script = load_script("update-check.py")
 pilib = check_script.pilib
@@ -56,12 +55,6 @@ class Stub(BaseHTTPRequestHandler):
         self.answer(200, {})
 
 
-def serve():
-    server = HTTPServer(("127.0.0.1", 0), Stub)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return f"http://127.0.0.1:{server.server_port}"
-
-
 def git_checkout(path):
     def run(*args):
         subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True)
@@ -104,7 +97,7 @@ def test_summary():
 
 def test_flow(work):
     print("a full run")
-    base = serve()
+    base = serve(Stub)
     os.environ["NTFY_URL"] = base
     check_script.GITHUB_API = base
     check_script.STATE_DIR = work / "state"

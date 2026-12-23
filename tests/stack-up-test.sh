@@ -493,31 +493,48 @@ shadowed="$(for file in "$REPO_DIR"/scripts/*.sh; do
 done)" || true
 ok "no script redefines a lib.sh function" "$shadowed" ""
 
-# --- a credential header stays off curl's command line ------------------------
+# --- curl's command line shows no header but a harmless one -------------------
 #
-# docker_curl, lib.sh's and pilib.py's, keeps every -H out of curl's arguments,
-# which any local `ps` can read (tests/docker-curl-test.py). Any other curl gets
-# the header from a file or stdin: `-H @<file>`, or a config.
-CREDENTIAL_HEADER='[a-z-]*(auth|cookie|key|session|sid|token)[a-z-]*:'
+# docker_curl, lib.sh's and pilib.py's, keeps every header out of curl's
+# arguments, which any local `ps` can read (tests/docker-curl-test.py). Any other
+# curl takes one from a file or stdin (`-H @<file>`, `--config -`), unless it is
+# listed here because it never holds a credential.
+HARMLESS_HEADERS='Content-Type|Priority|Referer|Tags|Title|X-Forwarded-[A-Za-z]+'
 
-# Exits 0 when the script on stdin gives a credential header to another curl. A
-# command continued over several lines is read as one.
-exposes_header() {
-    awk -v shell="-h *\\\\\\\\?[\"']$CREDENTIAL_HEADER" -v list="\"-h\", *f?\"$CREDENTIAL_HEADER" '
-        { line = line tolower($0); all = all " " tolower($0) }
+# Prints each command of the script on stdin that shows another header; one
+# continued over several lines is read as one.
+exposed_headers() {
+    awk -v harmless="(-H|--header)[ =]+[^ \$@A-Za-z]*(@|($HARMLESS_HEADERS):)" '
+        line == "" && /^ *#/ { next }
+        { line = line $0 }
         sub(/\\$/, " ", line) { next }
-        line ~ shell && line !~ /docker_curl/ { found = 1 }
-        { line = "" }
-        END { exit !(found || (all ~ /"curl"/ && all ~ list)) }'
+        {
+            gsub(/docker_curl[a-z_]*/, "", line)
+            gsub(harmless, "", line)
+            if (line ~ /curl.*(-H|--header)[ =]+[^ |]/) print line
+            line = ""
+        }'
 }
 
-ok "a key given to curl is caught" \
-    "$(printf 'docker exec x curl -sS \\\n    -H "X-Api-Key: $KEY" "$url"\n' | exposes_header && echo yes)" yes
-ok "  in Python too" \
-    "$(printf 'run(["curl", "-H",\n    f"Cookie: {session}", url])\n' | exposes_header && echo yes)" yes
+# Usage: exposes <script text> - yes when exposed_headers finds a header in it
+exposes() {
+    if [ -n "$(printf '%s\n' "$1" | exposed_headers)" ]; then echo yes; else echo no; fi
+}
+
+ok "a key on curl's command line is found" "$(exposes 'docker exec x curl -sS \
+    -H "X-Api-Key: $KEY" "$url"')" yes
+ok "  whatever the variable holding it" "$(exposes 'curl --header "$header" "$url"')" yes
+ok "  or beside a docker_curl" "$(exposes 'docker_curl "$a" | docker exec -i x curl -H "sid: $s" "$b"')" yes
+ok "  but not one docker_curl keeps off it" "$(exposes 'docker_curl -H "X-Api-Key: $KEY" "$url"')" no
+ok "  nor one read from a file" "$(exposes 'curl -H @/run/header -H "Title: $title" "$url"')" no
+
 exposing="$(for file in "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/*.py; do
-    if exposes_header <"$file"; then printf '%s ' "${file##*/}"; fi
+    exposed_headers <"$file" | sed "s|^|${file##*/}: |"
+    # In Python, curl's own argument list; pilib.py's is what docker_curl builds.
+    if [ "${file##*/}" != pilib.py ] && grep -q '"curl"' "$file"; then
+        grep -HE '"(-H|--header)"' "$file" || true
+    fi
 done)"
-ok "no script gives curl a credential header as an argument" "$exposing" ""
+ok "no script shows one" "$exposing" ""
 
 finish

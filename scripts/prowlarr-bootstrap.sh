@@ -79,7 +79,7 @@ px_curl() {
 # JSON body on stdin. Echoes the HTTP status code.
 # Usage: px_send <method> <path>
 px_send() {
-    px_curl "$2" -o /dev/null -w '%{http_code}' -X "$1" -H "Content-Type: application/json" --data @-
+    docker_curl_send_json "$1" -H "X-Api-Key: $KEY" "$API/$2"
 }
 
 get_api_key() {

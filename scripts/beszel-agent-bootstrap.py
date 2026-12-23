@@ -126,13 +126,7 @@ def resolve_key_from_env() -> str:
 
 
 class Hub:
-    """Authenticated PocketBase calls to the Beszel hub.
-
-    Bodies always travel on stdin (pilib.docker_curl's only mode): the payloads
-    here carry the login password, the OIDC client secret and an ntfy URL with a
-    password in its userinfo, and `docker run` puts its argv in the host's
-    process table where any local `ps` can read it.
-    """
+    """Authenticated PocketBase calls to the Beszel hub."""
 
     def __init__(self, token: str):
         self.token = token

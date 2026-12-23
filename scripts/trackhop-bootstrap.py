@@ -20,7 +20,7 @@ import subprocess
 import pilib
 from pilib import (
     LIDARR,
-    curl_config_value,
+    curl_config,
     die,
     lidarr_api_key,
     log,
@@ -101,13 +101,11 @@ def save_lidarr_link(person: str | None, key: str) -> None:
         url, token = local["url"], local["key"]
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
         raise TrackhopError(f"{folder}/cli.json holds no address and key ({type(exc).__name__})", -1) from exc
-    body = json.dumps({"lidarrUrl": LIDARR, "lidarrApiKey": key})
-    config = (
-        f"url = {curl_config_value(url + '/api/v1/settings')}\n"
-        'request = "PATCH"\n'
-        f"header = {curl_config_value('Authorization: Bearer ' + token)}\n"
-        'header = "Content-Type: application/json"\n'
-        f"data-binary = {curl_config_value(body)}\n"
+    config = curl_config(
+        [f"Authorization: Bearer {token}", "Content-Type: application/json"],
+        json.dumps({"lidarrUrl": LIDARR, "lidarrApiKey": key}),
+        url=f"{url}/api/v1/settings",
+        request="PATCH",
     )
     in_container("curl", "-sS", "--fail-with-body", "--max-time", "30", "--config", "-", stdin=config)
 
