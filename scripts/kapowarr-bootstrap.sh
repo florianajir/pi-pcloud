@@ -23,8 +23,11 @@ main() {
     container_is_running "$KAPOWARR_CONTAINER" || { log "Kapowarr not running, skipping"; return 0; }
 
     local user="" password=""
-    user="$(get_env_value ADMIN_USER)"
-    password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
+    # The selection, not the password file, which outlives a disabled qBittorrent.
+    if service_selected qbittorrent; then
+        user="$(get_env_value ADMIN_USER)"
+        password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
+    fi
 
     QB_USER="$user" QB_PASS="$password" docker exec -i \
         -e QB_USER -e QB_PASS -e LOG_LEVEL="${LOG_LEVEL:-info}" "$KAPOWARR_CONTAINER" \

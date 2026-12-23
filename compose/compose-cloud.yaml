@@ -886,6 +886,9 @@ services:
       - "homepage.icon=n8n.png"
       - "homepage.href=https://n8n.${HOST_NAME:-pi.lan}"
       - "homepage.description=Workflow automation"
+      # scripts/n8n-pre-start.sh writes the OpenAI credential only while the
+      # gateway is enabled.
+      - "pi-pcloud.reconfigure-on=agentgateway"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
       - "traefik.http.routers.n8n.rule=Host(`n8n.${HOST_NAME:-pi.lan}`)"

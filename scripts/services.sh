@@ -180,7 +180,7 @@ run_hooks_keep_going() {
 # hooks are idempotent, so running it again finishes the job.
 report_failed_hooks() {
     [ -n "$failed_hooks" ] || return 0
-    echo "⚠️  $1, but these hooks failed:$failed_hooks" >&2
+    echo "⚠️  $1, but these steps failed:$failed_hooks" >&2
     echo "   Their output is above. Fix the cause, then run the same command again." >&2
     exit 1
 }
@@ -230,6 +230,23 @@ dependents_of() {
     done
 }
 
+# An env_file is frozen when its container is created, so a dependent whose
+# hooks changed one has to be recreated; `up` leaves the others alone. A failure
+# is tolerated like theirs, so that a disable still stops its service.
+# Usage: recreate_dependents <services>
+recreate_dependents() {
+    # shellcheck disable=SC2086 # service names, split on purpose
+    run_compose_up_with "$new_profiles" up -d $1 ||
+        failed_hooks="$failed_hooks docker compose up -d$1"
+}
+
+# The optional services of <list> that <other> lacks, as " a b". Both lists are
+# newline-separated.
+# Usage: optional_only_in <list> <other>
+optional_only_in() {
+    printf '%s\n' "$known" | grep -xF "$1" | grep -vxF "$2" | sed 's/^/ /' | tr -d '\n'
+}
+
 # Apply a new COMPOSE_PROFILES, the one way enable, disable and config change
 # the selection. What starts and stops is the difference between the services
 # compose runs before and after it, so a dependency started through another
@@ -242,10 +259,10 @@ dependents_of() {
 # drops what it used of a service before that service goes.
 #
 # on|off <service> is what enable or disable names. When the selection does not
-# change, that service is applied again rather than nothing done, so the same
-# command finishes a run that failed half-way: enable restarts it, and disable
-# stops it unless an enabled service still starts it. Sets new_enabled,
-# newly_on and newly_off for report_selection.
+# change, that service and those its profile starts are applied again rather than
+# nothing done, so the same command finishes a run that failed half-way: enable
+# restarts them, and disable stops those no enabled service still starts. Sets
+# new_enabled, newly_on and newly_off for report_selection.
 # Usage: apply_selection <profiles> <enabled-before> [on|off <service>]
 apply_selection() {
     new_profiles="$1"
@@ -258,12 +275,13 @@ apply_selection() {
     # put back rather than kept, even on a disable.
     new_enabled="$(services_for_profiles "$new_profiles")" ||
         die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was changed"
-    newly_on="$(printf '%s\n' "$known" | grep -xF "$new_enabled" | grep -vxF "$2" | sed 's/^/ /' | tr -d '\n')"
-    newly_off="$(printf '%s\n' "$known" | grep -xF "$2" | grep -vxF "$new_enabled" | sed 's/^/ /' | tr -d '\n')"
-    if [ -z "$newly_on$newly_off" ]; then
-        case "${3:-}" in
-            on) newly_on=" $4" ;;
-            off) in_lines "$new_enabled" "$4" || newly_off=" $4" ;;
+    newly_on="$(optional_only_in "$new_enabled" "$2")"
+    newly_off="$(optional_only_in "$2" "$new_enabled")"
+    if [ -z "$newly_on$newly_off" ] && [ -n "${3:-}" ]; then
+        _started="$(services_for_profiles "$4")"
+        case "$3" in
+            on) newly_on="$(optional_only_in "$_started" "")" ;;
+            off) newly_off="$(optional_only_in "$_started" "$new_enabled")" ;;
         esac
     fi
 
@@ -280,7 +298,10 @@ apply_selection() {
 
     _dependents="$(dependents_of "$newly_on $newly_off")"
     [ -z "$newly_on$_dependents" ] || echo "🔧 Configuring$newly_on$_dependents..."
-    [ -z "$_dependents" ] || run_hooks_keep_going pre-start "$_dependents"
+    if [ -n "$_dependents" ]; then
+        run_hooks_keep_going pre-start "$_dependents"
+        recreate_dependents "$_dependents"
+    fi
     run_hooks_keep_going post-start "$newly_on $_dependents @change"
     sync_assistant_memory "$newly_on $newly_off"
 
