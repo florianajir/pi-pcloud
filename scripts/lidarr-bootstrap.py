@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Post-start for Lidarr: the music root folder, qBittorrent as its download
 client, and Lidarr as an application in Prowlarr, which then pushes it every
-indexer. Idempotent: each is created when missing and corrected only where a
-field this script owns differs.
+indexer. Idempotent: each is created when missing and corrected where a field
+this script owns differs. The download client is written on every start: Lidarr
+returns its password masked, so one rotated since cannot be told from the
+current one.
 
 The download client and the application are built from the live schemas, so
-their field names follow the installed versions. The qBittorrent password stored
-in Lidarr is the one qbittorrent-pre-start.sh generates, which
-`rotate-secret.sh qbittorrent` updates; it is never compared here, since Lidarr
-returns it masked.
+their field names follow the installed versions.
 """
 
 import json
@@ -103,22 +102,22 @@ def ensure_download_client(key: str) -> None:
     if not (user and password):
         die(f"ADMIN_USER or {QB_ENV_FILE}'s QBITTORRENT_PASSWORD is not set; cannot register qBittorrent in Lidarr")
 
+    readable = {**QB_FIELDS, "username": user}
+    desired = {**readable, "password": password}
     current = next((c for c in api(LIDARR, key, "GET", "downloadclient") if c.get("name") == QB_NAME), None)
     if current is None:
-        client = with_fields(
-            schema_for(LIDARR, key, "downloadclient", "QBittorrent"),
-            {**QB_FIELDS, "username": user, "password": password},
-        )
+        client = with_fields(schema_for(LIDARR, key, "downloadclient", "QBittorrent"), desired)
         api(LIDARR, key, "POST", "downloadclient", {**client, "name": QB_NAME, "enable": True})
         log(f"Added qBittorrent ({QB_FIELDS['host']}) to Lidarr")
         return
 
+    # forceSave skips the login test, which a qBittorrent that is down would fail.
+    api(LIDARR, key, "PUT", f"downloadclient/{current['id']}?forceSave=true", with_fields(current, desired))
     values = field_values(current)
-    if all(values.get(k) == v for k, v in QB_FIELDS.items()):
-        log_debug("Lidarr's qBittorrent download client already configured")
-        return
-    api(LIDARR, key, "PUT", f"downloadclient/{current['id']}", with_fields(current, QB_FIELDS))
-    log("Updated Lidarr's qBittorrent download client")
+    if all(values.get(k) == v for k, v in readable.items()):
+        log_debug("Lidarr's qBittorrent download client already configured, password written again")
+    else:
+        log("Updated Lidarr's qBittorrent download client")
 
 
 def prowlarr_api_key() -> str:
@@ -158,6 +157,10 @@ def ensure_prowlarr_application(lidarr_key: str) -> None:
 
 
 def main() -> int:
+    if not container_is_running(LIDARR_CONTAINER):
+        log("Lidarr is not running, skipping")
+        return 0
+
     key = lidarr_api_key()
     if not wait_for_health(LIDARR_CONTAINER):
         die("Lidarr did not become healthy")

@@ -767,8 +767,8 @@ rotate_beszel_token() {
      Verify with: docker logs pi-beszel-agent | grep 'WebSocket connected'"
 }
 
-# Shelfmark's copy is the one compared: Prowlarr and Lidarr return theirs masked,
-# and Kapowarr's bootstrap converges its own on every start.
+# Of the clients, only Shelfmark is compared: Prowlarr and Lidarr return their
+# copy masked, and their bootstraps and Kapowarr's converge it on every start.
 check_qbittorrent() {
     service_enabled qbittorrent || { log "OK: qbittorrent is not enabled"; return 0; }
     _qp="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
@@ -807,41 +807,7 @@ check_qbittorrent() {
     return "$_qrc"
 }
 
-# Usage: arr_set_qbittorrent_password <name> <container> <port> <api key> <password>
-arr_set_qbittorrent_password() {
-    _url="http://$2:$3/api/v1/downloadclient"
-    _again="make rotate-secret TARGET=$TARGET"
-    if ! service_selected "${2#pi-}"; then
-        log "$1 is not enabled; left alone"
-        return 0
-    fi
-    if ! container_is_running "$2"; then
-        unfinished "$1 is stopped: start it, its qBittorrent client keeps the old password" "$_again"
-        return 0
-    fi
-    # -s: without it, jq succeeds on the empty output of a failed curl.
-    _client="$(docker_curl -H "X-Api-Key: $4" "$_url" 2>/dev/null |
-        jq -sc '.[0][] | select(.name=="qBittorrent")' 2>/dev/null)" || {
-        unfinished "$1's API did not list its download clients: qBittorrent's may keep the old password" "$_again"
-        return 0
-    }
-    [ -n "$_client" ] || { log "$1 has no qBittorrent download client; nothing to update"; return 0; }
-    # Through the environment, not --arg: jq's argv is in the host's process
-    # table for the length of the call.
-    _code="$(printf '%s' "$_client" | RS_QB_PASSWORD="$5" jq -c \
-        '.fields = [.fields[] | if .name=="password" then .value=$ENV.RS_QB_PASSWORD else . end]' |
-        docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
-            -H "X-Api-Key: $4" -H 'Content-Type: application/json' --data @- \
-            "$_url/$(printf '%s' "$_client" | jq -r '.id')" 2>/dev/null)" || _code="${_code:-000}"
-    case "$_code" in
-        20*) log "updated $1's qBittorrent download client" ;;
-        *) unfinished "$1 did not take the new qBittorrent password (HTTP $_code)" "$_again" ;;
-    esac
-}
-
 rotate_qbittorrent() {
-    # Prowlarr and Lidarr test the client when it is saved, so a stopped
-    # qBittorrent would leave them on the old password.
     container_is_running pi-qbittorrent || die "pi-qbittorrent is not running; start it first"
     backup_env_files
     backup_path "$QBITTORRENT_ENV_FILE"
@@ -865,11 +831,6 @@ rotate_qbittorrent() {
     ROLLBACK_ENABLED=0
     recreate_env_file_readers
     run_post_start_consumers
-    # From the container: the host config.xml is 0600 for Prowlarr's PUID.
-    arr_set_qbittorrent_password Prowlarr pi-prowlarr 9696 \
-        "$(docker exec pi-prowlarr cat /config/config.xml 2>/dev/null | arr_api_key_from_xml)" "$_qp"
-    arr_set_qbittorrent_password Lidarr pi-lidarr 8686 \
-        "$(read_env_value_from_file "${PROJECT_DIR}/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)" "$_qp"
 }
 
 rotate_ntfy() {
