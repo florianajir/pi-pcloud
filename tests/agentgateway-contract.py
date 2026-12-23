@@ -81,6 +81,15 @@ def previous_version():
     return image[1], show(CONFIG.relative_to(ROOT))
 
 
+def is_rollback(image, previous):
+    """Whether <image> is an older release than <previous>; False when a tag is not a version."""
+    versions = [re.search(r":v?(\d+)\.(\d+)\.(\d+)(?:@|$)", name) for name in (image, previous)]
+    if not all(versions):
+        return False
+    target, source = (tuple(map(int, version.groups())) for version in versions)
+    return target < source
+
+
 def throwaway_values(*configs):
     """A value for every variable the configs name, comments included: the
     gateway expands those too."""
@@ -409,6 +418,11 @@ def main():
     # Any pinned image with Python would do for the fake services.
     python_image = pinned_image("searxng", "AGENTGATEWAY_CONTRACT_PYTHON_IMAGE")
     previous, previous_text = previous_version()
+    # A gateway may refuse a newer version's database, and a rollback restores an
+    # older one (docs/AI.md): a revert must not fail here for that.
+    if is_rollback(image, previous):
+        print(f"agentgateway-contract: a rollback from {previous}, whose database is not tried")
+        previous, previous_text = image, CONFIG.read_text()
     for needed in (image, python_image, previous):
         ensure_image(needed)
     print(f"agentgateway-contract: {image}, then over the database of {previous}")

@@ -14,6 +14,7 @@ with no network. Touches nothing of the running stack. Run with
 lib.sh or this test changes.
 """
 
+import ipaddress
 import json
 import os
 import re
@@ -30,7 +31,7 @@ READY_S = 90
 USERNAME = "contract"
 TEMPLATE = Path("config/qbittorrent/qBittorrent.conf.template")
 # qbittorrent-pre-start.sh's NO_BYPASS_SUBNET: Shelfmark has to sign in.
-SHELFMARK_SUBNET = "172.30.17."
+SHELFMARK_SUBNET = ipaddress.ip_network("172.30.17.0/24")
 # What the template sets, under the names the API gives it.
 RENDERED = {
     "add_stopped_enabled": False,
@@ -131,8 +132,12 @@ def check_rendered_config(name):
         found = found.rstrip("/") if key.endswith("_path") and found else found
         check(found == expected, f"the template's {key} is loaded: {expected!r} (found {found!r})")
     whitelist = preferences.get("bypass_auth_subnet_whitelist", "")
-    check("127.0.0.1/32" in whitelist, f"the login bypass covers 127.0.0.1 (found {whitelist!r})")
-    check(SHELFMARK_SUBNET not in whitelist, f"  and not Shelfmark's network (found {whitelist!r})")
+    ranges = [ipaddress.ip_network(item, strict=False) for item in re.split(r"[\s,]+", whitelist) if item]
+    loopback = ipaddress.ip_address("127.0.0.1")
+    check(any(loopback in net for net in ranges), f"the login bypass covers 127.0.0.1 (found {whitelist!r})")
+    # By range: 172.30.0.0/16 covers it without spelling it.
+    covered = any(net.version == 4 and net.overlaps(SHELFMARK_SUBNET) for net in ranges)
+    check(not covered, f"  and not Shelfmark's network (found {whitelist!r})")
     return True
 
 
