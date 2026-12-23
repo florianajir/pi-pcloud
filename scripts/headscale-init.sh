@@ -10,7 +10,6 @@ MAX_RETRIES=60
 RETRY_INTERVAL=2
 HEADSCALE_BIN="headscale"
 HEADPLANE_CHANGED=0
-HEADPLANE_OIDC_KEY_FAILED=0
 # Expired only once Headplane has restarted onto the key that replaces it.
 HEADPLANE_REPLACED_KEY_ID=""
 
@@ -169,6 +168,7 @@ connect_tailscale_if_needed() {
 }
 
 main() {
+    local key_failed=0
     log_debug "=== Headscale Auto-Init ==="
 
     HOST_NAME="$(get_env_value HOST_NAME)"
@@ -200,20 +200,10 @@ main() {
 
     # Before Headplane, whose agent enrols itself: the first node gets 100.64.0.1,
     # the DNS server config.yaml.template gives every client.
-    connect_tailscale_if_needed "$USER_ID" || {
-        # containerboot restarts after a minute without a login, maybe during ours.
-        sleep 5
-        connect_tailscale_if_needed "$USER_ID"
-    }
+    connect_tailscale_if_needed "$USER_ID"
 
-    if ! ensure_headplane_oidc_api_key; then
-        log_warn "Headplane OIDC key initialization failed; API-token login may still be required"
-        HEADPLANE_OIDC_KEY_FAILED=1
-    fi
-
-    if ! init_headplane_config "$USER_ID"; then
-        log_warn "Headplane config initialization failed; the Headplane UI may need manual setup"
-    fi
+    ensure_headplane_oidc_api_key || key_failed=1
+    init_headplane_config "$USER_ID" || log_warn "the Headplane UI may need manual setup"
 
     if [ "$HEADPLANE_CHANGED" -eq 1 ]; then
         log "Restarting Headplane container to apply its config and Headscale API key..."
@@ -221,11 +211,11 @@ main() {
             log "Headplane restarted"
             [ -z "$HEADPLANE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADPLANE_REPLACED_KEY_ID"
         else
-            log_warn "could not restart Headplane; it applies both on its next start, and a key they replace lapses on its own"
+            log_warn "could not restart Headplane; it applies the change on its next start, and a replaced key lapses on its own"
         fi
     fi
 
-    return "$HEADPLANE_OIDC_KEY_FAILED"
+    return "$key_failed"
 }
 
 main "$@"

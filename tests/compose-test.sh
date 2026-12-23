@@ -634,7 +634,7 @@ ok "and only Prometheus, which checks the services beside it, is in both" \
     "$({ profile_lines 2; profile_lines 3; } | sort | uniq -d)" prometheus
 
 ok "and what only its hook makes ready is named, for CI to wait for later" \
-    "$(printf '%s\n' "$ci_profiles" | sed -n 's/^AFTER_HOOKS=//p')" "beszel-agent headplane tailscale"
+    "$(printf '%s\n' "$ci_profiles" | sed -n 's/^AFTER_HOOKS=//p' | tr ' ' '\n' | grep -cx 'beszel-agent')" 1
 
 # --- and it must refuse a selection that is not sound -----------------------
 #

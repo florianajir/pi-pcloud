@@ -13,9 +13,9 @@ x-trust-ci-ca: &trust-ci-ca
 
 services:
   # --- Services excluded from CI ---
-  # These services need special hardware, real credentials, or capabilities that are
-  # unavailable on GitHub Actions runners. Each entry says which. Everything
-  # absent from this list starts, core services included.
+  # These services need real credentials or downloads too large for a GitHub Actions
+  # runner. Each entry says which. Everything absent from this list starts, core
+  # services included.
 
   gluetun:
     # Requires real VPN credentials. tests/gluetun-contract.py runs the image, over

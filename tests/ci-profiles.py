@@ -26,7 +26,7 @@ import sys
 from testlib import labels_of
 
 # What compose.test.yaml marks a service with when a runner cannot run it: real
-# credentials, /dev/net/tun, a physical parent interface, gigabytes of weights.
+# credentials, gigabytes of weights.
 CI_EXCLUDED = "ci-excluded"
 
 # The label it gives a service that exits, or stays unhealthy, until its

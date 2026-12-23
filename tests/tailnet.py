@@ -7,15 +7,14 @@ CI runs it after each pass of the hooks: the second must add nothing.
 """
 
 import json
+import re
 import subprocess
 
-from testlib import check, docker, finish, load_script, wait_until
+from testlib import ROOT, check, docker, finish, load_script, wait_until
 
 get_env_value = load_script("pilib.py").get_env_value
 
 ONLINE_TIMEOUT_S = 90
-# What config/headscale/config.yaml.template gives every client as DNS server.
-DNS_SERVER = "100.64.0.1"
 TAILNET4, TAILNET6 = "100.64.0.0/10", "fd7a:115c:a1e0::/48"
 # ChromeOS's containers: the one IPv4 rule with no IPv6 counterpart.
 CHROMEOS = "100.115.92.0/23"
@@ -41,6 +40,12 @@ def online_node(name):
 def rules(command, table, chain):
     listed = subprocess.run(["sudo", command, "-t", table, "-S", chain], capture_output=True, text=True)
     return [rule for rule in listed.stdout.splitlines() if rule.startswith("-A ")]
+
+
+def check_dns_server(node):
+    template = (ROOT / "config/headscale/config.yaml.template").read_text()
+    servers = re.findall(r"^ +global:\n +- (\S+)$", template, re.MULTILINE)
+    check(servers == node["ip_addresses"][:1], f"clients' DNS server {servers} is the Pi: {node['ip_addresses']}")
 
 
 def check_routes(node):
@@ -78,7 +83,7 @@ def check_nothing_twice():
 def main():
     node = online_node("tailscale")
     if node:
-        check(DNS_SERVER in node["ip_addresses"], f"the Pi is {DNS_SERVER}: {node['ip_addresses']}")
+        check_dns_server(node)
         check_routes(node)
         check_ipv6_rules(node)
     # Headplane enrols its agent itself, with the API key and the config from the hook.

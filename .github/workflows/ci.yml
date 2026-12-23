@@ -478,9 +478,9 @@ jobs:
         timeout-minutes: 5
         run: python3 tests/gluetun-contract.py
 
-      # Tailscale's image uses legacy iptables, and its container cannot load the
-      # modules. Those of IPv4 alone, as on the Pi: tailscale-post-start.sh is
-      # there for the IPv6 half.
+      # Tailscale uses legacy iptables, whose modules its container cannot load.
+      # Stands in for the host, where nothing in this repository loads them; IPv4
+      # alone, the state tailscale-post-start.sh makes up for.
       - name: Load the iptables modules Tailscale needs
         run: sudo modprobe -a iptable_filter iptable_nat
 

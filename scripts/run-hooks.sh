@@ -30,8 +30,7 @@
 # that lost it refuses the call instead of running the hooks.
 #
 # HOOKS_SKIP is a space-separated list of script names to leave out entirely,
-# for a caller that cannot satisfy one at all: CI leaves out the one that
-# downloads Pi-hole's block lists. It is not a way to quieten a hook that fails:
+# for a caller that cannot run one. It is not a way to quieten a hook that fails:
 # each skip is logged, so a list that grew stays visible in the log it was added
 # to hide from.
 #
