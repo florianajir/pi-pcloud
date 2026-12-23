@@ -62,7 +62,7 @@ Authorization-code flow: the service redirects to Authelia, which authenticates 
 |--------|---------|--------|
 | Nextcloud | `user_oidc` `endSessionEndpoint`. Its trailing `&ignored=` absorbs the `?post_logout_redirect_uri=…` that `user_oidc` appends, which would otherwise corrupt `rd` | `scripts/nextcloud-oidc-bootstrap.sh` |
 | Audiobookshelf | `authOpenIDLogoutURL` | `scripts/audiobookshelf-bootstrap.sh` |
-| Immich | `oauth.endSessionEndpoint` | `config/immich/oauth-config.yaml.template` |
+| Immich | `oauth.endSessionEndpoint` | `config/immich-server/oauth-config.yaml.template` |
 | Open WebUI | `WEBUI_AUTH_SIGNOUT_REDIRECT_URL` | `compose/compose-ai.yaml` |
 | Grafana | `GF_AUTH_SIGNOUT_REDIRECT_URL`, whose `rd` ends in `/login?disableAutoLogin`: with auto-login, a bare `/login` signs straight back in | `compose/compose-monitoring.yaml` |
 

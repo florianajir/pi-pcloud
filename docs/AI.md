@@ -331,7 +331,7 @@ When `system-tools` runs, every agent gets `system_status` (`config/openclaw/plu
 
 ### Photo search
 
-`immich_search` finds a person's photos and videos in their own Immich by what they show, described in any language, through Immich's smart search: the multilingual CLIP model `ViT-B-16-SigLIP2__webli` set in `config/immich/config.yaml`, run on the Pi.
+`immich_search` finds a person's photos and videos in their own Immich by what they show, described in any language, through Immich's smart search: the multilingual CLIP model `ViT-B-16-SigLIP2__webli` set in `config/immich-server/config.yaml`, run on the Pi.
 
 - **The photos go to the person, not the model.** The tool itself sends up to four of the closest as Immich previews, under a line repeating the request and a link to the same search in Immich, and ends the turn without another model call; videos stay links, and a photo without a preview yet is skipped. The model gets the ten closest as text — date, place, video or favourite, and a link (`https://immich.<HOST_NAME>/photos/<id>`) that opens behind the person's own sign-in — and no image.
 - **Always in the tool list**, rather than deferred by OpenClaw's Tool Search, whose dispatcher would hand the reply back to the model with the photos unsent.

@@ -1,15 +1,15 @@
 #!/bin/sh
 # Renders Immich's config file: the OAuth block from
-# config/immich/oauth-config.yaml.template, with the OIDC client secret
-# authelia-pre-start.sh generates, followed by config/immich/config.yaml.
+# config/immich-server/oauth-config.yaml.template, with the OIDC client secret
+# authelia-pre-start.sh generates, followed by config/immich-server/config.yaml.
 # Immich takes its whole config from IMMICH_CONFIG_FILE, so the secret cannot
 # come from an environment variable of its own.
 set -eu
 
 . "$(dirname "$0")/lib.sh"
 
-OAUTH_TEMPLATE="$PROJECT_DIR/config/immich/oauth-config.yaml.template"
-SETTINGS="$PROJECT_DIR/config/immich/config.yaml"
+OAUTH_TEMPLATE="$PROJECT_DIR/config/immich-server/oauth-config.yaml.template"
+SETTINGS="$PROJECT_DIR/config/immich-server/config.yaml"
 # Under authelia-config/ for the secret it holds; compose mounts this one file.
 AUTHELIA_DATA_DIR="$(resolve_data_location_path)/authelia-config"
 SECRET_FILE="$AUTHELIA_DATA_DIR/secrets/oidc_immich_secret.txt"

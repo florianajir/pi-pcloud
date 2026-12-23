@@ -109,14 +109,10 @@ bind-sources.py update-check.py'
 # later must still recreate postgres, so only the one file is exempt.
 FIRST_INIT_CONFIG='postgres/init-databases.sh'
 
-# config/<dir> trees owned by a service not named after the directory, spelled
-# <dir>:<service>[,<service>]: immich-server-pre-start.sh renders config/immich
-# into the file Immich reads. Kept in the same greppable shape as the lists
-# above so tests/compose-invariants.py can read every exception from one place.
-CONFIG_DIR_ALIASES='immich:immich-server'
-
 # Containers a recreate has to drag along that the render cannot show, spelled
-# <service>:<also>[,<also>]. The ones it can show are read off it below.
+# <service>:<also>[,<also>]. The ones it can show are read off it below. Kept in
+# the same greppable shape as the lists above so tests/compose-invariants.py can
+# read every exception from one place.
 #
 #   - agentgateway-pre-start.sh mints keys that n8n's and openclaw's own
 #     pre-start hooks copy into their env_files: neither reads config/agentgateway.
@@ -141,31 +137,13 @@ in_words() {
     return 1
 }
 
-# The service a config/ directory belongs to, or the empty string for one no
-# service reads. May name several.
-#
-# `if`, not `in_words ... && printf`: an AND-list is exempt from set -e, but the
-# status it leaves is the one the `owners=$(...)` assignment below inherits, and
-# a failed assignment is not exempt. Written the short way, this aborted the
-# whole script on the first config/ directory naming no service - the case that
-# has to reach the ALL answer.
-config_dir_readers() {
-    alias_readers "$1" "$CONFIG_DIR_ALIASES" && return 0
-    if in_words "$1" "$KNOWN"; then printf '%s' "$1"; fi
-}
-
-# The services an alias entry names for <name>; fails when no entry does.
-# Usage: alias_readers <name> <aliases>
-alias_readers() {
-    for _alias in $2; do
-        case "$_alias" in
-            "$1":*)
-                printf '%s' "${_alias#*:}" | tr ',' ' '
-                return 0
-                ;;
+# The services ALSO_RECREATE names for <service>, or nothing.
+also_recreated() {
+    for _entry in $ALSO_RECREATE; do
+        case "$_entry" in
+            "$1":*) printf '%s' "${_entry#*:}" | tr ',' ' ' ;;
         esac
     done
-    return 1
 }
 
 # The service a script belongs to, by longest name prefixing it, so
@@ -202,7 +180,7 @@ with_coupled() {
     printf '%s' "$1"
     readers_of "config/$1"
     readers_of "service:$1"
-    printf ' %s' "$(alias_readers "$1" "$ALSO_RECREATE" || true)"
+    printf ' %s' "$(also_recreated "$1")"
 }
 
 # --- resolve ----------------------------------------------------------------
@@ -266,7 +244,7 @@ for path in $changed; do
             _dir="${_rel%%/*}"
             in_words "$_dir" "$HOST_CONFIG_DIRS" && continue
             in_words "$_dir" "$ALWAYS_ALL_CONFIG_DIRS" && { echo ALL; exit 0; }
-            owners="$(config_dir_readers "$_dir")"
+            ! in_words "$_dir" "$KNOWN" || owners="$_dir"
             readers="$(readers_of "config/$_dir")"
             ;;
         scripts/*)

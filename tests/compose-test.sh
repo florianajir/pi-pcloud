@@ -400,7 +400,7 @@ touch "$unowned/config/notaservice/settings.yaml"
 # A checkout, because the convention half of RECREATE reads `git ls-files`:
 # outside one, tracked_files() returns None and the check returns before it has
 # looked at a single path. The fixture would still "pass" - on the unrelated
-# CONFIG_DIR_ALIASES complaints a tree with no config/immich produces - which is
+# ALSO_RECREATE complaints a render without its services produces - which is
 # exactly the wrong reason, so the count below is narrowed to the added file.
 git -C "$unowned" init -q >/dev/null 2>&1
 git -C "$unowned" add -A >/dev/null 2>&1

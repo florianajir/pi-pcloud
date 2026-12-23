@@ -228,7 +228,7 @@ __OIDC_PRIVATE_KEY__
           - 'https://immich.__HOST_NAME__/user-settings'
           - 'app.immich:///oauth-callback'
         # `groups` feeds Immich's own role claim, pointed at `groups` in
-        # config/immich/oauth-config.yaml.template: it treats the claim as a list
+        # config/immich-server/oauth-config.yaml.template: it treats the claim as a list
         # and looks for the literal values `admin` and `user`, so the LLDAP `admin`
         # group promotes and demotes on every login with no custom claim to mint.
         scopes:

@@ -169,8 +169,6 @@ answer "a bound script recreates the service that runs it" "backrest" scripts/db
 answer "a key another hook copies" "agentgateway n8n openclaw" \
     scripts/agentgateway-pre-start.sh
 
-answer "a config tree another service's hook renders" "immich-server" config/immich/config.yaml
-
 # --- nothing to recreate -----------------------------------------------------
 
 answer "host-side tooling touches no container"     "" scripts/lint.sh
@@ -283,7 +281,6 @@ else
     real "real: agentgateway's copied keys"      "agentgateway n8n openclaw" \
         scripts/agentgateway-pre-start.sh
     real "real: redis's client that never reconnects" "aiometadata redis" config/redis/x.conf
-    real "real: the Immich config"               "immich-server" config/immich/config.yaml
 fi
 
 finish

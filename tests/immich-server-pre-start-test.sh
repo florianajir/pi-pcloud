@@ -15,9 +15,9 @@ trap 'rm -rf "$WORK"' EXIT
 # shellcheck source=tests/testlib.sh
 . "$(dirname "$0")/testlib.sh"
 
-mkdir -p "$WORK/scripts" "$WORK/bin" "$WORK/config/immich" "$WORK/data/authelia-config/secrets"
+mkdir -p "$WORK/scripts" "$WORK/bin" "$WORK/config/immich-server" "$WORK/data/authelia-config/secrets"
 cp "$REPO_DIR/scripts/immich-server-pre-start.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
-cp "$REPO_DIR/config/immich/oauth-config.yaml.template" "$REPO_DIR/config/immich/config.yaml" "$WORK/config/immich/"
+cp "$REPO_DIR/config/immich-server/oauth-config.yaml.template" "$REPO_DIR/config/immich-server/config.yaml" "$WORK/config/immich-server/"
 RENDER="$WORK/data/authelia-config/immich-oauth-config.yaml"
 SECRET="$WORK/data/authelia-config/secrets/oidc_immich_secret.txt"
 
@@ -46,8 +46,8 @@ ok "a fresh install renders" "$status" 0
 contains "  the issuer from HOST_NAME" "$(cat "$RENDER")" "issuerUrl: 'https://auth.pi.example'"
 contains "  the client secret, sed metacharacters included" "$(cat "$RENDER")" "clientSecret: 'a&b|c'"
 ok "  then config.yaml after a blank line" \
-    "$(sed -n "$(($(wc -l <"$WORK/config/immich/oauth-config.yaml.template") + 1)),\$p" "$RENDER")" \
-    "$(printf '\n'; cat "$WORK/config/immich/config.yaml")"
+    "$(sed -n "$(($(wc -l <"$WORK/config/immich-server/oauth-config.yaml.template") + 1)),\$p" "$RENDER")" \
+    "$(printf '\n'; cat "$WORK/config/immich-server/config.yaml")"
 ok "  readable by its owner only" "$(stat -c '%a' "$RENDER")" 600
 ok "  without restarting an Immich that is not running" "$(cat "$WORK/calls")" ""
 

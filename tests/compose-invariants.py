@@ -749,7 +749,7 @@ def recreate_exceptions(repo_dir):
         # tracked_files() returning None outside a checkout.
         return None
     names = ("HOST_CONFIG_DIRS", "ALWAYS_ALL_CONFIG_DIRS", "SHARED_START_PATH",
-             "HOST_ONLY", "FIRST_INIT_CONFIG", "CONFIG_DIR_ALIASES", "ALSO_RECREATE")
+             "HOST_ONLY", "FIRST_INIT_CONFIG", "ALSO_RECREATE")
     found = {}
     for name in names:
         match = re.search(rf"^{name}='([^']*)'", source, re.M | re.S)
@@ -786,21 +786,6 @@ def recreate_mapping_gaps(repo_dir, services):
     if any(value is None for value in lists.values()):
         return messages
 
-    aliased = {}
-    for entry in sorted(lists["CONFIG_DIR_ALIASES"]):
-        directory, _, readers = entry.partition(":")
-        if not readers:
-            messages.append(f"CONFIG_DIR_ALIASES entry {entry} names no reader; "
-                            "the spelling is <dir>:<service>[,<service>]")
-            continue
-        aliased[directory] = readers.split(",")
-        if not Path(repo_dir, "config", directory).is_dir():
-            messages.append(f"CONFIG_DIR_ALIASES maps config/{directory}, which does not exist")
-        for reader in aliased[directory]:
-            if reader not in services:
-                messages.append(f"CONFIG_DIR_ALIASES gives config/{directory} to {reader}, "
-                                "but no such service is declared")
-
     # A name that stopped being a service is a recreate that silently stops
     # happening, and nothing on the host would say so.
     for entry in sorted(lists["ALSO_RECREATE"]):
@@ -834,15 +819,14 @@ def recreate_mapping_gaps(repo_dir, services):
     config_dirs = {path.split("/")[1] for path in tracked
                    if path.startswith("config/") and path.count("/") >= 2}
     for directory in sorted(config_dirs):
-        if directory in services or directory in aliased or directory in bound_dirs:
+        if directory in services or directory in bound_dirs:
             continue
         if directory in lists["HOST_CONFIG_DIRS"] or directory in lists["ALWAYS_ALL_CONFIG_DIRS"]:
             continue
         messages.append(
             f"config/{directory} matches no service, so every change under it restarts the whole stack; "
             "rename it after the service that reads it, or add it to HOST_CONFIG_DIRS "
-            "(applied without a container), ALWAYS_ALL_CONFIG_DIRS (only a restart applies it) "
-            "or CONFIG_DIR_ALIASES (owned by a differently-named service) "
+            "(applied without a container) or ALWAYS_ALL_CONFIG_DIRS (only a restart applies it) "
             "in scripts/changed-services.sh"
         )
     for name in ("HOST_CONFIG_DIRS", "ALWAYS_ALL_CONFIG_DIRS"):
