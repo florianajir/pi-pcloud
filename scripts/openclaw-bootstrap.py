@@ -744,7 +744,8 @@ def ensure_nextcloud_app_passwords(people):
         store_app_password(person["agent"], account)
 
 
-FAMILY_CALENDAR_URL = f"http://nextcloud/remote.php/dav/calendars/{FAMILY_NEXTCLOUD_ACCOUNT}/family/"
+FAMILY_CALENDAR_URI = "family"
+FAMILY_CALENDAR_URL = f"http://nextcloud/remote.php/dav/calendars/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_CALENDAR_URI}/"
 FAMILY_CALENDAR_NAME = "Family"
 DAV_NAMESPACES = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "oc": "http://owncloud.org/ns"}
 XMLNS = " ".join(f'xmlns:{prefix}="{uri}"' for prefix, uri in DAV_NAMESPACES.items())
@@ -754,6 +755,8 @@ CREATE_CALENDAR = f"""<c:mkcalendar {XMLNS}><d:set><d:prop>
 </d:prop></d:set></c:mkcalendar>"""
 READ_SHARES = f"<d:propfind {XMLNS}><d:prop><oc:invite/></d:prop></d:propfind>"
 SHAREE_PREFIX = "principal:principals/users/"
+# Nextcloud answers 400 to a share request with more changes than this.
+MAX_SHARE_CHANGES = 10
 
 
 def family_calendar(secret, method, body):
@@ -781,13 +784,16 @@ def writers(shares):
     return {account.lower() for account, can_write in shares.items() if can_write}
 
 
-def share_request(add, remove):
+def share_requests(add, remove):
     def href(account):
         return f"<d:href>{SHAREE_PREFIX}{escape(account)}</d:href>"
 
     changes = [f"<oc:set>{href(account)}<oc:read-write/></oc:set>" for account in add]
     changes += [f"<oc:remove>{href(account)}</oc:remove>" for account in remove]
-    return f"<oc:share {XMLNS}>{''.join(changes)}</oc:share>"
+    return [
+        f"<oc:share {XMLNS}>{''.join(changes[start : start + MAX_SHARE_CHANGES])}</oc:share>"
+        for start in range(0, len(changes), MAX_SHARE_CHANGES)
+    ]
 
 
 def ensure_family_calendar(people):
@@ -810,8 +816,13 @@ def ensure_family_calendar(people):
 
     status, shares = read_family_shares(secret)
     if status == 404:
-        # Before anything asks for the account's default calendar, which this
-        # one becomes: Nextcloud adds a "Personal" one to an account with none.
+        # Nextcloud adds a "Personal" calendar to an account with none once the
+        # room's agent asks for its default, and would prefer that one. Set
+        # first, so that a failure is retried along with the creation.
+        default = occ("user:setting", FAMILY_NEXTCLOUD_ACCOUNT, "dav", "defaultCalendar", FAMILY_CALENDAR_URI)
+        if default.returncode != 0:
+            log_warn(f"could not make {FAMILY_CALENDAR_NAME} the family room's default calendar")
+            return False
         status, _ = family_calendar(secret, "MKCALENDAR", CREATE_CALENDAR)
         if status != 201:
             log_warn(f"Nextcloud answered {status} creating the {FAMILY_CALENDAR_NAME} calendar")
@@ -834,10 +845,11 @@ def ensure_family_calendar(people):
     remove = [account for account in shares if account.lower() not in emails]
     if not add and not remove:
         return True
-    status, _ = family_calendar(secret, "POST", share_request(add, remove))
-    if status != 200:
-        log_warn(f"Nextcloud answered {status} sharing the {FAMILY_CALENDAR_NAME} calendar")
-        return False
+    for body in share_requests(add, remove):
+        status, _ = family_calendar(secret, "POST", body)
+        if status != 200:
+            log_warn(f"Nextcloud answered {status} sharing the {FAMILY_CALENDAR_NAME} calendar")
+            return False
     # Nextcloud answers 200 and skips an account it does not know.
     shared = writers(read_family_shares(secret)[1])
     for account in add:

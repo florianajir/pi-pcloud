@@ -61,7 +61,8 @@ def run_main(reindex_status, calendar_ready=True):
 class FakeNextcloud:
     """The family calendar's CalDAV answers, and the writes it was sent."""
 
-    ACCOUNTS = ("alice@example.com", "bob@example.com", "Carol@example.com")
+    CROWD = tuple(f"member{number}@example.com" for number in range(12))
+    ACCOUNTS = ("alice@example.com", "bob@example.com", "Carol@example.com", *CROWD)
 
     def __init__(self):
         self.shares, self.writes = None, []
@@ -75,9 +76,10 @@ class FakeNextcloud:
         if method == "MKCALENDAR":
             self.shares = {}
             return 201, ""
-        for verb, account, rest in re.findall(
-            r"<oc:(set|remove)><d:href>principal:principals/users/([^<]+)</d:href>(.*?)</oc:", body
-        ):
+        changes = re.findall(r"<oc:(set|remove)><d:href>principal:principals/users/([^<]+)</d:href>(.*?)</oc:", body)
+        if len(changes) > 10:
+            return 400, ""
+        for verb, account, rest in changes:
             if verb == "remove":
                 del self.shares[account]
             elif account in self.ACCOUNTS:
@@ -111,6 +113,13 @@ def check_family_calendar():
         bootstrap.data_dir = lambda: Path(work)
         bootstrap.assistant_secret_dir = lambda _plugin: secrets
         bootstrap.family_calendar = nextcloud
+        occ_calls = []
+
+        def occ(*args):
+            occ_calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        bootstrap.occ = occ
 
         def run(people):
             nextcloud.writes.clear()
@@ -120,6 +129,8 @@ def check_family_calendar():
         result = run([alice, bob, newcomer])
         check(result == (True, ["MKCALENDAR", "POST"]), f"the calendar is created, then shared: {result}")
         check(nextcloud.shares == both, f"with everyone who has a Nextcloud account: {nextcloud.shares}")
+        default = ("user:setting", "family-assistant", "dav", "defaultCalendar", "family")
+        check(occ_calls == [default], f"and made the room's default calendar: {occ_calls}")
         result = run([alice, bob])
         check(result == (True, []), f"a second run writes nothing: {result}")
         nextcloud.shares["bob@example.com"] = False
@@ -132,6 +143,12 @@ def check_family_calendar():
         check("alice@example.com" not in nextcloud.shares, f"someone gone from LLDAP loses it: {nextcloud.shares}")
         result = run([bob, carol, deleted])
         check(result == (True, ["POST"]), f"an account Nextcloud no longer has does not fail the run: {result}")
+        crowd = [{"id": email, "agent": email.split("@")[0], "email": email} for email in FakeNextcloud.CROWD]
+        for person in crowd:
+            (secrets / person["agent"]).write_text("app-password", encoding="utf-8")
+        result = run([bob, carol, *crowd])
+        check(result == (True, ["POST", "POST"]), f"more people than one request takes are shared in several: {result}")
+        check(set(FakeNextcloud.CROWD) <= set(nextcloud.shares), f"none of them left out: {nextcloud.shares}")
         result = run([])
         check(result == (True, []), f"an empty people list unshares nothing: {result}")
         (secrets / "family").write_text("revoked", encoding="utf-8")
