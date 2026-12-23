@@ -41,7 +41,7 @@ PATH="$PWD/.venv-lint/bin:$PATH" make lint
 
 `hadolint`, `actionlint`, `zizmor` and `gitleaks` need nothing installed: `scripts/lint.sh` runs them from pinned images when Docker is available.
 
-Then open a pull request against `main`. CI runs the same gates, validates the Compose file under four profile combinations, runs the test suites, boots the stack, and refuses an added image that publishes no ARM manifest (`tests/image-architectures.py`) — the runners are amd64, so nothing else would notice.
+Then open a pull request against `main`. CI runs the same gates, validates the Compose file under four profile combinations, runs the test suites, boots the stack in two halves (`main` boots it whole), and refuses an added image that publishes no ARM manifest (`tests/image-architectures.py`) — the runners are amd64, so nothing else would notice.
 
 ### House rules
 

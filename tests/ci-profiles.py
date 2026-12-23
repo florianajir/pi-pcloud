@@ -1,9 +1,12 @@
 """The COMPOSE_PROFILES value CI has to use, computed from the compose files.
 
+Usage: ci-profiles.py <group>...   one line per group: all, assistant or others
+
 Reads `docker compose -f compose.yaml -f compose.test.yaml config --format json`
 on stdin — rendered with every profile enabled, so each service is present with
 its merged `profiles` — and prints the comma-separated list that starts
-everything CI can run.
+everything CI can run, or the half of it a group names: a pull request boots
+`assistant` and `others` side by side, main boots `all` at once.
 
 Computed rather than maintained: the workflow used to carry the list by hand,
 and a hand-written list is how a newly added optional service ends up never
@@ -32,6 +35,14 @@ CATCH_ALL = "all"
 # one to make a failure go away.
 MIN_PROFILES = 15
 
+# The assistant and what its checks act on. Whatever else these profiles start
+# comes with them, and every service they leave out is in `others`, so a new one
+# is booted without being listed here.
+ASSISTANT = {"forgejo", "immich-machine-learning", "immich-server", "nextcloud", "openclaw", "paperless"}
+
+# In both groups: each has metrics tests/prometheus-targets.py checks.
+SHARED = {"prometheus"}
+
 
 def selector(service, profiles):
     """The one profile CI passes to start `service`, or None if it has no own."""
@@ -43,7 +54,22 @@ def selector(service, profiles):
     return None
 
 
+def group_profiles(group, selected, profiles_of):
+    """The profiles that start `group`, out of {service: the profile CI asks for it with}."""
+    assistant = {name for name in selected if ASSISTANT & set(profiles_of[name])}
+    services = {
+        "all": set(selected),
+        "assistant": assistant | SHARED,
+        "others": set(selected) - assistant,
+    }[group]
+    return sorted({selected[name] for name in services})
+
+
 def main():
+    groups = sys.argv[1:]
+    if not groups or not set(groups) <= {"all", "assistant", "others"}:
+        print("usage: ci-profiles.py <all|assistant|others>...", file=sys.stderr)
+        return 2
     services = json.load(sys.stdin).get("services") or {}
     profiles_of = {name: list(service.get("profiles") or []) for name, service in services.items()}
 
@@ -59,7 +85,7 @@ def main():
         if chosen is None:
             problems.append(f"{name} carries only '{CATCH_ALL}', so CI cannot ask for it on its own")
             continue
-        selected[chosen] = name
+        selected[name] = chosen
 
     # A profile is a set, not a service: enabling one starts *every* service
     # carrying it. This is the failure that shipped once — gluetun listed
@@ -68,20 +94,29 @@ def main():
     # later on an unhealthy container instead of here.
     for name in sorted(excluded):
         for profile in profiles_of[name]:
-            if profile in selected:
+            enabled_for = [service for service, chosen in selected.items() if chosen == profile]
+            if enabled_for:
                 problems.append(
                     f"{name} is ci-excluded but carries profile '{profile}', "
-                    f"which CI enables for {selected[profile]}"
+                    f"which CI enables for {', '.join(enabled_for)}"
                 )
 
-    if len(selected) < MIN_PROFILES and not problems:
-        problems.append(f"only {len(selected)} profiles selected, expected at least {MIN_PROFILES}")
+    count = len(set(selected.values()))
+    if count < MIN_PROFILES and not problems:
+        problems.append(f"only {count} profiles selected, expected at least {MIN_PROFILES}")
+
+    # A renamed service would otherwise move to the other group, away from the
+    # checks that need it here.
+    if not problems:
+        missing = sorted((ASSISTANT | SHARED) - set(selected))
+        problems += [f"{name} is in a group but CI does not start it" for name in missing]
 
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
 
-    print(",".join(sorted(selected)))
+    for group in groups:
+        print(",".join(group_profiles(group, selected, profiles_of)))
     return 0
 
 
