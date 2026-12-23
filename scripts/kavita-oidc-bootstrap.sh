@@ -28,7 +28,6 @@ RETRY_INTERVAL=2
 KAVITA_CONTAINER="${KAVITA_CONTAINER:-pi-kavita}"
 KAVITA_URL_DOCKER="${KAVITA_URL_DOCKER:-http://pi-kavita:5000}"
 APPSETTINGS_PATH="/config/appsettings.json"
-API="http://localhost:5000/api"
 
 # Role sync is deliberately off, and this is the one setting worth spelling out.
 # With it on, Kavita derives every permission from the groups claim on each login and
@@ -63,10 +62,6 @@ DESIRED_OIDC_POLICY='{
 # the kavita client's `scopes` in config/authelia/configuration.yml.template in step.
 CUSTOM_SCOPES='[]'
 
-kv_curl() {
-    docker exec "$KAVITA_CONTAINER" curl -sS "$@"
-}
-
 # Reconciles the OIDC settings that live in Kavita's database. Best-effort: a fresh
 # install has no admin, so no API key, so no way to reach the API at all.
 sync_oidc_policy() {
@@ -78,7 +73,8 @@ sync_oidc_policy() {
         return 0
     fi
 
-    settings="$(kv_curl -H "Authorization: Bearer $token" "$API/Settings" 2>/dev/null)"
+    settings="$(docker_curl_raw -sS -H "Authorization: Bearer $token" \
+        "$KAVITA_URL_DOCKER/api/Settings" 2>/dev/null)"
     printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1 || {
         log_warn "could not read Kavita settings; skipping OIDC policy"
         return 0
@@ -96,10 +92,8 @@ sync_oidc_policy() {
         return 0
     fi
 
-    code="$(printf '%s' "$desired" | docker exec -i "$KAVITA_CONTAINER" curl -sS \
-        -o /dev/null -w '%{http_code}' -X POST \
-        -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-        --data @- "$API/Settings")"
+    code="$(printf '%s' "$desired" | docker_curl_send_json POST -H "Authorization: Bearer $token" \
+        "$KAVITA_URL_DOCKER/api/Settings")"
     case "$code" in
         20*) log "Applied Kavita settings (role sync off, no Admin in default roles, usage statistics off)" ;;
         *)   log_warn "updating Kavita settings returned HTTP $code" ;;

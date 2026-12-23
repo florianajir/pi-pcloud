@@ -819,9 +819,10 @@ kavita_token() {
     _kt_key="$(kavita_admin_api_key "$_kt_container")"
     [ -n "$_kt_key" ] || return 0
 
-    KAVITA_KEY="$_kt_key" docker exec -i -e KAVITA_KEY "$_kt_container" sh -c \
-        'curl -sS -X POST "http://localhost:5000/api/Plugin/authenticate?apiKey=$KAVITA_KEY&pluginName=pi-web-bootstrap"' \
-        2>/dev/null | jq -r '.token // empty'
+    # The URL holds the key, so it goes in on stdin: a container's processes are
+    # in the host's process table too.
+    printf 'url = "http://localhost:5000/api/Plugin/authenticate?apiKey=%s&pluginName=pi-web-bootstrap"\n' "$_kt_key" \
+        | docker exec -i "$_kt_container" curl -sS -X POST --config - 2>/dev/null | jq -r '.token // empty'
 }
 
 # Echo changedetection.io's API access token, or nothing. Minted into the
@@ -1180,23 +1181,53 @@ docker_curl_resolve() {
 }
 
 # docker_curl without -fsS, for a caller that reads an error status itself.
+#
+# Every -H reaches curl through a file descriptor: argv is in the host's process
+# table, where any local `ps` would read the key or token in one. Not through
+# stdin, which is the request body's. pilib.py puts both in a config on stdin.
 docker_curl_raw() {
-    local _resolve=""
+    local _resolve="" _headers="" _left="$#"
     _resolve="$(docker_curl_resolve "$@")" || return 6
+    while [ "$_left" -gt 0 ]; do
+        case "$1" in
+            -H | --header)
+                _headers="${_headers:+$_headers
+}$2"
+                shift 2
+                _left=$((_left - 2))
+                ;;
+            *)
+                set -- "$@" "$1"
+                shift
+                _left=$((_left - 1))
+                ;;
+        esac
+    done
     # shellcheck disable=SC2086  # flag pairs, split on purpose; none holds whitespace
-    curl $CURL_TIMEOUTS $_resolve "$@"
+    curl $CURL_TIMEOUTS $_resolve ${_headers:+-H @/dev/fd/3} "$@" 3<<EOF
+$_headers
+EOF
 }
 
 docker_curl() {
     docker_curl_raw -fsS "$@"
 }
 
-# Same, but the request body is read from stdin (`--data @-`) instead of being
-# passed as an argument: argv is in the host's process table, so a
-# `-d '{"password":"..."}'` is readable by any local `ps` for the length of the
-# call. Use this whenever the payload carries a credential.
+# Same, with the request body on stdin: use it whenever the payload carries a
+# credential, which `-d` would put in argv.
 docker_curl_stdin() {
     docker_curl_raw -fsS --data @- "$@"
+}
+
+# Sends the JSON on stdin and echoes the HTTP status, whatever it is: a service
+# that did not answer in time is no status (000), for the caller to report, not a
+# failure that would end a `set -e` script at its `code="$(...)"`.
+# Usage: docker_curl_send_json <method> <curl args...>
+docker_curl_send_json() {
+    local method="$1"
+    shift
+    docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X "$method" \
+        -H 'Content-Type: application/json' --data @- "$@" || true
 }
 
 # Usage: api_send_json_stdin <method> <base_url> <path> [cookie]  (body on stdin)

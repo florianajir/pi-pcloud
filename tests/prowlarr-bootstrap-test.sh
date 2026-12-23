@@ -1,8 +1,8 @@
 #!/bin/sh
 # Tests for the ntfy notification and the qBittorrent download client
-# scripts/prowlarr-bootstrap.sh keeps in Prowlarr. A stub `docker` plays
+# scripts/prowlarr-bootstrap.sh keeps in Prowlarr. A stub `curl` plays
 # Prowlarr's API: it answers what is stored, passwords masked, and records every
-# write, so no container is touched. Run with `make test`.
+# write; a stub `docker` keeps every container out of it. Run with `make test`.
 set -eu
 
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -24,14 +24,19 @@ printf 'QBITTORRENT_PASSWORD=rotated\n' >"$WORK/config/qbittorrent/qbittorrent.e
 # WRITE_STATUS: its answer to a write; API_KEY: the one in its config.xml.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
-[ "$1" = ps ] && { echo pi-prowlarr; exit 0; }
-[ "$1" = exec ] || exit 0
+case "$1" in
+    ps) echo pi-prowlarr ;;
+    inspect) echo "192.0.2.9 pi-prowlarr" ;;
+    exec) echo "<ApiKey>${API_KEY-key}</ApiKey>" ;;
+esac
+STUB
+cat >"$WORK/bin/curl" <<'STUB'
+#!/bin/sh
 method=GET
 for arg in "$@"; do
     case "$arg" in
         POST | PUT) method="$arg" ;;
         http://*) path="${arg#*/api/v1/}" ;;
-        *config.xml*) echo "<ApiKey>${API_KEY-key}</ApiKey>"; exit 0 ;;
     esac
 done
 case "$method $path" in
@@ -43,7 +48,7 @@ case "$method $path" in
     *) printf '%s %s\n' "$method" "$path" >>"$WORK/writes"; cat >"$WORK/body-${path%%[/?]*}"; printf '%s' "$WRITE_STATUS" ;;
 esac
 STUB
-chmod +x "$WORK/bin/docker"
+chmod +x "$WORK/bin/docker" "$WORK/bin/curl"
 PATH="$WORK/bin:$PATH"
 export PATH
 

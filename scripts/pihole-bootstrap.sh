@@ -62,8 +62,9 @@ dit.whatsapp.net
 "
 
 # Inside the container: it ships curl, and there is no network hop to reach.
+# The session goes in on stdin: argv is in the host's process table.
 pihole_curl() {
-    docker exec "$PIHOLE_CONTAINER" curl -sS "$@"
+    printf 'sid: %s\n' "$SESSION" | docker exec -i "$PIHOLE_CONTAINER" curl -sS -H @- "$@"
 }
 
 # The body is built with jq and piped in on stdin, so the password appears
@@ -89,24 +90,22 @@ get_session() {
 
 # What Pi-hole already holds at <endpoint>, one entry per line, so only the
 # missing ones are posted and a POST that fails is an error, not a duplicate.
-# Usage: present_entries <sid> <endpoint> <jq filter>
+# Usage: present_entries <endpoint> <jq filter>
 present_entries() {
     local json=""
-    json="$(pihole_curl -f -H "sid: $1" "$PIHOLE_API/$2")" || return 1
-    printf '%s' "$json" | jq -r "$3"
+    json="$(pihole_curl -f "$PIHOLE_API/$1")" || return 1
+    printf '%s' "$json" | jq -r "$2"
 }
 
 # Returns 0 if added, 1 on error.
 add_list() {
-    local sid="$1"
-    local url="$2"
+    local url="$1"
     local response http_code
     # type=block must be a query param, not in the JSON body
     response=$(pihole_curl \
         -w "\n%{http_code}" \
         -X POST \
         -H "Content-Type: application/json" \
-        -H "sid: $sid" \
         -d "$(jq -nc --arg a "$url" '{address: $a, comment: "firebog", enabled: true}')" \
         "$PIHOLE_API/lists?type=block" 2>&1)
     http_code=$(printf '%s' "$response" | tail -1)
@@ -120,15 +119,13 @@ add_list() {
 # Exact, not regex: an allow is a hole in the filter, so it stays as narrow as the
 # domain that was actually breaking. Returns 0 if newly added, 1 otherwise.
 add_allow() {
-    local sid="$1"
-    local domain="$2"
+    local domain="$1"
     local http_code
     http_code=$(pihole_curl \
         -o /dev/null \
         -w "%{http_code}" \
         -X POST \
         -H "Content-Type: application/json" \
-        -H "sid: $sid" \
         -d "$(jq -nc --arg d "$domain" '{domain: $d, comment: "click-redirect allow", enabled: true, groups: [0]}')" \
         "$PIHOLE_API/domains/allow/exact")
     case "$http_code" in
@@ -138,14 +135,12 @@ add_allow() {
 }
 
 update_gravity() {
-    local sid="$1"
     log "Updating gravity (downloading block lists, this may take a while)..."
     local http_code
     http_code=$(pihole_curl \
         -o /dev/null \
         -w "%{http_code}" \
         -X POST \
-        -H "sid: $sid" \
         "$PIHOLE_API/action/gravity")
     if [ "${http_code#2}" != "$http_code" ]; then
         log "Gravity update triggered via API (runs in background)"
@@ -169,41 +164,39 @@ main() {
     password="$(get_env_value PASSWORD)"
     [ -n "$password" ] || die "PASSWORD is empty in .env; refusing to try the default Pi-hole password"
 
-    local sid
-    sid=$(get_session "$password")
-    if [ -z "$sid" ]; then
+    SESSION=$(get_session "$password")
+    if [ -z "$SESSION" ]; then
         die "Could not authenticate with Pi-hole API (check PASSWORD in .env)"
     fi
     log_debug "Authenticated with Pi-hole API"
     # Pi-hole caps concurrent API sessions, and an unclosed one holds its seat
     # until it times out: a few restarts in a row would lock the API out.
-    SESSION="$sid"
-    trap 'pihole_curl -o /dev/null -X DELETE -H "sid: $SESSION" "$PIHOLE_API/auth" || true' EXIT
+    trap 'pihole_curl -o /dev/null -X DELETE "$PIHOLE_API/auth" || true' EXIT
 
     local newly_added=0 present=""
-    present="$(present_entries "$sid" 'lists?type=block' '.lists[].address')" ||
+    present="$(present_entries 'lists?type=block' '.lists[].address')" ||
         die "could not read Pi-hole's block lists"
     for url in $BLOCK_LISTS; do
         [ -z "$url" ] && continue
         printf '%s\n' "$present" | grep -qxF "$url" && continue
-        if add_list "$sid" "$url"; then
+        if add_list "$url"; then
             newly_added=$((newly_added + 1))
         fi
     done
 
     # Allow entries take effect on the next list reload, not on a gravity
     # rebuild, so they never need to trigger one on their own.
-    present="$(present_entries "$sid" 'domains/allow/exact' '.domains[].domain')" ||
+    present="$(present_entries 'domains/allow/exact' '.domains[].domain')" ||
         die "could not read Pi-hole's allowed domains"
     for domain in $ALLOW_LISTS; do
         [ -z "$domain" ] && continue
         printf '%s\n' "$present" | grep -qxF "$domain" && continue
-        add_allow "$sid" "$domain" || true
+        add_allow "$domain" || true
     done
 
     if [ "$newly_added" -gt 0 ]; then
         log "$newly_added new list(s) added"
-        update_gravity "$sid"
+        update_gravity
     else
         log_debug "All block lists already present, skipping gravity update"
     fi

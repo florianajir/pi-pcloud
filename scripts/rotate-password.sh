@@ -509,8 +509,7 @@ rotate_navidrome() {
             '.password = $ENV.RP_NEW_PASSWORD | .currentPassword = $ENV.RP_OLD_PASSWORD' 2>/dev/null)"
     [ -n "$updated" ] || { note "✘ FAILED to rotate Navidrome (could not read its user $user_id)"; return 0; }
 
-    code="$(printf '%s' "$updated" | docker_curl_raw -sS -o /dev/null -w '%{http_code}' -X PUT \
-        -H "X-ND-Authorization: Bearer $token" -H 'Content-Type: application/json' --data @- \
+    code="$(printf '%s' "$updated" | docker_curl_send_json PUT -H "X-ND-Authorization: Bearer $token" \
         "$url/api/user/$user_id" 2>/dev/null)"
     case "$code" in
         20*) note "✔ Rotated Navidrome admin password" ;;

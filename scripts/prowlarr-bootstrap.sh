@@ -4,10 +4,8 @@
 #   2. point a health/update notification at ntfy
 # Each fails the hook when it cannot, so rotate-secret.sh can report the password
 # it left behind.
-# Every call runs inside the Prowlarr container: qBittorrent is gluetun:8080 and
-# the Prowlarr API localhost:9696. The API key is read straight from config.xml
-# (rendered by prowlarr-pre-start.sh). A post-start hook, so it runs after
-# compose up.
+# The API key is read straight from config.xml (rendered by
+# prowlarr-pre-start.sh). A post-start hook, so it runs after compose up.
 
 set -eu
 
@@ -69,20 +67,21 @@ NTFY_TOPIC="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_TOPIC)"
 NTFY_NOTIFICATION_NAME="ntfy"
 # What Prowlarr's API returns in place of a stored password.
 MASKED_PASSWORD="********"
-API="http://localhost:9696/api/v1"
+API="http://$PROWLARR_CONTAINER:9696/api/v1"
 MAX_RETRIES=60
 RETRY_INTERVAL=5
 
+# Usage: px_curl <path> [curl args...]
 px_curl() {
-    docker exec "$PROWLARR_CONTAINER" curl -sS "$@"
+    local path="$1"
+    shift
+    docker_curl_raw -sS -H "X-Api-Key: $KEY" "$@" "$API/$path"
 }
 
+# JSON body on stdin. Echoes the HTTP status code.
+# Usage: px_write <POST|PUT> <path>
 px_write() {
-    # px_write <POST|PUT> <path> ; JSON body on stdin. Echoes the HTTP status code.
-    # docker exec needs -i so curl's --data @- actually receives the piped body.
-    docker exec -i "$PROWLARR_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -X "$1" -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
-        --data @- "$API/$2"
+    docker_curl_send_json "$1" -H "X-Api-Key: $KEY" "$API/$2"
 }
 
 get_api_key() {
@@ -91,7 +90,7 @@ get_api_key() {
 
 wait_for_prowlarr() {
     log_debug "Waiting for Prowlarr API..."
-    if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" px_curl -f -H "X-Api-Key: $KEY" "$API/system/status"; then
+    if wait_for_cmd "$MAX_RETRIES" "$RETRY_INTERVAL" px_curl system/status -f; then
         log_debug "Prowlarr API is ready"
         return 0
     fi
@@ -107,7 +106,7 @@ wait_for_prowlarr() {
 ensure_provider() {
     local resource="$1" implementation="$2" name="$3" filter="$4" password="$5"
     local existing="" current="" payload="" code=""
-    existing="$(px_curl -f -H "X-Api-Key: $KEY" "$API/$resource" 2>/dev/null)" ||
+    existing="$(px_curl "$resource" -f 2>/dev/null)" ||
         { log_error "Prowlarr did not answer its $resource list"; return 1; }
     current="$(printf '%s' "$existing" | jq -c --arg n "$name" '.[]? | select(.name==$n)' 2>/dev/null)"
 
@@ -126,7 +125,7 @@ ensure_provider() {
         return 0
     fi
 
-    payload="$(px_curl -H "X-Api-Key: $KEY" "$API/$resource/schema" 2>/dev/null |
+    payload="$(px_curl "$resource/schema" 2>/dev/null |
         jq -c --arg i "$implementation" '.[] | select(.implementation == $i)' 2>/dev/null | "$filter" "$password")"
     [ -n "$payload" ] || { log_error "could not build the $name $resource from Prowlarr's schema"; return 1; }
 

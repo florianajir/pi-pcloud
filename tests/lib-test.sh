@@ -419,6 +419,14 @@ ok "an IP literal is left alone"  "$(pins http://127.0.0.1:8080/api)" "0 "
 ok "and so is localhost"          "$(pins http://localhost:9696/)" "0 "
 ok "a name nobody answers fails"  "$(pins http://nosuch:80/)" "6 "
 
+# --- docker_curl_send_json -----------------------------------------------------
+#
+# A `set -e` hook assigns the status it prints: a failing curl would end the hook
+# there, before it reports the failure. Nothing listens on port 1.
+ok "a service that does not answer has no status" \
+    "$(set -e; code="$(echo '{}' | docker_curl_send_json POST http://127.0.0.1:1/ 2>/dev/null)"; echo "went on: $code")" \
+    "went on: 000"
+
 # --- headscale_api_key_to_replace ---------------------------------------------
 #
 # The shape `headscale apikeys list --output json` prints at the pinned tag

@@ -493,4 +493,48 @@ shadowed="$(for file in "$REPO_DIR"/scripts/*.sh; do
 done)" || true
 ok "no script redefines a lib.sh function" "$shadowed" ""
 
+# --- curl's command line shows no header but a harmless one -------------------
+#
+# docker_curl, lib.sh's and pilib.py's, keeps every header out of curl's
+# arguments, which any local `ps` can read (tests/docker-curl-test.py). Any other
+# curl takes one from a file or stdin (`-H @<file>`, `--config -`), unless it is
+# listed here because it never holds a credential.
+HARMLESS_HEADERS='Content-Type|Priority|Referer|Tags|Title|X-Forwarded-[A-Za-z]+'
+
+# Prints each command of the script on stdin that shows another header; one
+# continued over several lines is read as one.
+exposed_headers() {
+    awk -v harmless="(-H|--header)[ =]+[^ \$@A-Za-z]*(@|($HARMLESS_HEADERS):)" '
+        line == "" && /^ *#/ { next }
+        { line = line $0 }
+        sub(/\\$/, " ", line) { next }
+        {
+            gsub(/docker_curl[a-z_]*/, "", line)
+            gsub(harmless, "", line)
+            if (line ~ /curl.*(-H|--header)[ =]+[^ |]/) print line
+            line = ""
+        }'
+}
+
+# Usage: exposes <script text> - yes when exposed_headers finds a header in it
+exposes() {
+    if [ -n "$(printf '%s\n' "$1" | exposed_headers)" ]; then echo yes; else echo no; fi
+}
+
+ok "a key on curl's command line is found" "$(exposes 'docker exec x curl -sS \
+    -H "X-Api-Key: $KEY" "$url"')" yes
+ok "  whatever the variable holding it" "$(exposes 'curl --header "$header" "$url"')" yes
+ok "  or beside a docker_curl" "$(exposes 'docker_curl "$a" | docker exec -i x curl -H "sid: $s" "$b"')" yes
+ok "  but not one docker_curl keeps off it" "$(exposes 'docker_curl -H "X-Api-Key: $KEY" "$url"')" no
+ok "  nor one read from a file" "$(exposes 'curl -H @/run/header -H "Title: $title" "$url"')" no
+
+exposing="$(for file in "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/*.py; do
+    exposed_headers <"$file" | sed "s|^|${file##*/}: |"
+    # In Python, curl's own argument list; pilib.py's is what docker_curl builds.
+    if [ "${file##*/}" != pilib.py ] && grep -q '"curl"' "$file"; then
+        grep -HE '"(-H|--header)"' "$file" || true
+    fi
+done)"
+ok "no script shows one" "$exposing" ""
+
 finish

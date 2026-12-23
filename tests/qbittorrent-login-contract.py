@@ -142,7 +142,14 @@ def check_bootstrap(hooks, name):
     preferences = api(name, "app/preferences")
     check(preferences.get("category_changed_tmm_enabled") is True, "a new category moves the torrent's files")
     check(preferences.get("autorun_enabled") is True, "a finished torrent runs a program")
-    check(hooks.ntfy_token in preferences.get("autorun_program", ""), "  which notifies ntfy with its token")
+    program = preferences.get("autorun_program", "")
+    check(hooks.ntfy_token not in program, "  without ntfy's token in its arguments")
+    header_file = re.search(r"-H @(\S+)", program)
+    # As abc, the user qBittorrent runs it as.
+    header = docker("exec", "-u", "abc", name, "cat", header_file[1], check=False).stdout if header_file else ""
+    check(header == f"Authorization: Bearer {hooks.ntfy_token}\n", f"  but in a file it can read (found {header!r})")
+    mode = docker("exec", name, "stat", "-c", "%a", header_file[1], check=False).stdout.strip() if header_file else ""
+    check(mode == "600", f"  and nobody else can (mode {mode})")
     found = {category: entry.get("savePath") for category, entry in api(name, "torrents/categories").items()}
     check(found == library_categories(), f"each library has its category and folder (found {found})")
 
