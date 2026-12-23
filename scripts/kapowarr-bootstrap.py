@@ -157,6 +157,7 @@ def main():
 
     # Each step is guarded on its own: a Kapowarr version that renamed one
     # endpoint should not cost the stack the other two.
+    failed = 0
     for label, step in (
         ("root folder", configure_root_folders),
         ("settings", configure_settings),
@@ -164,17 +165,18 @@ def main():
         try:
             step(key)
         except Exception as e:
-            log(f"WARNING: {label} step failed: {e}")
+            log(f"ERROR: {label} step failed: {e}")
+            failed = 1
 
     if not (QB_USER and QB_PASS):
         log_debug("No qBittorrent login (qBittorrent not enabled?); skipping its client")
-        return 0
+        return failed
     try:
         configure_qbittorrent(key)
     except Exception as e:
         log(f"ERROR: external client step failed: {e} (Kapowarr also refuses while a download uses the client)")
-        return 1
-    return 0
+        failed = 1
+    return failed
 
 
 if __name__ == "__main__":

@@ -131,9 +131,9 @@ drop_backups() {
     BACKED_UP=""
 }
 
-# For a consumer that fails once others hold the new value: rolling back would
-# break those, so the rotation carries on and ends on a report naming it.
-# Usage: unfinished <what may not have the new credential> [command that repairs it]
+# For a step that fails once a consumer holds the new value: rolling back would
+# break that one, so the rotation carries on and ends on a report naming the step.
+# Usage: unfinished <what failed> [command that repairs it]
 unfinished() {
     UNFINISHED="$UNFINISHED
      - $1${2:+
@@ -142,8 +142,9 @@ unfinished() {
 
 end_rotation() {
     drop_backups
+    # Not "a consumer missed it": a hook also fails on a setting of its own.
     [ -z "$UNFINISHED" ] ||
-        die "$TARGET: rotated, but not everywhere; the new credential stays in place, do not restore the old one.$UNFINISHED"
+        die "$TARGET: rotated, but these steps failed (errors above); the new credential stays in place, do not restore the old one.$UNFINISHED"
     log "$TARGET: rotated and verified"
 }
 

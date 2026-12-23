@@ -1,37 +1,37 @@
 #!/usr/bin/env python3
-"""What scripts/kapowarr-bootstrap.py writes to Kapowarr's qBittorrent client.
-Kapowarr's API is a stand-in that records the writes; tests/kapowarr-contract.py
-runs the hook against the image."""
+"""What scripts/kapowarr-bootstrap.py writes to Kapowarr, and its exit status when
+Kapowarr refuses. Kapowarr's API is a stand-in that records the writes;
+tests/kapowarr-contract.py runs the hook against the image."""
 
 from testlib import check, finish, load_script
 
 bootstrap = load_script("kapowarr-bootstrap.py")
-bootstrap.log = lambda _msg: None
 wait_for_api_key = bootstrap.wait_for_api_key
 bootstrap.wait_for_api_key = lambda _n: "key"
-steps = []
-bootstrap.configure_root_folders = lambda _key: steps.append("root folders")
-bootstrap.configure_settings = lambda _key: steps.append("settings")
 
-CURRENT = {"id": 3, "title": "qBittorrent", "base_url": bootstrap.QB_BASE_URL, "username": "admin", "password": "qb"}
+CLIENT = {"id": 3, "title": "qBittorrent", "base_url": bootstrap.QB_BASE_URL, "username": "admin", "password": "qb"}
+# Kapowarr adds the trailing slash.
+FOLDERS = [{"folder": f"{folder}/"} for folder in bootstrap.ROOT_FOLDERS]
+CONFIGURED = {"/rootfolder": FOLDERS, "/settings": bootstrap.DESIRED_SETTINGS, "/externalclients": [CLIENT]}
+EMPTY = {"/rootfolder": [], "/settings": {}, "/externalclients": []}
 
 
-def run(clients, fail=False, password="qb"):
-    """main() against a stand-in for `call`: its status, and the writes it made."""
-    steps.clear()
-    writes = []
+def run(state, refused=(), password="qb"):
+    """main() against a Kapowarr in <state> that refuses writes to the <refused>
+    paths: its status, the writes it attempted and what it logged."""
+    writes, logged = [], []
 
     def call(method, path, params=None, body=None):
-        if fail:
-            raise OSError("connection refused")
-        if method == "GET" and path == "/externalclients":
-            return 200, {"result": clients}
+        if method == "GET":
+            return 200, {"result": state[path]}
         writes.append((method, path, body))
+        if path in refused:
+            raise OSError("HTTP Error 400: BAD REQUEST")
         return 200, {"result": {}}
 
-    bootstrap.call = call
+    bootstrap.call, bootstrap.log = call, logged.append
     bootstrap.QB_USER, bootstrap.QB_PASS = "admin", password
-    return bootstrap.main(), writes
+    return bootstrap.main(), writes, logged
 
 
 def requests(writes):
@@ -39,9 +39,10 @@ def requests(writes):
 
 
 def main():
-    _, writes = run([])
-    check(requests(writes) == [("POST", "/externalclients")], f"a start adds a missing client: {writes}")
-    added = writes[0][2]
+    rc, writes, _ = run(EMPTY)
+    every_write = [("POST", "/rootfolder")] * 2 + [("PUT", "/settings"), ("POST", "/externalclients")]
+    check(rc == 0 and requests(writes) == every_write, f"a first start configures everything: {writes}")
+    added = writes[-1][2]
     check(
         added["base_url"] == bootstrap.QB_BASE_URL and added["password"] == "qb",
         "the added client points at qBittorrent through gluetun, with the generated password",
@@ -51,27 +52,38 @@ def main():
         f"the added client carries the fields Kapowarr's API requires: {added}",
     )
 
-    _, writes = run([CURRENT])
-    check(writes == [], f"a start leaves a current client alone: {writes}")
+    rc, writes, logged = run(CONFIGURED)
+    check(rc == 0 and writes == [] and logged == [], f"a start leaves a configured Kapowarr alone: {writes} {logged}")
 
-    _, writes = run([{**CURRENT, "base_url": "http://localhost:8080"}])
+    _, writes, _ = run({**CONFIGURED, "/externalclients": [{**CLIENT, "base_url": "http://localhost:8080"}]})
     check(requests(writes) == [("PUT", "/externalclients/3")], f"a start converges the client's URL: {writes}")
 
-    rc, writes = run([CURRENT], password="rotated")
+    rc, writes, _ = run(CONFIGURED, password="rotated")
     check(rc == 0, "a Kapowarr that takes the password succeeds")
     check(requests(writes) == [("PUT", "/externalclients/3")], f"a start converges a rotated password: {writes}")
     rewritten = writes[0][2]
     check(rewritten["password"] == "rotated" and rewritten["enabled"] is True, "  with every field the PUT requires")
 
-    rc, writes = run([], password="")
+    rc, writes, _ = run({**CONFIGURED, "/externalclients": []}, password="")
     check(rc == 0 and writes == [], f"without qBittorrent's password, no client is added: {writes}")
 
-    rc, _ = run([CURRENT], fail=True)
-    check(rc == 1, "a Kapowarr that refuses the client fails the hook, which rotate-secret.sh reports")
-    check(steps == ["root folders", "settings"], f"  once its other steps have run: {steps}")
+    for path, step in (
+        ("/rootfolder", "root folder"),
+        ("/settings", "settings"),
+        ("/externalclients", "external client"),
+    ):
+        rc, writes, logged = run(EMPTY, refused=[path])
+        check(rc == 1, f"a Kapowarr that refuses the {step} fails the hook")
+        attempted = {written for _, written, _ in writes}
+        check(attempted == set(EMPTY), f"  once every step has run: {writes}")
+        errors = [line for line in logged if line.startswith("ERROR: ")]
+        check(len(errors) == 1 and f"{step} step" in errors[0], f"  naming the step: {logged}")
+
+    rc, _, _ = run(EMPTY, refused=["/settings"], password="")
+    check(rc == 1, "a refused setting fails the hook without qBittorrent too")
 
     bootstrap.wait_for_api_key = lambda _n: None
-    rc, writes = run([CURRENT], password="rotated")
+    rc, writes, _ = run(EMPTY)
     check(rc == 1 and writes == [], f"so does a Kapowarr that gives no API key: {writes}")
 
     sleeps = []
