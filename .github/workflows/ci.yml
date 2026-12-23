@@ -662,7 +662,7 @@ jobs:
         timeout-minutes: 6
         run: python3 tests/prometheus-targets.py
 
-      - name: Check Beszel's hub sees its agent and offers Authelia
+      - name: Check Beszel's hub sees its agent and notifies through ntfy
         if: matrix.group != 'assistant'
         timeout-minutes: 3
         run: python3 tests/beszel-hub.py
