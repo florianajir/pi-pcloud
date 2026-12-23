@@ -112,21 +112,22 @@ const MAX_CONTACTS = 25;
 // How the calendar tools speak of the account they act with.
 const PERSON = {
   holder: "the person",
-  calendars: "their own and those shared with them, such as a family calendar",
+  scope: "their own and those shared with them, such as a family calendar",
   target: "their default calendar, or one they name, such as a family calendar shared with them",
 };
 const FAMILY_ROOM = {
   holder: "the family room",
-  calendars: "the Family calendar, which every member has in their own Nextcloud, and those a member chose to share with the room",
+  scope: "the Family calendar, which every member has in their own Nextcloud, and those a member chose to share with the room",
   target: "the Family calendar by default, or one a member shares with the room",
 };
 
 function accountFor(config, agentId, toolName) {
-  const user = config?.accounts?.[agentId];
-  const roomUser = CALENDAR_TOOLS.has(toolName) ? config?.calendarAccounts?.[agentId] : undefined;
-  if (!(user || roomUser) || !config.tokenDir) return null;
+  const roomUser = config?.calendarAccounts?.[agentId];
+  if (roomUser && !Object.hasOwn(CALENDAR_TOOLS, toolName)) return null;
+  const user = roomUser ?? config?.accounts?.[agentId];
+  if (!user || !config.tokenDir) return null;
   const secretFile = path.join(config.tokenDir, agentId);
-  return existsSync(secretFile) ? { user: user || roomUser, secretFile, wording: user ? PERSON : FAMILY_ROOM } : null;
+  return existsSync(secretFile) ? { user, secretFile, wording: roomUser ? FAMILY_ROOM : PERSON } : null;
 }
 
 function remoteSegments(value) {
@@ -602,7 +603,7 @@ function boundedListing(head, entries, { max, none, narrower }) {
 }
 
 function eventsTool({ config, account }) {
-  const { holder, calendars: scope } = account.wording;
+  const { holder, scope } = account.wording;
   return {
     name: "calendar_events",
     label: "Calendar events",
@@ -668,27 +669,27 @@ function eventsTool({ config, account }) {
 
 // A shared calendar is named by its owner: its name reaches the model only
 // inside the untrusted-content envelope.
-async function calendarRefusal(problem, calendars, holder) {
+async function calendarRefusal(problem, calendars) {
   const names = calendars.filter((calendar) => calendar.writable).map((calendar) => clip(calendar.name, MAX_FIELD_SHOWN));
   const choices = names.length ? `\n${await wrapUntrusted(names.join("\n"), "Nextcloud calendars")}` : " none.";
-  return new Error(`${problem} Nothing was added. The calendars ${holder} can add events to:${choices}`);
+  return new Error(`${problem} Nothing was added. The calendars open to new events:${choices}`);
 }
 
-async function pickCalendar(calendars, wanted, holder) {
+async function pickCalendar(calendars, wanted) {
   if (!wanted) {
     const writable = calendars.filter((candidate) => candidate.writable);
     const calendar = writable.find((candidate) => candidate.isDefault) ?? writable[0];
-    if (!calendar) throw await calendarRefusal("There is no calendar to add an event to.", calendars, holder);
+    if (!calendar) throw await calendarRefusal("There is no calendar to add an event to.", calendars);
     return calendar;
   }
   const key = folded(wanted);
   const exact = calendars.filter((calendar) => folded(calendar.name) === key);
   const matches = exact.length ? exact : calendars.filter((calendar) => folded(calendar.name).includes(key));
   if (matches.length !== 1) {
-    throw await calendarRefusal(`${matches.length ? "Several" : "No"} calendars match "${wanted}".`, calendars, holder);
+    throw await calendarRefusal(`${matches.length ? "Several" : "No"} calendars match "${wanted}".`, calendars);
   }
   if (!matches[0].writable) {
-    throw await calendarRefusal(`The calendar matching "${wanted}" is read-only for ${holder}.`, calendars, holder);
+    throw await calendarRefusal(`The calendar matching "${wanted}" is read-only.`, calendars);
   }
   return matches[0];
 }
@@ -714,7 +715,7 @@ function addEventTool({ config, account }) {
         notes: { type: "string", description: "Details worth keeping, if any." },
         calendar: {
           type: "string",
-          description: `A calendar's name as calendar_events gives it. Default: ${holder}'s default calendar.`,
+          description: "A calendar's name as calendar_events gives it, if not the default one.",
         },
       },
       required: ["title", "start"],
@@ -730,7 +731,7 @@ function addEventTool({ config, account }) {
 
       const nextcloud = await Nextcloud.open(config, account);
       const wanted = String(params?.calendar ?? "").trim();
-      const calendar = await pickCalendar(await nextcloud.calendars(), wanted, holder);
+      const calendar = await pickCalendar(await nextcloud.calendars(), wanted);
       const uid = randomUUID();
       const location = String(params?.location ?? "").trim().slice(0, MAX_TITLE_CHARS);
       const notes = String(params?.notes ?? "").trim().slice(0, MAX_NOTES_CHARS);
@@ -740,7 +741,7 @@ function addEventTool({ config, account }) {
         ? { allDay: false, start: zonedEpoch(timeZone, start.day, start.time), end: zonedEpoch(timeZone, end.day, end.time) }
         : { allDay: true, startDay: start.day, endDay: shiftDay(end.day, 1) };
       const clock = start.time ? ` (${timeZone})` : "";
-      const where = wanted ? `the calendar matching "${wanted}"` : `${holder}'s default calendar`;
+      const where = wanted ? `the calendar matching "${wanted}"` : "the default calendar";
       return textResult(`Added "${title}" to ${where}: ${when(added, timeZone)}${clock}.`, {
         calendar: calendar.name,
         url,
@@ -901,14 +902,13 @@ function contactsTool({ config, account }) {
   };
 }
 
-const CALENDAR_TOOLS = new Set(["calendar_events", "calendar_add_event"]);
+const CALENDAR_TOOLS = { calendar_events: eventsTool, calendar_add_event: addEventTool };
 const TOOLS = {
   nextcloud_search: searchTool,
   nextcloud_list: listTool,
   nextcloud_fetch: fetchTool,
   nextcloud_save: saveTool,
-  calendar_events: eventsTool,
-  calendar_add_event: addEventTool,
+  ...CALENDAR_TOOLS,
   contacts_search: contactsTool,
 };
 

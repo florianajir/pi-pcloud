@@ -38,6 +38,7 @@ import json
 import secrets
 
 from pilib import (
+    FAMILY_AGENT,
     FAMILY_NEXTCLOUD_ACCOUNT,
     OPENCLAW_STATE_DIR,
     PROJECT_DIR,
@@ -63,8 +64,7 @@ NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
 PAPERLESS_TOKENS = "/run/paperless-tokens"
 PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
-# The family room's agent and the room openclaw-bootstrap.py created for it.
-FAMILY_AGENT = "family"
+# The room openclaw-bootstrap.py created for the family's agent.
 FAMILY_ROOM_FILE = "family-room.json"
 FAMILY_WORKSPACE = f"{OPENCLAW_STATE_DIR}/workspaces/{FAMILY_AGENT}"
 # LLDAP's admin group, which openclaw-bootstrap.py caches beside people.json.

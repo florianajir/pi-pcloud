@@ -659,6 +659,8 @@ def assistant_people() -> list:
 
 # The assistant's own Matrix account, which openclaw-bootstrap.py creates.
 ASSISTANT_BOT_LOCALPART = "assistant"
+# The family room's agent; openclaw-bootstrap.py keeps people off this id.
+FAMILY_AGENT = "family"
 # The Nextcloud account of the family room's agent, which openclaw-bootstrap.py
 # creates. A person's account id is their email, so no person can hold it.
 FAMILY_NEXTCLOUD_ACCOUNT = "family-assistant"

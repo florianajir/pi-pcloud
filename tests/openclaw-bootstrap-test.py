@@ -42,7 +42,7 @@ def run_main(reindex_status, calendar_ready=True):
             "fix_ownership": lambda _path: None,
             "ensure_household_rules": step("rules"),
             "ensure_nextcloud_app_passwords": step("nextcloud"),
-            "ensure_family_calendar": lambda _people: steps.append("calendar") or calendar_ready,
+            "ensure_family_calendar": step("calendar", calendar_ready),
             "ensure_assistant_rooms": step("rooms"),
             **{
                 name: lambda *_args: False
@@ -53,6 +53,7 @@ def run_main(reindex_status, calendar_ready=True):
         for name, stub in stubs.items():
             setattr(bootstrap, name, stub)
         bootstrap.pilib.wait_for_container = bootstrap.pilib.wait_for_health = lambda *_args: True
+        bootstrap.pilib.container_is_running = lambda _name: True
         status, _ = exit_and_stderr(bootstrap.main)
         return status, steps, (Path(work) / bootstrap.MEMORY_SCOPE_FILE).exists()
 
@@ -93,16 +94,12 @@ class FakeNextcloud:
 
 
 def check_family_calendar():
-    def person(name, email):
-        return {"id": name, "agent": name, "email": email}
-
-    everyone = [
-        person("alice", "alice@example.com"),
-        person("bob", "bob@example.com"),
-        person("carol", "carol@example.com"),
-        person("newcomer", "newcomer@example.com"),
-        person("deleted", "deleted@example.com"),
-    ]
+    # Its own copy: run_main() stubs the function tested here.
+    bootstrap = load_script("openclaw-bootstrap.py")
+    alice, bob, carol, newcomer, deleted = (
+        {"id": name, "agent": name, "email": f"{name}@example.com"}
+        for name in ("alice", "bob", "carol", "newcomer", "deleted")
+    )
     with tempfile.TemporaryDirectory() as work:
         secrets = Path(work) / "secrets"
         secrets.mkdir()
@@ -113,7 +110,6 @@ def check_family_calendar():
         nextcloud = FakeNextcloud()
         bootstrap.data_dir = lambda: Path(work)
         bootstrap.assistant_secret_dir = lambda _plugin: secrets
-        bootstrap.pilib.container_is_running = lambda _name: True
         bootstrap.family_calendar = nextcloud
 
         def run(people):
@@ -121,30 +117,29 @@ def check_family_calendar():
             return bootstrap.ensure_family_calendar(people), list(nextcloud.writes)
 
         both = {"alice@example.com": True, "bob@example.com": True}
-        result = run(everyone[:2] + everyone[3:4])
+        result = run([alice, bob, newcomer])
         check(result == (True, ["MKCALENDAR", "POST"]), f"the calendar is created, then shared: {result}")
         check(nextcloud.shares == both, f"with everyone who has a Nextcloud account: {nextcloud.shares}")
-        result = run(everyone[:2])
+        result = run([alice, bob])
         check(result == (True, []), f"a second run writes nothing: {result}")
         nextcloud.shares["bob@example.com"] = False
-        run(everyone[:2])
+        run([alice, bob])
         check(nextcloud.shares == both, f"a read-only share is made writable again: {nextcloud.shares}")
         nextcloud.shares["Carol@example.com"] = True
-        result = run(everyone[:3])
+        result = run([alice, bob, carol])
         check(result == (True, []), f"an account spelled in another case is left alone: {result}")
-        run(everyone[1:3])
+        run([bob, carol])
         check("alice@example.com" not in nextcloud.shares, f"someone gone from LLDAP loses it: {nextcloud.shares}")
-        result = run(everyone[1:3] + everyone[4:])
+        result = run([bob, carol, deleted])
         check(result == (True, ["POST"]), f"an account Nextcloud no longer has does not fail the run: {result}")
         result = run([])
         check(result == (True, []), f"an empty people list unshares nothing: {result}")
         (secrets / "family").write_text("revoked", encoding="utf-8")
-        result = run(everyone)
+        result = run([alice, bob])
         check(result == (False, []), f"a refused app password is reported: {result}")
 
 
 def main():
-    # First: run_main() replaces the function it tests.
     check_family_calendar()
     everything = ["stop", "reindex", "docker start", "rules", "nextcloud", "calendar", "rooms"]
     status, steps, recorded = run_main(reindex_status=0)

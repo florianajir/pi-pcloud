@@ -314,7 +314,7 @@ Each person's agent works in that person's own Nextcloud through this stack's pl
 
 #### The Family calendar
 
-The bootstrap creates a Nextcloud account for the family room's agent, `family-assistant` ("Family assistant"), and a **Family** calendar in it, shared read-write with every person in LLDAP who has signed in to Nextcloud. It appears in their Nextcloud and in the CalDAV apps synced with it, where it is named "Family (Family assistant)", and their own assistant sees it like any shared calendar. The room's agent gets `calendar_events` and `calendar_add_event` on that account, not the file or contact tools.
+The bootstrap creates a Nextcloud account for the family room's agent, `family-assistant` ("Family assistant"), and a **Family** calendar in it, shared read-write with every person in LLDAP who has signed in to Nextcloud. It appears in their Nextcloud and in the CalDAV apps synced with it, where it is named "Family (Family assistant)", and their own assistant sees it like any shared calendar.
 
 - **Why an account of its own.** The room reads every reply, and its memory is shared: with the members' app passwords, anyone in the room could ask what another member has planned, and each password opens a whole Nextcloud.
 - **The sharing follows LLDAP**, at every start: a new person gets the calendar once they have signed in to Nextcloud, and someone removed from LLDAP loses it, since their Nextcloud sessions and app passwords outlive the account. Events they added stay. A member who removes the calendar from their list gets it back at the next start.

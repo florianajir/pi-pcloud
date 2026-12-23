@@ -124,16 +124,18 @@ const added = {
 };
 const defaultCalendar = added.summer.details?.calendar ?? "";
 const personal = added.summer.details?.url;
+if (!personal) {
+  console.log(`no calendar: an event could not be added\n${JSON.stringify(added, null, 2)}`);
+  process.exit(1);
+}
 const swimming = { title: "CI swimming", start: "20300304T170000Z", end: "20300304T180000Z", extra: "RRULE:FREQ=WEEKLY;COUNT=3" };
-const weekly = personal ? await putEvent(personal, swimming) : 0;
+const weekly = await putEvent(personal, swimming);
 const hours = { start: "20300512T080000Z", end: "20300512T090000Z" };
-const classified = personal
-  ? [
-      await putEvent(personal, { ...hours, title: "CI secret", extra: "CLASS:PRIVATE" }),
-      await putEvent(personal, { ...hours, title: "CI doctor", extra: "CLASS:CONFIDENTIAL" }),
-    ]
-  : [];
-const summerIcs = added.summer.details?.url ? await stored(added.summer.details.url) : "";
+const classified = [
+  await putEvent(personal, { ...hours, title: "CI secret", extra: "CLASS:PRIVATE" }),
+  await putEvent(personal, { ...hours, title: "CI doctor", extra: "CLASS:CONFIDENTIAL" }),
+];
+const summerIcs = await stored(personal);
 const { vtimezone } = await import(ICALENDAR);
 const rules = (zone) => vtimezone(zone, 2030).filter((line) => line.startsWith("RRULE:"));
 const read = {
@@ -151,7 +153,7 @@ const family = {
   addedByMember: await call(paris, "calendar_add_event", { title: "CI school fair", start: "2030-05-11 10:00", calendar: "Family" }),
   seenByMember: await call(paris, "calendar_events", { from: "2030-05-10", days: "1" }),
   seenByRoom: await call(paris, "calendar_events", { from: "2030-05-10", days: "3" }, room),
-  shared: personal ? await shareWithRoom(personal) : 0,
+  shared: await shareWithRoom(personal),
   seenOnceShared: await call(paris, "calendar_events", { from: "2030-05-10", days: "3" }, room),
 };
 const offeredToRoom = JSON.parse(readFileSync(MANIFEST, "utf8")).contracts.tools.filter((name) => paris(room, name));
