@@ -308,7 +308,9 @@ docker compose logs -f <service>   # one service
 journalctl -t pi-traefik           # same lines, survives container recreation
 ```
 
-The journal is persistent and capped at 1 GB: `make install-system` installs `config/journald/pi-pcloud.conf` as `/etc/systemd/journald.conf.d/pi-pcloud.conf`, overriding Raspberry Pi OS's RAM-only default, which this stack fills in about a day and a half. Once the cap is reached the oldest entries go first; `journalctl --disk-usage` shows what is held.
+The journal is persistent and capped at 1 GB: `make install-system` installs `config/journald/pi-pcloud.conf` as `/etc/systemd/journald.conf.d/pi-pcloud.conf`, overriding Raspberry Pi OS's RAM-only default, which this stack fills in about a day and a half. Once the cap is reached the oldest entries go first; `journalctl --disk-usage` shows what is held. `docker logs` and `docker compose logs` read only the current container: after an update, the previous one's lines are under `journalctl -t`.
+
+`socket-proxy` logs from `notice` up, so neither the requests it serves nor those it refuses are recorded: at its default level, Traefik re-inspecting every container on each start or stop writes half of the journal's lines.
 
 Traefik also writes a JSON access log to the journal, one object per request with `ClientAddr`, `RequestHost`, `RouterName` and `DownstreamStatus`. It is the only record of a request a middleware rejected before any backend, which makes an allowlist 403 attributable ([Troubleshooting → Access](TROUBLESHOOTING.md#access)), and the chattiest log source if the cap starts biting:
 

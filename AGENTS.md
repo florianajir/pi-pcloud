@@ -4,6 +4,8 @@ Pi Pcloud is a self-hosted personal cloud for the Raspberry Pi (arm64): Nextclou
 
 A systemd unit runs `scripts/stack-up.sh`, which wraps `docker compose up` between the pre-start and post-start hooks listed in `scripts/run-hooks.sh`; `make update` and CI run the same sequence. `make lint` and `make test` run CI's static checks and test suites without touching the running stack: run both before proposing a change. CI also validates the Compose files, checks new images for arm64, boots the stack, and runs `make openclaw-check` when OpenClaw's config or image changes.
 
+Container logs go to journald: `docker logs` shows only the current container, `journalctl -t pi-<service>` also the ones an update replaced.
+
 ## Ground rules
 
 - **Secrets never reach your output.** Never read, edit or print `.env`, any `*.env` file, a `secrets/` directory, `data/`, or a rendered config that holds credentials (Backrest's `config.json`, Headscale's and Headplane's `config.yaml`, the VPN profile), and never log a password, token or key. [Secrets](#secrets) describes the guard and how to work with it.
