@@ -192,7 +192,9 @@ the service its file from `postgres_role_password_dir` (that one file mounted al
 
 Reuse the shared `redis` (valkey) for cache/sessions instead of a new container.
 Point the service at host `redis` and make sure both containers share an internal
-network — add it to `redis`'s `networks` list if none matches.
+network — add it to `redis`'s `networks` list if none matches. Depend on `redis`
+being healthy: `make rotate-secret TARGET=redis-auth` recreates the services that do.
+A pre-start hook that copies the password carries `@redis-auth` (step 10).
 
 ## Language models (agentgateway)
 
@@ -208,11 +210,9 @@ under `llm.policies.apiKey.keys` in `config/agentgateway/config.yaml`.
 
 For services that can push notifications, add one line to `NTFY_PUBLISHERS` in
 `scripts/ntfy-pre-start.sh`: the account, the topic matching the alert class
-(monitoring / downloads / security / watches), the hooks that hand the credential
-over, and a token label if the service signs in with a token rather than a
-password. That line is the account, its access rule, and its place in
-`make rotate-secret TARGET=ntfy`, which re-runs the hooks it names and recreates
-the services loading an env file that changed. Its hook reads
+(monitoring / downloads / security / watches), and a token label if the service
+signs in with a token rather than a password. That line is the account and its
+access rule. A hook that hands the credential over carries `@ntfy` (step 10) and reads
 `NTFY_<SERVICE>_PASSWORD` (or `_TOKEN`) and `NTFY_<SERVICE>_TOPIC` from
 `config/ntfy/ntfy.env`; a service that takes them from its environment instead
 loads the file whole:
@@ -271,7 +271,12 @@ disable` and `make config` run its entries gated on the services they toggle,
 in the same order. A core service's hook that writes something for every
 optional service carries `@enable` in its gate when an enabled service reads it
 at start (an OIDC client secret), `@change` when it follows any enable or
-disable (a widget key, a monitor).
+disable (a widget key, a monitor). A hook that copies a credential
+`make rotate-secret` rotates, to where a service reads it, carries `@<target>`
+beside its service (`shelfmark,@ntfy,@qbittorrent:shelfmark-pre-start.sh`): the
+rotation re-runs it, then recreates the services loading an env file that changed.
+`tests/compose-invariants.py` reports a missing mark; for a credential new to
+rotation, add how a hook names it to `CREDENTIAL_READS` there.
 
 The `<service>-` prefix is not cosmetic: `scripts/changed-services.sh` reads it
 to decide which containers `make update` has to recreate when a pull rewrites

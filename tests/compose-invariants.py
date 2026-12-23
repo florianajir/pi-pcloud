@@ -138,9 +138,27 @@ DEPENDABOT_DEFAULT_REGISTRIES = {"docker.io", "ghcr.io", "lscr.io"}
 # gitignored DATA_LOCATION default, neither of which can hold a build context.
 SKIP_DIRS = {".git", "data", "node_modules", "__pycache__"}
 
-# The words a run-hooks.sh gate may carry besides profiles: the shared hooks
-# scripts/services.sh runs on an enable or on any change.
+# The words a run-hooks.sh gate may carry besides profiles and rotate-secret.sh's
+# targets: the shared hooks scripts/services.sh runs on an enable or on any change.
 HOOK_MARKS = {"@enable", "@change"}
+
+# How a hook's source names each credential it can copy, by rotate-secret.sh target.
+CREDENTIAL_READS = {
+    "backrest-auth": r"BACKREST_AUTH_PASSWORD",
+    "ntfy": r"NTFY_\w+_(?:PASSWORD|TOKEN)\b",
+    "postgres-roles": r"postgres_role_password_dir|render_postgres_url|postgres-secrets",
+    "qbittorrent": r"QBITTORRENT_PASSWORD",
+    "redis-auth": r"redis[_-]password",
+    "s3-keys": r"S3_SECRET_ACCESS_KEY",
+}
+
+# Hooks that read a credential without its mark, by (script, target).
+UNMARKED_READERS = {
+    ("backrest-pre-start.sh", "s3-keys"): "the target patches config.json itself",
+    ("lidarr-bootstrap.py", "qbittorrent"): "the target updates Lidarr's client through its API",
+    ("postgres-bootstrap.sh", "postgres-roles"): "the target alters the roles itself",
+    ("prowlarr-bootstrap.sh", "qbittorrent"): "the target updates Prowlarr's client through its API",
+}
 
 def yaml_files(base):
     """Every YAML file directly in one directory, both spellings of the suffix.
@@ -880,6 +898,41 @@ def recreate_mapping_gaps(repo_dir, services):
     return messages
 
 
+def rotation_targets(repo_dir):
+    """rotate-secret.sh's targets, each with the hooks it runs by name."""
+    source = Path(repo_dir, "scripts/rotate-secret.sh").read_text()
+    targets = {}
+    for target in re.findall(r"^  ([a-z][a-z0-9-]*)  ", source, re.M):
+        body = re.search(rf"^rotate_{target.replace('-', '_')}\(\) \{{\n(.*?)^\}}", source, re.M | re.S)
+        targets[target] = set(re.findall(r"run_script (\S+)", body.group(1))) if body else set()
+    return targets
+
+
+def rotation_mark_gaps(repo_dir):
+    """Every hook that reads a rotated credential carries its target's mark.
+
+    Without it a rotation leaves that hook's copy on the old value, and nothing
+    says so until the consumer is refused. A `.sh` entry may only wrap the `.py`
+    of the same name, so both are read.
+    """
+    messages = []
+    source = Path(repo_dir, "scripts/run-hooks.sh").read_text()
+    targets = rotation_targets(repo_dir)
+    for gate, script in re.findall(r"^(?:([a-z0-9,@-]+):)?([a-z0-9-]+\.(?:sh|py))$", source, re.M):
+        path = Path(repo_dir, "scripts", script)
+        code = "".join(
+            re.sub(r"^\s*#.*$", "", source_file.read_text(), flags=re.M)
+            for source_file in (path.with_suffix(".sh"), path.with_suffix(".py"))
+            if source_file.is_file()
+        )
+        for target, pattern in CREDENTIAL_READS.items():
+            if f"@{target}" in gate.split(",") or script in targets.get(target, ()):
+                continue
+            if re.search(pattern, code) and (script, target) not in UNMARKED_READERS:
+                messages.append(f"{script} reads the {target} credential: its run-hooks.sh gate must carry @{target}")
+    return messages
+
+
 def gate_gaps(repo_dir, services):
     """Every gate names each profile that starts its service, and only profiles.
 
@@ -891,15 +944,16 @@ def gate_gaps(repo_dir, services):
     profile carries is a typo that skips it everywhere. A run-hooks.sh entry is
     for the service its script is named after (the longest prefix), a unit for
     the services its gate names; an unknown @ word drops a hook from every
-    enable and change.
+    enable, change and rotation.
     """
     messages = []
     gates = []
     source = Path(repo_dir, "scripts/run-hooks.sh").read_text()
+    marks = HOOK_MARKS | {f"@{target}" for target in rotation_targets(repo_dir)}
     for gate, script in re.findall(r"^([a-z0-9,@-]+):([a-z0-9-]+\.(?:sh|py))$", source, re.M):
         words = gate.split(",")
-        for mark in sorted({word for word in words if word.startswith("@")} - HOOK_MARKS):
-            messages.append(f"{script} gates on {mark}, which is not one of {', '.join(sorted(HOOK_MARKS))}")
+        for mark in sorted({word for word in words if word.startswith("@")} - marks):
+            messages.append(f"{script} gates on {mark}, which is not one of {', '.join(sorted(marks))}")
         profiles = [word for word in words if not word.startswith("@")]
         owners = [name for name in services if script.startswith(f"{name}-")]
         gates.append((script, profiles, [max(owners, key=len)] if owners and profiles else []))
@@ -1037,7 +1091,7 @@ def main():
     for message in recreate_mapping_gaps(repo_dir, services):
         report("RECREATE", message)
 
-    for message in gate_gaps(repo_dir, services):
+    for message in [*gate_gaps(repo_dir, services), *rotation_mark_gaps(repo_dir)]:
         report("GATE", message)
 
     for message in script_image_pins(repo_dir, services):

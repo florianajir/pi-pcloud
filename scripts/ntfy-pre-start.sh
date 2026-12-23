@@ -7,7 +7,7 @@ OUTPUT_FILE="${PROJECT_DIR}/config/ntfy/ntfy.env"
 # Built by compose from config/backrest/Dockerfile, which installs apache2-utils.
 BCRYPT_IMAGE="${BCRYPT_IMAGE:-pi-backrest:local}"
 
-# Every account that publishes to ntfy, as <user>|<topic>|<hooks>|<token label>.
+# Every account that publishes to ntfy, as <user>|<topic>|<token label>.
 # Each user gets a password, its bcrypt hash and write access to its topic only,
 # which its scripts read as NTFY_<USER>_TOPIC.
 #
@@ -18,24 +18,23 @@ BCRYPT_IMAGE="${BCRYPT_IMAGE:-pi-backrest:local}"
 #   security   - failed logins and regulation bans
 #   watches    - a watched page changed: a price drop at any hour is not a
 #                service that broke
-# <hooks> names the run-hooks.sh scripts, comma-separated, that copy the
-# credential where its publisher reads it (its database, its API, an env file of
-# its own): rotate-secret.sh re-runs exactly those after a rotation, and
-# recreates the services loading a changed env file. A <token label> also
-# gives the user an access token, for a publisher that signs in with one -
-# Shelfmark's and changedetection.io's travel in an Apprise URL's userinfo,
-# where base64 would need percent-encoding.
+# A <token label> also gives the user an access token, for a publisher that signs
+# in with one - Shelfmark's and changedetection.io's travel in an Apprise URL's
+# userinfo, where base64 would need percent-encoding.
+#
+# A hook that copies the credential where its publisher reads it (its database,
+# its API, an env file of its own) is marked @ntfy in run-hooks.sh.
 NTFY_PUBLISHERS='
-backrest|monitoring||
-beszel|monitoring|beszel-agent-bootstrap.py|
-dockhand|monitoring|dockhand-oidc-bootstrap.sh|
-uptime-kuma|monitoring|uptime-kuma-bootstrap.sh|Uptime Kuma notification token
-prowlarr|downloads|prowlarr-bootstrap.sh|
-qbittorrent|downloads|qbittorrent-bootstrap.sh|qBittorrent download notifications
-authelia|security||
-shelfmark|downloads|shelfmark-pre-start.sh|Shelfmark download notifications
-changedetection|watches|changedetection-bootstrap.sh|changedetection.io page-change notifications
-update-check|monitoring||
+backrest|monitoring|
+beszel|monitoring|
+dockhand|monitoring|
+uptime-kuma|monitoring|Uptime Kuma notification token
+prowlarr|downloads|
+qbittorrent|downloads|qBittorrent download notifications
+authelia|security|
+shelfmark|downloads|Shelfmark download notifications
+changedetection|watches|changedetection.io page-change notifications
+update-check|monitoring|
 '
 
 # uptime-kuma -> UPTIME_KUMA, the stem of the user's keys.
@@ -48,7 +47,7 @@ key_of() {
 read_publishers() {
     local user="" topic="" label="" key=""
     PUBLISHERS=""
-    while IFS='|' read -r user topic _ label; do
+    while IFS='|' read -r user topic label; do
         [ -n "$user" ] || continue
         key="$(key_of "$user")"
         PUBLISHERS="${PUBLISHERS:+$PUBLISHERS }$user:$key"

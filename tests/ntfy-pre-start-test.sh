@@ -63,10 +63,10 @@ value_of() {
 # The credential keys the NTFY_PUBLISHERS table asks for, read out of the hook.
 expected_keys() {
     sed -n "/^NTFY_PUBLISHERS='/,/^'/p" "$WORK/scripts/ntfy-pre-start.sh" |
-        awk -F'|' 'NF == 4 {
+        awk -F'|' 'NF == 3 {
             key = toupper($1); gsub("-", "_", key)
             print "NTFY_" key "_PASSWORD"; print "NTFY_" key "_HASH"
-            if ($4 != "") print "NTFY_" key "_TOKEN"
+            if ($3 != "") print "NTFY_" key "_TOKEN"
         }' | sort
 }
 

@@ -15,9 +15,10 @@
 #   - S3 keys rotated for Backrest, Beszel's PocketBase settings left behind:
 #     its nightly database backup would have failed silently.
 #
-# So each target below states its source of truth, its consumers, and a check
-# that proves the rotation reached them. --check runs those checks alone, which
-# also catches drift that no rotation caused.
+# So each target below states its source of truth and a check that proves the
+# rotation reached its consumers, which it finds where they are declared instead
+# of naming them (see Consumers). --check runs those checks alone, which also
+# catches drift that no rotation caused.
 #
 # Usage: sh scripts/rotate-secret.sh <target> [--yes] [--check]
 #        sh scripts/rotate-secret.sh --list
@@ -65,7 +66,7 @@ Targets:
   qbittorrent     qBittorrent's WebUI password   -> qbittorrent.env, qBittorrent, Shelfmark,
                                                     Prowlarr, Lidarr, Kapowarr, Homepage's copy
   redis-auth      the shared Redis password      -> the secrets dir, valkey's included
-                                                    conf, authelia + immich + nextcloud
+                                                    conf, every service using Redis
   postgres-roles  Postgres roles with a password -> the secrets dir, each role and
                   of their own (vaultwarden)        the service named after it
 
@@ -140,6 +141,70 @@ confirm() {
 
 fingerprint() {
     printf '%s' "$1" | sha256sum | cut -c1-12
+}
+
+# --- Consumers ----------------------------------------------------------------
+#
+# Read where they are declared, so a new consumer needs no change here: the hooks
+# that copy a credential carry its target's mark in run-hooks.sh, and the services
+# that load an env file or depend on Redis come from the compose render.
+
+run_pre_start_consumers() {
+    run_script run-hooks.sh pre-start blocking --only "@$TARGET" >/dev/null ||
+        fail "a pre-start hook that copies the credential failed"
+}
+
+# Only warns: these hooks also fail on what the rotation did not touch (a
+# Headscale key), and what they configure is a database no backup here restores.
+run_post_start_consumers() {
+    _failed="$(run_script run-hooks.sh post-start keep-going --only "@$TARGET")" ||
+        log_warn "${_failed:-a post-start hook} failed; what it configures may still hold the old credential"
+}
+
+# --no-env-resolution keeps the env files' paths, which compose otherwise inlines.
+compose_render() {
+    compose config --format json --no-env-resolution 2>/dev/null
+}
+
+# Every enabled service with each env file it loads, as "<service> <path>".
+env_file_loads() {
+    compose_render | jq -r '.services // {} | to_entries[] | .key as $name
+        | (.value.env_file // [])[] | (.path? // .) | "\($name) \(.)"'
+}
+
+# Every enabled service that depends on <service>, on one line.
+dependents_of() {
+    compose_render | jq -r --arg on "$1" '[.services // {} | to_entries[]
+        | select(.value.depends_on // {} | has($on)) | .key] | join(" ")'
+}
+
+# Every env file an enabled service loads: a pre-start consumer may copy the
+# credential into any of them, and a failure has to put them all back.
+backup_env_files() {
+    _loaded="$(env_file_loads | cut -d' ' -f2- | sort -u)"
+    [ -n "$_loaded" ] || die "the compose render shows no service loading an env file"
+    for _own in $_loaded; do
+        backup_path "$_own"
+    done
+}
+
+# The backed-up files whose content no longer matches their backup.
+changed_since_backup() {
+    printf '%s' "$BACKED_UP" | while IFS= read -r _cf; do
+        [ -n "$_cf" ] || continue
+        cmp -s "$_cf" "${_cf}${BACKUP_SUFFIX}" || printf '%s\n' "$_cf"
+    done
+}
+
+# Only the services loading a changed env file, from the images already there: a
+# rotation must not apply a pending image or spec change elsewhere.
+recreate_env_file_readers() {
+    _recreate="$(env_file_loads | CHANGED="$(changed_since_backup)" awk '
+        BEGIN { n = split(ENVIRON["CHANGED"], files, "\n"); for (i = 1; i <= n; i++) hit[files[i]] = 1 }
+        hit[$2] && !seen[$1]++ { print $1 }')"
+    # shellcheck disable=SC2086  # deliberate word splitting into a service list
+    recreate_enabled --no-deps --pull=never $_recreate ||
+        fail "could not recreate the services that read the credential: $_recreate"
 }
 
 # --- Backrest -----------------------------------------------------------------
@@ -292,10 +357,7 @@ rotate_backrest_auth() {
     run_script backrest-pre-start.sh >/dev/null || fail "backrest-pre-start.sh failed"
     recreate_enabled backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || fail "backrest did not become healthy"
-    # Not fatal: the hook also fails on unrelated widgets (a Headscale key), while
-    # backrest already runs on the new password. The check below is the gate.
-    run_script homepage-widgets-bootstrap.sh >/dev/null ||
-        log_warn "homepage-widgets-bootstrap.sh reported a failure; checking Homepage's Backrest copy"
+    run_post_start_consumers
     check_backrest_auth || fail "Homepage's copy still disagrees after the bootstrap"
 }
 
@@ -429,13 +491,7 @@ INNEREOF
     recreate_enabled backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
 
-    # Beszel keeps its own copy for its nightly database backup, and reads it
-    # from nowhere else - this is the consumer that failed silently.
-    if container_is_running pi-beszel; then
-        run_script beszel-agent-bootstrap.py >/dev/null 2>&1 ||
-            log_warn "beszel-agent-bootstrap.py failed; Beszel may still hold the old keys"
-    fi
-
+    run_post_start_consumers
     check_s3_keys || fail "verification failed after propagating the keys"
 }
 
@@ -507,18 +563,6 @@ check_ntfy() {
     check_generated_env_file "${PROJECT_DIR}/config/ntfy/ntfy.env" NTFY_AUTH_USERS "ntfy.env" pi-ntfy
 }
 
-rotate_generated_env_file() {
-    # rotate_generated_env_file <file> <pre-start script> <services to recreate...>
-    _file="$1"
-    _script="$2"
-    shift 2
-    backup_path "$_file"
-    rm -f "$_file"
-    run_script "${_script}" >/dev/null || fail "${_script} failed"
-    [ -s "$_file" ] || fail "${_script} did not recreate $_file"
-    recreate_enabled "$@" || fail "could not recreate: $*"
-}
-
 # Presence is not the question: the value has to be the one valkey is actually
 # enforcing, because a stale copy is a cache every client is locked out of.
 check_redis_auth() {
@@ -550,6 +594,10 @@ rotate_redis_auth() {
     _conf="$(resolve_data_location_path)/redis/redis-auth.conf"
     _copy="$(resolve_data_location_path)/redis/redis-password"
 
+    _clients="$(dependents_of redis)"
+    [ -n "$_clients" ] || die "the compose render shows no service depending on redis"
+
+    backup_env_files
     backup_path "$_dir/redis_password"
     backup_path "$_conf"
     backup_path "$_copy"
@@ -561,34 +609,20 @@ rotate_redis_auth() {
     # enforcing the old password. The hook above has already done this when redis
     # was running; this is the profile-aware pass that also covers it being down.
     recreate_enabled --force redis || fail "could not recreate redis"
-    # All three read the secret from a bind-mounted file, so nothing here
-    # changes the service definition and --force is what makes compose act.
-    recreate_enabled --force authelia immich-server nextcloud ||
-        fail "could not recreate the Redis consumers"
-
-    # aiometadata is the fourth consumer and the odd one out: it has no *_FILE
-    # variant, so aiometadata-pre-start.sh inlines the password into REDIS_URL in
-    # config/aiometadata/aiometadata.env, which compose freezes at container
-    # creation. Re-render before recreating, or the container comes back with the
-    # old password and every call answers NOAUTH - sign-in sessions live there, so
-    # that is SSO down with nothing in the logs pointing at this rotation. No
-    # --force: an env_file change moves the config hash by itself.
-    if enabled_services | grep -qx aiometadata; then
-        run_script aiometadata-pre-start.sh >/dev/null ||
-            fail "aiometadata-pre-start.sh failed"
-    fi
-    recreate_enabled aiometadata || fail "could not recreate aiometadata"
-
-    # Paperless takes the whole URL from a file paperless-pre-start.py renders,
-    # and restarts the container itself when it changes.
-    if enabled_services | grep -qx paperless; then
-        run_script paperless-pre-start.py >/dev/null ||
-            fail "paperless-pre-start.py failed"
-    fi
+    run_pre_start_consumers
+    # --force: most clients read the password from a bind-mounted file, which
+    # leaves their service definition unchanged.
+    # shellcheck disable=SC2086  # deliberate word splitting into a service list
+    recreate_enabled --force $_clients || fail "could not recreate the Redis clients: $_clients"
 }
 
 rotate_n8n_runner() {
-    rotate_generated_env_file "${PROJECT_DIR}/config/n8n/n8n.env" n8n-pre-start.sh n8n n8n-runners
+    _file="${PROJECT_DIR}/config/n8n/n8n.env"
+    backup_path "$_file"
+    rm -f "$_file"
+    run_script n8n-pre-start.sh >/dev/null || fail "n8n-pre-start.sh failed"
+    [ -s "$_file" ] || fail "n8n-pre-start.sh did not recreate $_file"
+    recreate_env_file_readers
 }
 
 rotate_vaultwarden() {
@@ -639,8 +673,7 @@ check_postgres_roles() {
     [ "$_unknown" -eq 0 ] || return 2
 }
 
-# Each role's consumer is the service named after it, which renders its own copy
-# in its pre-start hook (vaultwarden's database URL). Backrest reads the file at
+# Each role's consumer is the service named after it. Backrest reads the file at
 # every dump, so it needs no recreate.
 rotate_postgres_roles() {
     container_is_running "$POSTGRES_CONTAINER" ||
@@ -668,13 +701,7 @@ rotate_postgres_roles() {
         rm -f "$_dir/$_role$BACKUP_SUFFIX"
     done
 
-    for _role in $_roles; do
-        enabled_services | grep -qx "$_role" || continue
-        for _hook in "${_role}-pre-start.sh" "${_role}-pre-start.py"; do
-            [ -f "$SCRIPT_DIR/$_hook" ] || continue
-            run_script "$_hook" >/dev/null || fail "$_hook failed"
-        done
-    done
+    run_pre_start_consumers
     # --force: the files changed, the service definitions did not.
     # shellcheck disable=SC2086  # deliberate word splitting into a service list
     recreate_enabled --force $_roles || fail "could not recreate:$_roles"
@@ -691,29 +718,6 @@ rotate_beszel_token() {
      Disable and re-enable the universal token in the Beszel UI (Settings ->
      Universal token), then run: python3 scripts/beszel-agent-bootstrap.py
      Verify with: docker logs pi-beszel-agent | grep 'WebSocket connected'"
-}
-
-# Field <n> of every row of ntfy-pre-start.sh's NTFY_PUBLISHERS table, on one
-# line: 1 for the users, 3 for the hooks that hand their credentials over.
-ntfy_publishers_column() {
-    sed -n "/^NTFY_PUBLISHERS='/,/^'/p" "$SCRIPT_DIR/ntfy-pre-start.sh" |
-        awk -F'|' -v n="$1" 'NF == 4 && $n != "" { gsub(",", " ", $n); printf "%s%s", sep, $n; sep = " " }'
-}
-
-# Every enabled service with each env file it loads, as "<service> <path>".
-# --no-env-resolution keeps the paths, which compose otherwise inlines.
-env_file_loads() {
-    compose config --format json --no-env-resolution 2>/dev/null |
-        jq -r '.services // {} | to_entries[] | .key as $name
-            | (.value.env_file // [])[] | (.path? // .) | "\($name) \(.)"'
-}
-
-# The backed-up files whose content no longer matches their backup.
-changed_since_backup() {
-    printf '%s' "$BACKED_UP" | while IFS= read -r _cf; do
-        [ -n "$_cf" ] || continue
-        cmp -s "$_cf" "${_cf}${BACKUP_SUFFIX}" || printf '%s\n' "$_cf"
-    done
 }
 
 # Shelfmark's copy is the one compared: Prowlarr and Lidarr return theirs masked,
@@ -781,14 +785,14 @@ rotate_qbittorrent() {
     # Prowlarr and Lidarr test the client when it is saved, so a stopped
     # qBittorrent would leave them on the old password.
     container_is_running pi-qbittorrent || die "pi-qbittorrent is not running; start it first"
+    backup_env_files
     backup_path "$QBITTORRENT_ENV_FILE"
-    backup_path "${PROJECT_DIR}/config/shelfmark/shelfmark.env"
     backup_path "$HOMEPAGE_QBITTORRENT_SECRET"
     rm -f "$QBITTORRENT_ENV_FILE"
-    run_script run-hooks.sh pre-start blocking --only "qbittorrent-pre-start.sh shelfmark-pre-start.sh" >/dev/null ||
-        fail "a pre-start hook failed"
+    run_script qbittorrent-pre-start.sh >/dev/null || fail "qbittorrent-pre-start.sh failed"
     _qp="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
     [ -n "$_qp" ] || fail "qbittorrent-pre-start.sh did not generate a password"
+    run_pre_start_consumers
     # The bootstrap can fail after qBittorrent accepted the new login, so the
     # restored file is set back as well.
     if ! run_script qbittorrent-bootstrap.sh >/dev/null; then
@@ -801,35 +805,21 @@ rotate_qbittorrent() {
     # Once qBittorrent holds the new password, the old file would lock every
     # client out: a failure from here on is fixed by running this target again.
     ROLLBACK_ENABLED=0
-    recreate_enabled --no-deps --pull=never shelfmark || fail "could not recreate shelfmark"
-    run_script run-hooks.sh post-start blocking --only "kapowarr-bootstrap.sh" >/dev/null ||
-        log_warn "kapowarr-bootstrap.sh failed; Kapowarr may still hold the old password"
+    recreate_env_file_readers
+    run_post_start_consumers
     # From the container: the host config.xml is 0600 for Prowlarr's PUID.
     arr_set_qbittorrent_password Prowlarr pi-prowlarr 9696 \
         "$(docker exec pi-prowlarr cat /config/config.xml 2>/dev/null | arr_api_key_from_xml)" "$_qp"
     arr_set_qbittorrent_password Lidarr pi-lidarr 8686 \
         "$(read_env_value_from_file "${PROJECT_DIR}/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)" "$_qp"
-    # Not fatal, as for backrest-auth: the check below is the gate.
-    run_script homepage-widgets-bootstrap.sh >/dev/null ||
-        log_warn "homepage-widgets-bootstrap.sh reported a failure; checking Homepage's qBittorrent copy"
     check_qbittorrent || fail "verification failed after rotating the qBittorrent password"
 }
 
 rotate_ntfy() {
     _nf="${PROJECT_DIR}/config/ntfy/ntfy.env"
-    _hooks="$(ntfy_publishers_column 3)"
-    [ -n "$_hooks" ] || die "found no hook in the NTFY_PUBLISHERS table of ntfy-pre-start.sh"
-    _loads="$(env_file_loads)"
-    printf '%s\n' "$_loads" | grep -q " $_nf\$" ||
+    env_file_loads | grep -q " $_nf\$" ||
         die "the compose render shows no service loading the ntfy credentials"
-    backup_path "$_nf"
-    # A publisher's pre-start hook may copy its credential into an env file of
-    # its own (Shelfmark's Apprise URL), restored with ntfy.env on a failure.
-    for _user in $(ntfy_publishers_column 1); do
-        for _own in "${PROJECT_DIR}/config/${_user}"/*.env; do
-            backup_path "$_own"
-        done
-    done
+    backup_env_files
     # Drop only the ntfy credentials, never the whole file. ntfy-pre-start.sh also
     # keeps UPTIME_KUMA_ADMIN_PASSWORD here, and that one is not ours to reissue:
     # Uptime Kuma stores its own hash in its database and its bootstrap has to log
@@ -845,20 +835,9 @@ rotate_ntfy() {
     fi
     run_script ntfy-pre-start.sh >/dev/null || fail "ntfy-pre-start.sh failed"
     [ -s "$_nf" ] || fail "ntfy.env was not recreated"
-    run_script run-hooks.sh pre-start blocking --only "$_hooks" >/dev/null ||
-        fail "a publisher's pre-start hook failed"
-    # Only the services loading a changed env file, from the images already
-    # there: a rotation must not apply a pending image or spec change elsewhere.
-    _changed="$(changed_since_backup)"
-    _recreate="$(printf '%s\n' "$_loads" | CHANGED="$_changed" awk '
-        BEGIN { n = split(ENVIRON["CHANGED"], files, "\n"); for (i = 1; i <= n; i++) hit[files[i]] = 1 }
-        hit[$2] && !seen[$1]++ { print $1 }')"
-    # shellcheck disable=SC2086  # deliberate word splitting into a service list
-    recreate_enabled --no-deps --pull=never $_recreate ||
-        fail "could not recreate the services that read the ntfy credentials"
-    # The publishers keeping their own copy, in a database or behind an API.
-    _failed="$(run_script run-hooks.sh post-start keep-going --only "$_hooks")" ||
-        log_warn "${_failed:-a post-start hook} failed; that publisher may still hold an old ntfy credential"
+    run_pre_start_consumers
+    recreate_env_file_readers
+    run_post_start_consumers
     if container_is_running pi-authelia; then
         systemctl restart pi-pcloud-authelia-ntfy.service 2>/dev/null ||
             log_warn "could not restart the Authelia ntfy watcher"

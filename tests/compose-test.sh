@@ -325,13 +325,13 @@ ok "a hook gate naming no profile at all is reported" \
 
 # The categories below read the repository, not the render, so each takes a
 # copy of what they read, with one thing broken in it. Every category stops on
-# a tree without these three files.
+# a tree without these four files.
 # Usage: base_tree <dir>
 base_tree() {
     mkdir -p "$1/compose" "$1/config/postgres" "$1/scripts"
     cp "$REPO_DIR/compose.yaml" "$1/compose.yaml"
     cp "$REPO_DIR/config/postgres/init-databases.sh" "$1/config/postgres/"
-    cp "$REPO_DIR/scripts/run-hooks.sh" "$1/scripts/"
+    cp "$REPO_DIR/scripts/run-hooks.sh" "$REPO_DIR/scripts/rotate-secret.sh" "$1/scripts/"
 }
 
 # Usage: fixture_tree -> a copy holding the compose files as well
@@ -361,12 +361,22 @@ reports() {
 # An @ word run-hooks.sh does not define is a hook make enable, disable and
 # config never run, so a tree with one misspelt must be reported.
 marked="$(fixture_tree)"
-sed 's/^@change:homepage-widgets-bootstrap\.sh$/@chnage:homepage-widgets-bootstrap.sh/' \
+sed 's/^@change\(.*:homepage-widgets-bootstrap\.sh\)$/@chnage\1/' \
     "$REPO_DIR/scripts/run-hooks.sh" >"$marked/scripts/run-hooks.sh"
 ok "a hook gate with an unknown @ word is reported" \
     "$(tree_findings "$marked" \
-        | grep -c '^GATE homepage-widgets-bootstrap.sh gates on @chnage, which is not one of @change, @enable' || true)" 1
+        | grep -c '^GATE homepage-widgets-bootstrap.sh gates on @chnage, which is not one of ' || true)" 1
 rm -rf "$marked"
+
+# A hook that reads a rotated credential without its mark keeps the old one.
+unmarked="$(fixture_tree)"
+cp "$REPO_DIR/scripts/shelfmark-pre-start.sh" "$REPO_DIR/scripts/uptime-kuma-bootstrap.py" "$unmarked/scripts/"
+sed -i 's/,@ntfy\([,:]\)/\1/' "$unmarked/scripts/run-hooks.sh"
+unmarked_out="$(tree_findings "$unmarked" | grep '^GATE .* must carry ' || true)"
+rm -rf "$unmarked"
+ok "a hook reading a rotated credential without its mark is reported, a wrapped .py included" \
+    "$unmarked_out" "GATE shelfmark-pre-start.sh reads the ntfy credential: its run-hooks.sh gate must carry @ntfy
+GATE uptime-kuma-bootstrap.sh reads the ntfy credential: its run-hooks.sh gate must carry @ntfy"
 
 # PIN reads scripts/, so it takes a tree holding one hook with a copied pin and
 # a usage comment naming the same image, which must not count.

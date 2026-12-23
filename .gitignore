@@ -2,6 +2,8 @@
 /.env.tmp*
 /.env.bak*
 /.rotate-password.*
+# rotate-secret.sh's copies of the files it edits, kept when a rotation fails.
+*.rotate-secret.bak
 # What scripts/ram-usage.sh measured on this host: derived, host-specific, and
 # meaningless on any other machine.
 /.ram-observed
