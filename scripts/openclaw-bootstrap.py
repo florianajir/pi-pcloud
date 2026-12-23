@@ -896,7 +896,8 @@ def main():
     ensure_household_rules()
     people = assistant_people()
     failures = []
-    if pilib.container_is_running(NEXTCLOUD):
+    # The selection too: a `make disable nextcloud` runs this while it is still up.
+    if pilib.service_enabled("nextcloud") and pilib.container_is_running(NEXTCLOUD):
         ensure_nextcloud_app_passwords(people)
         if not ensure_family_calendar(people):
             failures.append("the family room's calendar is not set up")

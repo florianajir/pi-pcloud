@@ -253,6 +253,23 @@ def system_status_plugin(people, family_room):
     }
 
 
+def nextcloud_plugin(people, timezone, family_room):
+    """The files, calendars and contacts of every person's agent that has an app
+    password, and the calendar tools alone for the family room's, on an account
+    of its own. With Nextcloud off it lists nobody."""
+    return {
+        "enabled": True,
+        "config": {
+            # By container name, on the internal `assistant` network.
+            "baseUrl": "http://nextcloud",
+            "tokenDir": NEXTCLOUD_TOKENS,
+            "timezone": timezone,
+            "accounts": {person["agent"]: person["email"] for person in people if person.get("email")},
+            "calendarAccounts": {FAMILY_AGENT: FAMILY_NEXTCLOUD_ACCOUNT} if people and family_room else {},
+        },
+    }
+
+
 def immich_plugin(people, timezone, locale, host_name):
     """immich_search and immich_on_this_day for every person's agent that has an API key, and the
     hook that answers their morning job; never the family room's: the photos
@@ -438,6 +455,7 @@ def render_config(
     immich=False,
     paperless=False,
     prometheus=False,
+    nextcloud=False,
     locale="en-US",
 ):
     server_name = f"chat.{host_name}"
@@ -661,22 +679,16 @@ def render_config(
             # document-extract is what reads a PDF, sent in a chat or through
             # the pdf tool: the extractor lookup is filtered by this list, so
             # without it a PDF reaches the model as an unreadable attachment.
-            # nextcloud is this stack's own (config/openclaw/plugins/nextcloud):
-            # each person's agent finds, reads and saves files in that person's
-            # Nextcloud, reads and adds events in their calendars and reads
-            # their contacts, with an app password picked by agent id in its
-            # code; the family room's agent gets the calendar tools only, on an
-            # account of its own.
             # skill-workshop provides skill_workshop, which keeps a procedure
             # the person teaches as a skill.
-            # agentgateway is this stack's own too
+            # agentgateway is this stack's own
             # (config/openclaw/plugins/agentgateway): without it OpenClaw cuts
             # the Gemini thought signature out of every tool-call id, and every
             # tool loop fails on its second request. reminder-guard, ours as
             # well, keeps every reminder in its conversation or a family
             # member's DM. maigret, system-status and paperless, this stack's
-            # own too, only while their services run; immich always, for anyone
-            # only while immich-server runs.
+            # own too, only while their services run; nextcloud and immich always,
+            # but for nobody while their service is off.
             # openai, bundled, holds the speech provider voice_replies() points
             # at Piper. The `tts` block enables it even when unlisted.
             # diagnostics-otel, in the image too, while Prometheus runs to
@@ -697,17 +709,7 @@ def render_config(
                 **({"system-status": system_status_plugin(people, family_room)} if system_tools else {}),
                 "immich": immich_plugin(people if immich else [], timezone, locale, host_name),
                 **({"paperless": paperless_plugin(people, host_name)} if paperless else {}),
-                # By container name, on the internal `assistant` network.
-                "nextcloud": {
-                    "enabled": True,
-                    "config": {
-                        "baseUrl": "http://nextcloud",
-                        "tokenDir": NEXTCLOUD_TOKENS,
-                        "timezone": timezone,
-                        "accounts": {person["agent"]: person["email"] for person in people if person.get("email")},
-                        "calendarAccounts": {FAMILY_AGENT: FAMILY_NEXTCLOUD_ACCOUNT} if FAMILY_AGENT in entries else {},
-                    },
-                },
+                "nextcloud": nextcloud_plugin(people if nextcloud else [], timezone, family_room),
                 "agentgateway": {"enabled": True},
                 "reminder-guard": reminder_guard_plugin(people, server_name, timezone),
                 "matrix": {"enabled": True},
@@ -775,6 +777,7 @@ def main():
         immich=service_enabled("immich-server"),
         paperless=service_enabled("paperless"),
         prometheus=service_enabled("prometheus"),
+        nextcloud=service_enabled("nextcloud"),
         locale=get_env_value("DEFAULT_LANGUAGE") or "en-US",
     )
     rendered = json.dumps(config, indent=2) + "\n"

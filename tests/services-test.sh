@@ -384,6 +384,12 @@ ok "  drops the tool before maigret stops" \
 run_rc maigret,openclaw,kavita disable kavita
 lacks    "another service's change leaves the tools alone" "$out" "openclaw-bootstrap.py"
 
+# Nextcloud's tools follow it too, its Family calendar once it can hold one.
+run_rc openclaw enable nextcloud
+ok "enable nextcloud with the assistant on sets it up after Nextcloud's own bootstrap" \
+    "$(ran "$out" | grep -E '^(nextcloud-oidc|openclaw)-bootstrap\.' | paste -sd, -)" \
+    "nextcloud-oidc-bootstrap.sh,openclaw-bootstrap.py"
+
 # Voice notes follow parakeet the same way, and spoken replies piper.
 run_rc openclaw enable parakeet
 contains "enable parakeet with the assistant on re-renders its config" "$out" "openclaw-pre-start.py"

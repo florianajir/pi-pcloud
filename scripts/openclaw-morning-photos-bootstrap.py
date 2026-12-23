@@ -36,7 +36,6 @@ from pilib import (
 )
 
 CONTAINER = "pi-openclaw"
-IMMICH = "pi-immich"
 STATE_FILE = "morning-photos.json"
 JOB_NAME = "Morning photos from a year ago"
 JOB_CRON = "0 8 * * *"
@@ -112,8 +111,8 @@ def ensure_morning_photos(people, key_dir):
 
 def main():
     key_dir = assistant_secret_dir("immich")
-    if not (pilib.container_is_running(CONTAINER) and pilib.container_is_running(IMMICH)) or key_dir is None:
-        log_debug("the assistant or Immich is not running, or the key directory is not readable by this user")
+    if not (pilib.container_is_running(CONTAINER) and pilib.service_enabled("immich-server")) or key_dir is None:
+        log_debug("the assistant is not running, Immich is off, or the key directory is not readable by this user")
         return
     # Also taken by immich-server-bootstrap.py: a timer's run that lands on a
     # start's would otherwise add a second job for the same person.
