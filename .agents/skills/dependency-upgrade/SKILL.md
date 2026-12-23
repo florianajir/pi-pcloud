@@ -1,14 +1,14 @@
 ---
 name: dependency-upgrade
-description: Take a dependency bump that did not merge on its own — a Dependabot major, a digest-only bump, an image the auto-merge workflow excludes (OpenClaw, agentgateway, qBittorrent), a grouped bump, or one whose CI went red — through release-note review, config compatibility, deprecation cleanup, merge and deployment, and report the useful new features and the follow-ups. Use whenever a Dependabot PR is still open after CI, when the maintainer names a bump PR or asks to upgrade a service to a new major, or asks whether a new version of a stack service is safe to take.
+description: Take a dependency bump that did not merge on its own — a Dependabot major, a digest-only bump, an image the auto-merge workflow excludes (agentgateway, qBittorrent), a grouped bump, or one whose CI went red — through release-note review, config compatibility, deprecation cleanup, merge and deployment, and report the useful new features and the follow-ups. Use whenever a Dependabot PR is still open after CI, when the maintainer names a bump PR or asks to upgrade a service to a new major, or asks whether a new version of a stack service is safe to take.
 ---
 
 # Upgrading a dependency Dependabot could not merge alone
 
 Patch and minor bumps merge once CI is green, and CI only proves the container
 starts and answers its health check. The bumps that land here are the ones where
-that is not enough: a major, a calendar-versioned image whose "minor" can change
-anything, a service CI never starts, a migration that cannot be undone. The
+that is not enough: a major, an image whose minors change behaviour no check
+sees, a service CI never starts, a migration that cannot be undone. The
 questions CI cannot answer are yours: does every setting, path and endpoint the
 stack relies on still mean the same thing, what did upstream deprecate that we
 still use, and what does the new version offer that is worth taking.

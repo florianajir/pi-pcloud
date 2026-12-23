@@ -62,7 +62,7 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `git pull` updates it
 | `make maigret-check [image=<ref>]` | Contract test of the scan API the assistant's maigret plugin drives, against the pinned image or a candidate ([AI](AI.md#maigret)). Pulls the image and reaches github.com |
 | `make shelfmark-check [image=<ref>]` | Start Shelfmark's pinned image or a candidate as compose runs it (uid 1000, no capabilities, `config/shelfmark/browser-seccomp.json`) and have its bypasser fetch a page with Chrome's sandbox on. Pulls the image |
 | `make qbittorrent-check [image=<ref>]` | Contract test of the WebUI login `scripts/qbittorrent-bootstrap.sh` sets and verifies, against qBittorrent's pinned image or a candidate: accepted from `127.0.0.1` without signing in, its stored PBKDF2 hash checked by password. Pulls the image |
-| `make openclaw-check [image=<ref>]` | Check the config `scripts/openclaw-pre-start.py` renders against OpenClaw's pinned image or a candidate: valid, untouched by its `doctor --fix`, a tool loop completes, every module the plugins import present ([AI](AI.md#isolated-rather-than-sandboxed)). Pulls the image |
+| `make openclaw-check [image=<ref>]` | Check the config `scripts/openclaw-pre-start.py` renders against OpenClaw's pinned image or a candidate: valid, untouched by its `doctor --fix`, a tool loop completes, every tool denied or accepted, every module the plugins import present ([AI](AI.md#isolated-rather-than-sandboxed)). Pulls the image |
 
 ## What `make update` does
 

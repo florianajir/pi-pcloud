@@ -8,6 +8,9 @@
 // Given tool calls (JSON {name, arguments}, or a list of them) and a text, it
 // makes those calls one after the other instead, and answers the follow-up
 // only if the last tool result holds the text.
+//
+// The tools its first request offers go to stderr, on a line of their own: the
+// ones sent with a schema, and the ones Tool Search only names in the prompt.
 import { createServer } from "node:http";
 
 const PORT = Number(process.argv[2]);
@@ -55,8 +58,17 @@ function toolCallableWithoutArguments(tools) {
   return tool?.function?.name;
 }
 
+let reported = false;
+function reportOffered({ tools, messages }) {
+  if (reported) return;
+  reported = true;
+  const deferred = JSON.stringify(messages).match(/Deferred tools: ([\w, -]+)/)?.[1].split(", ") ?? [];
+  console.error(`OFFERED ${JSON.stringify({ direct: (tools ?? []).map((tool) => tool.function?.name), deferred })}`);
+}
+
 function handle(body, res) {
   const messages = body.messages ?? [];
+  reportOffered({ tools: body.tools, messages });
   const lastUser = messages.findLastIndex((m) => m.role === "user");
   const turn = messages.slice(lastUser + 1);
   const step = turn.filter((m) => m.role === "tool").length;

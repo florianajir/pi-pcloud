@@ -26,7 +26,7 @@ TRILIUM_CONTRACT_IMAGE=triliumnext/trilium:v0.106.0 sh tests/trilium-api-contrac
 OpenClaw's config has a check of the same kind, `tests/openclaw-config-contract.py`, kept out of `make test` because it pulls the OpenClaw image; CI runs it on pull requests that touch the image or the renderer. Run it before committing an OpenClaw bump:
 
 ```bash
-make openclaw-check image=ghcr.io/openclaw/openclaw:<tag>
+make openclaw-check image=openclaw/openclaw:<tag>
 ```
 
 `make lint` runs `scripts/lint.sh`, which CI calls too, so a green run locally means a green run there. A gate whose tool is missing is reported as skipped; CI sets `LINT_STRICT=1`, which makes a skip fail.

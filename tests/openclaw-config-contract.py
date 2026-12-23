@@ -21,7 +21,16 @@ a stand-in for agentgateway's Gemini route. Gemini refuses a tool loop whose
 tool-call id comes back without the thought signature agentgateway put in it,
 and only config/openclaw/plugins/agentgateway keeps OpenClaw from rewriting
 that id; a release that stops honouring the plugin fails here rather than in
-every conversation. A second turn asks for a reminder for someone outside the
+every conversation.
+
+The tools that turn offers the model, and every tool a gateway of this image
+lists in its catalog, must each be denied in render_config() or accepted in
+ACCEPTED_TOOLS. The policy is a deny list, so a tool a release adds is open to
+an agent that reads untrusted text until someone decides otherwise, and bumps
+merge on this check. The turn shows what the deny list really removes; the
+catalog, the tools a turn outside a Matrix room is not offered.
+
+A second turn asks for a reminder for someone outside the
 family: config/openclaw/plugins/reminder-guard must refuse it, and a release
 that stops calling its hook would let any reminder land in any conversation.
 The guard's rules themselves - who may be reminded, and the isolated, toolless
@@ -45,7 +54,7 @@ sees it: each one is imported from the image too.
 Touches nothing of the running stack: throwaway containers with no network -
 the voice check's has an internal network of its own - and no volumes. A
 candidate image can be checked before the bump is committed:
-  make openclaw-check image=ghcr.io/openclaw/openclaw:<tag>
+  make openclaw-check image=openclaw/openclaw:<tag>
 """
 
 import ast
@@ -61,6 +70,7 @@ import tarfile
 import tempfile
 import time
 import urllib.parse
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -88,6 +98,20 @@ FAKE_IMMICH = ROOT / "tests" / "openclaw-fake-immich.mjs"
 FAKE_IMMICH_PORT = 4001
 TOOL_LOOP_DONE = "TOOL-LOOP-OK"
 TOOL_LOOP_TIMEOUT = 300
+CATALOG_TIMEOUT = 240
+# What an agent may be offered besides the tools of the stack's own plugins.
+# Before adding a name, find out what the tool reaches: another person's agent,
+# the network, the host, the config.
+ACCEPTED_TOOLS = {
+    *("apply_patch", "edit", "ls", "read", "write"),
+    *("web_search",),
+    *("memory_get", "memory_search", "intent"),
+    *("session_status", "sessions", "sessions_history", "sessions_list", "sessions_search", "transcripts"),
+    *("automations", "message", "ask_user"),
+    *("create_goal", "get_goal", "update_goal", "progress_card"),
+    *("skill_workshop", "skills_read", "skills_search"),
+    *("dispatch_action", "tool_describe", "tool_search"),
+}
 
 
 # A reminder for a Matrix user, through Tool Search's dispatcher as the model
@@ -362,36 +386,44 @@ def owned_by_root(member):
     return member
 
 
-def agent_turn(image, config, agent, calls=None, expected_result="", before="", files=()):
-    """One agent turn against the stand-in for agentgateway's Gemini route, or
-    None when it gave no answer in time. The stand-in, and whatever `before`
-    starts from `files`, listen on the loopback of the agent's own container,
-    which still has no network.
+@contextmanager
+def openclaw_container(image, config, purpose, command, files=()):
+    """The name of a created container, with no network, that runs a shell
+    command on this config once started.
 
     The plugins are copied in as root's, not mounted: OpenClaw refuses a
     plugin whose files belong to neither its own uid nor root, and a CI
     runner's checkout belongs to neither."""
-    config = copy.deepcopy(config)
-    config["models"]["providers"]["agentgateway"]["baseUrl"] = f"http://127.0.0.1:{FAKE_UPSTREAM_PORT}/assistant/v1"
-    upstream = f"node /opt/fake-upstream.mjs {FAKE_UPSTREAM_PORT} {TOOL_LOOP_DONE}"
-    if calls:
-        upstream += f" {shlex.quote(json.dumps(calls))} {shlex.quote(expected_result)}"
-    turn = f"node openclaw.mjs agent --local --agent {agent} --message hello --json --timeout {TOOL_LOOP_TIMEOUT}"
-    container = f"openclaw-contract-loop-{os.getpid()}"
+    container = f"openclaw-contract-{purpose}-{os.getpid()}"
     args = docker_args([*DOCTOR_ENV, "OPENCLAW_CONFIG_READONLY=1"], entrypoint="sh", mounts=())
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "openclaw.json"
         path.write_text(json.dumps(config, indent=2), encoding="utf-8")
         path.chmod(0o644)
         subprocess.run(
-            ["docker", "create", "--name", container, *args, image, "-c", f"{before}{upstream} & {turn}"],
-            capture_output=True,
-            check=True,
+            ["docker", "create", "--name", container, *args, image, "-c", command], capture_output=True, check=True
         )
         try:
-            copy_in_as_root(
-                container, [*MOUNTS, (path, CONFIG_PATH), (FAKE_UPSTREAM, "/opt/fake-upstream.mjs"), *files]
-            )
+            copy_in_as_root(container, [*MOUNTS, (path, CONFIG_PATH), *files])
+            yield container
+        finally:
+            subprocess.run(["docker", "rm", "-f", container], capture_output=True)
+
+
+def agent_turn(image, config, agent, calls=None, expected_result="", before="", files=()):
+    """One agent turn against the stand-in for agentgateway's Gemini route, or
+    None when it gave no answer in time. The stand-in, and whatever `before`
+    starts from `files`, listen on the loopback of the agent's own container,
+    which still has no network."""
+    config = copy.deepcopy(config)
+    config["models"]["providers"]["agentgateway"]["baseUrl"] = f"http://127.0.0.1:{FAKE_UPSTREAM_PORT}/assistant/v1"
+    upstream = f"node /opt/fake-upstream.mjs {FAKE_UPSTREAM_PORT} {TOOL_LOOP_DONE}"
+    if calls:
+        upstream += f" {shlex.quote(json.dumps(calls))} {shlex.quote(expected_result)}"
+    turn = f"node openclaw.mjs agent --local --agent {agent} --message hello --json --timeout {TOOL_LOOP_TIMEOUT}"
+    files = [(FAKE_UPSTREAM, "/opt/fake-upstream.mjs"), *files]
+    with openclaw_container(image, config, "loop", f"{before}{upstream} & {turn}", files) as container:
+        try:
             return subprocess.run(
                 ["docker", "start", "--attach", container],
                 capture_output=True,
@@ -400,13 +432,10 @@ def agent_turn(image, config, agent, calls=None, expected_result="", before="", 
             )
         except subprocess.TimeoutExpired:
             return None
-        finally:
-            subprocess.run(["docker", "rm", "-f", container], capture_output=True)
 
 
-def tool_loop_failure(image, config, agent, calls=None, expected_result=""):
-    """None when one agent turn completes a tool loop, else why it did not."""
-    result = agent_turn(image, config, agent, calls, expected_result)
+def tool_loop_failure(result):
+    """None when an agent turn completed its tool loop, else why it did not."""
     if result is None:
         return f"no answer within {(TOOL_LOOP_TIMEOUT + 60) // 60} min"
     if result.returncode == 0 and TOOL_LOOP_DONE in result.stdout:
@@ -420,11 +449,9 @@ def tool_loop_failure(image, config, agent, calls=None, expected_result=""):
     return f"exit {result.returncode}: {result.stderr.strip()[-500:]}"
 
 
-def check_tool_loop(image):
+def check_tool_loop(image, turn):
     """True when a tool loop survives the round trip through agentgateway."""
-    people, family_room, _ = FIXTURES["household with a family room"]
-    config = pre_start.render_config(people, "test.local", "UTC", family_room)
-    failure = tool_loop_failure(image, config, people[0]["agent"])
+    failure = tool_loop_failure(turn)
     if failure is None:
         print("PASS tool loop through agentgateway's Gemini route", flush=True)
         return True
@@ -433,6 +460,67 @@ def check_tool_loop(image):
         f"  {failure}",
         "  The thought signature inside the tool-call id did not come back intact: check that",
         "  config/openclaw/plugins/agentgateway still loads and that its replay policy is honoured.",
+    ]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
+def offered_tools(turn):
+    """The tools a turn's first request offered the model, and why they could
+    not be read."""
+    line = next((line for line in (turn.stderr if turn else "").splitlines() if line.startswith("OFFERED ")), None)
+    if line is None:
+        return set(), ["the agent turn reached the model with no request to read its tools from"]
+    offered = json.loads(line.removeprefix("OFFERED "))
+    if "tool_search" in offered["direct"] and not offered["deferred"]:
+        return set(), ["the prompt no longer lists the deferred tools the way openclaw-fake-upstream.mjs reads them"]
+    return {*offered["direct"], *offered["deferred"]}, []
+
+
+def tool_catalog(image, config, agent):
+    """Every tool a gateway of this image knows, denied ones included, with
+    its catalog group, and why there are none."""
+    call = ["node", "openclaw.mjs", "gateway", "call", "tools.catalog", "--json"]
+    call += ["--params", json.dumps({"agentId": agent})]
+    deadline = time.monotonic() + CATALOG_TIMEOUT
+    with openclaw_container(image, config, "gateway", "exec node openclaw.mjs gateway run") as container:
+        subprocess.run(["docker", "start", container], capture_output=True, check=True)
+        while True:
+            answer = subprocess.run(["docker", "exec", container, *call], capture_output=True, text=True)
+            if answer.returncode == 0:
+                break
+            if time.monotonic() > deadline:
+                return {}, [f"the gateway gave no tool catalog: {answer.stderr.strip()[-500:]}"]
+            time.sleep(2)
+    groups = json.loads(answer.stdout).get("groups", [])
+    catalog = {tool["id"]: group["id"] for group in groups for tool in group["tools"]}
+    return catalog, [] if catalog else ["the gateway's tool catalog is empty"]
+
+
+def check_tool_policy(image, config, agent, turn):
+    """True when each tool of the image is denied or accepted, and the turn was
+    offered accepted ones only."""
+    accepted = set(ACCEPTED_TOOLS)
+    for manifest in PLUGINS_DIR.glob("*/openclaw.plugin.json"):
+        accepted.update(json.loads(manifest.read_text(encoding="utf-8")).get("contracts", {}).get("tools", []))
+    deny = config["tools"]["deny"]
+    offered, problems = offered_tools(turn)
+    problems += [f"{tool}: offered to the model, not in ACCEPTED_TOOLS" for tool in sorted(offered - accepted)]
+    catalog, unread = tool_catalog(image, config, agent)
+    problems += unread
+    problems += [
+        f"{tool}: in the image's catalog (group {group}), neither denied nor in ACCEPTED_TOOLS"
+        for tool, group in sorted(catalog.items())
+        if tool not in accepted and tool not in deny and f"group:{group}" not in deny
+    ]
+    if not problems:
+        print(f"PASS tool policy ({len(offered)} tools offered, {len(catalog)} in the catalog)", flush=True)
+        return True
+    lines = [
+        "FAIL tool policy",
+        *(f"    {problem}" for problem in problems),
+        "  Deny a new tool in scripts/openclaw-pre-start.py, or accept it here once you know what it reaches.",
     ]
     print("\n".join(lines), flush=True)
     write_summary(image, lines)
@@ -746,7 +834,8 @@ def check_reminder_guard(image):
     check_guard_rules() covers what it rewrites."""
     people, family_room, _ = FIXTURES["household with a family room"]
     config = pre_start.render_config(people, "test.local", "UTC", family_room)
-    failure = tool_loop_failure(image, config, people[0]["agent"], OUTSIDER_REMINDER, REMINDER_REFUSED)
+    turn = agent_turn(image, config, people[0]["agent"], OUTSIDER_REMINDER, REMINDER_REFUSED)
+    failure = tool_loop_failure(turn)
     if failure is None:
         print("PASS reminder for someone outside the family refused", flush=True)
         return True
@@ -1473,7 +1562,11 @@ def main():
         for name, (people, family_room, options) in FIXTURES.items()
         if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, **options))
     ]
-    tool_loop_passed = check_tool_loop(image)
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config, agent = pre_start.render_config(people, "test.local", "UTC", family_room), people[0]["agent"]
+    turn = agent_turn(image, config, agent)
+    tool_loop_passed = check_tool_loop(image, turn)
+    policy_passed = check_tool_policy(image, config, agent, turn)
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
     status_passed = check_system_status(image)
     immich_passed = check_immich(image) and check_search_reply(image) and check_morning_photos_command(image)
@@ -1483,6 +1576,8 @@ def main():
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
     if not tool_loop_passed:
         sys.exit("openclaw-config-contract: tool loops would fail on their second request")
+    if not policy_passed:
+        sys.exit("openclaw-config-contract: an agent could be offered a tool nobody decided on")
     if not guard_passed:
         sys.exit("openclaw-config-contract: reminders could escape the family, or lose who set them")
     if not status_passed:

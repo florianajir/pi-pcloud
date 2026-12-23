@@ -650,29 +650,31 @@ def rebuild_memory_indexes(scope):
         proc = retry_while_state_locked(run_reindex)
     except subprocess.TimeoutExpired:
         docker("rm", "-f", REINDEX_CONTAINER)
-        log_warn("the memory index rebuild timed out; the next start retries")
-        return
+        log_warn("the memory index rebuild timed out")
+        return False
     if proc.returncode != 0:
-        log_warn(f"could not rebuild the memory indexes; the next start retries: {proc.stderr.strip()[-400:]}")
-        return
+        log_warn(f"could not rebuild the memory indexes: {proc.stderr.strip()[-400:]}")
+        return False
     scope_file = data_dir() / MEMORY_SCOPE_FILE
     pilib.write_file_atomic(scope_file, scope + "\n")
     fix_ownership(scope_file)
     log("Rebuilt the memory indexes for their new scope")
+    return True
 
 
 def restart_gateway(reindex_scope):
+    """False when the gateway is back, but on the memory indexes it had."""
     log(f"Restarting {CONTAINER} to apply the changes")
     if not stop_gateway():
         die(f"could not stop {CONTAINER}")
-    if reindex_scope:
-        rebuild_memory_indexes(reindex_scope)
+    indexed = rebuild_memory_indexes(reindex_scope) if reindex_scope else True
     if docker("start", CONTAINER).returncode != 0:
         die(f"could not start {CONTAINER}")
     # The CLI steps after it exec into the gateway, and fail against one still
     # starting.
     if not pilib.wait_for_health(CONTAINER):
         die(f"{CONTAINER} did not come back healthy after the restart")
+    return indexed
 
 
 # --- 6. Nextcloud ---
@@ -743,8 +745,9 @@ def main():
     reindex = memory_scope_changed(scope)
     # Before anything that can die: the next run finds people.json, admins.json
     # and the family room already current, and would never ask for this restart again.
+    indexed = True
     if restart or reindex:
-        restart_gateway(scope if reindex else None)
+        indexed = restart_gateway(scope if reindex else None)
         restart = True
     ensure_household_rules()
     ensure_nextcloud_app_passwords(assistant_people())
@@ -753,6 +756,9 @@ def main():
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.
         ensure_room_key_backup()
+    # Last: the assistant answers without it, and everything else is in place.
+    if not indexed:
+        die("memory search still runs on its old indexes; the next start retries")
 
 
 if __name__ == "__main__":
