@@ -143,13 +143,21 @@ OBJECT = ("-- Name: ", "-- Data for Name: ")
 
 def contents(dump):
     """A dump's objects, rows and sequence values. Not the definitions: Postgres
-    rewords some as it replays them, and psql stopped on none."""
-    in_rows = False
+    rewords some as it replays them, and psql stopped on none. Nor the order of
+    a table's rows, which a replay can store differently."""
+    rows = None
     for line in dump.split("\n"):
-        in_rows = in_rows or (line.startswith("COPY ") and line.endswith(" FROM stdin;"))
-        if in_rows or line.startswith((*OBJECT, "SELECT pg_catalog.setval(")):
+        if rows is not None:
+            if line == "\\.":
+                yield from sorted(rows)
+                rows = None
+            else:
+                rows.append(line)
+        elif line.startswith((*OBJECT, "SELECT pg_catalog.setval(")):
             yield line
-        in_rows = in_rows and line != "\\."
+        elif line.startswith("COPY ") and line.endswith(" FROM stdin;"):
+            yield line
+            rows = []
 
 
 def first_difference(dump, other):
