@@ -67,6 +67,6 @@ A re-rendered icon takes effect immediately; a *new* filename needs `docker comp
 
 ### Releases
 
-`.github/workflows/release.yml` tags `main` every day at 06:00 UTC as `vYYYY.MM.DD`, with notes generated from the merged pull requests, when something was merged since the last release and main's last push CI run passed. It skips the day while that run is in progress and fails while it is red. One release per day: a manual run after that day's release does nothing.
+`.github/workflows/release.yml` tags `main` every day at 06:00 UTC as `vYYYY.MM.DD`, with notes generated from the merged pull requests, when something was merged since the last release and main's last push CI run passed. It skips the day while that run is in progress and fails while it is red. `install.sh` is attached to each release. To ship a fix the same day, run it by hand once main's CI is green (`gh workflow run release.yml`): a second release of the day is `vYYYY.MM.DD.1`.
 
 Label a pull request `upgrade-action` when an install must do something by hand before `make update`, and put the step in its title. The release notes list it first, under *Action required before updating*.
