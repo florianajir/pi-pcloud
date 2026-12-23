@@ -206,7 +206,16 @@ def check_postgres():
 def check_sqlite():
     """Every SQLite file in the snapshot, so none the plan excludes, is a copy or has one."""
     script = (ROOT / "scripts/sqlite-backup.sh").read_text(encoding="utf-8")
-    copy_of = {path: name for name, path in re.findall(r"^([\w-]+):(/userdata/\S+)$", script, re.MULTILINE)}
+    entries = re.findall(r"^([\w-]+):(/userdata/\S+)$", script, re.MULTILINE)
+
+    def copy_of(database):
+        for name, path in entries:
+            if database == path:
+                return f"{SQLITE_COPIES}{name}.db"
+            if path.endswith("/") and database.startswith(path):
+                return f"{SQLITE_COPIES}{name}/{database.removeprefix(path)}"
+        return None
+
     find = """
         find "$1" -type f -size +0 -exec sh -c '
             for file; do
@@ -219,7 +228,7 @@ def check_sqlite():
 
     for path in sorted(set(files) - copies):
         database = path.removeprefix(RESTORED)
-        check(f"{SQLITE_COPIES}{copy_of.get(database)}.db" in copies, f"{database} has a copy")
+        check(copy_of(database) in copies, f"{database} has a copy")
     for copy in sorted(copies):
         result = in_backrest('sqlite3 "$1" "PRAGMA integrity_check"', copy)
         check(result.stdout.strip() == "ok", f"{copy} is sound: {(result.stdout + result.stderr).strip()[:500]}")

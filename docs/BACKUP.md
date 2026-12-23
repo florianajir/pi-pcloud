@@ -35,9 +35,10 @@ under `/userdata/` is in the snapshot.
 
 **Excluded** (regenerable, or replaced by a consistent copy below): caches, previews,
 thumbnails and model caches; logs, and every SQLite `-wal`/`-shm`; Pi-hole's query log,
-list cache, `gravity.db` and its backups; Forgejo's indexes, queues, sessions and archives;
-Paperless-ngx's search index, thumbnails and task schedule; Lidarr's artwork; Trilium's own rotating
-copies; OpenClaw's installed plugin, sync checkouts and knowledge-base export.
+list cache, `gravity.db` and its backups; Forgejo's indexes, queues, sessions and
+archives; Paperless-ngx's search index, thumbnails and task schedule; Lidarr's artwork;
+Trilium's own rotating copies; OpenClaw's installed plugin, sync checkouts and
+knowledge-base export.
 `/userdata/tuwunel-backups/**` is re-included after the `*.log` exclusion, because its
 RocksDB write-ahead logs carry that extension.
 
@@ -103,7 +104,8 @@ The plan mounts each service's data read-only, so restic alone would read a `.db
 its `-wal` at different instants. `scripts/sqlite-backup.sh` runs as a pre-snapshot hook
 and writes a `sqlite3 .backup` of each live database into `/userdata/sqlite-backups/`
 (`DATA_LOCATION/backrest/sqlite` on the host) as `<name>.db`; `DATABASES` at the top of
-the script is the list and maps each name to its file. **That copy is the one to restore
+the script is the list and maps each name to its file. OpenClaw has a database per agent
+beside its own: each keeps its path, under `openclaw/`. **That copy is the one to restore
 from.** The main `.db` files stay in the snapshot as a fallback for a night the hook
 fails: read without its WAL, a main file is an older state, not a torn one.
 
