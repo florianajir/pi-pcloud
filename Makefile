@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check shelfmark-check qbittorrent-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check shelfmark-check qbittorrent-check gluetun-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -164,6 +164,9 @@ shelfmark-check: ## [image=<ref>] | Run Shelfmark's bypasser with Chrome's sandb
 
 qbittorrent-check: ## [image=<ref>] | Run qBittorrent's two hooks against the pinned image: the rendered config loaded, the login, categories and notification set, nothing left to change on a second run
 	@QBITTORRENT_CONTRACT_IMAGE="$(image)" python3 tests/qbittorrent-login-contract.py
+
+gluetun-check: ## [image=<ref>] | Check the VPN gateway's config against the pinned image, with a throwaway VPN server: traffic leaves by the tunnel, nothing leaves once it is cut, who reaches which port, the HTTP proxy and the public IP
+	@GLUETUN_CONTRACT_IMAGE="$(image)" python3 tests/gluetun-contract.py
 
 agentgateway-check: ## [image=<ref>] | Check the gateway's config against the pinned image, with fake providers: which key opens which surface, the assistant's tool loops and failover, MCP, and an update over an existing database
 	@AGENTGATEWAY_CONTRACT_IMAGE="$(image)" python3 tests/agentgateway-contract.py

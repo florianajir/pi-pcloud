@@ -24,7 +24,8 @@ services:
     profiles: [ci-excluded]
 
   gluetun:
-    # Requires /dev/net/tun, NET_ADMIN capability, and real VPN credentials.
+    # Requires real VPN credentials. tests/gluetun-contract.py runs it instead,
+    # with a VPN server of its own.
     profiles: [ci-excluded]
 
   qbittorrent:

@@ -31,7 +31,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from testlib import ROOT, check, ensure_image, finish, pinned_image
+from testlib import ROOT, check, docker, ensure_image, finish, pinned_image
 
 CONFIG = ROOT / "config/agentgateway/config.yaml"
 COMPOSE = "compose/compose-ai.yaml"
@@ -59,10 +59,6 @@ ACCEPTED = {
     "/mcp": {"MCP_API_KEY"},
 }
 TOOL = {"type": "function", "function": {"name": "lookup", "parameters": {"type": "object", "properties": {}}}}
-
-
-def docker(*args, check=True):
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
 
 def previous_version():

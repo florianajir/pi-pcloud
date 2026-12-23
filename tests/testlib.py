@@ -67,21 +67,33 @@ def labels_of(service):
     return labels
 
 
+def docker(*args, check=True):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
+
+
+def rendered_compose(profiles):
+    """compose.yaml as compose reads it for <profiles>, values of the env_files left out."""
+    compose = ["docker", "compose", "--env-file", "/dev/null", "-f", str(ROOT / "compose.yaml")]
+    rendered = subprocess.run(
+        [*compose, "config", "--format", "json", "--no-env-resolution"],
+        env={**os.environ, "COMPOSE_PROFILES": profiles, "DATA_LOCATION": f"/nonexistent/{SUITE}"},
+        capture_output=True,
+        text=True,
+    )
+    try:
+        return json.loads(rendered.stdout)
+    except json.JSONDecodeError:
+        sys.exit(f"{SUITE}: could not render compose.yaml for {profiles}")
+
+
 def pinned_image(service, override):
     """The image compose.yaml pins for <service>, unless $<override> names one."""
     image = os.environ.get(override, "")
     if image:
         return image
-    compose = ["docker", "compose", "--env-file", "/dev/null", "-f", str(ROOT / "compose.yaml")]
-    rendered = subprocess.run(
-        [*compose, "config", "--format", "json"],
-        env={**os.environ, "COMPOSE_PROFILES": service, "DATA_LOCATION": f"/nonexistent/{SUITE}"},
-        capture_output=True,
-        text=True,
-    )
     try:
-        return json.loads(rendered.stdout)["services"][service]["image"]
-    except (json.JSONDecodeError, KeyError):
+        return rendered_compose(service)["services"][service]["image"]
+    except KeyError:
         sys.exit(f"{SUITE}: could not read the {service} image from compose.yaml")
 
 

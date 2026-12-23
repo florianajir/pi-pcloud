@@ -25,7 +25,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from testlib import ROOT, check, ensure_image, finish, pinned_image
+from testlib import ROOT, check, docker, ensure_image, finish, pinned_image
 
 READY_S = 90
 USERNAME = "contract"
@@ -44,10 +44,6 @@ RENDERED = {
     "web_ui_reverse_proxy_enabled": True,
     "web_ui_reverse_proxies_list": "172.30.11.250/32",
 }
-
-
-def docker(*args, check=True):
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
 
 def write(path, text):

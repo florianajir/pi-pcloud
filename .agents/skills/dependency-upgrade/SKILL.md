@@ -187,8 +187,8 @@ you could not.
 - `make lint` and `make test`, after the review's fixes.
 - The service's contract test against the target tag, if it has one:
   `make openclaw-check image=<ref>`, `make agentgateway-check image=<ref>`,
-  `make qbittorrent-check image=<ref>`, `make shelfmark-check image=<ref>`,
-  `make maigret-check image=<ref>`,
+  `make qbittorrent-check image=<ref>`, `make gluetun-check image=<ref>`,
+  `make shelfmark-check image=<ref>`, `make maigret-check image=<ref>`,
   `TRILIUM_CONTRACT_IMAGE=<ref> sh tests/trilium-api-contract.sh`. Immich's
   public routes are checked against the new OpenAPI document by
   `tests/immich-share-surface.py`, which the smoke test runs.
@@ -198,7 +198,9 @@ you could not.
   "CI will start these profiles" in the same log says whether the service ran
   at all: those in the `ci-excluded` profile never do, so for them the deploy is
   the first boot — say that in the report and check them first after the
-  deploy. CI starts from an empty install: an upgrade over existing data is
+  deploy. Two of them, qBittorrent and gluetun, do run in their contract test;
+  gluetun's opens an OpenVPN tunnel, so a WireGuard one is first tried on the
+  host. CI starts from an empty install: an upgrade over existing data is
   never tested there.
 - List what neither CI nor a contract test exercises (an OIDC sign-in, a web UI
   page, a mobile client version, a scheduled job): those become post-deploy

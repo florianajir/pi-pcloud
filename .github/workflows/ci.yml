@@ -442,6 +442,13 @@ jobs:
         env:
           AGENTGATEWAY_CONTRACT_FROM: HEAD^1
 
+      # The boot below leaves gluetun out, so this is what stands between an
+      # automatic bump and a VPN that leaks. On every run, not only when a file of
+      # gluetun's changed: what it checks also depends on compose's networks.
+      - name: Check that nothing leaves gluetun's namespace outside the tunnel
+        timeout-minutes: 5
+        run: python3 tests/gluetun-contract.py
+
       - name: Start the stack
         env:
           MIN_SERVICES: ${{ matrix.group == 'assistant' && 20 || 28 }}
