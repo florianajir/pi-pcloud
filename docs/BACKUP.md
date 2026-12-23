@@ -35,8 +35,8 @@ under `/userdata/` is in the snapshot.
 
 **Excluded** (regenerable, or replaced by a consistent copy below): caches, previews,
 thumbnails and model caches; logs, and every SQLite `-wal`/`-shm`; Pi-hole's query log,
-list cache and `gravity.db`; Forgejo's indexes, queues, sessions and archives;
-Paperless-ngx's search index and thumbnails; Lidarr's artwork; Trilium's own rotating
+list cache, `gravity.db` and its backups; Forgejo's indexes, queues, sessions and archives;
+Paperless-ngx's search index, thumbnails and task schedule; Lidarr's artwork; Trilium's own rotating
 copies; OpenClaw's installed plugin, sync checkouts and knowledge-base export.
 `/userdata/tuwunel-backups/**` is re-included after the `*.log` exclusion, because its
 RocksDB write-ahead logs carry that extension.

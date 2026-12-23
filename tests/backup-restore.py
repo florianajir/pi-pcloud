@@ -7,8 +7,8 @@ way they are every night. The snapshot is restored beside its repository, each
 Postgres dump is replayed into a new cluster as docs/BACKUP.md says to, and each
 live SQLite database must have a sound copy.
 
-For CI alone: it takes a real snapshot and restores all of it, so it refuses any
-repository but the directory CI's .env names.
+For CI alone, once per boot: it takes a real snapshot and restores all of it, so
+it refuses any repository but the directory CI's .env names.
 """
 
 import json
@@ -17,7 +17,7 @@ import re
 import sys
 from itertools import zip_longest
 
-from testlib import ROOT, SUITE, check, finish, load_script, wait_until
+from testlib import ROOT, SUITE, check, finish, load_script, print_logs, wait_until
 
 pilib = load_script("pilib.py")
 docker = pilib.docker
@@ -44,12 +44,13 @@ def output_of(result, what):
 
 def plan_hooks():
     """The commands of the plan's start hooks, by their index in the plan."""
-    program = """
-        (.repos[] | select(.id == "s3") | .uri) as $uri
-        | {uri: $uri, hooks: [.plans[] | select(.id == $plan) | .hooks[]]}"""
-    script = 'jq --arg plan "$1" "$2" "$BACKREST_CONFIG"'
-    config = json.loads(output_of(in_backrest(script, PLAN, program), f"read the {PLAN} plan") or "{}")
-    if config.get("uri") != CI_REPOSITORY:
+    script = """
+        jq --arg plan "$1" '{
+            uris: [.repos[] | select(.id == "s3").uri],
+            hooks: [.plans[] | select(.id == $plan).hooks[]]
+        }' "$BACKREST_CONFIG" """
+    config = json.loads(output_of(in_backrest(script, PLAN), f"read the {PLAN} plan"))
+    if config["uris"] != [CI_REPOSITORY]:
         sys.exit(f"{SUITE}: the s3 repository is not {CI_REPOSITORY}: this runs on CI's stack only")
     return {
         index: hook["actionCommand"]["command"]
@@ -85,34 +86,34 @@ def run_plan(hooks):
         status = statuses.get(f"plan/{PLAN}/hook/{index}", "never ran")
         output = ""
         if status == "STATUS_ERROR":
-            # Backrest keeps the exit status alone.
+            # What it printed the first time is behind a streaming API.
             again = in_backrest(command)
             output = f"; run again, it printed: {(again.stdout + again.stderr).strip()[-1000:]}"
         check(status == "STATUS_SUCCESS", f"the hook `{command}` succeeds: {status}{output}")
     complete = backup["status"] == "STATUS_SUCCESS"
     check(complete, f"the snapshot is complete: {backup['status']} {backup.get('displayMessage', '')}")
     if not backup.get("snapshotId"):
-        finish()
         sys.exit(f"{SUITE}: Backrest took no snapshot")
     return backup["snapshotId"]
 
 
 def restore(snapshot):
     script = """
-        rm -rf "$3"
-        RESTIC_PASSWORD="$(jq -r '.repos[] | select(.id == "s3") | .password' "$BACKREST_CONFIG")"
+        RESTIC_PASSWORD="$(jq -r '.repos[] | select(.id == "s3").password' "$BACKREST_CONFIG")"
         export RESTIC_PASSWORD
-        restic -r "$1" restore "$2" --target "$3" --verify --quiet"""
+        # Backrest applies the retention right after a backup, with the repository locked.
+        restic -r "$1" --retry-lock 2m restore "$2" --target "$3" --verify --quiet"""
     output_of(in_backrest(script, CI_REPOSITORY, snapshot, RESTORED), "restore the snapshot")
 
 
 def start_new_cluster():
     """What `docker compose up -d postgres` makes on an empty data directory."""
     repos = pilib.resolve_data_location_path() / "backrest" / "repos"
-    roles = repos / "ci-restored/userdata/postgres-roles"
+    roles = repos / RESTORED.removeprefix("/repos/") / "userdata" / "postgres-roles"
     os.environ["POSTGRES_PASSWORD"] = pilib.get_env_value("PASSWORD")
     started = docker(
         "run", "-d", "--name", NEW_CLUSTER, "--network", "immich", "-e", "POSTGRES_PASSWORD",
+        "--tmpfs", "/var/lib/postgresql",
         "-v", f"{ROOT}/config/postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro",
         "-v", f"{roles}:/run/secrets/postgres:ro",
         "-v", f"{repos}:/repos:ro",
@@ -121,7 +122,8 @@ def start_new_cluster():
     output_of(started, "start a new cluster")
     # Over TCP: the server that runs the init script listens on its socket alone.
     if not wait_until(lambda: docker("exec", NEW_CLUSTER, "pg_isready", "-qh", "127.0.0.1").returncode == 0, 90):
-        sys.exit(f"{SUITE}: the new cluster did not start: {docker('logs', '--tail', '30', NEW_CLUSTER).stderr}")
+        print_logs(NEW_CLUSTER)
+        sys.exit(f"{SUITE}: the new cluster did not start")
 
 
 def query(container, database, sql):
@@ -136,12 +138,22 @@ def tables(container, database):
     return query(container, database, listing)
 
 
+# A varchar literal, and the list pg_dump writes for `column IN (...)` over them.
+VARCHAR = r"'(?:[^']|'')*'::character varying"
+VARCHAR_LIST = re.compile(rf"\(ARRAY\[({VARCHAR}(?:, {VARCHAR})*)\]\)::text\[\]")
+
+
 def first_difference(dump, other):
     """The object two dumps first differ on, or None. Not the line, which can be a row."""
 
+    def replayed_form(line):
+        # Postgres reads such a list back with the cast on each literal instead.
+        return VARCHAR_LIST.sub(lambda found: "ARRAY[" + re.sub(VARCHAR, r"(\g<0>)::text", found[1]) + "]", line)
+
     def lines(text):
         # Both carry a token drawn for each dump.
-        return (line for line in text.split("\n") if not line.startswith(("\\restrict ", "\\unrestrict ")))
+        kept = (line for line in text.split("\n") if not line.startswith(("\\restrict ", "\\unrestrict ")))
+        return map(replayed_form, kept)
 
     section = "the header"
     for line, other_line in zip_longest(lines(dump), lines(other)):
@@ -152,9 +164,10 @@ def first_difference(dump, other):
     return None
 
 
-def check_dump(database, dumps):
+def check_dump(database):
     """Replay the database's newest dump, then dump the result as its own role."""
-    dump = max((path for path in dumps if path.rpartition("/")[2].startswith(f"{database}-sqlbkp_")), default=None)
+    newest = 'find "$1" -name "$2-sqlbkp_*.bak" | sort | tail -n 1'
+    dump = output_of(in_backrest(newest, RESTORED, database), f"look for a dump of {database}").strip()
     check(dump, f"the snapshot has a dump of {database}")
     if not dump:
         return
@@ -180,14 +193,12 @@ def check_dump(database, dumps):
 
 
 def check_postgres():
-    dumps = output_of(in_backrest('find "$1" -name "*-sqlbkp_*.bak"', RESTORED), "list the dumps").splitlines()
     listing = "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres'"
     databases = query(POSTGRES, "postgres", listing)
-    docker("rm", "-fv", NEW_CLUSTER)
     try:
         start_new_cluster()
         for database in databases:
-            check_dump(database, dumps)
+            check_dump(database)
     finally:
         docker("rm", "-fv", NEW_CLUSTER)
 
@@ -199,7 +210,8 @@ def check_sqlite():
     find = """
         find "$1" -type f -size +0 -exec sh -c '
             for file; do
-                [ "$(head -c 15 "$file")" != "SQLite format 3" ] || printf "%s\\n" "$file"
+                IFS= read -rn 15 magic < "$file"
+                [ "$magic" != "SQLite format 3" ] || printf "%s\\n" "$file"
             done' sh {} +"""
     files = output_of(in_backrest(find, RESTORED), "look for SQLite files").splitlines()
     copies = {path for path in files if path.startswith(SQLITE_COPIES)}
@@ -218,11 +230,7 @@ def check_nextcloud():
     if not pilib.container_is_running("pi-nextcloud"):
         return
     answer = docker("exec", "pi-nextcloud", "curl", "-sS", "http://localhost/status.php").stdout
-    try:
-        status = json.loads(answer)
-    except json.JSONDecodeError:
-        status = {}
-    serving = status.get("installed") is True and status.get("maintenance") is False
+    serving = '"installed":true' in answer and '"maintenance":false' in answer
     check(serving, f"Nextcloud is out of maintenance mode: {answer[:500]}")
 
 

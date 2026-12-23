@@ -54,6 +54,8 @@ audiobookshelf:/userdata/audiobookshelf/absdatabase.sqlite
 navidrome:/userdata/navidrome/navidrome.db
 agentgateway:/userdata/agentgateway/agentgateway.db
 trilium:/userdata/trilium/document.db
+yubal:/userdata/yubal/yubal/yubal.db
+open-webui-vectors:/userdata/open-webui-data/vector_db/chroma.sqlite3
 aiostreams:/userdata/aiostreams/db.sqlite
 aiometadata:/userdata/aiometadata/db.sqlite
 '

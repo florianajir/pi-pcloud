@@ -83,9 +83,19 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # --- Nextcloud maintenance mode ---
-# Without a config.php Nextcloud was never installed. Its database exists all the
-# same, empty, and failing on it would cancel the whole snapshot.
+# No config.php and an empty database: Nextcloud was never installed, and failing
+# would cancel the whole snapshot. With tables in it, the file is lost, and a
+# snapshot without it must not pass for a good one.
 CONFIG_FILE=/userdata/nextcloud-config/config.php
+if [ "$SERVICE" = "nextcloud" ] && [ ! -f "$CONFIG_FILE" ]; then
+    table_count="$(PGPASSWORD="$DB_PASSWORD" psql -h postgres -U nextcloud -d nextcloud -Atc \
+        "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")"
+    if [ "$table_count" != "0" ]; then
+        echo "The nextcloud database has tables, but its config file is missing: $CONFIG_FILE" >&2
+        exit 1
+    fi
+fi
+
 if [ "$SERVICE" = "nextcloud" ] && [ -f "$CONFIG_FILE" ]; then
     current_maintenance_state() {
         state="$(sed -n "s/.*'maintenance' => \(true\|false\).*/\1/p" "$CONFIG_FILE" | head -n1 || true)"
@@ -98,15 +108,8 @@ if [ "$SERVICE" = "nextcloud" ] && [ -f "$CONFIG_FILE" ]; then
         if grep -Eq "'maintenance' => (true|false)" "$CONFIG_FILE"; then
             sed -E -i "s/'maintenance' => (true|false)/'maintenance' => ${target_state}/" "$CONFIG_FILE"
         else
-            # Into a copy that keeps the owner and mode: Nextcloud has to read it.
-            cp -p "$CONFIG_FILE" "${CONFIG_FILE}.tmp"
-            awk -v state="${target_state}" '
-                /^\);[[:space:]]*$/ {
-                    print "  '\''maintenance'\'' => " state ","
-                }
-                { print }
-            ' "$CONFIG_FILE" > "${CONFIG_FILE}.tmp"
-            mv "${CONFIG_FILE}.tmp" "$CONFIG_FILE"
+            # sed -i, like above, keeps the owner and mode Nextcloud reads it with.
+            sed -i "s/^);[[:space:]]*\$/  'maintenance' => ${target_state},\n&/" "$CONFIG_FILE"
         fi
         echo "Nextcloud maintenance mode set to ${target_state}"
     }
