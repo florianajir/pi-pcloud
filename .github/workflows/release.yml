@@ -5,7 +5,10 @@ name: Release
 # release. Run it by hand to ship a fix without waiting for the next morning.
 on:
   schedule:
-    - cron: "0 6 * * *"
+    # GitHub starts scheduled runs hours late, more so on the hour. This early,
+    # the release is usually out before installs look for it, at 09:00 UTC
+    # (pi-pcloud-update-check.timer).
+    - cron: "17 0 * * *"
   workflow_dispatch:
 
 permissions:
@@ -21,38 +24,36 @@ jobs:
     name: Publish release notes
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with:
-          persist-credentials: false
-
       - name: Release main if it moved since the last release and its CI is green
         run: |
           set -euo pipefail
           today="v$(date -u +%Y.%m.%d)"
-          target="$GITHUB_SHA"
           # A release invites every install to update, so main's last push CI
           # must have passed. Commits Dependabot auto-merged after it have no
           # push run (a GITHUB_TOKEN merge triggers no workflow) but passed the
           # pull request checks main requires, so they ride along.
-          last_run="$(gh run list --workflow ci.yml --branch main --event push \
-            --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')"
-          case "$last_run" in
-            "completed success") ;;
-            completed*)
-              echo "::error::main's last push CI run ended '${last_run#completed }'; not releasing"
-              exit 1
-              ;;
-            *)
-              echo "main's push CI is still running; the next run releases"
-              exit 0
-              ;;
-          esac
+          # main is read before its run: a push in between shows up as running.
+          while :; do
+            target="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+            last_run="$(gh run list --workflow ci.yml --branch main --event push \
+              --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')"
+            case "$last_run" in
+              "completed success") break ;;
+              completed*)
+                echo "::error::main's last push CI run ended '${last_run#completed }'; not releasing"
+                exit 1
+                ;;
+            esac
+            echo "main's push CI is still running; checking again in a minute"
+            sleep 60
+          done
+          gh api "repos/$GH_REPO/contents/install.sh?ref=$target" \
+            -H "Accept: application/vnd.github.raw+json" >install.sh
           previous="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
           if [ -z "$previous" ]; then
             gh release create "$today" install.sh --target "$target" --title "$today" --latest \
