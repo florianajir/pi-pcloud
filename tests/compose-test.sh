@@ -559,7 +559,7 @@ trap 'rm -f "$render_errors" "$ci_errors"' EXIT
 ci_profiles="$(DATA_LOCATION=/nonexistent/compose-test COMPOSE_PROFILES=all,ci-excluded \
     docker compose --env-file /dev/null -f "$REPO_DIR/compose.yaml" -f "$REPO_DIR/compose.test.yaml" \
     config --format json 2>"$render_errors" \
-    | python3 "$TESTS_DIR/ci-profiles.py" 2>"$ci_errors")" || true
+    | python3 "$TESTS_DIR/ci-profiles.py" all assistant others 2>"$ci_errors")" || true
 
 if [ -n "$ci_profiles" ]; then
     passed
@@ -569,7 +569,8 @@ else
     sed 's/^/  /' "$render_errors"
 fi
 
-profile_lines() { printf '%s' "$ci_profiles" | tr ',' '\n'; }
+# profile_lines [line] : the whole stack's profiles, or one group's (2, 3).
+profile_lines() { printf '%s\n' "$ci_profiles" | sed -n "${1:-1}p" | tr ',' '\n'; }
 
 ok "the computed list asks for the optional services" \
     "$(profile_lines | grep -cx 'nextcloud')" 1
@@ -580,6 +581,13 @@ ok "and for none compose.test.yaml excludes" \
 ok "and never for the catch-all, which would re-enable them" \
     "$(profile_lines | grep -cx 'all')" 0
 
+# A pull request boots the last two instead of the first. What neither carries
+# merges without ever having started.
+ok "the two groups of a pull request add up to the whole stack" \
+    "$({ profile_lines 2; profile_lines 3; } | sort -u)" "$(profile_lines 1 | sort)"
+ok "and only Prometheus, which checks the services beside it, is in both" \
+    "$({ profile_lines 2; profile_lines 3; } | sort | uniq -d)" prometheus
+
 # --- and it must refuse a selection that is not sound -----------------------
 #
 # Same reasoning as the catches() block above: a computation that quietly
@@ -587,7 +595,7 @@ ok "and never for the catch-all, which would re-enable them" \
 # clean stack. So hand it renderings that are wrong on purpose.
 
 refuses() {
-    contains "$1" "$(printf '%s' "$3" | python3 "$TESTS_DIR/ci-profiles.py" 2>&1 >/dev/null || true)" "$2"
+    contains "$1" "$(printf '%s' "$3" | python3 "$TESTS_DIR/ci-profiles.py" all 2>&1 >/dev/null || true)" "$2"
 }
 
 # The failure this pays for: gluetun once listed `shelfmark` among its profiles,
@@ -601,6 +609,10 @@ refuses "a ci-excluded service sharing a profile with a selected one" \
 
 refuses "a selection that came back nearly empty" \
     "expected at least" '{"services": {"lonely": {"image": "x:1", "profiles": ["lonely"]}}}'
+
+refuses "a group naming a service CI does not start" \
+    "openclaw is in a group but CI does not start it" \
+    "$(python3 -c 'import json; print(json.dumps({"services": {f"s{n}": {"profiles": [f"s{n}"]} for n in range(20)}}))')"
 
 refuses "a service reachable only through the catch-all" \
     "cannot ask for it on its own" '{"services": {"vague": {"image": "x:1", "profiles": ["all"]}}}'

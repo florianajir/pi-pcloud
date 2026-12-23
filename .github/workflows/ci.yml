@@ -263,10 +263,22 @@ jobs:
         if: steps.scope.outputs.changed == 'true'
         run: python3 tests/qbittorrent-login-contract.py
 
+  # A pull request boots the stack in two halves side by side, main in one piece:
+  # what only shows with both halves running (a hook, a name clash) fails there.
+  # Dependabot's boot in one piece too: once auto-merged they start no run on
+  # main, and the next release takes them. tests/ci-profiles.py says which half a
+  # service is in.
   smoke-test:
-    name: Smoke Test Stack Startup
+    name: Smoke Test (${{ matrix.group }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && github.event.pull_request.user.login != 'dependabot[bot]'
+          && '["assistant", "others"]' || '["all"]') }}
     env:
       HOST_NAME: test.local
       ADMIN_USER: testuser
@@ -313,11 +325,13 @@ jobs:
       # that selection would drag an excluded service in with it, which is how
       # gluetun once joined the run through shelfmark's profile.
       - name: Select the services CI can start
+        env:
+          GROUP: ${{ matrix.group }}
         run: |
           set -euo pipefail
           profiles="$(DATA_LOCATION=/tmp/pi-pcloud-ci-data COMPOSE_PROFILES=all,ci-excluded \
             docker compose --env-file /dev/null config --format json \
-            | python3 tests/ci-profiles.py)"
+            | python3 tests/ci-profiles.py "$GROUP")"
           echo "COMPOSE_PROFILES=${profiles}" >> "$GITHUB_ENV"
           echo "CI will start these profiles: ${profiles}"
 
@@ -422,12 +436,15 @@ jobs:
       # in fails by name. HEAD^1 is the base branch on a pull request's merge
       # commit, and the previous commit on a push.
       - name: Check agentgateway's keys, model chain and update
+        if: matrix.group != 'others'
         timeout-minutes: 4
         run: python3 tests/agentgateway-contract.py
         env:
           AGENTGATEWAY_CONTRACT_FROM: HEAD^1
 
       - name: Start the stack
+        env:
+          MIN_SERVICES: ${{ matrix.group == 'assistant' && 20 || 28 }}
         run: |
           set -euo pipefail
           docker compose up -d --wait --wait-timeout 360 --pull missing --yes
@@ -438,8 +455,8 @@ jobs:
           # at four containers.
           started="$(docker compose ps --services | wc -l)"
           echo "started ${started} services"
-          if [ "${started}" -lt 28 ]; then
-            echo "::error::only ${started} services started, expected at least 28"
+          if [ "${started}" -lt "${MIN_SERVICES}" ]; then
+            echo "::error::only ${started} services started, expected at least ${MIN_SERVICES}"
             exit 1
           fi
 
@@ -493,6 +510,7 @@ jobs:
       # gives immich-server-bootstrap.py someone to mint the assistant's photo
       # key for, and to try that key with, as on a real install.
       - name: Give the LLDAP admin an Immich account
+        if: matrix.group != 'others'
         run: |
           set -euo pipefail
           docker compose exec -T -e IMMICH_EMAIL="$(sed -n 's/^EMAIL=//p' .env)" openclaw node --input-type=module -e '
@@ -512,12 +530,14 @@ jobs:
       # and contacts checks below act with. As the bootstrap runs occ: from root, which occ
       # turns into config.php's owner.
       - name: Give the LLDAP admin a Nextcloud account
+        if: matrix.group != 'others'
         run: docker compose exec -T nextcloud php occ user:add --generate-password "${EMAIL}"
 
       # Paperless too creates an account at its owner's first SSO sign-in, named
       # after the LLDAP uid. One made by createsuperuser gives
       # paperless-bootstrap.py someone to hand the assistant's token over for.
       - name: Give the LLDAP admin a Paperless account
+        if: matrix.group != 'others'
         run: |
           docker compose exec -T -w /usr/src/paperless/src paperless /command/with-contenv s6-setuidgid paperless \
             python3 manage.py createsuperuser --noinput --username "$(sed -n 's/^ADMIN_USER=//p' .env)" --email "${EMAIL}"
@@ -558,6 +578,7 @@ jobs:
       # with the build green. One key after two passes: minted, kept, not twice,
       # and with exactly the permissions the plugin's calls need.
       - name: Check the assistant's Immich key was minted
+        if: matrix.group != 'others'
         run: |
           set -euo pipefail
           key_name="$(sed -n 's/^KEY_NAME = "\(.*\)"$/\1/p' scripts/immich-server-bootstrap.py)"
@@ -586,6 +607,7 @@ jobs:
       # runner's hooks are not root: the app password is handed to the gateway's
       # uid here, as a boot on the Pi does.
       - name: Check the assistant's calendar and contacts against Nextcloud
+        if: matrix.group != 'others'
         run: |
           set -euo pipefail
           sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/nextcloud
@@ -598,6 +620,7 @@ jobs:
       # account and exits 0, so this is also what fails a release that changes
       # how it stores accounts or tokens.
       - name: Check the assistant's document search against Paperless
+        if: matrix.group != 'others'
         run: |
           set -euo pipefail
           sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/paperless
@@ -607,6 +630,7 @@ jobs:
       # and a stand-in for Drive. On pi-n8n's volume, since only a started n8n
       # creates the key that encrypts credentials.
       - name: Check the Google Drive import against n8n and Paperless
+        if: matrix.group != 'others'
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -648,8 +672,19 @@ jobs:
           docker compose logs --timestamps
           echo "::endgroup::"
 
-      - name: Tear down stack
-        if: always()
+  # The check main's branch protection requires, whatever the groups above are.
+  smoke-test-result:
+    name: Smoke Test Stack Startup
+    needs: smoke-test
+    # A job skipped because its need failed reports success, and would let the
+    # pull request merge.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every group to have passed
+        env:
+          RESULT: ${{ needs.smoke-test.result }}
         run: |
-          docker compose down -v
-          sudo rm -rf /tmp/pi-pcloud-ci-data
+          echo "smoke test: ${RESULT}"
+          test "${RESULT}" = success
