@@ -138,29 +138,27 @@ def tables(container, database):
     return query(container, database, listing)
 
 
-# A varchar literal, and the list pg_dump writes for `column IN (...)` over them.
-VARCHAR = r"'(?:[^']|'')*'::character varying"
-VARCHAR_LIST = re.compile(rf"\(ARRAY\[({VARCHAR}(?:, {VARCHAR})*)\]\)::text\[\]")
+OBJECT = ("-- Name: ", "-- Data for Name: ")
+
+
+def contents(dump):
+    """A dump's objects, rows and sequence values. Not the definitions: Postgres
+    rewords some as it replays them, and psql stopped on none."""
+    in_rows = False
+    for line in dump.split("\n"):
+        in_rows = in_rows or (line.startswith("COPY ") and line.endswith(" FROM stdin;"))
+        if in_rows or line.startswith((*OBJECT, "SELECT pg_catalog.setval(")):
+            yield line
+        in_rows = in_rows and line != "\\."
 
 
 def first_difference(dump, other):
     """The object two dumps first differ on, or None. Not the line, which can be a row."""
-
-    def replayed_form(line):
-        # Postgres reads such a list back with the cast on each literal instead.
-        return VARCHAR_LIST.sub(lambda found: "ARRAY[" + re.sub(VARCHAR, r"(\g<0>)::text", found[1]) + "]", line)
-
-    def lines(text):
-        # Both carry a token drawn for each dump.
-        kept = (line for line in text.split("\n") if not line.startswith(("\\restrict ", "\\unrestrict ")))
-        return map(replayed_form, kept)
-
-    section = "the header"
-    for line, other_line in zip_longest(lines(dump), lines(other)):
-        if line != other_line:
+    section = None
+    for lines in zip_longest(contents(dump), contents(other), fillvalue=""):
+        section = next((line.removeprefix("-- ") for line in lines if line.startswith(OBJECT)), section)
+        if lines[0] != lines[1]:
             return section
-        if line.startswith(("-- Name: ", "-- Data for Name: ")):
-            section = line.removeprefix("-- ")
     return None
 
 
@@ -189,7 +187,7 @@ def check_dump(database):
     if again.returncode == 0:
         original = output_of(in_backrest('cat "$1"', dump), f"read the dump of {database}")
         difference = first_difference(original, again.stdout)
-        check(difference is None, f"{database} is restored as it was dumped, except from {difference}")
+        check(difference is None, f"{database} has the objects and rows of its dump, up to {difference}")
 
 
 def check_postgres():
