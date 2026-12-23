@@ -256,7 +256,7 @@ def system_status_plugin(people, family_room):
 def nextcloud_plugin(people, timezone, family_room):
     """The files, calendars and contacts of every person's agent that has an app
     password, and the calendar tools alone for the family room's, on an account
-    of its own."""
+    of its own. With Nextcloud off it lists nobody."""
     return {
         "enabled": True,
         "config": {
@@ -679,22 +679,16 @@ def render_config(
             # document-extract is what reads a PDF, sent in a chat or through
             # the pdf tool: the extractor lookup is filtered by this list, so
             # without it a PDF reaches the model as an unreadable attachment.
-            # nextcloud is this stack's own (config/openclaw/plugins/nextcloud):
-            # each person's agent finds, reads and saves files in that person's
-            # Nextcloud, reads and adds events in their calendars and reads
-            # their contacts, with an app password picked by agent id in its
-            # code; the family room's agent gets the calendar tools only, on an
-            # account of its own.
             # skill-workshop provides skill_workshop, which keeps a procedure
             # the person teaches as a skill.
-            # agentgateway is this stack's own too
+            # agentgateway is this stack's own
             # (config/openclaw/plugins/agentgateway): without it OpenClaw cuts
             # the Gemini thought signature out of every tool-call id, and every
             # tool loop fails on its second request. reminder-guard, ours as
             # well, keeps every reminder in its conversation or a family
             # member's DM. maigret, system-status and paperless, this stack's
             # own too, only while their services run; nextcloud and immich always,
-            # for anyone only while nextcloud and immich-server run.
+            # but for nobody while their service is off.
             # openai, bundled, holds the speech provider voice_replies() points
             # at Piper. The `tts` block enables it even when unlisted.
             # diagnostics-otel, in the image too, while Prometheus runs to

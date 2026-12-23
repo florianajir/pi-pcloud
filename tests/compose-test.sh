@@ -390,26 +390,28 @@ ok "a hook reading a rotated credential without its mark is reported, a wrapped 
     "$unmarked_out" "GATE shelfmark-pre-start.sh reads the ntfy credential: its run-hooks.sh gate must carry @ntfy
 GATE uptime-kuma-bootstrap.sh reads the ntfy credential: its run-hooks.sh gate must carry @ntfy"
 
-# A hook that asks whether another service is enabled, or its container up, in
-# either language, keeps its last answer unless its service's label names that
-# one. Postgres, which no profile starts, never changes.
+# A hook that asks whether another service is enabled, in either language, keeps
+# its last answer unless its service's label names that one. One that asks its
+# container alone gets the wrong answer on a disable; no profile starts Postgres.
 unlabelled="$(fixture_tree)"
-for hook in shelfmark-pre-start.sh digarr-bootstrap.py openclaw-morning-photos-bootstrap.py open-webui-bootstrap.sh; do
-    cp "$REPO_DIR/scripts/$hook" "$unlabelled/scripts/"
-done
+cp "$REPO_DIR/scripts/shelfmark-pre-start.sh" "$REPO_DIR/scripts/digarr-bootstrap.py" "$unlabelled/scripts/"
+printf '%s\n' 'IMMICH = "pi-immich"' 'pilib.container_is_running(IMMICH)' >"$unlabelled/scripts/openclaw-bootstrap.py"
+printf '%s\n' 'container_is_running "pi-immich"' 'container_is_running pi-postgres' \
+    >"$unlabelled/scripts/trilium-bootstrap.sh"
 unlabelled_out="$(printf '%s' '{"services": {
-  "digarr": {"image": "x:1"}, "prowlarr": {"image": "x:1"}, "openclaw": {"image": "x:1"}, "open-webui": {"image": "x:1"},
+  "digarr": {"image": "x:1"}, "prowlarr": {"image": "x:1"}, "openclaw": {"image": "x:1"}, "trilium": {"image": "x:1"},
   "immich-server": {"image": "x:1", "container_name": "pi-immich", "profiles": ["immich-server"]},
   "postgres": {"image": "x:1", "container_name": "pi-postgres"},
   "shelfmark": {"image": "x:1", "labels": {"pi-pcloud.reconfigure-on": "prowlarr typo"}}}}' \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$unlabelled" | grep '^GATE .*reconfigure-on' || true)"
+    | python3 "$TESTS_DIR/compose-invariants.py" "$unlabelled" | grep '^GATE .*\(reconfigure-on\|container runs\)' || true)"
 rm -rf "$unlabelled"
-ok "a hook asking about a service its label does not name is reported, as is a label naming none" \
+ok "a hook asking about a service its label does not name, or its container alone, is reported, as is a label naming none" \
     "$unlabelled_out" "GATE shelfmark's pi-pcloud.reconfigure-on names typo, which is not a service
-GATE shelfmark-pre-start.sh asks whether qbittorrent runs: shelfmark's pi-pcloud.reconfigure-on label must name it
-GATE digarr-bootstrap.py asks whether agentgateway runs: digarr's pi-pcloud.reconfigure-on label must name it
-GATE digarr-bootstrap.py asks whether lidarr runs: digarr's pi-pcloud.reconfigure-on label must name it
-GATE openclaw-morning-photos-bootstrap.py asks whether immich-server runs: openclaw's pi-pcloud.reconfigure-on label must name it"
+GATE shelfmark-pre-start.sh asks whether qbittorrent is enabled: shelfmark's pi-pcloud.reconfigure-on label must name it
+GATE digarr-bootstrap.py asks whether agentgateway is enabled: digarr's pi-pcloud.reconfigure-on label must name it
+GATE digarr-bootstrap.py asks whether lidarr is enabled: digarr's pi-pcloud.reconfigure-on label must name it
+GATE trilium-bootstrap.sh asks whether immich-server's container runs without asking whether immich-server is enabled
+GATE openclaw-bootstrap.py asks whether immich-server's container runs without asking whether immich-server is enabled"
 
 # PIN reads scripts/, so it takes a tree holding one hook with a copied pin and
 # a usage comment naming the same image, which must not count.

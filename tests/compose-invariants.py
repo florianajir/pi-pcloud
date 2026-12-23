@@ -171,8 +171,8 @@ ASKS_ENABLED = re.compile(r"\bservice_(?:enabled|selected)(?:\(\"|\s+)([a-z0-9][
 ASKS_RUNNING = re.compile(r"\bcontainer_is_running[(\s]\s*[\"']?\$?\{?([\w-]+)")
 CONTAINER_CONSTANT = re.compile(r"^\s*([A-Z_]+) ?=.*?\b(pi-[a-z0-9-]+)", re.M)
 
-# Hooks that ask whether a service is enabled, or its container up, without their
-# own service's pi-pcloud.reconfigure-on label naming it, by (script, service).
+# Hooks that ask whether a service is enabled without their own service's
+# pi-pcloud.reconfigure-on label naming it, by (script, service).
 UNLABELLED_READERS = {
     ("immich-server-bootstrap.py", "openclaw"): "a daily timer runs it too",
     ("paperless-bootstrap.py", "openclaw"): "a daily timer runs it too",
@@ -982,22 +982,21 @@ def rotation_mark_gaps(repo_dir, targets):
     return messages
 
 
-def services_asked_about(code, services):
-    """The services a hook's source asks about: whether they are enabled, or
-    whether the container of one a profile starts is up."""
-    asked = {name for names in ASKS_ENABLED.findall(code) for name in names.split(",")}
+def optional_containers_asked_about(code, services):
+    """The services a profile starts whose container a hook's source asks about."""
     constants = dict(CONTAINER_CONSTANT.findall(code))
     containers = {constants.get(name, name) for name in ASKS_RUNNING.findall(code)}
-    return asked | {
+    return {
         name for name, service in services.items() if service["profiles"] and service["container_name"] in containers
     }
 
 
 def reconfigure_gaps(repo_dir, services):
-    """A hook that asks whether another service is enabled, or its container up,
-    runs again when that one is enabled or disabled: its own service's
-    pi-pcloud.reconfigure-on label names it, or its gate carries @change. Without
-    either, the service keeps what the hook last wrote until the next full start.
+    """A hook that asks whether another service is enabled runs again when that
+    one is enabled or disabled: its own service's pi-pcloud.reconfigure-on label
+    names it, or its gate carries @change. Without either, the service keeps what
+    the hook last wrote until the next full start. Asking the container alone is
+    no answer: it is still up when a disable runs the hooks.
     """
     messages = [
         f"{name}'s pi-pcloud.reconfigure-on names {other}, which is not a service"
@@ -1009,12 +1008,15 @@ def reconfigure_gaps(repo_dir, services):
         owner = hook_owner(script, services)
         if owner is None or "@change" in words:
             continue
-        asked = services_asked_about(hook_code(repo_dir, script), services)
+        code = hook_code(repo_dir, script)
+        asked = {name for names in ASKS_ENABLED.findall(code) for name in names.split(",")}
         for other in sorted(asked - {owner, *services[owner]["reconfigure_on"]}):
             if (script, other) not in UNLABELLED_READERS:
                 messages.append(
-                    f"{script} asks whether {other} runs: {owner}'s pi-pcloud.reconfigure-on label must name it"
+                    f"{script} asks whether {other} is enabled: {owner}'s pi-pcloud.reconfigure-on label must name it"
                 )
+        for other in sorted(optional_containers_asked_about(code, services) - asked - {owner}):
+            messages.append(f"{script} asks whether {other}'s container runs without asking whether {other} is enabled")
     return messages
 
 

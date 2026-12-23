@@ -387,13 +387,8 @@ lacks    "another service's change leaves the tools alone" "$out" "openclaw-boot
 # Nextcloud's tools follow it too, its Family calendar once it can hold one.
 run_rc openclaw enable nextcloud
 ok "enable nextcloud with the assistant on sets it up after Nextcloud's own bootstrap" \
-    "$(printf '%s\n' "$out" | sed -nE 's/^DRY-RUN: ((nextcloud-oidc|openclaw)-bootstrap\.(sh|py))$/\1/p' | paste -sd, -)" \
+    "$(ran "$out" | grep -E '^(nextcloud-oidc|openclaw)-bootstrap\.' | paste -sd, -)" \
     "nextcloud-oidc-bootstrap.sh,openclaw-bootstrap.py"
-run_rc nextcloud,openclaw disable nextcloud
-ok "disable nextcloud drops its tools before it stops" \
-    "$(printf '%s\n' "$out" \
-        | grep -nE 'openclaw-bootstrap\.py|docker compose stop' \
-        | head -n1 | grep -c 'openclaw-bootstrap')" 1
 
 # Voice notes follow parakeet the same way, and spoken replies piper.
 run_rc openclaw enable parakeet
