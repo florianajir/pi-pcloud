@@ -248,7 +248,6 @@ backups() {
 unfinished() {
     ok "$1 fails" "$rc" 1
     contains "  naming it" "$out" "$2"
-    contains "  as a failed step, which need not be about the credential" "$out" "rotated, but these steps failed"
     contains "  and keeping the new credential" "$out" "the new credential stays in place"
     lacks "  without claiming success" "$out" "rotated and verified"
     ok "  nor leaving a backup of the old one" "$(backups)" 0

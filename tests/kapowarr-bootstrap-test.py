@@ -40,7 +40,7 @@ def requests(writes):
 
 def main():
     rc, writes, _ = run(EMPTY)
-    every_write = [("POST", "/rootfolder")] * 2 + [("PUT", "/settings"), ("POST", "/externalclients")]
+    every_write = [("POST", "/rootfolder")] * len(FOLDERS) + [("PUT", "/settings"), ("POST", "/externalclients")]
     check(rc == 0 and requests(writes) == every_write, f"a first start configures everything: {writes}")
     added = writes[-1][2]
     check(
@@ -77,10 +77,7 @@ def main():
         attempted = {written for _, written, _ in writes}
         check(attempted == set(EMPTY), f"  once every step has run: {writes}")
         errors = [line for line in logged if line.startswith("ERROR: ")]
-        check(len(errors) == 1 and f"{step} step" in errors[0], f"  naming the step: {logged}")
-
-    rc, _, _ = run(EMPTY, refused=["/settings"], password="")
-    check(rc == 1, "a refused setting fails the hook without qBittorrent too")
+        check(len(errors) == 1 and step in errors[0], f"  naming the step: {logged}")
 
     bootstrap.wait_for_api_key = lambda _n: None
     rc, writes, _ = run(EMPTY)

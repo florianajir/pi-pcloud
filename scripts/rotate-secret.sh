@@ -142,9 +142,8 @@ unfinished() {
 
 end_rotation() {
     drop_backups
-    # Not "a consumer missed it": a hook also fails on a setting of its own.
     [ -z "$UNFINISHED" ] ||
-        die "$TARGET: rotated, but these steps failed (errors above); the new credential stays in place, do not restore the old one.$UNFINISHED"
+        die "$TARGET: rotated, but these steps failed; the new credential stays in place, do not restore the old one.$UNFINISHED"
     log "$TARGET: rotated and verified"
 }
 

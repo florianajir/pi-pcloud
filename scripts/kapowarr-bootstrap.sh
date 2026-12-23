@@ -10,9 +10,8 @@
 # is world-readable in the host's process table for the length of the call.
 #
 # A post-start hook (scripts/run-hooks.sh), so it runs after docker compose up.
-# Fails when Kapowarr refused a root folder, a setting or qBittorrent's login, once
-# every step has run; the error logged names the step. `rotate-secret.sh qbittorrent`
-# runs it too and reports a failure of any of them.
+# `rotate-secret.sh qbittorrent` runs it too, and a refused root folder or setting
+# fails it like a refused login: the error logged names the step.
 
 set -eu
 
