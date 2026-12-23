@@ -164,6 +164,16 @@ UNMARKED_READERS = {
     ("postgres-bootstrap.sh", "postgres-roles"): "the target alters the roles itself",
 }
 
+# How a hook's source asks whether services are enabled, in sh or in Python.
+ASKS_ENABLED = re.compile(r"\bservice_(?:enabled|selected)(?:\(\"|\s+)([a-z0-9][a-z0-9,-]*)")
+
+# Hooks that ask whether a service is enabled without their own service's
+# pi-pcloud.reconfigure-on label naming it, by (script, service).
+UNLABELLED_READERS = {
+    ("immich-server-bootstrap.py", "openclaw"): "a daily timer runs it too",
+    ("paperless-bootstrap.py", "openclaw"): "a daily timer runs it too",
+}
+
 def yaml_files(base):
     """Every YAML file directly in one directory, both spellings of the suffix.
 
@@ -280,6 +290,7 @@ def project(service):
             if key.startswith("traefik.")
         },
         "homepage_label_keys": sorted(key for key in labels_of(service) if key.startswith("homepage.")),
+        "reconfigure_on": (labels_of(service).get("pi-pcloud.reconfigure-on") or "").split(),
         # Names, never values: what the systemd gates are checked against.
         "profiles": sorted(service.get("profiles") or []),
         "ipv4_addresses": {
@@ -919,6 +930,22 @@ def hook_entries(repo_dir):
     return [(gate.split(",") if gate else [], script) for gate, script in entries]
 
 
+def hook_code(repo_dir, script):
+    """A hook's source without its comment lines. A `.sh` entry may only wrap the
+    `.py` of the same name, so both are read."""
+    path = Path(repo_dir, "scripts", script)
+    return "".join(
+        re.sub(r"^\s*#.*$", "", source_file.read_text(), flags=re.M)
+        for source_file in (path.with_suffix(".sh"), path.with_suffix(".py"))
+        if source_file.is_file()
+    )
+
+
+def hook_owner(script, services):
+    """The service a hook is named after: the longest prefix, None without one."""
+    return max((name for name in services if script.startswith(f"{name}-")), key=len, default=None)
+
+
 def redis_dependency_gaps(services):
     """A service handed the Redis password depends on redis, which is how
     `make rotate-secret TARGET=redis-auth` finds the services to recreate."""
@@ -935,25 +962,44 @@ def rotation_mark_gaps(repo_dir, targets):
     """Every hook that reads a rotated credential carries its target's mark.
 
     Without it a rotation leaves that hook's copy on the old value, and nothing
-    says so until the consumer is refused. A `.sh` entry may only wrap the `.py`
-    of the same name, so both are read.
+    says so until the consumer is refused.
     """
     messages = [
         f"rotate-secret.sh's {target} is not in CREDENTIAL_READS: say there how a hook names it"
         for target in sorted(targets.keys() - CREDENTIAL_READS.keys())
     ]
     for words, script in hook_entries(repo_dir):
-        path = Path(repo_dir, "scripts", script)
-        code = "".join(
-            re.sub(r"^\s*#.*$", "", source_file.read_text(), flags=re.M)
-            for source_file in (path.with_suffix(".sh"), path.with_suffix(".py"))
-            if source_file.is_file()
-        )
+        code = hook_code(repo_dir, script)
         for target, pattern in CREDENTIAL_READS.items():
             if pattern is None or f"@{target}" in words or script in targets.get(target, ()):
                 continue
             if re.search(pattern, code) and (script, target) not in UNMARKED_READERS:
                 messages.append(f"{script} reads the {target} credential: its run-hooks.sh gate must carry @{target}")
+    return messages
+
+
+def reconfigure_gaps(repo_dir, services):
+    """A hook that asks whether another service is enabled runs again when that
+    one is enabled or disabled: its own service's pi-pcloud.reconfigure-on label
+    names it, or its gate carries @change. Without either, the service keeps what
+    the hook last wrote until the next full start.
+    """
+    messages = [
+        f"{name}'s pi-pcloud.reconfigure-on names {other}, which is not a service"
+        for name, service in sorted(services.items())
+        for other in service["reconfigure_on"]
+        if other not in services
+    ]
+    for words, script in hook_entries(repo_dir):
+        owner = hook_owner(script, services)
+        if owner is None or "@change" in words:
+            continue
+        asked = {name for names in ASKS_ENABLED.findall(hook_code(repo_dir, script)) for name in names.split(",")}
+        for other in sorted(asked - {owner, *services[owner]["reconfigure_on"]}):
+            if (script, other) not in UNLABELLED_READERS:
+                messages.append(
+                    f"{script} asks whether {other} is enabled: {owner}'s pi-pcloud.reconfigure-on label must name it"
+                )
     return messages
 
 
@@ -977,8 +1023,8 @@ def gate_gaps(repo_dir, services, targets):
         for mark in sorted({word for word in words if word.startswith("@")} - marks):
             messages.append(f"{script} gates on {mark}, which is not one of {', '.join(sorted(marks))}")
         profiles = [word for word in words if not word.startswith("@")]
-        owners = [name for name in services if script.startswith(f"{name}-")]
-        gates.append((script, profiles, [max(owners, key=len)] if owners and profiles else []))
+        owner = hook_owner(script, services)
+        gates.append((script, profiles, [owner] if owner and profiles else []))
     for unit in sorted(Path(repo_dir, "config/systemd/system").glob("*.service")):
         for line in unit.read_text().splitlines():
             match = re.match(r"ExecCondition=.*run-if-enabled\.sh\s+(\S+)\s*$", line)
@@ -1117,6 +1163,7 @@ def main():
     for message in [
         *gate_gaps(repo_dir, services, targets),
         *rotation_mark_gaps(repo_dir, targets),
+        *reconfigure_gaps(repo_dir, services),
         *redis_dependency_gaps(services),
     ]:
         report("GATE", message)

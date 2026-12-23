@@ -283,6 +283,9 @@ services:
       - "homepage.href=https://aiostreams.${HOST_NAME:-pi.lan}"
       - "homepage.description=Stream aggregator and filtering for Stremio"
       - "homepage.icon=stremio.png"
+      # scripts/aiostreams-pre-start.sh adds the Prowlarr scrape source only
+      # while Prowlarr is enabled.
+      - "pi-pcloud.reconfigure-on=prowlarr"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
       # The LAN-only catch-all. No authelia@docker: it would 401 the Stremio
@@ -558,6 +561,9 @@ services:
       - "homepage.widget.type=prowlarr"
       - "homepage.widget.url=http://pi-prowlarr:9696"
       - "homepage.widget.key={{HOMEPAGE_FILE_PROWLARR_API_KEY}}"
+      # scripts/prowlarr-bootstrap.sh registers qBittorrent only while it is
+      # enabled.
+      - "pi-pcloud.reconfigure-on=qbittorrent"
     environment:
       - PUID=1000
       - PGID=1000
@@ -597,6 +603,9 @@ services:
       - "homepage.icon=kapowarr.png"
       - "homepage.href=https://kapowarr.${HOST_NAME:-pi.lan}"
       - "homepage.description=Automated comic downloader"
+      # scripts/kapowarr-bootstrap.sh registers qBittorrent only while it is
+      # enabled.
+      - "pi-pcloud.reconfigure-on=qbittorrent"
     environment:
       - PUID=1000
       - PGID=1000
@@ -782,6 +791,10 @@ services:
       - "homepage.icon=shelfmark.png"
       - "homepage.href=https://shelfmark.${HOST_NAME:-pi.lan}"
       - "homepage.description=Book and audiobook search"
+      # scripts/shelfmark-pre-start.sh writes the release source and the torrent
+      # client, and shelfmark-settings-bootstrap.sh the gluetun proxy, only while
+      # each is enabled.
+      - "pi-pcloud.reconfigure-on=prowlarr qbittorrent gluetun"
       - "traefik.enable=true"
       - "traefik.docker.network=shelfmark"
       # No authelia@docker: own accounts, fed by OIDC.

@@ -166,7 +166,6 @@ def main():
         except Exception as e:
             log(f"WARNING: {label} step failed: {e}")
 
-    # No password file without the qbittorrent profile, which kapowarr does not need.
     if not (QB_USER and QB_PASS):
         log_debug("No qBittorrent login (qBittorrent not enabled?); skipping its client")
         return 0

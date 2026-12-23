@@ -37,7 +37,7 @@ set -eu
 # shellcheck source=scripts/lib.sh disable=SC1091
 . "$(dirname "$0")/lib.sh"
 
-failed_hooks=""
+failed_steps=""
 
 # --- Helpers ---
 
@@ -167,20 +167,20 @@ run_hooks() {
 }
 
 # Runs past a failed hook, as the boot does after the start, and keeps the
-# names of the failed ones for report_failed_hooks.
+# names of the failed ones for report_failed_steps.
 # Usage: run_hooks_keep_going <phase> <words>
 run_hooks_keep_going() {
     _failed="$(run_hooks "$1" keep-going "$2")" ||
-        failed_hooks="$failed_hooks ${_failed:-run-hooks.sh}"
+        failed_steps="$failed_steps ${_failed:-run-hooks.sh}"
 }
 
 # A tolerated failure is one warning line among the hooks' own output, and a
 # closing "✅" would report a service whose bootstrap died half-way as enabled.
 # So the command ends on the failure, non-zero. What it changed stands: the
 # hooks are idempotent, so running it again finishes the job.
-report_failed_hooks() {
-    [ -n "$failed_hooks" ] || return 0
-    echo "⚠️  $1, but these hooks failed:$failed_hooks" >&2
+report_failed_steps() {
+    [ -n "$failed_steps" ] || return 0
+    echo "⚠️  $1, but these steps failed:$failed_steps" >&2
     echo "   Their output is above. Fix the cause, then run the same command again." >&2
     exit 1
 }
@@ -206,7 +206,7 @@ sync_assistant_memory() {
     log "Syncing the assistant's memory with Forgejo..."
     if ! run_elevated openclaw-sync.py; then
         log_warn "openclaw-sync.py failed (continuing)"
-        failed_hooks="$failed_hooks openclaw-sync.py"
+        failed_steps="$failed_steps openclaw-sync.py"
     fi
 }
 
@@ -230,6 +230,13 @@ dependents_of() {
     done
 }
 
+# The optional services of <list> that <other> lacks, as " a b". Both lists are
+# newline-separated.
+# Usage: optional_only_in <list> <other>
+optional_only_in() {
+    printf '%s\n' "$known" | grep -xF "$1" | grep -vxF "$2" | sed 's/^/ /' | tr -d '\n'
+}
+
 # Apply a new COMPOSE_PROFILES, the one way enable, disable and config change
 # the selection. What starts and stops is the difference between the services
 # compose runs before and after it, so a dependency started through another
@@ -241,12 +248,11 @@ dependents_of() {
 # and the @enable ones. After it and before the stop: the rest, so a dependent
 # drops what it used of a service before that service goes.
 #
-# on|off <service> is what enable or disable names. When the selection does not
-# change, that service is applied again rather than nothing done, so the same
-# command finishes a run that failed half-way: enable restarts it, and disable
-# stops it unless an enabled service still starts it. Sets new_enabled,
+# enable and disable pass as <enabled-before> what runs with the service they
+# name off, or on, whatever .env says: a second run of the same command then does
+# all of the first, and finishes one that failed half-way. Sets new_enabled,
 # newly_on and newly_off for report_selection.
-# Usage: apply_selection <profiles> <enabled-before> [on|off <service>]
+# Usage: apply_selection <profiles> <enabled-before>
 apply_selection() {
     new_profiles="$1"
     if [ "$(get_env_value_clean COMPOSE_PROFILES)" != "$new_profiles" ]; then
@@ -258,14 +264,8 @@ apply_selection() {
     # put back rather than kept, even on a disable.
     new_enabled="$(services_for_profiles "$new_profiles")" ||
         die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was changed"
-    newly_on="$(printf '%s\n' "$known" | grep -xF "$new_enabled" | grep -vxF "$2" | sed 's/^/ /' | tr -d '\n')"
-    newly_off="$(printf '%s\n' "$known" | grep -xF "$2" | grep -vxF "$new_enabled" | sed 's/^/ /' | tr -d '\n')"
-    if [ -z "$newly_on$newly_off" ]; then
-        case "${3:-}" in
-            on) newly_on=" $4" ;;
-            off) in_lines "$new_enabled" "$4" || newly_off=" $4" ;;
-        esac
-    fi
+    newly_on="$(optional_only_in "$new_enabled" "$2")"
+    newly_off="$(optional_only_in "$2" "$new_enabled")"
 
     if [ -n "$newly_on" ]; then
         run_hooks pre-start blocking "@enable$newly_on" ||
@@ -280,7 +280,16 @@ apply_selection() {
 
     _dependents="$(dependents_of "$newly_on $newly_off")"
     [ -z "$newly_on$_dependents" ] || echo "🔧 Configuring$newly_on$_dependents..."
-    [ -z "$_dependents" ] || run_hooks_keep_going pre-start "$_dependents"
+    if [ -n "$_dependents" ]; then
+        run_hooks_keep_going pre-start "$_dependents"
+        # An env_file is frozen when its container is created: `up` recreates the
+        # dependents whose hooks changed one, after their dependencies, since
+        # AIOStreams looks for Prowlarr only as it starts. A failure is
+        # tolerated, so that a disable still stops its service.
+        # shellcheck disable=SC2086 # service names, split on purpose
+        run_compose_up_with "$new_profiles" up -d $_dependents ||
+            failed_steps="$failed_steps docker compose up -d$_dependents"
+    fi
     run_hooks_keep_going post-start "$newly_on $_dependents @change"
     sync_assistant_memory "$newly_on $newly_off"
 
@@ -304,10 +313,10 @@ report_selection() {
     _label="${1:-}"
     [ -n "$_label" ] ||
         _label="Applied${newly_on:+ · enabled:$newly_on}${newly_off:+ · disabled:$newly_off}"
-    [ -n "$failed_hooks" ] || echo "✅ $_label"
+    [ -n "$failed_steps" ] || echo "✅ $_label"
     change_note "$newly_on" "$newly_off"
     ram_note "$new_enabled"
-    report_failed_hooks "$_label"
+    report_failed_steps "$_label"
 }
 
 # Validate the service argument; on failure print usage plus the valid list.
@@ -740,13 +749,19 @@ cmd_list() {
     ram_note "$enabled"
 }
 
+# A COMPOSE_PROFILES value without <service>, "all" written out first.
+# Usage: profiles_without <profiles> <service>
+profiles_without() {
+    _list="$1"
+    [ "$_list" != all ] || _list="$known"
+    printf '%s\n' "$_list" | tr ',' '\n' | grep -vx "$2" | paste -sd, - || true
+}
+
 cmd_enable() {
     svc="${1:-}"
     require_env_file
     known="$(known_profiles)"
     validate_service "$svc" enable "$known"
-    # Captured before the write: apply_selection diffs the effective sets.
-    was_enabled="$(current_enabled)"
     current="$(get_env_value_clean COMPOSE_PROFILES)"
     case ",$current," in
         ,all,) new=all; echo "ℹ️  COMPOSE_PROFILES=all: every service is already enabled" ;;
@@ -754,7 +769,10 @@ cmd_enable() {
         *",$svc,"*) new="$current"; echo "ℹ️  $svc already in COMPOSE_PROFILES" ;;
         *) new="$current,$svc" ;;
     esac
-    apply_selection "$new" "$was_enabled" on "$svc"
+    # Assigned, not passed inline: an argument would hide a render that failed. The
+    # service itself is dropped, so one another profile starts is applied again too.
+    was_enabled="$(services_for_profiles "$(profiles_without "$new" "$svc")")"
+    apply_selection "$new" "$(printf '%s\n' "$was_enabled" | grep -vx "$svc")"
     report_selection "$svc enabled"
 }
 
@@ -763,15 +781,13 @@ cmd_disable() {
     require_env_file
     known="$(known_profiles)"
     validate_service "$svc" disable "$known"
-    was_enabled="$(current_enabled)"
     current="$(get_env_value_clean COMPOSE_PROFILES)"
-    if [ "$current" = "all" ]; then
+    [ "$current" != all ] ||
         echo "ℹ️  COMPOSE_PROFILES was 'all' (= everything enabled): writing the explicit list first"
-        current="$(printf '%s\n' "$known" | paste -sd, -)"
-    fi
-    new="$(printf '%s\n' "$current" | tr ',' '\n' | grep -vx "$svc" | paste -sd, - || true)"
+    new="$(profiles_without "$current" "$svc")"
     [ -n "$new" ] || echo "⚠️  COMPOSE_PROFILES is now empty: only core services will run"
-    apply_selection "$new" "$was_enabled" off "$svc"
+    was_enabled="$(services_for_profiles "${new:+$new,}$svc")"
+    apply_selection "$new" "$was_enabled"
     if in_lines "$new_enabled" "$svc"; then
         echo "ℹ️  $svc keeps running: an enabled service's profile still starts it"
     fi

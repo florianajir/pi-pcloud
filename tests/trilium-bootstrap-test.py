@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""The AI provider scripts/trilium-bootstrap.sh keeps in Trilium's options, as
+agentgateway is enabled, disabled or slow to start.
+
+One local server plays Trilium and the gateway; the private endpoints it copies
+are checked against the real image by tests/trilium-api-contract.sh.
+"""
+
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+from testlib import ROOT, JsonStub, check, finish, serve
+
+OWN = {"id": "mine", "name": "Mine"}
+GATEWAY = {"id": "agentgateway", "name": "Agentgateway"}
+
+# Trilium's options, the writes they got, how many requests the gateway still
+# refuses, and whether Trilium lets its options be read.
+state = SimpleNamespace(options={}, writes=[], unanswered=0, readable=True)
+
+
+class Stack(JsonStub):
+    def do_GET(self):
+        if self.path == "/v1/models" and state.unanswered:
+            state.unanswered -= 1
+            self.answer(503, {})
+        elif self.path == "/v1/models":
+            self.answer(200, {"data": [{"id": "auto"}]})
+        elif self.path == "/bootstrap":
+            self.answer(200, {"loggedIn": True, "csrfToken": "token"}, cookie="trilium-csrf=c; Path=/")
+        elif self.path == "/api/options":
+            self.answer(200 if state.readable else 500, state.options if state.readable else {})
+        else:
+            self.answer(200, {"isInitialized": True})
+
+    def do_POST(self):
+        self.body()
+        self.answer(200, {}, cookie="trilium.sid=s; Path=/")
+
+    def do_PUT(self):
+        state.writes.append(json.loads(self.body()))
+        state.options |= state.writes[-1]
+        self.answer(200, {})
+
+
+def bootstrap(selected, providers, unanswered=0):
+    """Run the hook on options holding <providers>: its status, and the ids of
+    the providers it leaves."""
+    state.options = {"aiEnabled": "true" if providers else "false", "llmProviders": json.dumps(providers)}
+    state.writes = []
+    state.unanswered = unanswered
+    run = subprocess.run(
+        ["sh", str(ROOT / "scripts/trilium-bootstrap.sh")],
+        env={**environment, "SELECTED_SERVICES": selected},
+        capture_output=True,
+    )
+    return run.returncode, [provider["id"] for provider in json.loads(state.options["llmProviders"])]
+
+
+with tempfile.TemporaryDirectory() as work:
+    # No container to reach, and no reason to wait for real between two tries.
+    stubs = Path(work, "bin")
+    stubs.mkdir()
+    for name, status in (("docker", 1), ("sleep", 0)):
+        (stubs / name).write_text(f"#!/bin/sh\nexit {status}\n")
+        (stubs / name).chmod(0o755)
+    keys = Path(work, "data/agentgateway/secrets")
+    keys.mkdir(parents=True)
+    (keys / "trilium_llm_key").write_text("key")
+    (keys / "trilium_etapi_token").write_text("token")
+    Path(work, ".env").write_text(f"PASSWORD=test\nDATA_LOCATION={work}/data\n")
+    url = serve(Stack)
+    environment = {
+        **os.environ,
+        "PATH": f"{stubs}:{os.environ['PATH']}",
+        "PROJECT_DIR": work,
+        "ENV_FILE": f"{work}/.env",
+        "TRILIUM_URL": url,
+        "AGENTGATEWAY_URL": url,
+    }
+
+    left = bootstrap("trilium agentgateway", [], unanswered=3)
+    check(left == (0, ["agentgateway"]), "a gateway still starting is waited for")
+    check(state.options["aiEnabled"] == "true", "  and the assistant is turned on")
+
+    left = bootstrap("trilium agentgateway", [GATEWAY], unanswered=1000)
+    check(left == (0, ["agentgateway"]), "a gateway that never answers leaves the provider alone")
+    check(state.options["mcpEnabled"] == "true", "  with the MCP server still turned on")
+
+    left = bootstrap("trilium", [GATEWAY])
+    check(left == (0, []), "a disabled gateway is taken out of the providers, while it still answers")
+    check(state.options["aiEnabled"] == "false", "  and the assistant is turned off with its only provider")
+
+    left = bootstrap("trilium", [OWN, GATEWAY])
+    check(left == (0, ["mine"]), "a provider added by hand stays")
+    check(state.options["aiEnabled"] == "true", "  and keeps the assistant on")
+
+    bootstrap("trilium", [OWN])
+    check(
+        state.writes == [{"mcpEnabled": "true", "checkForUpdates": "false"}],
+        "without the gateway's provider, the AI options are not written",
+    )
+
+    state.readable = False
+    status, ids = bootstrap("trilium", [GATEWAY])
+    check(status != 0 and ids == ["agentgateway"], "a provider that cannot be read, so not removed, fails the hook")
+
+finish()

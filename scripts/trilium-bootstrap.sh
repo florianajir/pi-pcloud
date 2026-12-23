@@ -90,29 +90,57 @@ gateway_models() {
         | jq -c '[.data[]? | {id: .id, name: .id}]' 2>/dev/null
 }
 
+# Leaves them in apply_options' $models.
+fetch_gateway_models() {
+    models="$(gateway_models "$1")"
+    [ -n "$models" ]
+}
+
+# <desired>, plus what takes agentgateway out of the providers <current> holds:
+# the others stay, and the assistant is turned off when there is none.
+# Usage: without_gateway <current> <desired>
+without_gateway() {
+    printf '%s' "$1" | jq -c --arg id "$PROVIDER_ID" --argjson desired "$2" '
+        ((.llmProviders // "[]") | fromjson? // []) as $all
+        | ($all | map(select(.id != $id))) as $others
+        | $desired
+        + if $others == $all then {}
+          else {llmProviders: ($others | tostring)}
+               + if $others == [] then {aiEnabled: "false"} else {} end
+          end'
+}
+
 apply_options() {
     local cookies="$1" csrf_token="$2"
-    local key_file="" key="" models="" providers="" current="" desired=""
+    local key_file="" key="" models="" providers="" current="" desired="" outcome=""
+
+    current="$(api_get_with_cookie "$TRILIUM_URL" "/api/options" "$cookies" 2>/dev/null)" || current='{}'
 
     # MCP needs nothing from agentgateway, so it is set whatever happens to the
     # LLM half below.
     desired='{"mcpEnabled": "true", "checkForUpdates": "false"}'
+    outcome="Enabled Trilium's MCP server (no AI provider written this run)"
 
     # `trilium` is a profile of its own and agentgateway is not implied by it,
     # so a stack with notes and no gateway is a valid selection - not an error,
-    # and not something to fail a boot over.
+    # and not something to fail a boot over. The selection, not the container:
+    # `make disable` runs this hook while the gateway is still up.
     key_file="$(resolve_data_location_path)/agentgateway/secrets/trilium_llm_key"
-    if [ -r "$key_file" ] && container_is_running "pi-agentgateway"; then
+    if ! service_selected agentgateway; then
+        # Unread, the options would pass for ones without the gateway's provider.
+        [ "$current" != '{}' ] ||
+            { log_warn "could not read Trilium's options; agentgateway may still be one of its AI providers"; return 1; }
+        desired="$(without_gateway "$current" "$desired")"
+        outcome="Enabled Trilium's MCP server, without agentgateway as an AI provider (not enabled)"
+    elif [ ! -r "$key_file" ]; then
+        log "NOTE: agentgateway's Trilium key is unreadable; enabling MCP only"
+    else
         key="sk-$(cat "$key_file")"
-        models="$(gateway_models "$key")"
-
-        # Empty means the fetch failed; `[]` means the gateway really lists
-        # nothing. Only the second is worth writing: Trilium's picker renders
-        # straight from the option and never re-fetches, so saving a failed
-        # fetch would blank a working provider until someone noticed.
-        if [ -z "$models" ]; then
-            log "NOTE: agentgateway did not answer /v1/models; leaving the AI provider alone this run"
-        else
+        # It has no healthcheck, and `make enable` runs this hook as it starts.
+        # A list never fetched is not written, unlike an empty one: Trilium's
+        # picker renders straight from the option and never re-fetches, so it
+        # would blank a working provider until someone noticed.
+        if wait_until --warn "agentgateway to list its models" 30 2 fetch_gateway_models "$key"; then
             [ "$models" != '[]' ] \
                 || log "NOTE: agentgateway listed no models; the provider is saved without a preselection"
 
@@ -124,14 +152,12 @@ apply_options() {
                    apiKey: $key, baseURL: $url, selectedModels: $models}]')"
             desired="$(jq -cn --argjson p "$providers" \
                 '{aiEnabled: "true", mcpEnabled: "true", checkForUpdates: "false", llmProviders: ($p | tostring)}')"
+            outcome="Enabled Trilium's AI assistant against agentgateway, and its MCP server"
         fi
-    else
-        log "NOTE: agentgateway is not running, or its Trilium key is unreadable; enabling MCP only"
     fi
 
     # Only write when something actually differs: every PUT is an entity change
     # Trilium syncs and shows in its options history.
-    current="$(api_get_with_cookie "$TRILIUM_URL" "/api/options" "$cookies" 2>/dev/null)" || current='{}'
     if printf '%s' "$current" | jq -e --argjson d "$desired" \
         'to_entries | map(select(.key as $k | $d | has($k))) | from_entries == $d' >/dev/null 2>&1; then
         log_debug "Trilium options already match"
@@ -145,14 +171,7 @@ apply_options() {
         "$TRILIUM_URL/api/options" >/dev/null 2>&1 \
         || { log_warn "Trilium refused the options update"; return 1; }
 
-    # Says what was written, not what the function is for: the AI half is
-    # skipped whenever agentgateway is absent or silent, and a fixed message
-    # would report a provider that is not there.
-    if printf '%s' "$desired" | jq -e 'has("llmProviders")' >/dev/null 2>&1; then
-        log "Enabled Trilium's AI assistant against agentgateway, and its MCP server"
-    else
-        log "Enabled Trilium's MCP server (no AI provider written this run)"
-    fi
+    log "$outcome"
 }
 
 # --- The token agentgateway needs ---

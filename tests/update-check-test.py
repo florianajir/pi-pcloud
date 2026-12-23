@@ -2,14 +2,12 @@
 """scripts/update-check.py against a stand-in GitHub API and ntfy server on
 loopback: what is pushed, when nothing is, and that a release is pushed once."""
 
-import json
 import os
 import subprocess
 import tempfile
-from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
-from testlib import check, finish, load_script, serve
+from testlib import JsonStub, check, finish, load_script, serve
 
 check_script = load_script("update-check.py")
 pilib = check_script.pilib
@@ -24,18 +22,7 @@ def commit(subject):
     return {"commit": {"message": f"{subject}\n\nbody"}}
 
 
-class Stub(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def answer(self, status, body):
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
+class Stub(JsonStub):
     def do_GET(self):
         if self.path == "/repos/owner/repo/releases/latest":
             if RELEASES["tag"]:
@@ -50,8 +37,7 @@ class Stub(BaseHTTPRequestHandler):
         self.answer(404, {"message": "Not Found"})
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        PUSHES.append({"path": self.path, "headers": dict(self.headers), "body": body})
+        PUSHES.append({"path": self.path, "headers": dict(self.headers), "body": self.body()})
         self.answer(200, {})
 
 

@@ -283,6 +283,9 @@ services:
       - "homepage.href=https://notes.${HOST_NAME:-pi.lan}"
       - "homepage.description=Personal knowledge base and notes"
       # No homepage.widget: none exists for Trilium.
+      # scripts/trilium-bootstrap.sh writes the AI provider only while the
+      # gateway is enabled.
+      - "pi-pcloud.reconfigure-on=agentgateway"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
       - "traefik.http.routers.trilium.rule=Host(`notes.${HOST_NAME:-pi.lan}`)"

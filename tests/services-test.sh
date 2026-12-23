@@ -39,11 +39,17 @@ if [ "${1:-}" = ps ]; then
     exit 0
 fi
 [ "${1:-}" = compose ] && shift || exit 1
-# `up` is answered too, for the section that runs without DRY_RUN; everything
-# else is a command these tests never expect to reach a real daemon.
+# `up`, `stop` and `rm` are answered too, for the section that runs without
+# DRY_RUN, `up` failing for the service UP_FAILS names; everything else is a
+# command these tests never expect to reach a real daemon.
 case "${1:-}" in
     config) shift ;;
-    up) echo "docker compose $*"; exit 0 ;;
+    up)
+        echo "docker compose $*"
+        case " $* " in *" ${UP_FAILS:-none} "*) exit 1 ;; esac
+        exit 0
+        ;;
+    stop | rm) exit 0 ;;
     *) exit 1 ;;
 esac
 # A selection compose refuses, for the case that checks it is put back.
@@ -256,6 +262,11 @@ run_rc open-webui disable open-webui
 contains "disable open-webui stops what it started" "$out" \
     "docker compose stop agentgateway open-webui searxng"
 
+# ...on a second run too, which has no difference left to read them from.
+run_rc beszel disable open-webui
+contains "  and a second run stops the same"   "$out" \
+    "docker compose stop agentgateway open-webui searxng"
+
 # ...and keeps what an enabled service still starts, rather than stopping a
 # container another one cannot run without.
 run_rc gluetun,qbittorrent disable gluetun
@@ -266,6 +277,20 @@ contains "  and says why"                       "$out" "gluetun keeps running"
 run_rc qbittorrent disable gluetun
 lacks    "  nor on a second run"                "$out" "docker compose stop"
 lacks    "  which restarts nothing either"      "$out" "docker compose up"
+
+# An enable applies the service it names even when another profile already
+# starts it, so naming it brings back a container that is down.
+run_rc qbittorrent enable gluetun
+contains "enable gluetun under qbittorrent starts it" "$out" "docker compose up -d gluetun"
+run_rc gluetun,qbittorrent enable gluetun
+contains "  and again on a second run"         "$out" "docker compose up -d gluetun"
+
+# What ran before cannot be told from a render compose refuses: taken for an
+# empty list, every enabled service would count as just started.
+run_rc refused enable kavita
+ok       "enable stops when compose cannot say what ran before" "$([ "$rc" -ne 0 ] && echo failed)" failed
+lacks    "  starting nothing"                  "$out" "docker compose up"
+lacks    "  and writing nothing"               "$out" "would write"
 
 # config/postgres/init-databases.sh only runs on a fresh PGDATA, so a
 # Postgres-backed service enabled later has no role and cannot authenticate at
@@ -303,6 +328,31 @@ ok "  takes the memory back before Forgejo stops" \
 
 run_rc forgejo,openclaw,kavita disable kavita
 lacks    "another service's change leaves the memory alone" "$out" "openclaw-sync.py"
+
+# A dependent that reads an env_file is recreated once its pre-start hook has
+# rewritten it, since the values are frozen at creation, and before its
+# bootstrap, which reads them back from the container.
+recreates() {
+    printf '%s\n' "$out" | sed -nE \
+        's/^DRY-RUN: (COMPOSE_PROFILES=[^ ]* )?(docker compose (up -d|stop)|n8n-[a-z-]+\.(sh|py)).*/\2/p' |
+        paste -sd, -
+}
+run_rc n8n enable agentgateway
+ok "enable agentgateway hands n8n its credential" "$(recreates)" \
+    "docker compose up -d,n8n-pre-start.sh,docker compose up -d,n8n-bootstrap.py"
+contains "  recreating n8n alone"              "$out" "docker compose up -d n8n"
+run_rc agentgateway,n8n disable agentgateway
+ok "disable agentgateway takes it back before the gateway stops" "$(recreates)" \
+    "n8n-pre-start.sh,docker compose up -d,n8n-bootstrap.py,docker compose stop"
+
+# The label names the service that starts, whichever profile starts it, and a
+# second run of the same command reaches the same dependents.
+run_rc n8n enable open-webui
+contains "enable open-webui reaches n8n through the gateway it starts" "$out" "docker compose up -d n8n"
+run_rc n8n,open-webui enable open-webui
+contains "  and again on a second run"         "$out" "docker compose up -d n8n"
+run_rc n8n,open-webui,openclaw enable open-webui
+lacks    "  but not when the gateway already ran" "$out" "n8n-pre-start.sh"
 
 # The assistant's tools follow maigret through openclaw's pi-pcloud.reconfigure-on
 # label: its config is re-rendered, and its bootstrap restarts the gateway onto
@@ -722,7 +772,7 @@ ok       "a failing post-start hook fails the enable"  "$rc" 1
 contains "  once it has run"                           "$out" "kavita bootstrap ran"
 contains "  the hooks after it still running"          "$out" "HOOK kavita-library-bootstrap.sh"
 contains "  naming it in the last lines"               "$(printf '%s\n' "$out" | tail -n 2)" \
-    "kavita enabled, but these hooks failed: kavita-oidc-bootstrap.sh"
+    "kavita enabled, but these steps failed: kavita-oidc-bootstrap.sh"
 lacks    "  without the success tick"                  "$out" "✅ kavita enabled"
 contains "  and the service stays enabled"             ",$(written_line)," ",kavita,"
 
@@ -730,7 +780,22 @@ kavita_bootstrap_exiting 0
 run_live beszel enable kavita
 ok       "a post-start hook that succeeds keeps the enable green" "$rc" 0
 contains "  with its tick"                             "$out" "✅ kavita enabled"
-lacks    "  and no failure line"                       "$out" "hooks failed"
+lacks    "  and no failure line"                       "$out" "steps failed"
+
+# A dependent that cannot be recreated fails the run without keeping the
+# disabled service up. Its hook is told the new selection, while that service
+# still runs.
+printf '#!/bin/sh\necho "n8n hook saw [$SELECTED_SERVICES]"\n' >"$WORK/scripts/n8n-pre-start.sh"
+UP_FAILS=n8n
+export UP_FAILS
+run_live agentgateway,n8n disable agentgateway
+unset UP_FAILS
+ok       "a dependent that cannot be recreated fails the disable" "$rc" 1
+saw="$(printf '%s\n' "$out" | grep 'n8n hook saw' || true)"
+contains "  its hook told what stays enabled"         "$saw" " n8n "
+lacks    "  and not what is disabled"                 "$saw" "agentgateway"
+contains "  which still stops"                        "$out" "Stopping and removing agentgateway"
+contains "  naming what failed"                       "$out" "but these steps failed: docker compose up -d n8n"
 
 # --- run-hooks.sh --only, the runner under all three -------------------------
 #
