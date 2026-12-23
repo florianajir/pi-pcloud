@@ -38,7 +38,8 @@ services:
     profiles: [ci-excluded]
 
   kapowarr:
-    # Depends on gluetun which is excluded from CI.
+    # Depends on gluetun which is excluded from CI. tests/kapowarr-contract.py runs
+    # the image.
     profiles: [ci-excluded]
 
   ddns-updater:

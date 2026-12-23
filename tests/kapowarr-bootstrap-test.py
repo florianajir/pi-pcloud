@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """What scripts/kapowarr-bootstrap.py writes to Kapowarr's qBittorrent client.
-Kapowarr's API is a stand-in that records the writes."""
+Kapowarr's API is a stand-in that records the writes; tests/kapowarr-contract.py
+runs the hook against the image."""
 
 from testlib import check, finish, load_script
 
