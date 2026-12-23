@@ -17,6 +17,7 @@ PROWLARR_CONTAINER="${PROWLARR_CONTAINER:-pi-prowlarr}"
 QB_CLIENT_NAME="qBittorrent"
 QB_HOST="gluetun"
 QB_PORT="8080"
+QB_USER="$(get_env_value ADMIN_USER)"
 # Per-release category mapping on the download client: Prowlarr resolves the
 # qBittorrent category as `GetCategoryForRelease(release) ?? Settings.Category`, and
 # matches parent categories too. Anything unmapped falls back to the client default
@@ -76,26 +77,16 @@ px_curl() {
     docker exec "$PROWLARR_CONTAINER" curl -sS "$@"
 }
 
-px_post() {
-    # px_post <path> ; JSON body on stdin. Echoes the HTTP status code.
+px_write() {
+    # px_write <POST|PUT> <path> ; JSON body on stdin. Echoes the HTTP status code.
     # docker exec needs -i so curl's --data @- actually receives the piped body.
-    local path="$1"
     docker exec -i "$PROWLARR_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -X POST -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
-        --data @- "$API/$path"
-}
-
-px_put() {
-    # px_put <path> ; JSON body on stdin. Echoes the HTTP status code.
-    local path="$1"
-    docker exec -i "$PROWLARR_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -X PUT -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
-        --data @- "$API/$path"
+        -X "$1" -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
+        --data @- "$API/$2"
 }
 
 get_api_key() {
-    docker exec "$PROWLARR_CONTAINER" sh -c "grep -oE '<ApiKey>[^<]+</ApiKey>' /config/config.xml" 2>/dev/null \
-        | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n'
+    docker exec "$PROWLARR_CONTAINER" cat /config/config.xml 2>/dev/null | arr_api_key_from_xml
 }
 
 wait_for_prowlarr() {
@@ -108,14 +99,57 @@ wait_for_prowlarr() {
     return 1
 }
 
-# The download client on stdin (the schema's template or the stored one) as this
-# stack wants it. The password goes through the environment, not --arg: jq's argv
-# is in the host's process table for the length of the call.
-# Usage: qbittorrent_client <user> <password>
+# Creates the <resource> called <name> from the live schema, so its field names
+# track the Prowlarr version, or writes the stored one again. On every start:
+# Prowlarr returns the password masked, so one rotated since cannot be told from
+# the current one. forceSave skips the test of each save, which publishes a
+# message to ntfy and fails while qBittorrent is down.
+# <filter> <password> turns the item on stdin into the one this stack wants.
+# Usage: ensure_provider <resource> <implementation> <name> <filter> <password>
+ensure_provider() {
+    local resource="$1" implementation="$2" name="$3" filter="$4" password="$5"
+    local existing="" current="" payload="" code=""
+    existing="$(px_curl -f -H "X-Api-Key: $KEY" "$API/$resource" 2>/dev/null)" ||
+        { log_error "Prowlarr did not answer its $resource list"; return 1; }
+    current="$(printf '%s' "$existing" | jq -c --arg n "$name" '.[]? | select(.name==$n)' 2>/dev/null)"
+
+    if [ -n "$current" ]; then
+        payload="$(printf '%s' "$current" | "$filter" "$password")"
+        code="$(printf '%s' "$payload" | px_write PUT "$resource/$(printf '%s' "$current" | jq -r '.id')?forceSave=true")"
+        case "$code" in
+            20*) ;;
+            *)   log_error "Prowlarr $resource PUT returned HTTP $code"; return 1 ;;
+        esac
+        if [ "$(printf '%s' "$current" | "$filter" "$MASKED_PASSWORD")" = "$current" ]; then
+            log_debug "$name $resource already present, password written again"
+        else
+            log "Updated Prowlarr's $name $resource"
+        fi
+        return 0
+    fi
+
+    payload="$(px_curl -H "X-Api-Key: $KEY" "$API/$resource/schema" 2>/dev/null |
+        jq -c --arg i "$implementation" '.[] | select(.implementation == $i)' 2>/dev/null | "$filter" "$password")"
+    [ -n "$payload" ] || { log_error "could not build the $name $resource from Prowlarr's schema"; return 1; }
+
+    # Tested by Prowlarr even with forceSave, so its service has to answer by now.
+    code="$(printf '%s' "$payload" | px_write POST "$resource")"
+    case "$code" in
+        20*) log "Added the $name $resource to Prowlarr" ;;
+        *)   log_error "Prowlarr $resource POST returned HTTP $code"; return 1 ;;
+    esac
+}
+
+# An ensure_provider filter. The password goes through the environment, not
+# --arg: jq's argv is in the host's process table for the length of the call.
+# Enabled on creation only: a client disabled since stays disabled.
 qbittorrent_client() {
-    PX_QB_PASSWORD="$2" jq -c \
-        --arg host "$QB_HOST" --argjson port "$QB_PORT" --arg user "$1" --argjson cats "$QB_CATEGORY_MAP" '
-        .categories = $cats
+    PX_QB_PASSWORD="$1" jq -c \
+        --arg name "$QB_CLIENT_NAME" --arg host "$QB_HOST" --argjson port "$QB_PORT" \
+        --arg user "$QB_USER" --argjson cats "$QB_CATEGORY_MAP" '
+        .name = $name
+        | if (.id // 0) == 0 then .enable = true else . end
+        | .categories = $cats
         | .fields = ([.fields[]
             | if   .name == "host"     then .value = $host
               elif .name == "port"     then .value = $port
@@ -127,67 +161,26 @@ qbittorrent_client() {
 }
 
 ensure_download_client() {
-    local user="" password="" existing="" current="" schema="" payload="" code=""
+    local password=""
 
-    # Before anything is read or written: an existing registration is left
-    # exactly as it is, because disabling the profile is not a request to
-    # unconfigure Prowlarr.
-    #
-    # Asked of the selection rather than of the running container, so a
-    # qBittorrent that is merely down does not make this script tear its own
-    # registration out and put it back; and asked at all because Prowlarr
-    # validates a download client when it is created, so registering one that is
-    # not in the stack answers HTTP 400.
+    # Asked of the selection, not of the running container, so a qBittorrent that
+    # is merely down keeps its registration up to date. Disabling the profile is
+    # not a request to unconfigure Prowlarr, so a stored client is left alone.
     if ! service_selected qbittorrent; then
         log_debug "qbittorrent is not enabled; leaving Prowlarr's download client alone"
         return 0
     fi
 
-    user="$(get_env_value ADMIN_USER)"
     password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
-    [ -n "$user" ] && [ -n "$password" ] || { log_warn "ADMIN_USER or QBITTORRENT_PASSWORD not set; skipping download client"; return 0; }
-
-    existing="$(px_curl -H "X-Api-Key: $KEY" "$API/downloadclient" 2>/dev/null)"
-    current="$(printf '%s' "$existing" | jq -c --arg n "$QB_CLIENT_NAME" '.[]? | select(.name==$n)' 2>/dev/null)"
-
-    if [ -n "$current" ]; then
-        # Written on every start, as the ntfy notification below is. forceSave
-        # skips the login test, which a qBittorrent that is down would fail.
-        payload="$(printf '%s' "$current" | qbittorrent_client "$user" "$password")"
-        code="$(printf '%s' "$payload" | px_put "downloadclient/$(printf '%s' "$current" | jq -r '.id')?forceSave=true")"
-        case "$code" in
-            20*) ;;
-            *)   log_error "Prowlarr downloadclient PUT returned HTTP $code"; return 1 ;;
-        esac
-        if [ "$(printf '%s' "$current" | qbittorrent_client "$user" "$MASKED_PASSWORD")" = "$current" ]; then
-            log_debug "qBittorrent download client already present, password written again"
-        else
-            log "Updated Prowlarr's qBittorrent download client (host $QB_HOST, library category map)"
-        fi
-        return 0
-    fi
-
-    # Build the create body from the live schema so field names track the Prowlarr version.
-    schema="$(px_curl -H "X-Api-Key: $KEY" "$API/downloadclient/schema" 2>/dev/null)"
-    payload="$(printf '%s' "$schema" | jq -c --arg name "$QB_CLIENT_NAME" \
-        '.[] | select(.implementation == "QBittorrent") | .name = $name | .enable = true' 2>/dev/null |
-        qbittorrent_client "$user" "$password")"
-    [ -n "$payload" ] || { log_error "could not build qBittorrent payload from schema"; return 1; }
-
-    code="$(printf '%s' "$payload" | px_post "downloadclient")"
-    case "$code" in
-        20*) log "Added qBittorrent download client to Prowlarr (host: $QB_HOST)" ;;
-        *)   log_error "Prowlarr downloadclient POST returned HTTP $code"; return 1 ;;
-    esac
+    [ -n "$QB_USER" ] && [ -n "$password" ] || { log_error "ADMIN_USER or QBITTORRENT_PASSWORD not set; cannot register qBittorrent"; return 1; }
+    ensure_provider downloadclient QBittorrent "$QB_CLIENT_NAME" qbittorrent_client "$password"
 }
 
-# The notification on stdin (the schema's template or the stored one) as this
-# stack wants it. The password stays out of argv, as in qbittorrent_client.
+# An ensure_provider filter; the password stays out of argv, as above.
 #
 # onGrab stays off: AIOStreams' scraper triggers one "grab" per search result to
 # read its infoHash, enough to exhaust Prowlarr's ntfy quota and drop health
 # alerts. Shelfmark and qBittorrent announce the real ones.
-# Usage: ntfy_notification <password>
 ntfy_notification() {
     PX_NTFY_PASSWORD="$1" jq -c \
         --arg name "$NTFY_NOTIFICATION_NAME" --arg url "$NTFY_URL" --arg topic "$NTFY_TOPIC" --arg user "prowlarr" '
@@ -206,42 +199,10 @@ ntfy_notification() {
 }
 
 ensure_ntfy_notification() {
-    local pw="" existing="" current="" schema="" payload="" code=""
-    pw="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_PASSWORD)"
-    [ -n "$pw" ] || { log_warn "NTFY_PROWLARR_PASSWORD not found in $NTFY_ENV_FILE; skipping ntfy notification"; return 0; }
-
-    existing="$(px_curl -H "X-Api-Key: $KEY" "$API/notification" 2>/dev/null)"
-    current="$(printf '%s' "$existing" | jq -c --arg n "$NTFY_NOTIFICATION_NAME" '.[]? | select(.name==$n)' 2>/dev/null)"
-
-    if [ -n "$current" ]; then
-        # Written on every start: Prowlarr returns the password masked, so one
-        # rotated since cannot be told from the current one. forceSave skips the
-        # test message Prowlarr otherwise publishes on each save.
-        payload="$(printf '%s' "$current" | ntfy_notification "$pw")"
-        code="$(printf '%s' "$payload" | px_put "notification/$(printf '%s' "$current" | jq -r '.id')?forceSave=true")"
-        case "$code" in
-            20*) ;;
-            *)   log_error "Prowlarr notification PUT returned HTTP $code"; return 1 ;;
-        esac
-        if [ "$(printf '%s' "$current" | ntfy_notification "$MASKED_PASSWORD")" = "$current" ]; then
-            log_debug "ntfy notification already present, password written again"
-        else
-            log "Updated Prowlarr's ntfy notification (topic: $NTFY_TOPIC)"
-        fi
-        return 0
-    fi
-
-    # Prowlarr posts a test notification to ntfy on save, so ntfy must be reachable with
-    # the prowlarr user's credentials by then (it is, once ntfy-pre-start ran + ntfy recreated).
-    schema="$(px_curl -H "X-Api-Key: $KEY" "$API/notification/schema" 2>/dev/null)"
-    payload="$(printf '%s' "$schema" | jq -c '.[] | select(.implementation == "Ntfy")' 2>/dev/null | ntfy_notification "$pw")"
-    [ -n "$payload" ] || { log_error "could not build ntfy payload from schema"; return 1; }
-
-    code="$(printf '%s' "$payload" | px_post "notification")"
-    case "$code" in
-        20*) log "Added ntfy notification to Prowlarr (topic: $NTFY_TOPIC)" ;;
-        *)   log_error "Prowlarr notification POST returned HTTP $code"; return 1 ;;
-    esac
+    local password=""
+    password="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_PASSWORD)"
+    [ -n "$password" ] || { log_error "NTFY_PROWLARR_PASSWORD not found in $NTFY_ENV_FILE; cannot register ntfy"; return 1; }
+    ensure_provider notification Ntfy "$NTFY_NOTIFICATION_NAME" ntfy_notification "$password"
 }
 
 main() {

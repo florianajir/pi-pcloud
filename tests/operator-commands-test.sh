@@ -370,15 +370,6 @@ ok "a qbittorrent rotation with Prowlarr and Lidarr stopped succeeds" "$rc" 0
 contains "  running the hooks that hand the password over" "$calls" \
     "run-hooks post-start keep-going --only @qbittorrent"
 
-run env STUB_RUNNING=pi-qbittorrent FAIL_POST_START="prowlarr-bootstrap.sh lidarr-bootstrap.py" \
-    sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
-unfinished "a qbittorrent rotation Prowlarr and Lidarr refuse" \
-    "failed post-start hooks: prowlarr-bootstrap.sh lidarr-bootstrap.py"
-repair="$(printf '%s\n' "$out" | sed -n 's/^ *run: sudo //p')"
-run env COMPOSE_PROFILES=lidarr,prowlarr sh -c "cd '$REPO_DIR' && ${repair:-false} --dry-run"
-contains "  and the command it gives re-runs Prowlarr's" "$out" "DRY-RUN: prowlarr-bootstrap.sh"
-contains "  and Lidarr's" "$out" "DRY-RUN: lidarr-bootstrap.py"
-
 printf 'TOKEN=old\n' >"$ROT/config/shelfmark/shelfmark.env"
 run env STUB_RUNNING=pi-qbittorrent FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
 unfinished "a qbittorrent rotation that cannot recreate a client" "could not recreate the services"

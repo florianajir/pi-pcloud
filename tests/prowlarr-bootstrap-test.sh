@@ -64,6 +64,11 @@ field() {
     jq -c --arg n "$1" '.fields[] | select(.name == $n) | .value' "$WORK/body-${2:-notification}"
 }
 
+# The last body written, as Prowlarr returns it. Usage: masked <notification|downloadclient>
+masked() {
+    jq -c '.fields = [.fields[] | if .name == "password" then .value = "********" else . end]' "$WORK/body-$1"
+}
+
 bootstrap '[]' 201
 ok "a missing notification is created" "$rc $writes" "0 POST notification"
 ok "  with ntfy.env's password" "$(field password)" '"rotated"'
@@ -75,7 +80,7 @@ bootstrap "[$CURRENT]"
 ok "a stored one is given the password again, without a test message" "$rc $writes" \
     "0 PUT notification/7?forceSave=true"
 ok "  the one in ntfy.env, not the mask" "$(field password)" '"rotated"'
-ok "  the rest left as it was" "$(jq -c '.fields[3].value = "********"' "$WORK/body-notification")" "$CURRENT"
+ok "  the rest left as it was" "$(masked notification)" "$CURRENT"
 ok "  and nothing reported" "$log" ""
 
 bootstrap "[$(printf '%s' "$CURRENT" | jq -c '.onGrab = true | .fields[5].value = ["old"]')]"
@@ -106,17 +111,14 @@ ok "  through gluetun, with the stack's login" \
 ok "  enabled" "$(jq -c '[.name, .enable]' "$WORK/body-downloadclient")" '["qBittorrent",true]'
 
 # As Prowlarr would return the one just created.
-CLIENT="$(jq -c '.id = 3 | .fields = [.fields[] | if .name == "password" then .value = "********" else . end]' \
-    "$WORK/body-downloadclient")"
+CLIENT="$(masked downloadclient | jq -c '.id = 3')"
 
 CLIENTS="[$CLIENT]" bootstrap "[$CURRENT]"
 ok "a stored one is given the password again, without a login test" "$rc $writes" \
     "0 PUT downloadclient/3?forceSave=true
 $NOTIFICATION_PUT"
 ok "  the one in qbittorrent.env, not the mask" "$(field password downloadclient)" '"rotated"'
-ok "  the rest left as it was" \
-    "$(jq -c '.fields = [.fields[] | if .name == "password" then .value = "********" else . end]' "$WORK/body-downloadclient")" \
-    "$CLIENT"
+ok "  the rest left as it was" "$(masked downloadclient)" "$CLIENT"
 ok "  and nothing reported" "$log" ""
 
 CLIENTS="[$(printf '%s' "$CLIENT" | jq -c '.enable = false | .categories = [] | .fields[0].value = "localhost"')]" \
@@ -124,13 +126,18 @@ CLIENTS="[$(printf '%s' "$CLIENT" | jq -c '.enable = false | .categories = [] | 
 ok "a download client that drifted converges" \
     "$(field host downloadclient) $(jq '.categories | length' "$WORK/body-downloadclient")" '"gluetun" 5'
 ok "  still disabled if it was" "$(jq .enable "$WORK/body-downloadclient")" false
-contains "  and is reported" "$log" "Updated Prowlarr's qBittorrent download client"
+contains "  and is reported" "$log" "Updated Prowlarr's qBittorrent downloadclient"
 
 CLIENTS="[$CLIENT]" bootstrap "[$CURRENT]" 400
 ok "a refused update fails the hook, after trying the notification too" "$rc $writes" \
     "1 PUT downloadclient/3?forceSave=true
 $NOTIFICATION_PUT"
 contains "  with Prowlarr's answer" "$log" "downloadclient PUT returned HTTP 400"
+
+rm "$WORK/config/qbittorrent/qbittorrent.env"
+bootstrap "[$CURRENT]"
+ok "a missing qBittorrent password fails the hook, the notification still written" "$rc $writes" \
+    "1 $NOTIFICATION_PUT"
 
 SELECTED_SERVICES=prowlarr CLIENTS="[$CLIENT]" bootstrap "[$CURRENT]"
 ok "a stack without qBittorrent leaves the download client alone" "$rc $writes" "0 $NOTIFICATION_PUT"
