@@ -215,7 +215,7 @@ pg-upgrade: ## to=<image> | Migrate Postgres to a new major (dump/restore, old d
 headscale-register: ## <key> | Register a headscale node
 	@sh scripts/headscale-nodes.sh register "$(HEADSCALE_KEY)"
 
-headscale-reset: ## Reset all Headscale nodes, preauth keys, and IP allocations
+headscale-reset: ## Reset all Headscale nodes, preauth keys, and IP allocations, then enrol the Pi
 	@sh scripts/headscale-nodes.sh reset
 
 rotate-password: ## Rotate PASSWORD after a leak (LLDAP admin + Authelia only, no Postgres)

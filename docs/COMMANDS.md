@@ -46,7 +46,7 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `make update` updates
 | Command | What it does |
 |---------|--------------|
 | `make headscale-register <key>` | Register a device to the VPN under `EMAIL`'s Headscale user ([VPN](TAILSCALE.md#connecting-a-device)) |
-| `make headscale-reset` | Delete every VPN node, pre-auth key and IP allocation. **Destructive** |
+| `make headscale-reset` | Delete every VPN node, pre-auth key and IP allocation, then enrol the Pi again; every other device has to sign in again. **Destructive** |
 | `make rotate-password` | Rotate the LLDAP admin password and Authelia's bind secret after a `PASSWORD` leak; `.env` is not changed ([procedure](CONFIGURATION.md#changing-passwords)) |
 | `make rotate-password-full` | The same, plus every Postgres role and service that uses `PASSWORD`, and `.env` |
 | `make rotate-secret TARGET=<name>` | Rotate one independent secret and propagate it to every consumer; without `TARGET`, list them ([Security](SECURITY.md#secrets)) |

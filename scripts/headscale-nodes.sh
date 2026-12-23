@@ -3,7 +3,7 @@
 #
 #   headscale-nodes.sh register <key>   register a device under EMAIL's user
 #   headscale-nodes.sh reset            delete every node and preauth key,
-#                                       after a typed "yes"
+#                                       after a typed "yes", then enrol the Pi
 #
 # Host-only, never mounted into a container, so sourcing lib.sh is fine here.
 
@@ -37,12 +37,27 @@ headscale_ids() {
     printf '%s' "$json" | jq -r '.[]?.id'
 }
 
-# Best-effort past the confirmation: one node that will not delete must not
+# Headplane 0.8.3 never enrols an agent whose node was deleted while it was
+# stopped: it approves one login request after another. Without its state, the
+# agent enrols as on a first start.
+stop_headplane() {
+    compose stop headplane &&
+        compose run --rm --no-deps -T --entrypoint /nodejs/bin/node headplane \
+            -e 'require("node:fs").rmSync("/var/lib/headplane/agent/tailscaled.state", { force: true })'
+}
+
+# Best-effort once the first node is deleted: one that will not delete must not
 # keep every preauth key alive.
 reset() {
-    local id="" ids="" complete=1
+    local id="" ids="" complete=1 headplane=0
     echo "⚠️  This will WIPE ALL Headscale nodes, preauth keys, and IP allocations!"
     confirm_or_abort "Are you sure?"
+    # Its agent enrols by itself. Ahead of the Pi, it would take 100.64.0.1, the
+    # DNS server config.yaml.template gives every client.
+    if service_enabled headplane; then
+        headplane=1
+        stop_headplane || die "could not stop Headplane and its agent; no node was deleted"
+    fi
     echo "🧹 Deleting all Headscale nodes..."
     ids="$(headscale_ids nodes)" || { echo "  ⚠ could not list the nodes"; complete=0; }
     for id in $ids; do
@@ -57,6 +72,13 @@ reset() {
     done
     echo "🧹 Resetting Headscale IP allocations (restarting service)..."
     compose restart headscale || { echo "  ⚠ headscale did not restart"; complete=0; }
+    echo "🔐 Enrolling the Pi again..."
+    if ! run_script headscale-init.sh; then
+        echo "  ⚠ the Pi was not enrolled - run the reset again before anything starts Headplane"
+        complete=0
+    elif [ "$headplane" -eq 1 ]; then
+        compose start headplane || { echo "  ⚠ Headplane did not start"; complete=0; }
+    fi
     if [ "$complete" -eq 0 ]; then
         echo "❌ Headscale reset incomplete - see the warnings above"
         exit 1

@@ -3,12 +3,14 @@
 online with its routes approved, the exit node's IPv6 rules match the IPv4 ones,
 and Headplane works with the config and the API key it was given.
 
-CI runs it after each pass of the hooks: the second must add nothing.
+CI runs it after each pass of the hooks: the second must add nothing. Then with
+--after-reset, once `make headscale-reset` has enrolled both nodes again.
 """
 
 import json
 import re
 import subprocess
+import sys
 
 from testlib import ROOT, check, docker, finish, load_script, wait_until
 
@@ -93,7 +95,8 @@ def main():
         check_ipv6_rules(node)
     # Headplane enrols its agent itself, with the API key and the config from the hook.
     online_node("headplane-agent")
-    check_nothing_twice()
+    if "--after-reset" not in sys.argv:
+        check_nothing_twice()
     check_no_reusable_key()
     finish()
 

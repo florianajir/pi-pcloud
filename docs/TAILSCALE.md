@@ -88,7 +88,7 @@ Headplane at `https://headscale.<HOST_NAME>/admin` covers day-to-day work: viewi
 docker compose exec headscale headscale users list
 docker compose exec headscale headscale nodes list
 docker compose exec headscale headscale nodes delete --identifier <node_id>
-make headscale-reset       # wipe ALL nodes, preauth keys and IP allocations — destructive
+make headscale-reset       # wipe ALL nodes, preauth keys and IP allocations, then enrol the Pi again — destructive
 ```
 
 The ACL policy is HuJSON, loaded from `config/headscale/policy.hujson` (`policy.mode: file`). `scripts/headscale-pre-start.sh` renders it from `config/headscale/policy.hujson.template` on every start, so edit the template, then run `make update`. The shipped policy accepts all traffic between devices, the advertised LAN subnet included. It has no `ssh` rule, so no node accepts a Tailscale SSH session, and Headplane's browser SSH console has nothing to open: reach the Pi with plain SSH. Syntax: the [Headscale docs](https://headscale.net/).

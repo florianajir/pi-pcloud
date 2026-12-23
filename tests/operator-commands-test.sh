@@ -29,8 +29,8 @@ echo "sudo $*" >>"$CALLS"
 exec "$@"
 STUB
 
-# Answers the two listings headscale-nodes.sh parses, and fails the node
-# listing or a node delete when asked to.
+# Answers the two listings headscale-nodes.sh parses, and fails the call a
+# FAIL_ variable names.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >>"$CALLS"
@@ -41,6 +41,7 @@ case "$*" in
         ;;
     *"headscale preauthkeys list -o json") echo '[{"id":7}]' ;;
     *"nodes delete --identifier 1 --force") [ -z "${FAIL_DELETE:-}" ] ;;
+    "compose stop headplane") [ -z "${FAIL_STOP:-}" ] ;;
     "compose config --format json --no-env-resolution") printf '%s\n' "${STUB_RENDER-}" ;;
     "compose up -d"*) [ -z "${FAIL_UP:-}" ] ;;
     "ps --format {{.Names}}") printf '%s\n' ${STUB_RUNNING-} ;;
@@ -137,7 +138,13 @@ contains "an exported EMAIL wins over .env" "$calls" "--user other@example.test"
 
 # --- headscale-reset --------------------------------------------------------------
 
-# Usage: reset <answer> [FAIL_DELETE=1|FAIL_LIST=1]
+cat >"$APP/scripts/headscale-init.sh" <<'STUB'
+#!/bin/sh
+echo "headscale-init" >>"$CALLS"
+[ -z "${FAIL_INIT:-}" ]
+STUB
+
+# Usage: reset <answer> ["<VARIABLE>=<value> ..."]
 reset() {
     : >"$CALLS"
     rc=0
@@ -155,6 +162,31 @@ ok "yes resets" "$rc" 0
 contains "  every node is deleted" "$calls" "nodes delete --identifier 2 --force"
 contains "  every preauth key expired" "$calls" "preauthkeys expire --id 7 --force"
 contains "  and headscale restarted" "$calls" "docker compose restart headscale"
+lacks "  leaving a disabled Headplane alone" "$calls" "headplane"
+
+reset yes COMPOSE_PROFILES=headplane
+ok "the Pi enrols on an empty tailnet, before Headplane's agent can" \
+    "$(printf '%s\n' "$calls" | grep -v ' list ' |
+        sed 's/ run .* headplane .*rmSync.*tailscaled\.state.*/ run headplane: agent state removed/')" "$(cat <<'EOF'
+docker compose stop headplane
+docker compose run headplane: agent state removed
+docker compose exec -T headscale headscale nodes delete --identifier 1 --force
+docker compose exec -T headscale headscale nodes delete --identifier 2 --force
+docker compose exec -T headscale headscale preauthkeys expire --id 7 --force
+docker compose restart headscale
+headscale-init
+docker compose start headplane
+EOF
+)"
+
+reset yes "COMPOSE_PROFILES=headplane FAIL_INIT=1"
+contains "a Pi that does not enrol is named" "$out" "the Pi was not enrolled"
+lacks "  with Headplane left stopped" "$calls" "compose start headplane"
+ok "  and fails the command" "$rc" 1
+
+reset yes "COMPOSE_PROFILES=headplane FAIL_STOP=1"
+lacks "a Headplane that will not stop aborts the reset" "$calls" "nodes delete"
+ok "  and fails the command" "$rc" 1
 
 reset yes FAIL_DELETE=1
 contains "a node that will not delete is named" "$out" "node 1 was not deleted"
