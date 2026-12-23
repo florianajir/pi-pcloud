@@ -149,7 +149,7 @@ def contents(dump):
     for line in dump.split("\n"):
         if rows is not None:
             if line == "\\.":
-                yield from sorted(rows)
+                yield from (*sorted(rows), line)
                 rows = None
             else:
                 rows.append(line)
