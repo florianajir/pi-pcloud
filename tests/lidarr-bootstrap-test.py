@@ -75,8 +75,28 @@ def main():
     check(bootstrap.field_values(writes[0][2])["host"] == "gluetun", f"a client that drifted converges: {writes}")
     check(messages == ["Updated Lidarr's qBittorrent download client"], f"  and is reported: {messages}")
 
+    bootstrap.pilib.get_env_value = lambda _key: "ab"
+    own_login = bootstrap.with_fields(stored, {"username": "own"})
+    status, messages, writes = run([own_login])
+    bootstrap.pilib.get_env_value = lambda _key: "admin"
+    check(
+        status == 0 and writes[0][2] == own_login and messages == [],
+        f"with an ADMIN_USER qBittorrent refuses, a stored login is left alone: {writes} {messages}",
+    )
+
     status, _, _ = run([stored], refuse=True)
     check(status == 1, "a refused update fails the hook, which rotate-secret.sh reports")
+
+    def refused_root_folder(_key):
+        raise bootstrap.pilib.CurlError(["curl"], 22, "HTTP 400")
+
+    accepted, bootstrap.ensure_root_folder = bootstrap.ensure_root_folder, refused_root_folder
+    status, _, writes = run([stored])
+    bootstrap.ensure_root_folder = accepted
+    check(
+        status == 1 and requests(writes) == put,
+        f"a refused root folder fails the hook, the password still written: {status} {writes}",
+    )
 
     status, _, writes = run([stored], running=False)
     check(status == 0 and writes == [], f"a stopped Lidarr is left for its next start: {status} {writes}")

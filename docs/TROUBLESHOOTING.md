@@ -136,7 +136,7 @@ If no server ever answers, check the credentials in `config/gluetun/gluetun.env`
 
 **Book search and direct downloads fail together.** Shelfmark sends both through gluetun's HTTP proxy ([Architecture → Shelfmark](ARCHITECTURE.md#shelfmark)): check `docker compose ps gluetun`. Changing `PROXY_MODE` under **Settings → Network** does not stick: the bootstrap restores gluetun's proxy on every start while gluetun is part of the stack, which it is whenever qBittorrent or Kapowarr is enabled.
 
-**Nothing downloads and the log mentions the torrent client.** When `ADMIN_USER` is shorter than 3 characters, qBittorrent rejects it and keeps its generated login, so `scripts/shelfmark-pre-start.sh` leaves Shelfmark's torrent client unset and says so in the start log.
+**Nothing downloads and the log mentions the torrent client.** When `ADMIN_USER` is shorter than 3 characters, qBittorrent rejects it and keeps its generated login, so `scripts/shelfmark-pre-start.sh` leaves Shelfmark's torrent client unset and says so in the start log. The hooks then leave the login stored in Prowlarr's and Lidarr's qBittorrent client alone: enter qBittorrent's own there.
 
 **A torrent added by hand never reaches a reader.** Without a category it saves to the `download/` root, which nothing indexes. Pick the destination's category: `books`, `manga`, `comics`, `magazines` or `audiobooks`. `shelfmark` and `shelfmark-audiobooks` are Shelfmark's staging area, where a manual add downloads and then sits forever ([Architecture → qBittorrent categories](ARCHITECTURE.md#qbittorrent-categories)).
 

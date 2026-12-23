@@ -23,6 +23,7 @@ from pilib import (
     lidarr_api_key,
     log,
     log_debug,
+    log_error,
     service_enabled,
     wait_for_health,
 )
@@ -111,6 +112,11 @@ def ensure_download_client(key: str) -> None:
         log(f"Added qBittorrent ({QB_FIELDS['host']}) to Lidarr")
         return
 
+    # qBittorrent refuses such a name and keeps its own login, which only the
+    # operator can have entered here.
+    if len(user) < 3:
+        readable = desired = QB_FIELDS
+
     # forceSave skips the login test, which a qBittorrent that is down would fail.
     api(LIDARR, key, "PUT", f"downloadclient/{current['id']}?forceSave=true", with_fields(current, desired))
     values = field_values(current)
@@ -167,18 +173,27 @@ def main() -> int:
 
     # A disabled service is never registered: both servers test a connection
     # before they save one.
-    try:
-        ensure_root_folder(key)
-        if service_enabled("qbittorrent"):
-            ensure_download_client(key)
-        else:
-            log_debug("qbittorrent is not enabled; leaving Lidarr's download clients alone")
-        if service_enabled("prowlarr") and container_is_running(PROWLARR_CONTAINER):
-            ensure_prowlarr_application(key)
-        else:
-            log_debug("prowlarr is not running; Lidarr gets no indexers from it")
-    except pilib.CurlError as exc:
-        die(f"Lidarr bootstrap failed: {exc}")
+    steps = [ensure_root_folder]
+    if service_enabled("qbittorrent"):
+        steps.append(ensure_download_client)
+    else:
+        log_debug("qbittorrent is not enabled; leaving Lidarr's download clients alone")
+    if service_enabled("prowlarr") and container_is_running(PROWLARR_CONTAINER):
+        steps.append(ensure_prowlarr_application)
+    else:
+        log_debug("prowlarr is not running; Lidarr gets no indexers from it")
+
+    # Each on its own: a refused root folder must not keep a rotated password
+    # from the download client.
+    failed = False
+    for step in steps:
+        try:
+            step(key)
+        except pilib.CurlError as exc:
+            log_error(f"{step.__name__} failed: {exc}")
+            failed = True
+    if failed:
+        die("Lidarr bootstrap failed")
     return 0
 
 

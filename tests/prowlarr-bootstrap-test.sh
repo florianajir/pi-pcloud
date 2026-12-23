@@ -128,6 +128,12 @@ ok "a download client that drifted converges" \
 ok "  still disabled if it was" "$(jq .enable "$WORK/body-downloadclient")" false
 contains "  and is reported" "$log" "Updated Prowlarr's qBittorrent downloadclient"
 
+printf 'ADMIN_USER=ab\n' >"$WORK/short-name"
+CLIENTS="[$(printf '%s' "$CLIENT" | jq -c '(.fields[] | select(.name == "username")).value = "own"')]" \
+    ENV_FILE="$WORK/short-name" bootstrap "[$CURRENT]"
+ok "with an ADMIN_USER qBittorrent refuses, a stored login is left alone" \
+    "$rc $(field username downloadclient) $(field password downloadclient)" '0 "own" "********"'
+
 CLIENTS="[$CLIENT]" bootstrap "[$CURRENT]" 400
 ok "a refused update fails the hook, after trying the notification too" "$rc $writes" \
     "1 PUT downloadclient/3?forceSave=true

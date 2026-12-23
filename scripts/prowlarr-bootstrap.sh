@@ -99,11 +99,9 @@ wait_for_prowlarr() {
     return 1
 }
 
-# Creates the <resource> called <name> from the live schema, so its field names
-# track the Prowlarr version, or writes the stored one again. On every start:
-# Prowlarr returns the password masked, so one rotated since cannot be told from
-# the current one. forceSave skips the test of each save, which publishes a
-# message to ntfy and fails while qBittorrent is down.
+# Creates the <resource> called <name>, or writes the stored one again: Prowlarr
+# masks its password, so a rotated one cannot be told from the current. forceSave
+# skips the test of each save, which messages ntfy or needs qBittorrent up.
 # <filter> <password> turns the item on stdin into the one this stack wants.
 # Usage: ensure_provider <resource> <implementation> <name> <filter> <password>
 ensure_provider() {
@@ -140,18 +138,20 @@ ensure_provider() {
     esac
 }
 
-# An ensure_provider filter. The password goes through the environment, not
-# --arg: jq's argv is in the host's process table for the length of the call.
-# Enabled on creation only: a client disabled since stays disabled.
+# An ensure_provider filter. The password goes through the environment: jq's argv
+# is in the host's process table. A stored client keeps its enabled state, and its
+# login when ADMIN_USER is under the 3 characters qBittorrent accepts.
 qbittorrent_client() {
     PX_QB_PASSWORD="$1" jq -c \
         --arg name "$QB_CLIENT_NAME" --arg host "$QB_HOST" --argjson port "$QB_PORT" \
         --arg user "$QB_USER" --argjson cats "$QB_CATEGORY_MAP" '
-        .name = $name
+        ((.id // 0) != 0 and ($user | length) < 3) as $keep_login
+        | .name = $name
         | if (.id // 0) == 0 then .enable = true else . end
         | .categories = $cats
         | .fields = ([.fields[]
-            | if   .name == "host"     then .value = $host
+            | if   $keep_login and (.name == "username" or .name == "password") then .
+              elif .name == "host"     then .value = $host
               elif .name == "port"     then .value = $port
               elif .name == "username" then .value = $user
               elif .name == "password" then .value = $ENV.PX_QB_PASSWORD
