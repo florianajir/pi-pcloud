@@ -202,9 +202,7 @@ directly: base URL `http://agentgateway:4000/v1` on the `ai` network, model `aut
 what it sends must not reach a cloud provider, [as long as the admin's own model
 entries keep it home](../../../docs/AI.md#what-must-stay-home-local). Give it a key of its own:
 generate it in `scripts/agentgateway-pre-start.sh` and accept it, with a `user`,
-under `llm.policies.apiKey.keys` in `config/agentgateway/config.yaml`. If a pre-start
-hook copies the key into the service's env file, add the service to `ALSO_RECREATE`
-in `scripts/changed-services.sh`.
+under `llm.policies.apiKey.keys` in `config/agentgateway/config.yaml`.
 
 ## 6. ntfy
 
@@ -278,9 +276,10 @@ disable (a widget key, a monitor).
 The `<service>-` prefix is not cosmetic: `scripts/changed-services.sh` reads it
 to decide which containers `make update` has to recreate when a pull rewrites
 the script. Same for the config tree — call it `config/<service>/`. Another
-service that reads it through an `env_file`, a bind mount or `network_mode:
-service:` is recreated with it, read off the compose render; a coupling compose
-cannot show goes in `ALSO_RECREATE` there. A file matching neither is answered
+service tied to it by a bind mount or `network_mode: service:` is recreated with
+it, read off the compose render; one that loads its `env_file` is recreated by
+`up -d` when a value changes; a coupling compose cannot show goes in
+`ALSO_RECREATE` there. A file matching neither is answered
 with "recreate everything", a full-stack down/up on every update that touches
 it, and `tests/compose-invariants.py` fails the build rather than let that ship.
 If what a hook writes depends on whether another optional service runs (OpenClaw
