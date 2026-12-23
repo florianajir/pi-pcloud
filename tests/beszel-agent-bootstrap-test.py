@@ -26,10 +26,10 @@ RECORDS = {
 }
 
 
-def run(refused=(), unreadable=(), empty=(), users=("user1",), ignored=(), oidc_secret="secret"):
+def run(refused=(), unreadable=(), empty=(), users=("user1",), offers_sign_in=True, oidc_secret="secret"):
     """main() on an install that already has its agent's credentials: its
-    status, the paths written to and the log. The hub answers an error to what
-    it refused, and nothing to what it ignored."""
+    status, the paths written to and the log. The hub offers the sign-in it took,
+    unless `offers_sign_in` is False."""
     written = []
     auth_methods = {}
 
@@ -48,7 +48,7 @@ def run(refused=(), unreadable=(), empty=(), users=("user1",), ignored=(), oidc_
         written.append(path)
         if path in refused:
             raise bootstrap.CurlError([], 22, "HTTP 400")
-        if path == SIGN_IN and path not in ignored:
+        if path == SIGN_IN and offers_sign_in:
             auth_methods.update(payload)
         return {"id": "u1", "settings": {}}
 
@@ -68,7 +68,7 @@ def main():
 
     for problem, hub in (
         ("a sign-in the hub refuses", {"refused": [SIGN_IN]}),
-        ("a sign-in the hub takes but does not offer", {"ignored": [SIGN_IN]}),
+        ("a sign-in the hub takes but does not offer", {"offers_sign_in": False}),
         ("a client secret that cannot be read", {"oidc_secret": ""}),
     ):
         rc, written, log = run(**hub)
