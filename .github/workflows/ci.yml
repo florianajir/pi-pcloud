@@ -25,8 +25,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        # fetch-depth 0: the gitleaks gate scans history, and the default
-        # shallow clone would hand it a single commit and report "no leaks".
+        # fetch-depth 0: the gitleaks gate scans history, and refuses the
+        # default shallow clone.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           persist-credentials: false

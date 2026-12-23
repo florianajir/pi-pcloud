@@ -40,11 +40,16 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # stderr, which the gates below capture together with the tool's own output: on
 # a cold runner that turned 3 hadolint findings into a count of 11. Pulling
 # first keeps the two streams apart.
+#
+# A linked worktree's .git file points into the main checkout: git finds the
+# history only if both are mounted, at the paths they have on the host.
 docker_lint() {
     image="$1"
     shift
     docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null
-    docker run --rm -v "$PROJECT_DIR:/repo:ro" -w /repo "$image" "$@"
+    git_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+    docker run --rm -v "$PROJECT_DIR:$PROJECT_DIR:ro" -v "$git_dir:$git_dir:ro" \
+        -w "$PROJECT_DIR" "$image" "$@"
 }
 
 # Listed from git rather than globbed, so config/**/*.sh (the postgres init and
@@ -258,15 +263,34 @@ gate_zizmor() {
 # alone echoed into a terminal or a CI log. History is the surface that
 # matters anyway - a secret is only leaked once it is committed.
 # --redact so a finding names the file and rule without reprinting the secret.
+#
+# gitleaks exits 0 when git fails under it, having scanned nothing or only the
+# commits read so far; "stderr is not empty" is how it logs that failure.
 gate_gitleaks() {
     gate "gitleaks"
+    if [ "$(git rev-parse --is-shallow-repository)" != "false" ]; then
+        fail "shallow clone, most of the history is missing - run git fetch --unshallow"
+        return 0
+    fi
+    via=""
     if have gitleaks; then
-        gitleaks git --redact --exit-code 1 && pass "no leaks in history" || fail "findings above"
+        output="$(gitleaks git --no-banner --no-color --redact --exit-code 1 2>&1)" && rc=0 || rc=$?
     elif have docker; then
-        docker_lint "$GITLEAKS_IMAGE" git --redact --exit-code 1 \
-            && pass "no leaks in history (via $GITLEAKS_IMAGE)" || fail "findings above"
+        via=" (via $GITLEAKS_IMAGE)"
+        output="$(docker_lint "$GITLEAKS_IMAGE" git --no-banner --no-color --redact --exit-code 1 2>&1)" && rc=0 || rc=$?
     else
         skip "neither gitleaks nor docker available"
+        return 0
+    fi
+    [ -z "$output" ] || printf '%s\n' "$output"
+    if [ "$rc" -ne 0 ]; then
+        fail "findings above"
+    elif ! printf '%s\n' "$output" | grep -qE '[1-9][0-9]* commits scanned'; then
+        fail "no commit scanned$via"
+    elif printf '%s\n' "$output" | grep -qF 'stderr is not empty'; then
+        fail "git failed above, history only partly scanned$via"
+    else
+        pass "no leaks in history$via"
     fi
 }
 
