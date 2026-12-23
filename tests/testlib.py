@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -60,6 +61,15 @@ def load_script(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def shell_value(script, name):
+    """The quoted value scripts/<script> assigns to <name>, for a test to follow the hook."""
+    text = (ROOT / "scripts" / script).read_text(encoding="utf-8")
+    found = re.search(rf"^{name}=(['\"])(.*?)\1", text, re.MULTILINE | re.DOTALL)
+    if not found:
+        sys.exit(f"{SUITE}: scripts/{script} assigns no quoted {name}")
+    return found[2]
 
 
 def serve(handler):
