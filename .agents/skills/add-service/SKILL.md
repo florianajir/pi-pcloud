@@ -165,7 +165,9 @@ render, and never build a custom image for it.
      `ensure_authelia_oidc_materials`, `get_oidc_secret`, `wait_for_container` and
      `wait_for_http_endpoint`, and wired as in step 10.
 4. If the service must reach Authelia's discovery endpoint from inside Docker, add
-   `extra_hosts: ["auth.${HOST_NAME:-pi.lan}:172.30.11.250"]`.
+   `extra_hosts: ["auth.${HOST_NAME:-pi.lan}:172.30.11.250"]`. That is Traefik's
+   address on `frontend`: a service kept off it names Traefik's address on its own
+   network.
 
 ## 4. Postgres
 
@@ -223,7 +225,6 @@ env_file:
   - path: ./config/ntfy/ntfy.env
     required: false
 extra_hosts:
-  # Traefik's address on frontend. Off frontend, its address on the service's own network.
   - "ntfy.${HOST_NAME:-pi.lan}:172.30.11.250"
 ```
 
