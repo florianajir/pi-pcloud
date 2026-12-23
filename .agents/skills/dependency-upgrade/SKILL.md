@@ -224,9 +224,10 @@ Then, in order:
    recreate, so a pull first leaves it with nothing to do.
 4. Check: the container is healthy (`docker compose ps <service>`), the first
    start's logs hold no error and no deprecation warning
-   (`docker compose logs --since 15m <service>`), its bootstrap ran clean,
-   migrations finished, `make smoke` passes, and the post-deploy checks from
-   step 6 that you can run yourself.
+   (`docker compose logs --since 15m <service>`; `journalctl -t pi-<service>`
+   still has the previous container's, to tell a new message from an old one),
+   its bootstrap ran clean, migrations finished, `make smoke` passes, and the
+   post-deploy checks from step 6 that you can run yourself.
 
 If a check fails, stop, report it, and propose the rollback rather than patching
 the running container: the repository is the desired state.

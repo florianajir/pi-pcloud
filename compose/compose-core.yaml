@@ -219,6 +219,9 @@ services:
       - 2375
     environment:
       - CONTAINERS=1
+      # info logs every request, and Traefik re-inspects every container each
+      # time one starts or stops: half of the journal's lines.
+      - LOG_LEVEL=notice
     read_only: true
     tmpfs:
       - /run
