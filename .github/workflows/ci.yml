@@ -129,7 +129,8 @@ jobs:
   # with `doctor --fix` never run. A moved setting either stops the gateway at
   # boot, which the smoke test reports only as an unhealthy container, or is
   # accepted and ignored, which nothing reports. This puts what doctor would
-  # drop or change in the job summary.
+  # drop or change in the job summary, with any tool the agents could be offered
+  # that nobody accepted: OpenClaw's bumps auto-merge on this check.
   openclaw-config:
     name: OpenClaw Config Contract
     runs-on: ubuntu-latest
@@ -156,14 +157,6 @@ jobs:
           fi
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-
-      - name: Log in to ghcr.io
-        if: steps.scope.outputs.changed == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
 
       - name: Check the rendered config against the pinned image
         if: steps.scope.outputs.changed == 'true'

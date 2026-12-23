@@ -40,13 +40,11 @@ jobs:
       # neither entry. On a grouped pull request the output is the highest
       # change among its members, so a major cannot ride in beside a patch.
       #
-      # OpenClaw stays manual whatever the bump: its calendar versions make
-      # every monthly release a "minor", each one carries a batch of security
-      # fixes and policy changes, and what decides whether this agent can do
-      # more than it should - which tools a deny group covers, what a config
-      # key still means - is nothing CI's start-and-healthcheck exercises.
+      # OpenClaw merges like the rest although each release moves what its agents
+      # may do: the required OpenClaw Config Contract check fails on a tool
+      # neither denied nor accepted, and on a setting its doctor would move or drop.
       #
-      # So do two images for the same reason. agentgateway's minors change
+      # Two images stay manual whatever the bump. agentgateway's minors change
       # behaviour (1.7 encrypts MCP sessions, 1.8 redefines `passthrough`) and
       # its distroless image has no healthcheck to fail. qBittorrent is
       # ci-excluded, and a minor can migrate the settings layout its config
@@ -55,7 +53,6 @@ jobs:
         if: >-
           contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'),
           steps.metadata.outputs.update-type)
-          && !contains(steps.metadata.outputs.dependency-names, 'openclaw/openclaw')
           && !contains(steps.metadata.outputs.dependency-names, 'agentgateway')
           && !contains(steps.metadata.outputs.dependency-names, 'linuxserver/qbittorrent')
         run: gh pr merge --auto --squash "$PR_URL"

@@ -133,6 +133,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/shelfmark-epub-hook-test.py
 	@python3 tests/maigret-watch-test.py
 	@python3 tests/openclaw-rooms-test.py
+	@python3 tests/openclaw-bootstrap-test.py
 	@python3 tests/kapowarr-bootstrap-test.py
 	@python3 tests/gitignore-secrets-test.py
 	@python3 tests/uptime-kuma-bootstrap-test.py
@@ -164,7 +165,7 @@ shelfmark-check: ## [image=<ref>] | Run Shelfmark's bypasser with Chrome's sandb
 qbittorrent-check: ## [image=<ref>] | Check the WebUI login qbittorrent-bootstrap.sh relies on, against the pinned image: set from 127.0.0.1 without signing in, its stored hash verified
 	@QBITTORRENT_CONTRACT_IMAGE="$(image)" python3 tests/qbittorrent-login-contract.py
 
-openclaw-check: ## [image=<ref>] | Check OpenClaw's rendered config against its pinned image: valid, nothing its doctor would migrate, tool loops intact, every module its plugins import present
+openclaw-check: ## [image=<ref>] | Check OpenClaw's rendered config against its pinned image: valid, nothing its doctor would migrate, tool loops intact, every tool denied or accepted, every module its plugins import present
 	@OPENCLAW_CONTRACT_IMAGE="$(image)" python3 tests/openclaw-config-contract.py
 
 # The same script CI runs, so a green local run means a green CI run. Gates

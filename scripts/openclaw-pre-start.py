@@ -632,6 +632,18 @@ def render_config(
                 # sent in the conversation is still read without them.
                 "view_image",
                 "pdf",
+                # Not offered as things stand, for want of a provider, a GitHub
+                # identity or a client that asks: denied so that no release
+                # turns one on. tests/openclaw-config-contract.py fails on a
+                # tool neither denied here nor accepted there.
+                "group:github",
+                "suggest_task",
+                "dismiss_task",
+                "decision_evaluate",
+                "skill_library",
+                "image_generate",
+                "music_generate",
+                "video_generate",
             ],
             # "auto" when unset: a model its provider catalog flags would run
             # the tools from JavaScript in node:vm, which is no isolation.
