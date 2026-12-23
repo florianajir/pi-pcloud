@@ -192,7 +192,7 @@ Every `websecure` request passes the entrypoint's middlewares (`compress`, `secu
 |------------|----------------|---------|-----------|
 | `rate-limit-auth` | 10/s, 20 | `lldap` (before forward-auth), `aiostreams-public`, `aiometadata-public` | Credential stuffing on LLDAP; the upstream fan-out of a stream or addon request |
 | `rate-limit-burst` | 100/s, 200 | `immich-public`, `aiostreams-catalog`, `aiometadata-art` | Pages that pull hundreds of locally cached images or catalogues at once |
-| `rate-limit-portal` | 20/s, 60 | `authelia` | A cold portal load fires about 21 requests, which `rate-limit-auth` would break. Caps floods, not guesses |
+| `rate-limit-portal` | 20/s, 200 | `authelia` | One portal load fires up to 60 requests at once, and a browser restoring several tabs multiplies that. Caps floods, not guesses |
 | `immich-share-limit` | 30/min, 20, per IPv6 `/64` | `immich-share-auth` | Share-password guessing; the `/64` bucket stops a client that picks a fresh address per request |
 
 AIOStreams also limits its Stremio surfaces itself; `STREMIO_CATALOG_RATE_LIMIT_MAX_REQUESTS` and `STREMIO_STREAM_RATE_LIMIT_MAX_REQUESTS` are raised in `compose/compose-media.yaml`.

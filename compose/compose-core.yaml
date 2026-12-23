@@ -131,11 +131,11 @@ services:
       - "traefik.http.middlewares.rate-limit-burst.ratelimit.average=100"
       - "traefik.http.middlewares.rate-limit-burst.ratelimit.burst=200"
       - "traefik.http.middlewares.rate-limit-burst.ratelimit.period=1s"
-      # The SSO portal's own: a cold load is 21 requests at once, which
-      # rate-limit-auth's burst of 20 would break. It caps floods; guessing is
-      # left to Authelia's regulation.
+      # The SSO portal's own: one load is up to 60 requests at once, times the
+      # tabs a browser restores onto it. It caps floods; guessing is left to
+      # Authelia's regulation.
       - "traefik.http.middlewares.rate-limit-portal.ratelimit.average=20"
-      - "traefik.http.middlewares.rate-limit-portal.ratelimit.burst=60"
+      - "traefik.http.middlewares.rate-limit-portal.ratelimit.burst=200"
       - "traefik.http.middlewares.rate-limit-portal.ratelimit.period=1s"
       - "traefik.http.routers.traefik.middlewares=frame-deny@docker,lan@docker,authelia@docker"
       - "traefik.http.routers.traefik.entrypoints=websecure"
