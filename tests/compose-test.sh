@@ -505,6 +505,9 @@ blind "a declared registry the docker-compose update does not list" compose/comp
     '      - forgejo' \
     "compose/compose-core.yaml pins data.forgejo.org/forgejo/forgejo:1.0 from data.forgejo.org" \
     data.forgejo.org/forgejo/forgejo:1.0
+# GitHub checks this only on the default branch, after the merge.
+blind "a declared registry without username" compose/compose-core.yaml 'username: ""' \
+    "registry forgejo has no username"
 
 # --- and it must never echo a value it was handed ---------------------------
 #
