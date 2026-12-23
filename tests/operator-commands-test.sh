@@ -45,6 +45,8 @@ case "$*" in
     "compose up -d"*) [ -z "${FAIL_UP:-}" ] ;;
     "ps --format {{.Names}}") printf '%s\n' ${STUB_RUNNING-} ;;
     "inspect --format {{if .State.Health}}"*) echo healthy ;;
+    "inspect "*" --format {{range .Config.Env}}"*) printf '%s\n' "${STUB_ENV-}" ;;
+    "exec -i pi-redis valkey-cli") echo PONG ;;
 esac
 STUB
 
@@ -206,7 +208,7 @@ cat >"$ROT/scripts/ntfy-pre-start.sh" <<'STUB'
 #!/bin/sh
 nf="$(dirname "$0")/../config/ntfy/ntfy.env"
 cp "$nf" "$nf.seen"
-printf 'NTFY_BACKREST_PASSWORD=new\n' >"$nf"
+printf 'NTFY_BACKREST_PASSWORD=new\nNTFY_AUTH_USERS=new\n' >"$nf"
 STUB
 # The pre-start phase stands for shelfmark-pre-start.sh, which copies its token
 # into an env file of its own.
@@ -214,6 +216,7 @@ cat >"$ROT/scripts/run-hooks.sh" <<'STUB'
 #!/bin/sh
 echo "run-hooks $*" >>"$CALLS"
 [ -z "${FAIL_HOOKS:-}" ] || exit 1
+[ "$1" != post-start ] || [ -z "${FAIL_POST_START:-}" ] || { echo "$FAIL_POST_START"; exit 1; }
 [ "$1" != pre-start ] || printf 'TOKEN=new\n' >"$(dirname "$0")/../config/shelfmark/shelfmark.env"
 STUB
 mkdir -p "$ROT/config/shelfmark" "$ROT/config/authelia"
@@ -231,15 +234,29 @@ STUB_RENDER="$(jq -nc --arg root "$ROT/config" '{services: {
     "immich-server": {depends_on: {redis: {}, postgres: {}}},
     n8n: {env_file: [{path: "\($root)/n8n/n8n.env"}], depends_on: {postgres: {}}},
     "n8n-runners": {env_file: [{path: "\($root)/n8n/n8n.env"}]},
-    redis: {}}}')"
+    prowlarr: {}, lidarr: {}, redis: {}}}')"
 export STUB_RENDER
+
+backups() {
+    find "$ROT" -name '*.bak.rotate-secret' | wc -l | tr -d ' '
+}
+
+# A rotation that ended with a consumer possibly on the old credential.
+# Usage: unfinished <description> <what the report names>
+unfinished() {
+    ok "$1 fails" "$rc" 1
+    contains "  naming it" "$out" "$2"
+    contains "  and keeping the new credential" "$out" "the new credential stays in place"
+    lacks "  without claiming success" "$out" "rotated and verified"
+    ok "  nor leaving a backup of the old one" "$(backups)" 0
+}
 
 run env FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 ok "an ntfy rotation that cannot recreate fails" "$rc" 1
 ok "  and puts the old credentials back" "$(cat "$ROT/config/ntfy/ntfy.env")" \
     "$(printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nUPTIME_KUMA_ADMIN_PASSWORD=kept')"
 ok "  the publisher's own copy too" "$(cat "$ROT/config/shelfmark/shelfmark.env")" "TOKEN=old"
-ok "  leaving no other copy of them" "$(find "$ROT" -name '*.bak.rotate-secret' | wc -l | tr -d ' ')" 0
+ok "  leaving no other copy of them" "$(backups)" 0
 
 run env sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 ok "an ntfy rotation succeeds" "$rc" 0
@@ -251,13 +268,23 @@ ok "  recreates the services whose env file changed, nothing else, pulling nothi
     "$(grep 'compose up' "$CALLS")" "docker compose up -d --no-deps --pull=never ntfy backrest uptime-kuma shelfmark"
 contains "  then re-runs the post-start ones" "$calls" \
     "run-hooks post-start keep-going --only @ntfy"
-ok "  and keeps no backup of the old credentials" \
-    "$(find "$ROT" -name '*.bak.rotate-secret' | wc -l | tr -d ' ')" 0
+ok "  and keeps no backup of the old credentials" "$(backups)" 0
+contains "  then says so" "$out" "ntfy: rotated and verified"
+
+printf 'NTFY_BACKREST_PASSWORD=old\n' >"$ROT/config/ntfy/ntfy.env"
+run env FAIL_POST_START="dockhand-oidc-bootstrap.sh prowlarr-bootstrap.sh" \
+    sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
+unfinished "an ntfy rotation whose publisher hooks fail" \
+    'run-hooks.sh post-start keep-going --only "dockhand-oidc-bootstrap.sh prowlarr-bootstrap.sh"'
+contains "  which stays in ntfy.env" "$(cat "$ROT/config/ntfy/ntfy.env")" "NTFY_BACKREST_PASSWORD=new"
+
+run env STUB_RUNNING=pi-ntfy STUB_ENV="NTFY_AUTH_USERS=old" sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
+unfinished "an ntfy rotation whose server kept the old users" "rotate-secret.sh ntfy --check"
 
 # A credential that only reaches its readers through one env file.
 cat >"$ROT/scripts/n8n-pre-start.sh" <<'STUB'
 #!/bin/sh
-printf 'TOKEN=new\n' >"$(dirname "$0")/../config/n8n/n8n.env"
+printf 'N8N_RUNNERS_AUTH_TOKEN=new\n' >"$(dirname "$0")/../config/n8n/n8n.env"
 STUB
 mkdir -p "$ROT/config/n8n"
 printf 'TOKEN=old\n' >"$ROT/config/n8n/n8n.env"
@@ -282,6 +309,38 @@ ok "an s3-keys rotation succeeds" "$rc" 0
 ok "  and hands the keys to a Beszel hub running without its agent" \
     "$(grep -c '^beszel bootstrap$' "$CALLS")" 1
 
+echo 'raise SystemExit(1)' >"$ROT/scripts/beszel-agent-bootstrap.py"
+run env STUB_RUNNING="pi-backrest pi-beszel" sh "$ROT/scripts/rotate-secret.sh" s3-keys --yes
+unfinished "an s3-keys rotation Beszel refuses" "beszel-agent-bootstrap.py failed"
+
+# Homepage's hook also fails on a Headscale key, so its copy decides.
+cat >"$ROT/scripts/backrest-pre-start.sh" <<'STUB'
+#!/bin/sh
+printf 'BACKREST_AUTH_PASSWORD=new\n' >"$(dirname "$0")/../config/backrest/backrest.env"
+STUB
+mkdir -p "$ROT/config/homepage/secrets"
+echo new >"$ROT/config/homepage/secrets/backrest_password"
+run env STUB_RUNNING=pi-backrest FAIL_POST_START=homepage-widgets-bootstrap.sh \
+    sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
+ok "a backrest-auth rotation succeeds when Homepage has the password, whatever else its hook failed on" "$rc" 0
+echo old >"$ROT/config/homepage/secrets/backrest_password"
+run env STUB_RUNNING=pi-backrest FAIL_POST_START=homepage-widgets-bootstrap.sh \
+    sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
+unfinished "a backrest-auth rotation Homepage missed" "rotate-secret.sh backrest-auth --check"
+
+# Prowlarr is stopped, Lidarr runs without answering.
+cat >"$ROT/scripts/qbittorrent-pre-start.sh" <<'STUB'
+#!/bin/sh
+printf 'QBITTORRENT_PASSWORD=new\n' >"$(dirname "$0")/../config/qbittorrent/qbittorrent.env"
+STUB
+printf '#!/bin/sh\n' >"$ROT/scripts/qbittorrent-bootstrap.sh"
+mkdir -p "$ROT/config/qbittorrent" "$ROT/config/lidarr"
+printf 'QBITTORRENT_PASSWORD=old\n' >"$ROT/config/qbittorrent/qbittorrent.env"
+printf 'LIDARR__AUTH__APIKEY=key\n' >"$ROT/config/lidarr/lidarr.env"
+run env STUB_RUNNING="pi-qbittorrent pi-lidarr" sh "$ROT/scripts/rotate-secret.sh" qbittorrent --yes
+unfinished "a qbittorrent rotation with Prowlarr stopped" "Prowlarr is stopped"
+contains "  and names Lidarr too" "$out" "Lidarr's API did not list its download clients"
+
 # A credential in mounted files, which its target only rotates as root.
 mkdir -p "$WORK/root-bin"
 printf '#!/bin/sh\necho 0\n' >"$WORK/root-bin/id"
@@ -292,7 +351,7 @@ secrets="$(dirname "$0")/../data/authelia-config/secrets"
 mkdir -p "$secrets"
 echo new >"$secrets/redis_password"
 STUB
-run env PATH="$WORK/root-bin:$PATH" sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
+run env PATH="$WORK/root-bin:$PATH" STUB_RUNNING=pi-redis sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
 ok "a redis-auth rotation succeeds" "$rc" 0
 ok "  recreates redis, re-runs the hooks that copy the password, then recreates what depends on redis" \
     "$(grep -e 'compose up' -e run-hooks "$CALLS")" "docker compose up -d --force-recreate redis
@@ -300,10 +359,10 @@ run-hooks pre-start keep-going --only @redis-auth
 docker compose up -d --force-recreate authelia immich-server"
 
 echo old >"$ROT/data/authelia-config/secrets/redis_password"
-run env PATH="$WORK/root-bin:$PATH" FAIL_HOOKS=1 sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
-ok "a redis-auth rotation failing once redis has the new password fails" "$rc" 1
-ok "  and keeps it" "$(cat "$ROT/data/authelia-config/secrets/redis_password")" new
-contains "  saying so" "$out" "the new credential stays in place"
+run env PATH="$WORK/root-bin:$PATH" STUB_RUNNING=pi-redis FAIL_HOOKS=1 \
+    sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
+unfinished "a redis-auth rotation failing once redis has the new password" "failed pre-start hooks: @redis-auth"
+ok "  which stays in the secrets directory" "$(cat "$ROT/data/authelia-config/secrets/redis_password")" new
 contains "  after recreating the clients, which would otherwise be locked out" "$calls" \
     "docker compose up -d --force-recreate authelia immich-server"
 
