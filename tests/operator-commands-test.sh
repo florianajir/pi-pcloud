@@ -47,6 +47,7 @@ case "$*" in
     "inspect --format {{if .State.Health}}"*) echo healthy ;;
     "inspect "*" --format {{range .Config.Env}}"*) printf '%s\n' "${STUB_ENV-}" ;;
     "exec -i pi-redis valkey-cli") echo PONG ;;
+    "exec pi-vaultwarden cat /run/secrets/admin_token_hash") echo "${STUB_DIGEST-}" ;;
 esac
 STUB
 
@@ -234,7 +235,7 @@ STUB_RENDER="$(jq -nc --arg root "$ROT/config" '{services: {
     "immich-server": {depends_on: {redis: {}, postgres: {}}},
     n8n: {env_file: [{path: "\($root)/n8n/n8n.env"}], depends_on: {postgres: {}}},
     "n8n-runners": {env_file: [{path: "\($root)/n8n/n8n.env"}]},
-    prowlarr: {}, lidarr: {}, redis: {}}}')"
+    prowlarr: {}, lidarr: {}, vaultwarden: {}, redis: {}}}')"
 export STUB_RENDER
 
 backups() {
@@ -275,11 +276,15 @@ printf 'NTFY_BACKREST_PASSWORD=old\n' >"$ROT/config/ntfy/ntfy.env"
 run env FAIL_POST_START="dockhand-oidc-bootstrap.sh prowlarr-bootstrap.sh" \
     sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 unfinished "an ntfy rotation whose publisher hooks fail" \
-    'run-hooks.sh post-start keep-going --only "dockhand-oidc-bootstrap.sh prowlarr-bootstrap.sh"'
+    "failed post-start hooks: dockhand-oidc-bootstrap.sh prowlarr-bootstrap.sh"
 contains "  which stays in ntfy.env" "$(cat "$ROT/config/ntfy/ntfy.env")" "NTFY_BACKREST_PASSWORD=new"
+# Against the real run-hooks.sh, which --dry-run keeps from running any hook.
+repair="$(printf '%s\n' "$out" | sed -n 's/^ *run: sudo //p')"
+run env COMPOSE_PROFILES=dockhand,prowlarr sh -c "cd '$REPO_DIR' && ${repair:-false} --dry-run"
+contains "  and the command it gives re-runs them" "$out" "DRY-RUN: prowlarr-bootstrap.sh"
 
 run env STUB_RUNNING=pi-ntfy STUB_ENV="NTFY_AUTH_USERS=old" sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
-unfinished "an ntfy rotation whose server kept the old users" "rotate-secret.sh ntfy --check"
+unfinished "an ntfy rotation whose server kept the old users" "the check above did not pass"
 
 # A credential that only reaches its readers through one env file.
 cat >"$ROT/scripts/n8n-pre-start.sh" <<'STUB'
@@ -306,6 +311,8 @@ printf 'import os\nopen(os.environ["CALLS"], "a").write("beszel bootstrap\\n")\n
     >"$ROT/scripts/beszel-agent-bootstrap.py"
 run env STUB_RUNNING="pi-backrest pi-beszel" sh "$ROT/scripts/rotate-secret.sh" s3-keys --yes
 ok "an s3-keys rotation succeeds" "$rc" 0
+ok "  restarts Backrest, which reads config.json only then" \
+    "$(grep 'compose up' "$CALLS")" "docker compose up -d --force-recreate backrest"
 ok "  and hands the keys to a Beszel hub running without its agent" \
     "$(grep -c '^beszel bootstrap$' "$CALLS")" 1
 
@@ -326,7 +333,22 @@ ok "a backrest-auth rotation succeeds when Homepage has the password, whatever e
 echo old >"$ROT/config/homepage/secrets/backrest_password"
 run env STUB_RUNNING=pi-backrest FAIL_POST_START=homepage-widgets-bootstrap.sh \
     sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
-unfinished "a backrest-auth rotation Homepage missed" "rotate-secret.sh backrest-auth --check"
+unfinished "a backrest-auth rotation Homepage missed" "the check above did not pass"
+
+# The admin token's digest is a mounted file: the container has to be recreated.
+cat >"$ROT/scripts/vaultwarden-pre-start.sh" <<'STUB'
+#!/bin/sh
+secrets="$(dirname "$0")/../data/vaultwarden-secrets"
+mkdir -p "$secrets"
+echo new >"$secrets/vaultwarden_admin_token"
+echo digest >"$secrets/vaultwarden_admin_token_hash"
+STUB
+run env STUB_RUNNING=pi-vaultwarden STUB_DIGEST=digest sh "$ROT/scripts/rotate-secret.sh" vaultwarden --yes
+ok "a vaultwarden rotation succeeds" "$rc" 0
+ok "  and forces the recreate its mounted digest needs" \
+    "$(grep 'compose up' "$CALLS")" "docker compose up -d --force-recreate vaultwarden"
+run env STUB_RUNNING=pi-vaultwarden STUB_DIGEST=old sh "$ROT/scripts/rotate-secret.sh" vaultwarden --yes
+unfinished "a vaultwarden rotation the container missed" "the check above did not pass"
 
 # Prowlarr is stopped, Lidarr runs without answering.
 cat >"$ROT/scripts/qbittorrent-pre-start.sh" <<'STUB'
