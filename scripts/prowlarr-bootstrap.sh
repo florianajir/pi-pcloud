@@ -62,7 +62,6 @@ QB_CATEGORY_MAP='[
 ]'
 NTFY_ENV_FILE="$PROJECT_DIR/config/ntfy/ntfy.env"
 NTFY_URL="http://ntfy"
-NTFY_TOPIC="downloads"
 NTFY_NOTIFICATION_NAME="ntfy"
 API="http://localhost:9696/api/v1"
 MAX_RETRIES=60
@@ -179,9 +178,10 @@ ensure_download_client() {
 }
 
 ensure_ntfy_notification() {
-    local pw existing schema payload code
+    local pw topic existing schema payload code
     pw="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_PASSWORD)"
     [ -n "$pw" ] || { log_warn "NTFY_PROWLARR_PASSWORD not found in $NTFY_ENV_FILE; skipping ntfy notification"; return 0; }
+    topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_PROWLARR_TOPIC)"
 
     existing="$(px_curl -H "X-Api-Key: $KEY" "$API/notification" 2>/dev/null)"
     if printf '%s' "$existing" | jq -e --arg n "$NTFY_NOTIFICATION_NAME" '.[]? | select(.name==$n)' >/dev/null 2>&1; then
@@ -202,7 +202,7 @@ ensure_ntfy_notification() {
     # Nothing is lost: real grabs are announced by Shelfmark and again by qBittorrent
     # on completion. What stays below is what only Prowlarr can report.
     payload="$(printf '%s' "$schema" | jq -c \
-        --arg name "$NTFY_NOTIFICATION_NAME" --arg url "$NTFY_URL" --arg topic "$NTFY_TOPIC" \
+        --arg name "$NTFY_NOTIFICATION_NAME" --arg url "$NTFY_URL" --arg topic "$topic" \
         --arg user "prowlarr" --arg pass "$pw" '
         (.[] | select(.implementation == "Ntfy"))
         | .name = $name
@@ -221,7 +221,7 @@ ensure_ntfy_notification() {
 
     code="$(printf '%s' "$payload" | px_post "notification")"
     case "$code" in
-        20*) log "Added ntfy notification to Prowlarr (topic: $NTFY_TOPIC)" ;;
+        20*) log "Added ntfy notification to Prowlarr (topic: $topic)" ;;
         *)   log_warn "Prowlarr notification POST returned HTTP $code" ;;
     esac
 }

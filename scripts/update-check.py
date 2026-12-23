@@ -142,7 +142,7 @@ def main() -> int:
     if not password:
         pilib.log_error(f"NTFY_UPDATE_CHECK_PASSWORD missing from {NTFY_ENV_FILE}")
         return 1
-    topic = pilib.read_env_value_from_file(NTFY_ENV_FILE, "NTFY_MONITORING_TOPIC") or "monitoring"
+    topic = pilib.read_env_value_from_file(NTFY_ENV_FILE, "NTFY_UPDATE_CHECK_TOPIC") or "monitoring"
     tags = "warning" if priority == "high" else "package"
     if not pilib.ntfy_publish(NTFY_USER, password, topic, title, priority, tags, message, click=diff["html_url"]):
         return 1

@@ -58,7 +58,7 @@ class Hooks:
         self.container = container
         self.ntfy_token = secrets.token_hex(8)
         write(project / ".env", f"ADMIN_USER={USERNAME}\nDATA_LOCATION={project}/data\n")
-        write(project / "config/ntfy/ntfy.env", f"NTFY_QBITTORRENT_TOKEN={self.ntfy_token}\n")
+        write(project / "config/ntfy/ntfy.env", f"NTFY_QBITTORRENT_TOKEN={self.ntfy_token}\nNTFY_QBITTORRENT_TOPIC=downloads\n")
         (project / TEMPLATE.parent).mkdir(parents=True)
         shutil.copy(ROOT / TEMPLATE, project / TEMPLATE)
 

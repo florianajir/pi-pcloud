@@ -29,7 +29,7 @@ ntfy_notification_url() {
     token="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_CHANGEDETECTION_TOKEN)"
     [ -n "$token" ] || return 1
     # scripts/ntfy-pre-start.sh owns the topic names and the matching ACL.
-    topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_WATCHES_TOPIC)"
+    topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_CHANGEDETECTION_TOPIC)"
     [ -n "$topic" ] || return 1
 
     printf 'ntfy://%s@ntfy/%s?mode=private&auth=token' "$token" "$topic"

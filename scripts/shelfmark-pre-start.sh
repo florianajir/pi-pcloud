@@ -30,7 +30,6 @@ PROWLARR_URL="http://prowlarr:9696"
 # qBittorrent lives in gluetun's network namespace, so its WebUI answers on the
 # gluetun container, the same host Prowlarr's download client points at.
 QBITTORRENT_URL="http://gluetun:8080"
-NTFY_TOPIC="downloads"
 
 # service_enabled, escape_compose_env_value and prowlarr_api_key all live in
 # lib.sh - this hook and the two Stremio addon hooks each need the same three.
@@ -38,10 +37,11 @@ NTFY_TOPIC="downloads"
 # Apprise's ntfy plugin reads the token out of the userinfo field; mode and auth
 # are spelled out rather than left to its hostname/`tk_` heuristics.
 ntfy_route_json() {
-    local token=""
+    local token="" topic=""
     token="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_SHELFMARK_TOKEN)"
     [ -n "$token" ] || return 1
-    jq -cn --arg url "ntfy://${token}@ntfy/${NTFY_TOPIC}?mode=private&auth=token" \
+    topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_SHELFMARK_TOPIC)"
+    jq -cn --arg url "ntfy://${token}@ntfy/${topic}?mode=private&auth=token" \
         '[{event: ["all"], url: $url}]'
 }
 

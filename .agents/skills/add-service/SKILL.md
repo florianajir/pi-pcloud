@@ -215,7 +215,7 @@ over, and a token label if the service signs in with a token rather than a
 password. That line is the account, its access rule, and its place in
 `make rotate-secret TARGET=ntfy`, which re-runs the hooks it names and recreates
 the services loading an env file that changed. Its hook reads
-`NTFY_<SERVICE>_PASSWORD` (or `_TOKEN`) and `NTFY_<TOPIC>_TOPIC` from
+`NTFY_<SERVICE>_PASSWORD` (or `_TOKEN`) and `NTFY_<SERVICE>_TOPIC` from
 `config/ntfy/ntfy.env`; a service that takes them from its environment instead
 loads the file whole:
 

@@ -50,7 +50,7 @@ exit "$(cat "$WORK/curl-exit")"
 STUB
 chmod +x "$WORK/bin/docker" "$WORK/bin/curl"
 
-printf 'NTFY_UPTIME_KUMA_PASSWORD=stub-password\nNTFY_MONITORING_TOPIC=monitoring\n' > "$WORK/ntfy.env"
+printf 'NTFY_UPTIME_KUMA_PASSWORD=stub-password\nNTFY_UPTIME_KUMA_TOPIC=monitoring\n' > "$WORK/ntfy.env"
 
 # Usage: run_watchdog <docker state> [curl exit code]
 # Prints the titles published by this run (empty if none) and the exit code.

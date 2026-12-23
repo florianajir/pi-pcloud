@@ -2,7 +2,7 @@
 set -eu
 
 NTFY_BASE_URL="${NTFY_BASE_URL:-https://ntfy.${HOST_NAME:-pi.lan}}"
-NTFY_TOPIC="${BACKREST_NTFY_TOPIC:-monitoring}"
+NTFY_TOPIC="${NTFY_BACKREST_TOPIC:-monitoring}"
 BACKREST_EVENT_KIND="${1:-}"
 NTFY_USER="backrest"
 NTFY_PASSWORD="${NTFY_BACKREST_PASSWORD:-}"

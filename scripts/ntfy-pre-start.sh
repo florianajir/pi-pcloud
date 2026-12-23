@@ -8,7 +8,8 @@ OUTPUT_FILE="${PROJECT_DIR}/config/ntfy/ntfy.env"
 BCRYPT_IMAGE="${BCRYPT_IMAGE:-pi-backrest:local}"
 
 # Every account that publishes to ntfy, as <user>|<topic>|<hooks>|<token label>.
-# Each user gets a password, its bcrypt hash and write access to its topic only.
+# Each user gets a password, its bcrypt hash and write access to its topic only,
+# which its scripts read as NTFY_<USER>_TOPIC.
 #
 # One topic per reading mode, so each can be muted, scheduled or given its own
 # do-not-disturb rule on the phone:
@@ -36,11 +37,6 @@ shelfmark|downloads|shelfmark-pre-start.sh|Shelfmark download notifications
 changedetection|watches|changedetection-bootstrap.sh|changedetection.io page-change notifications
 update-check|monitoring||
 '
-
-# Keys the scripts of these publishers read their topic from, as <key>=<user>;
-# a new reader takes NTFY_<TOPIC>_TOPIC instead. backrest-post-hook.sh reads
-# BACKREST_NTFY_TOPIC inside the backrest container, through its env_file.
-TOPIC_KEYS='NTFY_AUTHELIA_TOPIC=authelia NTFY_BESZEL_TOPIC=beszel NTFY_DOCKHAND_TOPIC=dockhand BACKREST_NTFY_TOPIC=backrest'
 
 # uptime-kuma -> UPTIME_KUMA, the stem of the user's keys.
 key_of() {
@@ -175,7 +171,7 @@ resolve_hashes() {
 
 render() {
     local entry="" user="" key="" topic="" label="" token=""
-    local users="" access="" tokens="" topics=""
+    local users="" access="" tokens=""
 
     printf '# Managed by scripts/ntfy-pre-start.sh\n'
     for entry in $PUBLISHERS; do
@@ -185,22 +181,11 @@ render() {
         env_line "NTFY_${key}_PASSWORD" "$(var "NTFY_${key}_PASSWORD")"
         users="$users,$user:$(var "NTFY_${key}_HASH"):user"
         access="${access:+$access,}$user:$topic:rw"
-        case " $topics " in *" $topic "*) ;; *) topics="${topics:+$topics }$topic" ;; esac
+        env_line "NTFY_${key}_TOPIC" "$topic"
         [ -n "$label" ] || continue
         token="$(var "NTFY_${key}_TOKEN")"
         env_line "NTFY_${key}_TOKEN" "$token"
         tokens="${tokens:+$tokens,}$user:$token:$label"
-    done
-    for topic in $topics; do
-        env_line "NTFY_$(key_of "$topic")_TOPIC" "$topic"
-    done
-    for entry in $TOPIC_KEYS; do
-        user="${entry#*=}"
-        case " $PUBLISHERS " in
-            *" $user:"*) ;;
-            *) die "TOPIC_KEYS names $user, which is no ntfy publisher" ;;
-        esac
-        env_line "${entry%%=*}" "$(var "TOPIC_$(key_of "$user")")"
     done
     for key in $HASHED_KEYS; do
         env_line "NTFY_${key}_HASH" "$(var "NTFY_${key}_HASH")"
