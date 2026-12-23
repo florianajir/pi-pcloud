@@ -292,9 +292,9 @@ renders maigret's tool only while maigret does), label the service
 `pi-pcloud.reconfigure-on=<other>`: `make enable` and `make disable` on the
 other one then re-run this one's hooks and recreate it if its env file changed,
 instead of leaving it stale until the next start. Name the service that starts,
-not the profile, and ask with `service_selected`: a disable runs the hooks while
-the other container is still up. `tests/compose-invariants.py` reports a hook
-that asks without the label.
+not the profile, and ask with `service_selected`, which also sees a service
+another profile starts; never ask the container, still up when a disable runs the
+hooks. `tests/compose-invariants.py` reports a hook that asks without the label.
 
 No extra container just to run a script, and no new `.env` key unless the
 operator must supply the value — reuse `ADMIN_USER` / `PASSWORD` and the

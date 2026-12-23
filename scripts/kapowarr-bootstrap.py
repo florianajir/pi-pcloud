@@ -166,7 +166,6 @@ def main():
         except Exception as e:
             log(f"WARNING: {label} step failed: {e}")
 
-    # The wrapper passes no login while qBittorrent is disabled.
     if not (QB_USER and QB_PASS):
         log_debug("No qBittorrent login (qBittorrent not enabled?); skipping its client")
         return 0

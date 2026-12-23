@@ -290,7 +290,6 @@ def project(service):
             if key.startswith("traefik.")
         },
         "homepage_label_keys": sorted(key for key in labels_of(service) if key.startswith("homepage.")),
-        # Service names.
         "reconfigure_on": (labels_of(service).get("pi-pcloud.reconfigure-on") or "").split(),
         # Names, never values: what the systemd gates are checked against.
         "profiles": sorted(service.get("profiles") or []),

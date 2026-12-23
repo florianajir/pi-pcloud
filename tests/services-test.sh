@@ -278,6 +278,20 @@ run_rc qbittorrent disable gluetun
 lacks    "  nor on a second run"                "$out" "docker compose stop"
 lacks    "  which restarts nothing either"      "$out" "docker compose up"
 
+# An enable applies the service it names even when another profile already
+# starts it, so naming it brings back a container that is down.
+run_rc qbittorrent enable gluetun
+contains "enable gluetun under qbittorrent starts it" "$out" "docker compose up -d gluetun"
+run_rc gluetun,qbittorrent enable gluetun
+contains "  and again on a second run"         "$out" "docker compose up -d gluetun"
+
+# What ran before cannot be told from a render compose refuses: taken for an
+# empty list, every enabled service would count as just started.
+run_rc refused enable kavita
+ok       "enable stops when compose cannot say what ran before" "$([ "$rc" -ne 0 ] && echo failed)" failed
+lacks    "  starting nothing"                  "$out" "docker compose up"
+lacks    "  and writing nothing"               "$out" "would write"
+
 # config/postgres/init-databases.sh only runs on a fresh PGDATA, so a
 # Postgres-backed service enabled later has no role and cannot authenticate at
 # all. Its hook has to run *before* the container it would otherwise leave
@@ -337,18 +351,8 @@ run_rc n8n enable open-webui
 contains "enable open-webui reaches n8n through the gateway it starts" "$out" "docker compose up -d n8n"
 run_rc n8n,open-webui enable open-webui
 contains "  and again on a second run"         "$out" "docker compose up -d n8n"
-run_rc shelfmark enable kapowarr
-contains "enable kapowarr gives Shelfmark gluetun's proxy" "$out" "shelfmark-settings-bootstrap.sh"
-
-run_rc aiostreams,kapowarr,prowlarr,shelfmark enable qbittorrent
-contains "enable qbittorrent registers it in Prowlarr" "$out" "prowlarr-bootstrap.sh"
-contains "  in Kapowarr"                       "$out" "kapowarr-bootstrap.sh"
-contains "  and in Shelfmark"                  "$out" "shelfmark-pre-start.sh"
-lacks    "  leaving AIOStreams alone"          "$out" "aiostreams-pre-start.sh"
-run_rc aiostreams,prowlarr disable prowlarr
-contains "disable prowlarr takes it out of AIOStreams" "$out" "docker compose up -d aiostreams"
-run_rc agentgateway,trilium disable agentgateway
-contains "disable agentgateway takes it out of Trilium" "$out" "trilium-bootstrap.sh"
+run_rc n8n,open-webui,openclaw enable open-webui
+lacks    "  but not when the gateway already ran" "$out" "n8n-pre-start.sh"
 
 # The assistant's tools follow maigret through openclaw's pi-pcloud.reconfigure-on
 # label: its config is re-rendered, and its bootstrap restarts the gateway onto

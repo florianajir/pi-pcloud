@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,6 +75,26 @@ def labels_of(service):
     if isinstance(labels, list):
         return dict(item.split("=", 1) for item in labels if "=" in item)
     return labels
+
+
+class JsonStub(BaseHTTPRequestHandler):
+    """What the handlers given to serve() share."""
+
+    def log_message(self, *args):
+        pass
+
+    def body(self):
+        return self.rfile.read(int(self.headers["Content-Length"])).decode()
+
+    def answer(self, status, body, cookie=None):
+        payload = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(payload)
 
 
 def docker(*args, check=True):
