@@ -17,7 +17,14 @@ make test          # every test suite, against temporary copies
 make lint          # every static check CI runs: shell, YAML, Python, Dockerfiles, workflows, secrets, docs
 ```
 
-Both leave the running stack alone. `tests/trilium-api-contract.sh` is the one suite that starts a container — a throwaway Trilium with no volumes and no published ports — and pulls the pinned image if it is missing; its header explains why it exists. Point it at a candidate before committing a Trilium bump:
+Both leave the running stack alone.
+
+**On a Pi that runs the stack, work in a second clone, never in the installed one** (`systemctl show -p WorkingDirectory pi-pcloud.service`). The installed files are mounted into running containers and run at boot, and `make update` takes the commit it finds there as the deployed one.
+
+- **Give the second clone's directory another name.** Compose names its project after the directory, so `docker compose down` in `~/dev/pi-pcloud` stops the stack installed in `/opt/pi-pcloud`. The same goes for a git worktree.
+- **Branch from `origin/main`.** In the installed clone, `main` sits at the last release.
+
+`tests/trilium-api-contract.sh` is the one suite that starts a container — a throwaway Trilium with no volumes and no published ports — and pulls the pinned image if it is missing; its header explains why it exists. Point it at a candidate before committing a Trilium bump:
 
 ```bash
 TRILIUM_CONTRACT_IMAGE=triliumnext/trilium:v0.106.0 sh tests/trilium-api-contract.sh
@@ -70,3 +77,5 @@ A re-rendered icon takes effect immediately; a *new* filename needs `docker comp
 `.github/workflows/release.yml` tags `main` every day at 06:00 UTC as `vYYYY.MM.DD`, with notes generated from the merged pull requests, when something was merged since the last release and main's last push CI run passed. It skips the day while that run is in progress and fails while it is red. One release per day: a manual run after that day's release does nothing.
 
 Label a pull request `upgrade-action` when an install must do something by hand before `make update`, and put the step in its title. The release notes list it first, under *Action required before updating*.
+
+A merged change reaches an install with the next release. To run it sooner, `make update ref=main` in the installed clone takes `main`'s tip; the next plain `make update` never moves back, and carries on from the first release past it.

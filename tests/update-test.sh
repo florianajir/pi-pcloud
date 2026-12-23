@@ -2,8 +2,8 @@
 # Tests for scripts/update.sh, the sequence behind `make update` and
 # `make update-images`: what runs, in which order, and what a failure says.
 #
-# Each case runs the real script and lib.sh in a fresh clone that is one commit
-# behind a throwaway origin, so `git pull` really moves HEAD. docker, systemctl,
+# Each case runs the real script and lib.sh in a fresh clone that is one release
+# behind a throwaway origin, so the update really moves HEAD. docker, systemctl,
 # sudo and sleep are stubs on PATH, and check-env.sh, changed-services.sh,
 # stack-up.sh and install-system.sh are stubs in the clone, all recording their
 # calls - so no container, no unit and no host file is touched. Run with
@@ -64,11 +64,11 @@ chmod +x "$WORK/bin/"*
 PATH="$WORK/bin:$PATH"
 export PATH
 
-# --- an origin one commit ahead of every clone --------------------------------
+# --- an origin one release ahead of every clone, and main past that release ----
 
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
-# Applies to the clones' `git pull` too: a detached `git maintenance run --auto`
+# Applies to the clones' `git fetch` too: a detached `git maintenance run --auto`
 # can still be writing into .git when the EXIT trap removes $WORK.
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
 
@@ -102,6 +102,11 @@ echo after >"$ORIGIN/upstream-change"
 git -C "$ORIGIN" add -A
 git -C "$ORIGIN" commit -qm after
 AFTER="$(git -C "$ORIGIN" rev-parse HEAD)"
+git -C "$ORIGIN" commit -q --allow-empty -m unreleased
+TIP="$(git -C "$ORIGIN" rev-parse HEAD)"
+git -C "$ORIGIN" tag v2026.01.01 "$BEFORE"
+git -C "$ORIGIN" tag v2026.01.01.1 "$AFTER"
+git -C "$ORIGIN" tag bookmark "$TIP"
 
 clones=0
 fresh_clone() {
@@ -152,7 +157,46 @@ docker image prune -f
 EOF
 )"
 contains "and says so" "$out" "✅ Update complete"
-ok "the checkout moved to the pulled commit" "$(git -C "$APP" rev-parse HEAD)" "$AFTER"
+ok "the checkout moved to the latest release, not to main's tip" "$(git -C "$APP" rev-parse HEAD)" "$AFTER"
+ok "  still on main" "$(git -C "$APP" rev-parse --abbrev-ref HEAD)" main
+
+# --- which commit it moves to ----------------------------------------------------
+
+fresh_clone
+git -C "$APP" tag -d v2026.01.01.1 >/dev/null
+run_update "" UNIT_ACTIVE=1
+ok "a release published since the last fetch is found" "$(git -C "$APP" rev-parse HEAD)" "$AFTER"
+
+fresh_clone
+run_update main UNIT_ACTIVE=1
+ok "\`main\` moves to main's tip" "$(git -C "$APP" rev-parse HEAD)" "$TIP"
+contains "  and applies what that changed" "$calls" "changed-services.sh $BEFORE HEAD"
+
+run_update "" UNIT_ACTIVE=1
+ok "a checkout past the release updates without moving back" "$rc $(git -C "$APP" rev-parse HEAD)" "0 $TIP"
+contains "  and still applies in place" "$calls" "stack-up.sh"
+
+git clone -q --bare --no-tags "$ORIGIN" "$WORK/fork"
+git clone -q "$WORK/fork" "$WORK/fork-app"
+APP="$WORK/fork-app"
+git -C "$APP" reset -q --hard "$BEFORE"
+run_update "" UNIT_ACTIVE=1
+ok "a repository without releases is followed on main" "$rc $(git -C "$APP" rev-parse HEAD)" "0 $TIP"
+
+fresh_clone
+git -C "$APP" switch -q -c feature
+run_update "" UNIT_ACTIVE=1
+[ "$rc" -ne 0 ] && failed=yes || failed=no
+ok "a checkout on another branch is refused" "$failed" yes
+contains "  saying how to go on" "$out" "git switch main"
+ok "  before anything moved or ran" "$(git -C "$APP" rev-parse HEAD)$calls" "$BEFORE"
+
+fresh_clone
+git -C "$APP" commit -q --allow-empty -m local
+run_update "" UNIT_ACTIVE=1
+[ "$rc" -ne 0 ] && failed=yes || failed=no
+ok "a main with commits of its own is not merged over" "$failed" yes
+ok "  and nothing ran" "$calls" ""
 
 # --- what the pull changed decides the apply ------------------------------------
 
@@ -211,13 +255,13 @@ ok "a sixth failed pull stops the update" "$failed" yes
 contains "  with the reason" "$out" "Image pull failed after 6 attempts"
 lacks "  before the host files are applied" "$calls" "install-system.sh"
 
-# --- a pull that never happened ----------------------------------------------------
+# --- a fetch that failed -----------------------------------------------------------
 
 fresh_clone
 git -C "$APP" remote set-url origin "$WORK/no-such-origin"
 run_update "" UNIT_ACTIVE=1
 [ "$rc" -ne 0 ] && failed=yes || failed=no
-ok "a failed git pull fails the update" "$failed" yes
+ok "a failed fetch fails the update" "$failed" yes
 contains "  and says so" "$out" "❌ Update failed."
 lacks "  with no way back to print, since nothing moved" "$out" "go back"
 ok "  and nothing after it ran" "$calls" ""

@@ -7,14 +7,14 @@ The hardware, the Cloudflare domain and the router port forward are listed in th
 ## Guided install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/florianajir/pi-pcloud/main/install.sh | sh
+curl -fsSL https://github.com/florianajir/pi-pcloud/releases/latest/download/install.sh | sh
 ```
 
 The installer:
 
 1. **Checks prerequisites** — `git`, `make`, `curl`, Docker and the Compose plugin — and offers to install the missing ones through `apt-get` and [get.docker.com](https://get.docker.com). After a fresh Docker install, log out and back in, then re-run it: the `docker` group only applies at the next login.
 2. **Gives Docker an address pool.** When `/etc/docker/daemon.json` does not exist, it writes one with `default-address-pools` inside `172.30.0.0/16` and `ip6tables` on, and restarts Docker. An existing file is left alone, with a warning if it lacks either: networks allocated outside `ALLOW_IP_RANGES` get a bare 403 from Traefik.
-3. **Clones the repository** into `~/pi-pcloud` (`/opt/pi-pcloud` as root). `PI_PCLOUD_DIR=/path` overrides it; run from inside a clone, it reuses that checkout, fast-forwarded.
+3. **Clones the repository** into `~/pi-pcloud` (`/opt/pi-pcloud` as root), at the latest [release](https://github.com/florianajir/pi-pcloud/releases). `PI_PCLOUD_DIR=/path` overrides the directory; run from inside a clone, it reuses that checkout, fast-forwarded to the release.
 4. **Builds `.env`** from `.env.dist`. It prompts for the [required variables](CONFIGURATION.md#required-variables), offering the detected timezone and LAN address, `admin` as the user, and a generated `PASSWORD` on Enter. The network layout is detected without asking (below).
 5. **Asks which services to run**, with the `make config` picker and everything ticked ([Choosing which services run](CONFIGURATION.md#choosing-which-services-run)). Without `python3` or a terminal it keeps every service enabled.
 6. **Runs `make preflight`, then `make install`.**
@@ -44,7 +44,7 @@ An exported variable answers its prompt: any required variable, the network valu
 export HOST_NAME=pi.example.com EMAIL=admin@example.com ADMIN_USER=admin PASSWORD='…'
 export CLOUDFLARE_DNS_API_TOKEN='…' CLOUDFLARE_ZONE_ID='…'
 export COMPOSE_PROFILES=nextcloud,immich-server,immich-machine-learning
-curl -fsSL https://raw.githubusercontent.com/florianajir/pi-pcloud/main/install.sh | sh
+curl -fsSL https://github.com/florianajir/pi-pcloud/releases/latest/download/install.sh | sh
 ```
 
 An unattended run needs passwordless sudo, since `make install` applies sysctl, `/etc/hosts` and systemd changes. Values must follow the [`.env` value syntax](CONFIGURATION.md). The optional settings (SMTP, S3 backups, `DEFAULT_LANGUAGE`) are left empty for you to fill in later.
@@ -54,6 +54,7 @@ An unattended run needs passwordless sudo, since `make install` applies sysctl, 
 ```bash
 git clone https://github.com/florianajir/pi-pcloud.git
 cd pi-pcloud
+git reset --hard "$(git describe --tags --abbrev=0)"   # back from main's tip to the latest release
 cp .env.dist .env && chmod 600 .env   # fill in the required variables
 make preflight                        # .env, Docker, cgroup version, memory limits, kernel IPv6
 make install                          # host files, systemd units, then the stack

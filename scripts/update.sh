@@ -1,8 +1,9 @@
 #!/bin/sh
 # Refresh the running stack in place: `make update` and `make update-images`.
 #
-#   update.sh            pull the repository, then apply what the pull changed
-#   update.sh --images   images only: no pull, no host files, no watcher restart
+#   update.sh            move to the latest release, then apply what that changed
+#   update.sh main       the same, to main's tip instead of a release
+#   update.sh --images   images only: no move, no host files, no watcher restart
 #
 # Images are refreshed while the stack runs, so nothing is interrupted until
 # compose swaps the containers that actually have a new image.
@@ -144,19 +145,32 @@ explain_failure() {
     echo "   ↩ Or go back: $way_back"
 }
 
+# Fast-forward only: a checkout already past the release stays where it is,
+# since going back would start older images on data newer ones have migrated.
+# A repository without releases, such as a fork, is followed on main.
+move_checkout() {
+    local target=origin/main
+    git fetch --quiet --tags origin
+    if [ "$1" = release ]; then
+        target="$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main 2>/dev/null)" ||
+            target=origin/main
+    fi
+    echo "📥 Repository: ${target#origin/}..."
+    git merge --ff-only "$target"
+}
+
 update_from_repository() {
     local branch=""
     echo "🔄 Updating pi-pcloud..."
     branch="$(git rev-parse --abbrev-ref HEAD)"
-    [ "$branch" = main ] || echo "  ⚠ on branch $branch, not main"
+    [ "$branch" = main ] || die "this checkout is on $branch, and only main is updated: run git switch main first"
     UPDATE_RECORD="$(git rev-parse --git-path pi-pcloud-update-base)"
     resume_failed_update
     trap explain_failure EXIT
     # dash skips the EXIT trap when a signal kills it: a Ctrl-C during the long
     # image pull would otherwise leave the moved checkout with no way back.
     trap 'exit 1' INT TERM
-    echo "📥 Repository..."
-    git pull --ff-only
+    move_checkout "$1"
     record_progress || true
     run_script check-env.sh
     echo "📦 Images (the stack keeps running)..."
@@ -186,7 +200,8 @@ update_images() {
 
 cd "$PROJECT_DIR"
 case "$*" in
-    "") update_from_repository ;;
+    "") update_from_repository release ;;
+    main) update_from_repository main ;;
     --images) update_images ;;
-    *) die "usage: $(basename "$0") [--images]" ;;
+    *) die "usage: $(basename "$0") [main | --images]" ;;
 esac

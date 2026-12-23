@@ -1,6 +1,6 @@
 #!/bin/sh
 # pi-pcloud quick-start installer:
-#   curl -fsSL https://raw.githubusercontent.com/florianajir/pi-pcloud/main/install.sh | sh
+#   curl -fsSL https://github.com/florianajir/pi-pcloud/releases/latest/download/install.sh | sh
 #
 # Checks prerequisites, clones the repository (default ~/pi-pcloud, override
 # with PI_PCLOUD_DIR; run from inside an existing clone to reuse it), builds
@@ -346,12 +346,21 @@ resolve_install_dir() {
     fi
 }
 
+# The clone stays on main, at the latest release: `make update` fast-forwards it
+# from there to the next one. A repository without releases installs main.
+latest_release() {
+    git -C "$INSTALL_DIR" describe --tags --abbrev=0 --match 'v[0-9]*' origin/main 2>/dev/null \
+        || echo origin/main
+}
+
 clone_or_update() {
+    local release=""
     if [ -e "$INSTALL_DIR/.git" ]; then
         case "$(git -C "$INSTALL_DIR" remote get-url origin 2>/dev/null)" in
             "$REPO_URL" | *pi-pcloud*)
-                log "Existing clone in $INSTALL_DIR, fast-forwarding..."
-                git -C "$INSTALL_DIR" pull --ff-only \
+                log "Existing clone in $INSTALL_DIR, fast-forwarding to the latest release..."
+                { git -C "$INSTALL_DIR" fetch --quiet --tags origin \
+                    && git -C "$INSTALL_DIR" merge --ff-only "$(latest_release)"; } \
                     || log "WARNING: could not fast-forward (local changes?), continuing with current checkout"
                 ;;
             *) die "$INSTALL_DIR is a git repository but not a pi-pcloud clone; set PI_PCLOUD_DIR to another path" ;;
@@ -363,6 +372,9 @@ clone_or_update() {
     else
         log "Cloning $REPO_URL into $INSTALL_DIR..."
         git clone "$REPO_URL" "$INSTALL_DIR"
+        release="$(latest_release)"
+        log "Installing ${release#origin/}"
+        git -C "$INSTALL_DIR" reset --quiet --hard "$release"
     fi
 }
 

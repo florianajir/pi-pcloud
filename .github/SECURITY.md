@@ -15,9 +15,9 @@ answer in the advisory thread, and credit in the fix unless you prefer not to.
 
 ## Supported versions
 
-Only `main`. There are no maintained release branches: `make update` brings an
-install to the latest `main`, and the daily releases are dated changelogs, not
-versions to pin.
+Only the latest release, which `make update` brings an install to. There are no
+maintained branches for older ones: a fix goes to `main` and ships in the next
+release, on the same day when it cannot wait.
 
 ## Scope
 

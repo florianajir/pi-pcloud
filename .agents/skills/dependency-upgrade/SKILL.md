@@ -217,9 +217,10 @@ Then, in order:
    a copy you can restore. Say where it is.
 2. `gh pr merge <N> --squash`, without `--delete-branch` (it moves the live
    checkout off `main`).
-3. `make update`. Do not `git pull` before it: it compares against the
-   current checkout to decide what to recreate, so a pull first leaves it with
-   nothing to do.
+3. `make update ref=main` in the installed checkout: without `ref=main` it stops
+   at the latest release, which does not have the bump yet. Do not `git pull`
+   before it: it compares against the current checkout to decide what to
+   recreate, so a pull first leaves it with nothing to do.
 4. Check: the container is healthy (`docker compose ps <service>`), the first
    start's logs hold no error and no deprecation warning
    (`docker compose logs --since 15m <service>`), its bootstrap ran clean,

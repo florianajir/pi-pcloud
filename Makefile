@@ -67,8 +67,8 @@ stop: ## Stop stack
 
 restart: stop start ## Restart stack
 
-update: ## Pull the repository and updated images, rebuild, apply in place
-	@sh scripts/update.sh
+update: ## [ref=main] | Move to the latest release (or main's tip), pull its images, rebuild, apply in place
+	@sh scripts/update.sh "$(ref)"
 
 update-images: ## Images only: pull, rebuild, recreate just what moved
 	@sh scripts/update.sh --images

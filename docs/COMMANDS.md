@@ -8,7 +8,7 @@ pi-pcloud enable kavita      # make enable kavita
 pi-pcloud                    # the command list, as make help
 ```
 
-It is a symlink to `scripts/pi-pcloud` in the checkout, so `git pull` updates it; `PI_PCLOUD_DIR` points it at another checkout. Completion covers the commands and, after `enable` / `disable`, the service names, in bash and zsh from the next shell. Targets that take a service or a key take it positionally; `make` also accepts `s=<service>`.
+It is a symlink to `scripts/pi-pcloud` in the checkout, so `make update` updates it; `PI_PCLOUD_DIR` points it at another checkout. Completion covers the commands and, after `enable` / `disable`, the service names, in bash and zsh from the next shell. Targets that take a service or a key take it positionally; `make` also accepts `s=<service>`.
 
 ## Reference
 
@@ -20,8 +20,8 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `git pull` updates it
 | `make install` | `check-env`, `install-system`, then start the stack under systemd; `SKIP_START=1` skips the start |
 | `make install-system` | `check-env`, then re-apply only the host files: sysctl and journald drop-ins, swap size, kernel command line, `/etc/hosts`, systemd units and timers, the `pi-pcloud` command and its completions |
 | `make start` / `make stop` / `make restart` | Start the systemd unit / `docker compose down` and stop the unit / both, a full restart |
-| `make update` | Pull the repository and the images, rebuild, re-apply the host files, apply in place — [below](#what-make-update-does) |
-| `make update-images` | The same without `git pull`, host files or watcher restart: pull, rebuild, recreate the containers whose image moved |
+| `make update [ref=main]` | Move to the latest release, or to `main`'s tip with `ref=main`; pull the images, rebuild, re-apply the host files, apply in place — [below](#what-make-update-does) |
+| `make update-images` | The same on the current commit, without the host files or the watcher restart: pull, rebuild, recreate the containers whose image moved |
 | `make pg-upgrade to=<image>` | Move the shared Postgres cluster to a new major (dump and restore, old data kept). One step of a procedure: read [Postgres upgrades](POSTGRES-UPGRADE.md) first |
 | `make uninstall` | After a typed `yes`, remove the stack, its volumes, its state directories, the Postgres cluster wherever `POSTGRES_DATA_LOCATION` puts it, the generated configs and everything `install-system` put on the host. `.env`, the media libraries (`nextcloud`, `immich`, `comics`, `manga`, `download`) and the other directories under `DATA_LOCATION` stay, listed by path at the end; the Nextcloud and Immich databases go with the cluster. **Destructive** |
 
@@ -68,7 +68,7 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `git pull` updates it
 
 `scripts/update.sh`, while the stack keeps running:
 
-1. `git pull --ff-only`, then `check-env`, so a variable newly required upstream stops it before anything is applied.
+1. Fast-forward `main` to the latest release tag, then `check-env`, so a variable newly required upstream stops it before anything is applied. A checkout already past that release, after `ref=main` for instance, stays where it is; one on another branch is refused; a fork without releases follows its own `main`.
 2. Pull the images the selected profiles need. Pulls that fail are retried up to six attempts over about eight minutes; an image already local at the requested tag is kept. Then rebuild the local images against their updated bases.
 3. Re-apply the host files (`make install-system`) and restart the Authelia log watcher.
 4. Apply with `scripts/stack-up.sh`, what `pi-pcloud.service` runs at boot: the pre-start hooks, `docker compose up -d --remove-orphans`, which recreates only the containers whose image or spec changed, then the bootstraps. It then waits up to 300 s for every container to be healthy and names those that are not, as a warning.
@@ -79,7 +79,7 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `git pull` updates it
 
 **Output.** A run with nothing to apply prints its phases and any warning. `make update LOG_LEVEL=debug` shows everything, including how long each hook took; `LOG_LEVEL=warn` keeps only the problems; `NO_COLOR=1` drops the colours. Under systemd, `journalctl -u pi-pcloud -p warning` lists the warnings alone.
 
-**Nothing is atomic.** A failure after `git pull` leaves the checkout on the new commit, with no rollback. The failure message says how far it got and prints the commands that go back. Running `make update` again after fixing the cause resumes from the commit the failed run started from, recorded under `.git/` at every step, so the changes of the first pull are still applied. Do not go back with `make update`, whose pull moves forward again.
+**Nothing is atomic.** A failure after step 1 leaves the checkout on the new commit, with no rollback. The failure message says how far it got and prints the commands that go back. Running `make update` again after fixing the cause resumes from the commit the failed run started from, recorded under `.git/` at every step, so the changes of the first pull are still applied. Do not go back with `make update`, which moves forward again.
 
 ## Everyday tasks
 
