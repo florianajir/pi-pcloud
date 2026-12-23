@@ -21,6 +21,10 @@
       "accounts": {
         "type": "object",
         "additionalProperties": { "type": "string" }
+      },
+      "calendarAccounts": {
+        "type": "object",
+        "additionalProperties": { "type": "string" }
       }
     }
   }

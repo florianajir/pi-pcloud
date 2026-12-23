@@ -38,6 +38,8 @@ import json
 import secrets
 
 from pilib import (
+    FAMILY_AGENT,
+    FAMILY_NEXTCLOUD_ACCOUNT,
     OPENCLAW_STATE_DIR,
     PROJECT_DIR,
     assistant_people,
@@ -62,8 +64,7 @@ NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
 PAPERLESS_TOKENS = "/run/paperless-tokens"
 PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
-# The family room's agent and the room openclaw-bootstrap.py created for it.
-FAMILY_AGENT = "family"
+# The room openclaw-bootstrap.py created for the family's agent.
 FAMILY_ROOM_FILE = "family-room.json"
 FAMILY_WORKSPACE = f"{OPENCLAW_STATE_DIR}/workspaces/{FAMILY_AGENT}"
 # LLDAP's admin group, which openclaw-bootstrap.py caches beside people.json.
@@ -671,7 +672,8 @@ def render_config(
             # each person's agent finds, reads and saves files in that person's
             # Nextcloud, reads and adds events in their calendars and reads
             # their contacts, with an app password picked by agent id in its
-            # code.
+            # code; the family room's agent gets the calendar tools only, on an
+            # account of its own.
             # skill-workshop provides skill_workshop, which keeps a procedure
             # the person teaches as a skill.
             # agentgateway is this stack's own too
@@ -710,6 +712,7 @@ def render_config(
                         "tokenDir": NEXTCLOUD_TOKENS,
                         "timezone": timezone,
                         "accounts": {person["agent"]: person["email"] for person in people if person.get("email")},
+                        "calendarAccounts": {FAMILY_AGENT: FAMILY_NEXTCLOUD_ACCOUNT} if FAMILY_AGENT in entries else {},
                     },
                 },
                 "agentgateway": {"enabled": True},

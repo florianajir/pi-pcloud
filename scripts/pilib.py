@@ -499,6 +499,26 @@ def docker_curl_json(*args: str, body: str | None = None, timeout: float = 60):
         raise CurlError(list(args), 0, f"response was not JSON: {exc}") from exc
 
 
+def docker_curl_status(method: str, url: str, headers: list[str], body: str | None = None) -> tuple[int, str]:
+    """One call to a service on DOCKER_CURL_NETWORK, as (status, body); status 0
+    when it did not answer. curl takes its options as a config on stdin, so a
+    credential in a header is in no argv on the host's process table."""
+    config = [f"url = {curl_config_value(url)}", f"request = {curl_config_value(method)}"]
+    config += [f"header = {curl_config_value(header)}" for header in headers]
+    if body is not None:
+        config.append(f"data-binary = {curl_config_value(body)}")
+    try:
+        proc = _run_curl(
+            ["curl", "-sS", *CURL_TIMEOUTS, *curl_resolve_flags([url]), "-w", "\\n%{http_code}", "--config", "-"],
+            "\n".join(config) + "\n", 60,
+        )  # fmt: skip
+    except (CurlError, subprocess.TimeoutExpired):
+        return 0, ""
+    payload, _, status = proc.stdout.rpartition("\n")
+    status = status.strip()
+    return (int(status) if status.isdigit() else 0), payload
+
+
 def ntfy_publish(user: str, password: str, topic: str, title: str, priority: str, tags: str, message: str,
                  click: str = "") -> bool:  # fmt: skip
     """Publish to ntfy from the host; False when the notification did not go
@@ -537,31 +557,17 @@ TUWUNEL = "http://tuwunel:8008"
 
 def matrix_api(token: str, method: str, path: str, body=None) -> tuple[int, dict]:
     """One client-server call, as (status, parsed body); status 0 when Tuwunel
-    did not answer. curl takes its options as a config on stdin, so the access
-    token is in no argv on the host's process table."""
-    config = [
-        f"url = {curl_config_value(TUWUNEL + path)}",
-        f"request = {curl_config_value(method)}",
-        f"header = {curl_config_value('Authorization: Bearer ' + token)}",
-        'header = "Content-Type: application/json"',
-    ]
-    if body is not None:
-        config.append(f"data-binary = {curl_config_value(json.dumps(body))}")
+    did not answer."""
+    status, payload = docker_curl_status(
+        method,
+        TUWUNEL + path,
+        [f"Authorization: Bearer {token}", "Content-Type: application/json"],
+        None if body is None else json.dumps(body),
+    )
     try:
-        proc = _run_curl(
-            ["curl", "-sS", *CURL_TIMEOUTS, *curl_resolve_flags([TUWUNEL]),
-             "-w", "\\n%{http_code}", "--config", "-"],
-            "\n".join(config) + "\n", 60,
-        )  # fmt: skip
-    except (CurlError, subprocess.TimeoutExpired):
-        return 0, {}
-    payload, _, status = proc.stdout.rpartition("\n")
-    try:
-        parsed = json.loads(payload) if payload.strip() else {}
+        return status, json.loads(payload) if payload.strip() else {}
     except json.JSONDecodeError:
-        parsed = {}
-    status = status.strip()
-    return (int(status) if status.isdigit() else 0), parsed
+        return status, {}
 
 
 def matrix_login(user_id: str, password: str, device_name: str) -> str:
@@ -653,6 +659,11 @@ def assistant_people() -> list:
 
 # The assistant's own Matrix account, which openclaw-bootstrap.py creates.
 ASSISTANT_BOT_LOCALPART = "assistant"
+# The family room's agent; openclaw-bootstrap.py keeps people off this id.
+FAMILY_AGENT = "family"
+# The Nextcloud account of the family room's agent, which openclaw-bootstrap.py
+# creates. A person's account id is their email, so no person can hold it.
+FAMILY_NEXTCLOUD_ACCOUNT = "family-assistant"
 
 
 def assistant_matrix_password() -> str:

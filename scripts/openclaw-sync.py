@@ -43,6 +43,7 @@ from datetime import UTC, datetime
 
 import pilib
 from pilib import (
+    FAMILY_AGENT,
     OPENCLAW_UID,
     die,
     docker,
@@ -78,7 +79,7 @@ PROPOSALS_DIR = "knowledge-proposals"
 MEMORY_EXCLUDES = "/.household/\n/media/\n"
 # The family room's agent (scripts/openclaw-bootstrap.py), synced like a person
 # once its room exists: its own branch, its own proposals.
-FAMILY = {"agent": "family", "name": "Family"}
+FAMILY = {"agent": FAMILY_AGENT, "name": "Family"}
 FAMILY_ROOM_FILE = "family-room.json"
 STAGED_MEDIA_DAYS = 7
 # Never copied into a proposal: repository machinery, not knowledge.
