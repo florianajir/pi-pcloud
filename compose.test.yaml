@@ -84,6 +84,7 @@ services:
 
   # --- beszel-agent: reach the hub through CI's Traefik ---
   beszel-agent:
+    <<: *trust-ci-ca
     labels:
       # It exits until its hook has written the token and key it connects with.
       - "pi-pcloud.ci-ready-after-hooks=true"

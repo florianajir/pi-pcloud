@@ -303,7 +303,6 @@ def configure_oidc_provider(email: str, password: str) -> bool:
     """Applied with a _superusers token even in password-auth mode: the OIDC
     config lives on the users *collection*, which an ordinary user cannot
     PATCH."""
-    return False
     token = login("_superusers", email, password)
     if not token:
         log_warn("Could not authenticate as Beszel superuser; skipping OIDC bootstrap")
