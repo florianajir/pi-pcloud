@@ -93,44 +93,26 @@ get_session() {
 # Usage: present_entries <endpoint> <jq filter>
 present_entries() {
     local json=""
-    json="$(pihole_curl -f "$PIHOLE_API/$1")" || return 1
+    json="$(pihole_curl -f "$PIHOLE_API/$1")" || die "could not read Pi-hole's $1"
     printf '%s' "$json" | jq -r "$2"
 }
 
-# Returns 0 if added, 1 on error.
-add_list() {
-    local url="$1"
-    local response http_code
-    # type=block must be a query param, not in the JSON body
-    response=$(pihole_curl \
-        -w "\n%{http_code}" \
-        -X POST \
-        -H "Content-Type: application/json" \
-        -d "$(jq -nc --arg a "$url" '{address: $a, comment: "firebog", enabled: true}')" \
-        "$PIHOLE_API/lists?type=block" 2>&1)
-    http_code=$(printf '%s' "$response" | tail -1)
-
-    case "$http_code" in
-        2*) log "Added: $url"; return 0 ;;
-        *)  log_warn "could not add block list (HTTP $http_code): $url"; return 1 ;;
-    esac
-}
-
-# Exact, not regex: an allow is a hole in the filter, so it stays as narrow as the
-# domain that was actually breaking. Returns 0 if newly added, 1 otherwise.
-add_allow() {
-    local domain="$1"
-    local http_code
+# Usage: add_entry <endpoint> <entry> <body>
+add_entry() {
+    local http_code=""
     http_code=$(pihole_curl \
         -o /dev/null \
         -w "%{http_code}" \
         -X POST \
         -H "Content-Type: application/json" \
-        -d "$(jq -nc --arg d "$domain" '{domain: $d, comment: "click-redirect allow", enabled: true, groups: [0]}')" \
-        "$PIHOLE_API/domains/allow/exact")
+        -d "$3" \
+        "$PIHOLE_API/$1")
     case "$http_code" in
-        2*) log "Allowed: $domain"; return 0 ;;
-        *)  log_warn "could not allow (HTTP $http_code): $domain"; return 1 ;;
+        2*) log "Added: $2" ;;
+        *)
+            log_warn "Pi-hole refused (HTTP $http_code): $2"
+            return 1
+            ;;
     esac
 }
 
@@ -138,8 +120,7 @@ add_allow() {
 # counts as processed: a dead list would otherwise rebuild gravity on every start.
 unprocessed_lists() {
     local entries=""
-    entries="$(present_entries 'lists?type=block' '.lists[] | select(.enabled and (.status // 0) == 0) | .address')" ||
-        die "could not read Pi-hole's block lists"
+    entries="$(present_entries 'lists?type=block' '.lists[] | select(.enabled and (.status // 0) == 0) | .address')"
     printf '%s\n' "$entries" | grep -xF "$BLOCK_LISTS" || true
 }
 
@@ -147,16 +128,8 @@ unprocessed_lists() {
 # lists tell whether it got through them.
 update_gravity() {
     log "Updating gravity (downloading block lists, this may take a while)..."
-    local http_code="" unprocessed=""
-    http_code=$(pihole_curl \
-        -o /dev/null \
-        -w "%{http_code}" \
-        -X POST \
-        "$PIHOLE_API/action/gravity")
-    case "$http_code" in
-        2*) ;;
-        *) die "Pi-hole refused to update gravity (HTTP $http_code)" ;;
-    esac
+    local unprocessed=""
+    pihole_curl -f -o /dev/null -X POST "$PIHOLE_API/action/gravity" || die "Pi-hole did not update gravity"
     unprocessed="$(unprocessed_lists)"
     [ -z "$unprocessed" ] || die "gravity did not process: $unprocessed"
     log "Gravity updated"
@@ -182,22 +155,23 @@ main() {
     trap 'pihole_curl -o /dev/null -X DELETE "$PIHOLE_API/auth" || true' EXIT
 
     local refused=0 present="" unprocessed=""
-    present="$(present_entries 'lists?type=block' '.lists[].address')" ||
-        die "could not read Pi-hole's block lists"
+    # The API takes the type of a list in the query only, not in the body.
+    present="$(present_entries 'lists?type=block' '.lists[].address')"
     for url in $BLOCK_LISTS; do
-        [ -z "$url" ] && continue
         printf '%s\n' "$present" | grep -qxF "$url" && continue
-        add_list "$url" || refused=$((refused + 1))
+        add_entry 'lists?type=block' "$url" \
+            "$(jq -nc --arg a "$url" '{address: $a, comment: "firebog", enabled: true}')" ||
+            refused=$((refused + 1))
     done
 
-    # Allow entries take effect on the next list reload, not on a gravity
-    # rebuild, so they never need to trigger one on their own.
-    present="$(present_entries 'domains/allow/exact' '.domains[].domain')" ||
-        die "could not read Pi-hole's allowed domains"
+    # Exact, not regex: an allow is a hole in the filter, so it stays as narrow
+    # as the domain that was actually breaking.
+    present="$(present_entries 'domains/allow/exact' '.domains[].domain')"
     for domain in $ALLOW_LISTS; do
-        [ -z "$domain" ] && continue
         printf '%s\n' "$present" | grep -qxF "$domain" && continue
-        add_allow "$domain" || refused=$((refused + 1))
+        add_entry 'domains/allow/exact' "$domain" \
+            "$(jq -nc --arg d "$domain" '{domain: $d, comment: "click-redirect allow", enabled: true, groups: [0]}')" ||
+            refused=$((refused + 1))
     done
 
     unprocessed="$(unprocessed_lists)"

@@ -36,23 +36,24 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 [ "$body" != @- ] || body="$(cat)"
-# Usage: add <file> <key>
+# The entry is the body's first value.
 add() {
-    entry="$(printf '%s' "$body" | jq -r ".$2")"
+    entry="${body#*:\"}"
+    entry="${entry%%\"*}"
     if [ "$entry" = "$REFUSED" ]; then code=400; else echo "$entry" >>"$WORK/$1"; fi
+    printf %s "$code"
 }
 case "$method $path" in
     "POST auth") [ "$REFUSED" = password ] || echo '{"session":{"sid":"abc"}}' ;;
     "GET lists"*) jq -Rn --argjson status "$(cat "$WORK/status")" \
         '{lists: [inputs | {address: ., enabled: true, status: (if . == "mine" then 0 else $status end)}]}' <"$WORK/lists" ;;
     "GET domains"*) jq -Rn '{domains: [inputs | {domain: .}]}' <"$WORK/domains" ;;
-    "POST lists"*) add lists address; echo 0 >"$WORK/status"; printf '{}\n%s' "$code" ;;
-    "POST domains"*) add domains domain; printf %s "$code" ;;
-    "POST action/gravity") echo gravity >>"$WORK/gravity"; echo "$GRAVITY" >"$WORK/status"; printf 200 ;;
+    "POST lists"*) add lists; echo 0 >"$WORK/status" ;;
+    "POST domains"*) add domains ;;
+    "POST action/gravity") echo gravity >>"$WORK/gravity"; echo "$GRAVITY" >"$WORK/status" ;;
 esac
 STUB
-printf '#!/bin/sh\n' >"$WORK/bin/sleep"
-chmod +x "$WORK/bin/docker" "$WORK/bin/sleep"
+chmod +x "$WORK/bin/docker"
 PATH="$WORK/bin:$PATH"
 export PATH
 
