@@ -657,6 +657,16 @@ jobs:
         timeout-minutes: 4
         run: python3 tests/tailnet.py
 
+      # The reset removes the agent's state from a path inside Headplane's image:
+      # a release that moves it leaves the agent out of the tailnet, and fails here.
+      - name: Reset the tailnet, and check the Pi enrols before Headplane's agent
+        if: matrix.group != 'assistant'
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          echo yes | make headscale-reset
+          python3 tests/tailnet.py --after-reset
+
       # After the bootstraps, which write the credentials some targets need.
       - name: Check Prometheus scrapes every running target
         timeout-minutes: 6

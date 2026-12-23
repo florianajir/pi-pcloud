@@ -3,12 +3,14 @@
 online with its routes approved, the exit node's IPv6 rules match the IPv4 ones,
 and Headplane works with the config and the API key it was given.
 
-CI runs it after each pass of the hooks: the second must add nothing.
+CI runs it after each pass of the hooks: the second must add nothing. Then with
+--after-reset, once `make headscale-reset` has enrolled both nodes a second time.
 """
 
 import json
 import re
 import subprocess
+import sys
 
 from testlib import ROOT, check, docker, finish, load_script, wait_until
 
@@ -71,11 +73,14 @@ def check_ipv6_rules(node):
         check(expected and mirrored == expected, f"{chain} is the same in IPv6: {mirrored}, not {expected}")
 
 
+def check_enrolled_once():
+    enrolments = [key for key in headscale("preauthkeys") if key.get("acl_tags") == ["tag:router"]]
+    check(len(enrolments) == 1, f"one key was minted to enrol the Pi, not {len(enrolments)}")
+
+
 def check_nothing_twice():
     users = [user["name"] for user in headscale("users")]
     check(users == [get_env_value("EMAIL")], f"one user, the administrator: {users}")
-    enrolments = [key for key in headscale("preauthkeys") if key.get("acl_tags") == ["tag:router"]]
-    check(len(enrolments) == 1, f"one key was minted to enrol the Pi, not {len(enrolments)}")
     api_keys = len(headscale("apikeys"))
     check(api_keys == 2, f"two API keys, Headplane's and Homepage's, not {api_keys}")
 
@@ -93,6 +98,8 @@ def main():
         check_ipv6_rules(node)
     # Headplane enrols its agent itself, with the API key and the config from the hook.
     online_node("headplane-agent")
+    if "--after-reset" not in sys.argv:
+        check_enrolled_once()
     check_nothing_twice()
     check_no_reusable_key()
     finish()

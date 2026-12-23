@@ -29,18 +29,25 @@ echo "sudo $*" >>"$CALLS"
 exec "$@"
 STUB
 
-# Answers the two listings headscale-nodes.sh parses, and fails the node
-# listing or a node delete when asked to.
+# Answers the two listings headscale-nodes.sh parses, and fails the call a
+# FAIL_ variable names. The Pi's node is listed once headscale-init.sh has run
+# ENROLLED_AFTER times.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >>"$CALLS"
 case "$*" in
     *"headscale nodes list -o json")
         [ -z "${FAIL_LIST:-}" ] || exit 1
-        echo '[{"id":1},{"id":2}]'
+        runs="$(grep -c '^headscale-init$' "$CALLS")"
+        if [ "$runs" -ge "${ENROLLED_AFTER:-1}" ]; then
+            echo '[{"id":3,"name":"tailscale"}]'
+        else
+            echo '[{"id":1,"name":"phone"},{"id":2,"name":"headplane-agent"}]'
+        fi
         ;;
     *"headscale preauthkeys list -o json") echo '[{"id":7}]' ;;
     *"nodes delete --identifier 1 --force") [ -z "${FAIL_DELETE:-}" ] ;;
+    "compose stop headplane") [ -z "${FAIL_STOP:-}" ] ;;
     "compose config --format json --no-env-resolution") printf '%s\n' "${STUB_RENDER-}" ;;
     "compose up -d"*) [ -z "${FAIL_UP:-}" ] ;;
     "ps --format {{.Names}}") printf '%s\n' ${STUB_RUNNING-} ;;
@@ -51,6 +58,8 @@ case "$*" in
     "exec pi-qbittorrent cat /config/qBittorrent/qBittorrent.conf") printf '%s\n' "${STUB_QB_CONF-}" ;;
 esac
 STUB
+
+printf '#!/bin/sh\n' >"$WORK/bin/sleep"
 
 chmod +x "$WORK/bin/"*
 PATH="$WORK/bin:$PATH"
@@ -137,7 +146,19 @@ contains "an exported EMAIL wins over .env" "$calls" "--user other@example.test"
 
 # --- headscale-reset --------------------------------------------------------------
 
-# Usage: reset <answer> [FAIL_DELETE=1|FAIL_LIST=1]
+cat >"$APP/scripts/headscale-init.sh" <<'STUB'
+#!/bin/sh
+echo "headscale-init" >>"$CALLS"
+[ -z "${FAIL_INIT:-}" ] && [ "$(grep -c '^headscale-init$' "$CALLS")" -gt "${INIT_FAILURES:-0}" ]
+STUB
+
+cat >"$APP/scripts/tailscale-post-start.sh" <<'STUB'
+#!/bin/sh
+echo "tailscale-post-start" >>"$CALLS"
+[ -z "${FAIL_MIRROR:-}" ]
+STUB
+
+# Usage: reset <answer> ["<VARIABLE>=<value> ..."]
 reset() {
     : >"$CALLS"
     rc=0
@@ -155,6 +176,56 @@ ok "yes resets" "$rc" 0
 contains "  every node is deleted" "$calls" "nodes delete --identifier 2 --force"
 contains "  every preauth key expired" "$calls" "preauthkeys expire --id 7 --force"
 contains "  and headscale restarted" "$calls" "docker compose restart headscale"
+lacks "  leaving a disabled Headplane alone" "$calls" "headplane"
+
+reset yes COMPOSE_PROFILES=headplane
+ok "the Pi enrols on an empty tailnet, before Headplane's agent can" "$calls" "$(cat <<'EOF'
+docker compose stop headplane
+docker compose exec -T headscale headscale nodes list -o json
+docker compose exec -T headscale headscale nodes delete --identifier 1 --force
+docker compose exec -T headscale headscale nodes delete --identifier 2 --force
+docker compose exec -T headscale headscale preauthkeys list -o json
+docker compose exec -T headscale headscale preauthkeys expire --id 7 --force
+docker compose restart headscale
+headscale-init
+docker compose exec -T headscale headscale nodes list -o json
+tailscale-post-start
+docker compose stop headplane
+docker compose run --rm --no-deps -T --entrypoint /nodejs/bin/node headplane -e require("node:fs").rmSync("/var/lib/headplane/agent/tailscaled.state", { force: true })
+docker compose start headplane
+EOF
+)"
+
+reset yes "COMPOSE_PROFILES=headplane ENROLLED_AFTER=2"
+ok "a Pi that does not know yet its node is gone is enrolled on a later try" "$rc" 0
+contains "  before Headplane starts" "$calls" "compose start headplane"
+
+reset yes "COMPOSE_PROFILES=headplane INIT_FAILURES=1 ENROLLED_AFTER=2"
+ok "a hook the Tailscale container's restart cut short is run again" "$rc" 0
+
+reset yes "COMPOSE_PROFILES=headplane FAIL_MIRROR=1"
+contains "IPv6 rules that are not restored are named" "$out" "IPv6 rules were not restored"
+contains "  and Headplane still starts" "$calls" "compose start headplane"
+ok "  but the command fails" "$rc" 1
+
+reset yes "COMPOSE_PROFILES=headplane ENROLLED_AFTER=99"
+contains "another node left in the list does not pass for the Pi" "$out" "the Pi was not enrolled"
+lacks "  so Headplane stays stopped" "$calls" "compose start headplane"
+ok "  and the command fails" "$rc" 1
+
+reset yes "COMPOSE_PROFILES=headplane FAIL_INIT=1"
+contains "a hook that fails with the Pi enrolled is named" "$out" "the Pi is enrolled, but headscale-init.sh failed"
+contains "  and Headplane starts again" "$calls" "compose start headplane"
+ok "  but the command fails" "$rc" 1
+
+reset yes "COMPOSE_PROFILES=headplane FAIL_INIT=1 ENROLLED_AFTER=99"
+contains "a Pi that does not enrol is named" "$out" "the Pi was not enrolled"
+lacks "  with Headplane left stopped" "$calls" "compose start headplane"
+ok "  and fails the command" "$rc" 1
+
+reset yes "COMPOSE_PROFILES=headplane FAIL_STOP=1"
+lacks "a Headplane that will not stop aborts the reset" "$calls" "nodes delete"
+ok "  and fails the command" "$rc" 1
 
 reset yes FAIL_DELETE=1
 contains "a node that will not delete is named" "$out" "node 1 was not deleted"
@@ -331,10 +402,7 @@ run env STUB_RUNNING=pi-backrest FAIL_POST_START=homepage-widgets-bootstrap.sh \
     sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
 unfinished "a backrest-auth rotation Homepage missed" "the check above did not pass"
 echo new >"$ROT/config/homepage/secrets/backrest_password"
-mkdir -p "$WORK/no-wait"
-printf '#!/bin/sh\n' >"$WORK/no-wait/sleep"
-chmod +x "$WORK/no-wait/sleep"
-run env PATH="$WORK/no-wait:$PATH" STUB_RUNNING=pi-backrest STUB_HEALTH=starting \
+run env STUB_RUNNING=pi-backrest STUB_HEALTH=starting \
     sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
 unfinished "a backrest-auth rotation Backrest does not come back from" "pi-backrest did not become healthy"
 
