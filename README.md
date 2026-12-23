@@ -19,7 +19,7 @@ Photos, files, documents, passwords, a family chat with its own assistant, VPN, 
 ## Quick start
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/florianajir/pi-pcloud/main/install.sh | sh
+curl -fsSL https://github.com/florianajir/pi-pcloud/releases/latest/download/install.sh | sh
 ```
 
 The installer checks prerequisites, clones the repo, asks for the eight required settings (domain, email, Cloudflare token and zone ID among them; timezone, LAN address, admin user and a generated password are offered as defaults), lets you pick which services to run, and deploys. Expect 5–10 minutes on a Pi 5.
@@ -138,7 +138,7 @@ The stack turns off the usage statistics of the services that collect them, and 
 
 ## Scope
 
-pi-pcloud is one person's home setup, published. It targets a Raspberry Pi 5 on Raspberry Pi OS; other hardware may work but is not tested. There are no versioned installs: the installer clones `main`, `make update` follows it, and a [release](https://github.com/florianajir/pi-pcloud/releases) is published each day `main` moves and passes CI: a dated changelog to read before updating, whose *Action required before updating* section lists any manual step. `make update` takes `main` as it is, which can be a few commits past the release you read. Watch the repository's releases (**Watch → Custom → Releases**) to be told when there is something to update.
+pi-pcloud is one person's home setup, published. It targets a Raspberry Pi 5 on Raspberry Pi OS; other hardware may work but is not tested. An install follows the [releases](https://github.com/florianajir/pi-pcloud/releases): the installer sets up the latest one and `make update` moves to the next. One is published each day `main` moves and passes CI. Read its notes before updating: *Action required before updating* lists any manual step. Releases are dated points on `main`, with no maintained branches behind them. Watch the repository's releases (**Watch → Custom → Releases**) to be told when there is something to update.
 
 The download services (qBittorrent, Prowlarr, Kapowarr, Lidarr, Shelfmark and the Stremio add-ons) are general-purpose tools, and Prowlarr starts with no indexer. Which sources you add, and what you download, is your responsibility under the law where you live.
 
@@ -152,7 +152,7 @@ The download services (qBittorrent, Prowlarr, Kapowarr, Lidarr, Shelfmark and th
 | Follow logs | `make logs` |
 | Health at a glance | `make status`, `make doctor` |
 | Turn a service on/off | `make enable <service>` / `make disable <service>` |
-| Update code and images | `make update` |
+| Update to the latest release | `make update` |
 | Update the images only | `make update-images` |
 
 Full list: [Commands reference](docs/COMMANDS.md).

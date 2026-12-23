@@ -8,6 +8,7 @@ A systemd unit runs `scripts/stack-up.sh`, which wraps `docker compose up` betwe
 
 - **Secrets never reach your output.** Never read, edit or print `.env`, any `*.env` file, a `secrets/` directory, `data/`, or a rendered config that holds credentials (Backrest's `config.json`, Headscale's and Headplane's `config.yaml`, the VPN profile), and never log a password, token or key. [Secrets](#secrets) describes the guard and how to work with it.
 - **The repository is the desired state.** Every long-running container is a Compose service. Fix a problem in `compose.yaml`, `compose/`, `config/` or `scripts/`, never by hand in a running container: a fresh install and a `make update` must both converge to the same result.
+- **Never develop in the installed checkout**, the `WorkingDirectory` of `pi-pcloud.service`: its files are mounted into running containers, and it moves only with `make update`, on `main`. Work in another clone or a worktree, on a branch from `origin/main` (the installed `main` is the last release). Compose names its project after the directory: when yours has the installed one's name, every `docker compose` command there acts on the running stack.
 - **Destroy nothing outside the project.** Never run `make uninstall`, nor a destructive command on a path outside the project directory.
 
 ## Design principles

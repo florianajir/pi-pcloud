@@ -187,6 +187,31 @@ have() { command -v "$1" >/dev/null 2>&1; }
 ping() { return 1; }
 ok "the gateway is skipped" "$(pick_lan_ip 192.168.1 1 251)" "192.168.1.251"
 
+# --- clone_or_update --------------------------------------------------------
+
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+git init -q -b main "$WORK/origin"
+for commit in one two three; do
+    git -C "$WORK/origin" commit -q --allow-empty -m "$commit"
+done
+git -C "$WORK/origin" tag v2026.01.01 HEAD~2
+git -C "$WORK/origin" tag v2026.01.02 HEAD~1
+git clone -q --bare --no-tags "$WORK/origin" "$WORK/fork"
+
+# clone_into <repository> <directory>: prints the branch and commit it ends on.
+clone_into() {
+    (REPO_URL="$1" INSTALL_DIR="$2" && clone_or_update) >/dev/null 2>&1
+    git -C "$2" log -1 --format='%s' | sed "s/^/$(git -C "$2" rev-parse --abbrev-ref HEAD) /"
+}
+
+ok "a new clone is on main, at the latest release" "$(clone_into "$WORK/origin" "$WORK/new")" "main two"
+git -C "$WORK/new" reset -q --hard v2026.01.01
+ok "an existing clone is fast-forwarded to it" "$(clone_into "$WORK/origin" "$WORK/new")" "main two"
+git -C "$WORK/new" merge -q --ff-only origin/main
+ok "  and one past it is left alone" "$(clone_into "$WORK/origin" "$WORK/new")" "main three"
+ok "a repository without releases installs main" "$(clone_into "$WORK/fork" "$WORK/from-fork")" "main three"
+
 # --- ask() ----------------------------------------------------------------
 
 interactive() { return 1; }
