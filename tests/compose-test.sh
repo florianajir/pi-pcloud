@@ -606,9 +606,8 @@ else
     sed 's/^/  /' "$render_errors"
 fi
 
-# ci_value <name> [group] : one per line, for the whole stack or one group (2, 3).
-ci_value() { printf '%s\n' "$ci_profiles" | sed -n "s/^$1=//p" | sed -n "${2:-1}p" | tr ', ' '\n\n'; }
-profile_lines() { ci_value COMPOSE_PROFILES "$@"; }
+# profile_lines [line] : the whole stack's profiles, or one group's (2, 3).
+profile_lines() { printf '%s\n' "$ci_profiles" | sed -n "${1:-1}s/^COMPOSE_PROFILES=//p" | tr ',' '\n'; }
 
 ok "the computed list asks for the optional services" \
     "$(profile_lines | grep -cx 'nextcloud')" 1
@@ -626,12 +625,8 @@ ok "the two groups of a pull request add up to the whole stack" \
 ok "and only Prometheus, which checks the services beside it, is in both" \
     "$({ profile_lines 2; profile_lines 3; } | sort | uniq -d)" prometheus
 
-ok "what is ready only after its hook is named" \
-    "$(ci_value AFTER_HOOKS | grep -cx 'beszel-agent')" 1
-ok "  in the group that starts it" \
-    "$(ci_value AFTER_HOOKS 3 | grep -cx 'beszel-agent')" 1
-ok "  and not in the other, where naming it would start it" \
-    "$(ci_value AFTER_HOOKS 2 | grep -cx 'beszel-agent')" 0
+ok "and what only its hook makes ready is named, for CI to wait for later" \
+    "$(printf '%s\n' "$ci_profiles" | sed -n 's/^AFTER_HOOKS=//p' | tr ' ' '\n' | grep -cx 'beszel-agent')" 1
 
 # --- and it must refuse a selection that is not sound -----------------------
 #

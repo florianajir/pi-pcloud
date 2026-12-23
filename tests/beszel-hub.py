@@ -22,8 +22,8 @@ def main():
         return [system.get("status") for system in hub.records("systems")]
 
     # One: an agent handed another token registers a second system.
-    wait_until(lambda: statuses() == ["up"], CONNECT_TIMEOUT_S)
-    check(statuses() == ["up"], f"the hub has one system, and it is up: {statuses()}")
+    connected = wait_until(lambda: statuses() == ["up"], CONNECT_TIMEOUT_S)
+    check(connected, f"the hub has one system, and it is up: {statuses()}")
 
     methods = hub.get("/api/collections/users/auth-methods")
     check(bootstrap.has_expected_oidc_provider(methods), "the hub offers sign-in through Authelia")

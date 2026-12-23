@@ -329,11 +329,9 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           set -euo pipefail
-          selection="$(DATA_LOCATION=/tmp/pi-pcloud-ci-data COMPOSE_PROFILES=all,ci-excluded \
+          DATA_LOCATION=/tmp/pi-pcloud-ci-data COMPOSE_PROFILES=all,ci-excluded \
             docker compose --env-file /dev/null config --format json \
-            | python3 tests/ci-profiles.py "$GROUP")"
-          echo "${selection}" >> "$GITHUB_ENV"
-          echo "CI will start these profiles: ${selection}"
+            | python3 tests/ci-profiles.py "$GROUP" | tee -a "$GITHUB_ENV"
 
       - name: Create CI .env
         run: |
@@ -571,15 +569,11 @@ jobs:
           HOOKS_SKIP: headscale-init.sh pihole-bootstrap.sh
         run: sh ./scripts/run-hooks.sh post-start blocking
 
-      # --no-recreate: applying what it wrote is the hook's job, which `up` would
-      # otherwise do in its place.
-      - name: Wait for the services only their hook makes ready
-        if: env.AFTER_HOOKS != ''
+      # The whole stack this time, AFTER_HOOKS included. --no-recreate: applying
+      # what it wrote is the hook's job, which `up` would do in its place.
+      - name: Wait for what the bootstraps make ready
         timeout-minutes: 4
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC2086
-          docker compose up -d --no-deps --no-recreate --wait --wait-timeout 180 ${AFTER_HOOKS}
+        run: docker compose up -d --no-recreate --wait --wait-timeout 180
 
       # Every one of them claims to be idempotent — they run on every single
       # boot — and nothing has ever checked it. A second pass that changes

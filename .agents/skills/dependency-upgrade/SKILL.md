@@ -192,8 +192,8 @@ you could not.
   `tests/immich-share-surface.py`, which the smoke test runs.
 - CI on the PR, Smoke Test Stack Startup included. Dependabot's own run is
   already evidence on the new tag: its smoke log shows every bootstrap call the
-  service made (`gh run view <run-id> --log | grep '<service>'`). The line
-  "CI will start these profiles" in the same log says whether the service ran
+  service made (`gh run view <run-id> --log | grep '<service>'`). The
+  `COMPOSE_PROFILES=` line in the same log says whether the service ran
   at all: those in the `ci-excluded` profile never do, so unless
   `compose.test.yaml` names a contract test that runs the image, the deploy is
   their first boot — say that in the report and check them first after the

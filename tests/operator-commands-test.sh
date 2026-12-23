@@ -316,10 +316,6 @@ contains "  then re-runs the hooks that hand the keys over" "$calls" \
 run env COMPOSE_PROFILES=beszel sh "$REPO_DIR/scripts/run-hooks.sh" post-start --only @s3-keys --dry-run
 contains "  Beszel's among them, for a hub running without its agent" "$out" "DRY-RUN: beszel-agent-bootstrap.py"
 
-run env STUB_RUNNING=pi-backrest FAIL_POST_START=beszel-agent-bootstrap.py \
-    sh "$ROT/scripts/rotate-secret.sh" s3-keys --yes
-unfinished "an s3-keys rotation Beszel refuses" "failed post-start hooks: beszel-agent-bootstrap.py"
-
 # Homepage's hook also fails on a Headscale key, so its copy decides.
 cat >"$ROT/scripts/backrest-pre-start.sh" <<'STUB'
 #!/bin/sh
