@@ -34,7 +34,9 @@ A second turn asks for a reminder for someone outside the
 family: config/openclaw/plugins/reminder-guard must refuse it, and a release
 that stops calling its hook would let any reminder land in any conversation.
 The guard's rules themselves - who may be reminded, and the isolated, toolless
-run that names its creator - are checked against its handler. A third turn
+run that names its creator - are checked against its handler. room-threads is
+checked the same way: the family room lets every message in, so that plugin
+alone keeps the assistant out of the family's own conversation. A third turn
 calls immich_search against tests/openclaw-fake-immich.mjs: the tool sends the
 photos itself, and a release that hands its reply back to the model instead
 would leave the person with links and no photos. The Paperless tools run
@@ -829,6 +831,119 @@ def check_system_status(image):
     return False
 
 
+# room-threads' rules, run against its handlers with the image's node, on a
+# stand-in for the plugin store: one room's messages in order, and whether each
+# one reaches the model.
+THREADS_PROBE = """
+const { default: plugin } = await import(process.env.THREADS);
+const hooks = {};
+const rows = new Map();
+const store = { lookup: async (key) => rows.get(key), register: async (key, value) => void rows.set(key, value) };
+const start = () => plugin.register({
+  pluginConfig: JSON.parse(process.env.THREADS_CONFIG),
+  runtime: { state: { openKeyedStoreV2: () => store } },
+  on: (name, fn) => (hooks[name] = fn),
+});
+start();
+const results = [];
+for (const { restart, ...said } of JSON.parse(process.env.THREADS_SAID)) {
+  if (restart) start();
+  const ctx = { Provider: "matrix", SenderName: "Alice", SessionKey: said.MessageThreadId, ...said };
+  const stopped = await hooks.reply_dispatch({ ctx });
+  const context = stopped ? "" : hooks.before_prompt_build({}, { sessionKey: ctx.SessionKey })?.prependContext;
+  results.push({ answered: stopped?.handled !== true, context: context ?? "" });
+}
+console.log(JSON.stringify(results));
+"""
+
+
+def said(message, body, thread=None, room="!family:chat.test.local", **fields):
+    return {
+        "GroupId": room,
+        "MessageSid": message,
+        "MessageThreadId": thread or message,
+        "BodyForAgent": body,
+        "WasMentioned": False,
+        **fields,
+    }
+
+
+# (what is checked, the message, whether it is answered, what its context must
+# hold, what it must not)
+THREADS_SAID = [
+    ("a message of the room", said("$1", "pasta tonight?"), False, (), ()),
+    ("a message in a thread without the assistant", said("$2", "yes please", "$1"), False, (), ()),
+    ("a mention", said("$3", "add a dinner", WasMentioned=True), True, ("pasta tonight?",), ("yes please",)),
+    ("a message added to the mention's thread", said("$4", "at 8 pm", "$3"), True, (), ("pasta",)),
+    (
+        "a mention in a thread that already runs",
+        said("$5", "remind us", "$1", WasMentioned=True),
+        True,
+        ("pasta tonight?", "yes please"),
+        (),
+    ),
+    ("the room after that", said("$6", "who has the keys?"), False, (), ()),
+    ("a command", said("$7", "/tts on", CommandSource="text"), True, (), ()),
+    ("a message added to the thread after a restart", {**said("$8", "thanks", "$3"), "restart": True}, True, (), ()),
+    ("a private conversation", said("$9", "hello", room=None), True, (), ()),
+]
+THREADS_HOOKS = {"reply_dispatch", "before_prompt_build"}
+
+
+def threads_failures(image, config):
+    env = {
+        "THREADS": f"{pre_start.HOUSEHOLD_PLUGINS}/room-threads/index.js",
+        "THREADS_CONFIG": json.dumps(config["plugins"]["entries"]["room-threads"]["config"]),
+        "THREADS_SAID": json.dumps([message for _, message, *_ in THREADS_SAID]),
+    }
+    args = docker_args([f"{k}={v}" for k, v in env.items()])
+    result = subprocess.run(
+        ["docker", "run", "--rm", *args, image, "--input-type=module", "-e", THREADS_PROBE],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    try:
+        answers = json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        return [f"the probe printed no answers (exit {result.returncode}): {result.stderr.strip()[-500:]}"]
+    return [
+        f"{name}: {json.dumps(answer)[:300]}"
+        for (name, _, answered, present, absent), answer in zip(THREADS_SAID, answers, strict=True)
+        if answer["answered"] != answered
+        or any(text not in answer["context"] for text in present)
+        or any(text in answer["context"] for text in absent)
+    ]
+
+
+def unregistered_threads_hooks(image, config):
+    """The hooks room-threads needs that this image does not register for it."""
+    inspect = "node openclaw.mjs plugins inspect room-threads --runtime --json"
+    with openclaw_container(image, config, "inspect", inspect) as container:
+        result = subprocess.run(["docker", "start", "--attach", container], capture_output=True, text=True, timeout=240)
+    try:
+        registered = {hook["name"] for hook in json.loads(result.stdout)["typedHooks"]}
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return [f"the image could not inspect the plugin: {result.stderr.strip()[-500:]}"]
+    return [f"the image does not register its {hook} hook" for hook in sorted(THREADS_HOOKS - registered)]
+
+
+def check_room_threads(image):
+    """True when the family room's agent answers mentions and their threads
+    only. The room lets every message in, so without the plugin's hook the
+    assistant would answer all of the family's conversation."""
+    people, family_room, _ = FIXTURES["household with a family room"]
+    config = pre_start.render_config(people, "test.local", "UTC", family_room)
+    failed = threads_failures(image, config) + unregistered_threads_hooks(image, config)
+    if not failed:
+        print(f"PASS room-threads' rules ({len(THREADS_SAID)} cases)", flush=True)
+        return True
+    lines = ["FAIL room-threads' rules", *(f"  {line}" for line in failed)]
+    print("\n".join(lines), flush=True)
+    write_summary(image, lines)
+    return False
+
+
 def check_reminder_guard(image):
     """True when the guard refuses a reminder for someone outside the family.
     A local turn has no Gateway to save a job, so this proves the hook runs;
@@ -1569,6 +1684,7 @@ def main():
     tool_loop_passed = check_tool_loop(image, turn)
     policy_passed = check_tool_policy(image, config, agent, turn)
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
+    threads_passed = check_room_threads(image)
     status_passed = check_system_status(image)
     immich_passed = check_immich(image) and check_search_reply(image) and check_morning_photos_command(image)
     paperless_passed = check_paperless(image)
@@ -1581,6 +1697,8 @@ def main():
         sys.exit("openclaw-config-contract: an agent could be offered a tool nobody decided on")
     if not guard_passed:
         sys.exit("openclaw-config-contract: reminders could escape the family, or lose who set them")
+    if not threads_passed:
+        sys.exit("openclaw-config-contract: the assistant would answer the whole family room, or drop its threads")
     if not status_passed:
         sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
     if not immich_passed:
