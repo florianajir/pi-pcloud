@@ -1052,3 +1052,85 @@ services:
     # moved into the library.
     mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize
+
+  digarr:
+    <<: *service-defaults
+    image: iuliandita/digarr:2.5.0@sha256:03b34dec7ac69a2cf5311db21ea2ade649e14a50d573d87a545199783d6c973f
+    container_name: pi-digarr
+    profiles: ["digarr", "all"]
+    networks:
+      - frontend
+      - digarr
+    # The issuer has to resolve to the pinned traefik address inside Docker.
+    extra_hosts:
+      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
+    expose:
+      - 3000
+    user: "1000:1000"
+    environment:
+      - TZ=${TIMEZONE:-Europe/Paris}
+      - DB_HOST=postgres
+      - DB_NAME=digarr
+      - DB_USER=digarr
+      - DB_PASS_FILE=/run/secrets/postgres_password
+      - ALLOWED_ORIGIN=https://discover.${HOST_NAME:-pi.lan}
+      # The service account scripts/digarr-bootstrap.py signs in as.
+      - DIGARR_INITIAL_USERNAME=pi-pcloud
+      - OIDC_ISSUER_URL=https://auth.${HOST_NAME:-pi.lan}
+      - OIDC_CLIENT_ID=digarr
+      # The issuer's address above is a private one, refused by default.
+      - DIGARR_OIDC_ALLOW_LOCAL=true
+      # The gateway's `auto` gives the owner's computer two minutes to answer
+      # before it asks a cloud model; digarr gives up after one by default.
+      - DIGARR_AI_TIMEOUT_SECONDS=180
+      # Lidarr and the model are not set here: digarr copies them into its
+      # database at its first start and ignores them afterwards.
+    env_file:
+      # Under DATA_LOCATION, so the encryption key is in the same snapshot as
+      # the credentials it decrypts.
+      - path: ${DATA_LOCATION:-./data}/digarr/digarr.env
+        required: false
+    volumes:
+      # The JSON export digarr writes before it migrates its database, without
+      # which it refuses to start on a new version.
+      - ${DATA_LOCATION:-./data}/digarr/upgrades:/app/backups
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/postgres-secrets/roles/digarr
+        target: /run/secrets/postgres_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+    labels:
+      # scripts/digarr-bootstrap.py connects Lidarr and the gateway only while
+      # each of them runs.
+      - "pi-pcloud.reconfigure-on=lidarr agentgateway"
+      - "homepage.group=Music"
+      - "homepage.name=digarr"
+      - "homepage.icon=mdi-music-note-plus"
+      - "homepage.href=https://discover.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Artist and album suggestions, sent to Lidarr once approved"
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # No authelia@docker: digarr signs people in through OIDC itself.
+      - "traefik.http.routers.digarr.rule=Host(`discover.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.digarr.entrypoints=websecure"
+      - "traefik.http.routers.digarr.middlewares=frame-deny@docker,lan@docker"
+      - "traefik.http.routers.digarr.tls=true"
+      - "traefik.http.services.digarr.loadbalancer.server.port=3000"
+    healthcheck:
+      <<: *healthcheck-default
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+      # Only its embedded database writes here, which Postgres replaces; without
+      # a mount, the image's VOLUME leaves an anonymous one at each recreate.
+      - /app/data
+    cpu_shares: *cpu-prio-batch
+    # ~55 MiB idle but a 208 MiB peak with a tiny library; the limit is upstream's.
+    mem_limit: 512m
+    oom_score_adj: *oom-score-deprioritize

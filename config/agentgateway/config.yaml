@@ -66,6 +66,10 @@ llm:
         - key: ${N8N_LLM_KEY}
           metadata:
             user: n8n
+        # digarr's recommendations, wired by scripts/digarr-bootstrap.py.
+        - key: ${DIGARR_LLM_KEY}
+          metadata:
+            user: digarr
         # The /assistant/v1 route calling back in for its first choice. A user of
         # its own, or that request would count twice as openclaw's.
         - key: ${OPENCLAW_LLM_KEY}

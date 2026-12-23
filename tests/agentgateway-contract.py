@@ -62,7 +62,7 @@ COMPUTER, COMPUTER_MODEL = "my-computer", "home/model"
 # docs/AI.md, "Three surfaces, three different gates": the variables whose value
 # opens each one. Every other value of the config has to be refused there.
 ACCEPTED = {
-    "/v1": {"LLM_API_KEY", "TRILIUM_LLM_KEY", "N8N_LLM_KEY", "OPENCLAW_LLM_KEY", "SELF_LLM_KEY"},
+    "/v1": {"LLM_API_KEY", "TRILIUM_LLM_KEY", "N8N_LLM_KEY", "DIGARR_LLM_KEY", "OPENCLAW_LLM_KEY", "SELF_LLM_KEY"},
     "/openrouter/v1": {"LLM_API_KEY", "AGENT_API_KEY"},
     "/assistant/v1": {"OPENCLAW_LLM_KEY", "SELF_LLM_KEY"},
     "/local/v1": {"SELF_LLM_KEY"},
