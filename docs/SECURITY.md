@@ -54,7 +54,7 @@ sequenceDiagram
 
 Authorization-code flow: the service redirects to Authelia, which authenticates against LLDAP (or reuses the portal session) and redirects back with a code; the service exchanges it server-to-server for an ID token signed RS256 with `oidc_private_key.pem`. That exchange is container-to-container, which is why the Authelia router carries no IP allowlist ([below](#the-middleware-chain)).
 
-**Groups travel in the `groups` claim, served from UserInfo.** The clients that request the `groups` scope map the LLDAP `admin` group onto their own roles. Every client reads claims from the UserInfo endpoint or the claims parameter, so the template declares no `claims_policies`; leave its `id_token` override unused, which Authelia documents as a break-glass measure for clients with a bug.
+**Groups travel in the `groups` claim, served from UserInfo.** The clients that request the `groups` scope map the LLDAP `admin` group onto their own roles. Every client but one reads claims from the UserInfo endpoint or the claims parameter. digarr reads the ID token alone, so it has the template's only `claims_policies` entry; give no other client that `id_token` override, which Authelia documents as a break-glass measure for clients with a bug.
 
 **Signing out goes through the portal.** Authelia implements no OIDC logout and publishes no `end_session_endpoint`, so a client that signs out to its own root lands on a live portal session and is signed straight back in. Five clients send the browser to Authelia's portal logout instead, with an `rd` back to their login page, which ends the SSO session for every service at once:
 
@@ -93,6 +93,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 | `forgejo` | openid profile email groups | client_secret_basic | S256 | one_factor | `--admin-group admin`: Forgejo re-evaluates admin from the claim at every sign-in |
 | `paperless` | openid profile email groups | client_secret_basic | S256 | one_factor | `PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP=admin` grants and revokes superuser at every sign-in; other accounts start with no permission |
 | `tuwunel` | openid profile email | client_secret_post | S256 | one_factor | One redirect URI for Element Web and Element X. The localpart is `preferred_username` (`UNIQUE_ID_FALLBACKS=false` refuses a sign-in without one); the first account to sign in is server admin |
+| `digarr` | openid profile email | client_secret_post | S256 | one_factor | `claims_policy: digarr` puts `preferred_username` and `email` in the ID token: digarr never calls UserInfo, and would name accounts after a piece of the `sub`. No `groups`: it reads no role from them, so the bootstrap makes `ADMIN_USER` its admin |
 | `grafana` | openid profile email groups | client_secret_basic | S256 | **admin_only** | `admin` → Admin, anyone else → Viewer, a fail-safe behind two gates. Keep `client_secret_basic`: Grafana tries it first, and `post` would fail every first exchange and raise a spurious "OIDC grant rejected" alert |
 | `homepage` | openid profile email | client_secret_basic | S256 | one_factor | No roles. Also behind forward-auth ([why](#per-service-protection)) |
 
@@ -118,6 +119,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 | Navidrome (`music.`) | ✓ | — | accounts | No OIDC upstream; Subsonic apps authenticate every call. The admin is `ADMIN_USER` with `PASSWORD`, created by the bootstrap on first start. Reverse-proxy authentication stays off: Traefik passes a client's own `Remote-User` header through |
 | Trackhop (`playlists.`) | ✓ | — | accounts | One account per person, each seeing only their own syncs; the admin is `ADMIN_USER` with `PASSWORD`. Each person's data folder holds their streaming-service sign-ins and the Lidarr API key; a removed person's folder stays, in backups too, until deleted by hand |
 | yubal (`ytdl.`) | ✓ | ✓ | — | No accounts: anyone signed in manages the playlists, and `frontend` members reach its API at `pi-yubal:8000` without the portal. It has no CSRF protection, so `yubal-cross-site` refuses any write without `Sec-Fetch-Site: same-origin`, and `YUBAL_CORS_ORIGINS` stops other subdomains reading its answers |
+| digarr (`discover.`) | ✓ | — | OIDC + accounts | Each person sees only their own suggestions and listening accounts. No forward-auth: its scripts and MCP clients authenticate with personal tokens. The one local account, `pi-pcloud`, is an admin with a generated password, which `digarr-bootstrap.py` signs in with; registration is closed. digarr holds Lidarr's API key and a gateway key, encrypted in its database. uid 1000, read-only root filesystem, no capabilities |
 | FreshRSS (`rss.`) | ✓ | — | OIDC | `mod_auth_openidc` guards `/i/` and auto-creates an account per `preferred_username`. `/api/greader.php` stays outside it for feed-reader apps and checks each account's API password |
 | Forgejo (`git.`) | ✓ | — | OIDC | Accounts come from LLDAP only (`ALLOW_ONLY_EXTERNAL_REGISTRATION`). No forward-auth: git over HTTPS and `/api/v1` send access tokens over basic auth. `REQUIRE_SIGNIN_VIEW=true` closes anonymous browsing; SSH is off |
 | Paperless-ngx (`docs.`) | ✓ | — | OIDC only | Login form off (`PAPERLESS_DISABLE_REGULAR_LOGIN`). No forward-auth: the mobile apps and the assistant call `/api` with per-user tokens |
@@ -146,7 +148,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 | Gluetun HTTP proxy | — | — | — | Not routed. `gluetun:8888` is unauthenticated and reachable from `frontend` and `shelfmark`; Shelfmark sends its downloads through it. The exposure is VPN egress, not data |
 | Not routed | — | — | — | llama-cpp, Piper, Parakeet, system-tools, Immich's machine learning, n8n's runners, socket-proxy, Postgres, Redis, ddns-updater, beszel-agent, Unbound, Tailscale: reachable only from their own Docker networks ([segmentation](#network-segmentation)); system-tools is an [accepted risk](#accepted-risks) |
 
-**Forward-auth goes only where every client is a browser.** Services whose apps or API clients cannot complete a portal (Immich, Kavita, Shelfmark, Audiobookshelf, FreshRSS, Trilium, Forgejo, Paperless-ngx, Tuwunel, Navidrome, Trackhop) rely on their own login behind `lan`. Homepage, Headplane and Grafana stack both, and so does Vaultwarden's `/admin`, the one vault path no client opens. A router that adds `authelia@docker` needs an access-control rule for its host, or every request is refused; `tests/compose-test.sh` checks it.
+**Forward-auth goes only where every client is a browser.** Services whose apps or API clients cannot complete a portal (Immich, Kavita, Shelfmark, Audiobookshelf, FreshRSS, Trilium, Forgejo, Paperless-ngx, Tuwunel, Navidrome, Trackhop, digarr) rely on their own login behind `lan`. Homepage, Headplane and Grafana stack both, and so does Vaultwarden's `/admin`, the one vault path no client opens. A router that adds `authelia@docker` needs an access-control rule for its host, or every request is refused; `tests/compose-test.sh` checks it.
 
 ### Trilium's SSO has to be enrolled by hand, once
 
@@ -280,6 +282,7 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `${DATA_LOCATION}/paperless-secrets/` | Django's secret key, the role password, the Redis URL, the OIDC provider settings | `paperless-pre-start.py` |
 | `${DATA_LOCATION}/tuwunel-secrets/` | The registration shared secret, worth an admin token on the homeserver | `tuwunel-pre-start.sh` |
 | `${DATA_LOCATION}/openclaw/secrets/forgejo_token` | The assistant bot's `write:repository` token, mounted only into the throwaway container that syncs its repositories: the agent holds no Forgejo credential | `openclaw-sync.py` |
+| `${DATA_LOCATION}/digarr/digarr.env` | The key that encrypts the credentials in digarr's database, never rotated and backed up beside its dump; the password of its `pi-pcloud` account; the OIDC client secret | `digarr-pre-start.sh` |
 | `config/homepage/secrets/` | Widget API keys | `homepage-pre-start.sh`, `homepage-widgets-bootstrap.sh` |
 | `config/lldap/lldap.env` | `LLDAP_JWT_SECRET` | `lldap-pre-start.sh` |
 | `config/livekit/livekit.env` | The API secret LiveKit and Tuwunel share | `livekit-pre-start.sh` |
@@ -305,13 +308,13 @@ The rendered Headscale and Headplane configs (each holding its OIDC client secre
 | `cookie_secret` | Encrypts the UI's OIDC session cookie; regenerating it signs everyone out |
 | `llm_api_key` | `/v1` and `/openrouter/v1`, for Open WebUI, which mounts this file alone: the cookie secret beside it signs admin sessions |
 | `agent_api_key` | `/openrouter/v1` only, for tools on other machines, so revoking it leaves Open WebUI working |
-| `trilium_llm_key`, `n8n_llm_key` | `/v1`, one key per consumer so revoking one leaves the others working |
+| `trilium_llm_key`, `n8n_llm_key`, `digarr_llm_key` | `/v1`, one key per consumer so revoking one leaves the others working |
 | `self_llm_key` | `/assistant/v1`, `/local/v1`, and `my-computer` on `/v1`, for the gateway itself when it serves [`auto`](AI.md#one-name-for-every-client-auto) and [`local`](AI.md#what-must-stay-home-local); no client holds it |
 | `mcp_api_key` | `/mcp`, which reads and writes every note, so it is not a `/v1` key |
 | `openclaw_llm_key` | The assistant's `/assistant/v1` route, and on `/v1` only the [`my-computer`](AI.md#a-model-on-your-own-computer) model that route tries first, so whatever a prompt talks the agent into, it reaches no other model |
 | `trilium_etapi_token` | Trilium's API, presented by the MCP target; minted by `scripts/trilium-bootstrap.sh`. Paste one from *Options → ETAPI* if the owner password is not `PASSWORD` |
 
-**How a secret reaches its container.** As a read-only file mount, a `*_FILE` variable, or a value the hook writes into the service's own configuration (Kavita's `appsettings.json`, Shelfmark's `plugins/security.json`) or pushes through its API (Audiobookshelf). Open WebUI, FreshRSS and Homepage have no `*_FILE` variant and read theirs from a mounted file in an entrypoint wrapper. A value in an `env_file` shows in `docker inspect`: for OIDC client secrets that is AIOStreams and AIOMetadata (environment-only upstream) and Agentgateway (distroless). Whoever can run `docker inspect` already controls every container.
+**How a secret reaches its container.** As a read-only file mount, a `*_FILE` variable, or a value the hook writes into the service's own configuration (Kavita's `appsettings.json`, Shelfmark's `plugins/security.json`) or pushes through its API (Audiobookshelf). Open WebUI, FreshRSS and Homepage have no `*_FILE` variant and read theirs from a mounted file in an entrypoint wrapper. A value in an `env_file` shows in `docker inspect`: for OIDC client secrets that is AIOStreams, AIOMetadata and digarr (environment-only upstream) and Agentgateway (distroless). Whoever can run `docker inspect` already controls every container.
 
 **A file that carries a secret is `0600` from creation.** lib.sh's `write_secret_file` renders into a `mktemp` file and moves it into place, so no secret ever sits in a world-readable file between a write and a `chmod`.
 
@@ -340,11 +343,11 @@ The healthcheck authenticates and matches `PONG`, because `valkey-cli ping` exit
 
 ## The shared PostgreSQL
 
-One cluster serves every Postgres-backed service, each with a role and database of its own (`config/postgres/init-databases.sh`), on each one's internal segment: `immich`, `nextcloud`, `auth`, `ai`, `vault`, `rss`, `forge` and `paperless`. Backrest reaches it over `immich`, `nextcloud` and `auth`.
+One cluster serves every Postgres-backed service, each with a role and database of its own (`config/postgres/init-databases.sh`), on each one's internal segment: `immich`, `nextcloud`, `auth`, `ai`, `vault`, `rss`, `forge`, `paperless` and `digarr`. Backrest reaches it over `immich`, `nextcloud` and `auth`.
 
 **The superuser has no password.** `PASSWORD` is in the environment of most of those services and of Backrest, so a superuser accepting it would make any of them owner of every database. Without one, `scram-sha-256` refuses `postgres` over TCP, while `docker exec pi-postgres psql -U postgres` still gets in through the local socket — all that the bootstrap, a [major upgrade](POSTGRES-UPGRADE.md), `rotate-password.sh` and a [dump restore](BACKUP.md#postgresql-dumps) need. `init-databases.sh` drops it when the cluster is created, and `postgres-bootstrap.sh` on every boot, because a major upgrade's target cluster starts with one.
 
-**Four roles have a password of their own**: `vaultwarden`, `authelia`, `lldap` and `paperless` (`OWN_PASSWORD_SERVICES`), so only their service and Backrest, among the containers without the Docker socket, can open the vault, the portal's second-factor secrets, the directory, and every archived document's text. `scripts/postgres-pre-start.sh` generates each into `${DATA_LOCATION}/postgres-secrets/roles/` before the cluster starts. Each service gets its own file and no other: Authelia mounts `roles/authelia`, Vaultwarden, LLDAP and Paperless read theirs through a file their pre-start hook renders under `${DATA_LOCATION}/<service>-secrets/`, and Backrest mounts the directory. `rotate-password.sh` leaves these roles alone; `make rotate-secret TARGET=postgres-roles` rotates them, and moves a newly listed role onto its own password.
+**Five roles have a password of their own**: `vaultwarden`, `authelia`, `lldap`, `paperless` and `digarr` (`OWN_PASSWORD_SERVICES`), so only their service and Backrest, among the containers without the Docker socket, can open the vault, the portal's second-factor secrets, the directory, every archived document's text, and digarr's accounts and sessions. `scripts/postgres-pre-start.sh` generates each into `${DATA_LOCATION}/postgres-secrets/roles/` before the cluster starts. Each service gets its own file and no other: Authelia and digarr mount theirs from `roles/`, Vaultwarden, LLDAP and Paperless read theirs through a file their pre-start hook renders under `${DATA_LOCATION}/<service>-secrets/`, and Backrest mounts the directory. `rotate-password.sh` leaves these roles alone; `make rotate-secret TARGET=postgres-roles` rotates them, and moves a newly listed role onto its own password.
 
 ## The Docker socket
 

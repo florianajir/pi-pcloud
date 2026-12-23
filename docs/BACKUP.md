@@ -24,7 +24,8 @@ share `PASSWORD`, Beszel, Open WebUI, Headscale (node keys, ACLs), Headplane, n8
 (users and ACLs), Kavita, Pi-hole, Traefik's ACME certificates, qBittorrent, Prowlarr,
 Kapowarr, Lidarr (the artists followed, not the music), Shelfmark, Audiobookshelf
 (`/config`), Navidrome (accounts, playlists, play counts), Trackhop (each person's syncs,
-settings and sign-ins), yubal (the playlists followed), FreshRSS, Trilium,
+settings and sign-ins), yubal (the playlists followed), digarr (the key that
+decrypts the credentials in its database), FreshRSS, Trilium,
 changedetection.io, Paperless-ngx (originals, archive copies, consumption queue),
 Forgejo (repositories and LFS objects: a branch pushed only here exists nowhere else),
 Agentgateway, AIOStreams, AIOMetadata, Tuwunel (uploads and its own database backup)
@@ -291,7 +292,7 @@ docker compose exec -T postgres psql -U postgres -d immich \
 ```
 
 Repeat for `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`,
-`forgejo` and `paperless`, from the directories in [PostgreSQL dumps](#postgresql-dumps).
+`forgejo`, `paperless` and `digarr`, from the directories in [PostgreSQL dumps](#postgresql-dumps).
 
 ### 6. Install
 
