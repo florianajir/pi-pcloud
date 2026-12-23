@@ -39,7 +39,6 @@ https://v.firebog.net/hosts/Prigent-Crypto.txt
 https://raw.githubusercontent.com/FadeMind/hosts.extras/master/add.Risk/hosts
 https://phishing.army/download/phishing_army_blocklist_extended.txt
 https://raw.githubusercontent.com/Spam404/lists/master/main-blacklist.txt
-https://urlhaus.abuse.ch/downloads/hostfile/
 "
 
 # Click-redirect and CNAME collateral: domains the block lists catch as ad
@@ -64,7 +63,7 @@ dit.whatsapp.net
 # Inside the container: it ships curl, and there is no network hop to reach.
 # The session goes in on stdin: argv is in the host's process table.
 pihole_curl() {
-    printf 'sid: %s\n' "$SESSION" | docker exec -i "$PIHOLE_CONTAINER" curl -sS -H @- "$@"
+    printf 'sid: %s\n' "$SESSION" | docker exec -i "$PIHOLE_CONTAINER" curl -sS $CURL_TIMEOUTS -H @- "$@"
 }
 
 # The body is built with jq and piped in on stdin, so the password appears
@@ -76,7 +75,7 @@ get_session() {
     local password="$1"
     local response=""
     response=$(PIHOLE_PASSWORD="$password" jq -nc '{password: $ENV.PIHOLE_PASSWORD}' \
-        | docker exec -i "$PIHOLE_CONTAINER" curl -sS \
+        | docker exec -i "$PIHOLE_CONTAINER" curl -sS $CURL_TIMEOUTS \
             -X POST \
             -H "Content-Type: application/json" \
             -d @- \
@@ -90,68 +89,59 @@ get_session() {
 
 # What Pi-hole already holds at <endpoint>, one entry per line, so only the
 # missing ones are posted and a POST that fails is an error, not a duplicate.
+# --retry: Pi-hole answers 500 while it reopens its database, which every POST
+# and gravity update makes it do.
 # Usage: present_entries <endpoint> <jq filter>
 present_entries() {
     local json=""
-    json="$(pihole_curl -f "$PIHOLE_API/$1")" || return 1
+    json="$(pihole_curl -f --retry 5 --retry-delay 1 "$PIHOLE_API/$1")" || die "could not read Pi-hole's $1"
     printf '%s' "$json" | jq -r "$2"
 }
 
-# Returns 0 if added, 1 on error.
-add_list() {
-    local url="$1"
-    local response http_code
-    # type=block must be a query param, not in the JSON body
-    response=$(pihole_curl \
-        -w "\n%{http_code}" \
-        -X POST \
-        -H "Content-Type: application/json" \
-        -d "$(jq -nc --arg a "$url" '{address: $a, comment: "firebog", enabled: true}')" \
-        "$PIHOLE_API/lists?type=block" 2>&1)
-    http_code=$(printf '%s' "$response" | tail -1)
-
-    case "$http_code" in
-        2*) log "Added: $url"; return 0 ;;
-        *)  log_warn "could not add block list (HTTP $http_code): $url"; return 1 ;;
-    esac
-}
-
-# Exact, not regex: an allow is a hole in the filter, so it stays as narrow as the
-# domain that was actually breaking. Returns 0 if newly added, 1 otherwise.
-add_allow() {
-    local domain="$1"
-    local http_code
+# Usage: add_entry <endpoint> <entry> <body>
+add_entry() {
+    local http_code=""
     http_code=$(pihole_curl \
         -o /dev/null \
         -w "%{http_code}" \
         -X POST \
         -H "Content-Type: application/json" \
-        -d "$(jq -nc --arg d "$domain" '{domain: $d, comment: "click-redirect allow", enabled: true, groups: [0]}')" \
-        "$PIHOLE_API/domains/allow/exact")
+        -d "$3" \
+        "$PIHOLE_API/$1")
     case "$http_code" in
-        2*) log "Allowed: $domain"; return 0 ;;
-        *)  log_warn "could not allow (HTTP $http_code): $domain"; return 1 ;;
+        2*) log "Added: $2" ;;
+        *)
+            log_warn "Pi-hole refused (HTTP $http_code): $2"
+            return 1
+            ;;
     esac
 }
 
+# Which of BLOCK_LISTS gravity has not processed yet. One it could not download
+# counts as processed: a dead list would otherwise rebuild gravity on every start.
+unprocessed_lists() {
+    local entries=""
+    entries="$(present_entries 'lists?type=block' '.lists[] | select(.enabled and (.status // 0) == 0) | .address')"
+    printf '%s\n' "$entries" | grep -xF "$BLOCK_LISTS" || true
+}
+
+# The API answers 200 as soon as `pihole -g` starts, however it ends: only the
+# lists tell whether it got through them.
 update_gravity() {
     log "Updating gravity (downloading block lists, this may take a while)..."
-    local http_code
-    http_code=$(pihole_curl \
-        -o /dev/null \
-        -w "%{http_code}" \
-        -X POST \
-        "$PIHOLE_API/action/gravity")
-    if [ "${http_code#2}" != "$http_code" ]; then
-        log "Gravity update triggered via API (runs in background)"
-        return 0
-    fi
-    # Fallback for versions whose API action is unavailable.
-    if docker exec "$PIHOLE_CONTAINER" pihole reloadlists >/dev/null 2>&1; then
-        log "Lists reloaded via CLI"
-        return 0
-    fi
-    log_warn "gravity update failed — run manually: docker exec $PIHOLE_CONTAINER pihole reloadlists"
+    local unprocessed="" tries=10
+    # `pihole -g` sets no limit on a download that stalls.
+    pihole_curl -f -o /dev/null --max-time 600 -X POST "$PIHOLE_API/action/gravity" || die "Pi-hole did not update gravity"
+    # The API reads the old database until Pi-hole notices the new one. Assigned
+    # outside a condition, where a failed read would pass for an empty answer.
+    while :; do
+        unprocessed="$(unprocessed_lists)"
+        [ -n "$unprocessed" ] || break
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || die "gravity did not process: $unprocessed"
+        sleep 1
+    done
+    log "Gravity updated"
 }
 
 main() {
@@ -173,33 +163,34 @@ main() {
     # until it times out: a few restarts in a row would lock the API out.
     trap 'pihole_curl -o /dev/null -X DELETE "$PIHOLE_API/auth" || true' EXIT
 
-    local newly_added=0 present=""
-    present="$(present_entries 'lists?type=block' '.lists[].address')" ||
-        die "could not read Pi-hole's block lists"
+    local refused=0 present="" unprocessed=""
+    # The API takes the type of a list in the query only, not in the body.
+    present="$(present_entries 'lists?type=block' '.lists[].address')"
     for url in $BLOCK_LISTS; do
-        [ -z "$url" ] && continue
         printf '%s\n' "$present" | grep -qxF "$url" && continue
-        if add_list "$url"; then
-            newly_added=$((newly_added + 1))
-        fi
+        add_entry 'lists?type=block' "$url" \
+            "$(jq -nc --arg a "$url" '{address: $a, comment: "firebog", enabled: true}')" ||
+            refused=$((refused + 1))
     done
 
-    # Allow entries take effect on the next list reload, not on a gravity
-    # rebuild, so they never need to trigger one on their own.
-    present="$(present_entries 'domains/allow/exact' '.domains[].domain')" ||
-        die "could not read Pi-hole's allowed domains"
+    # Exact, not regex: an allow is a hole in the filter, so it stays as narrow
+    # as the domain that was actually breaking.
+    present="$(present_entries 'domains/allow/exact' '.domains[].domain')"
     for domain in $ALLOW_LISTS; do
-        [ -z "$domain" ] && continue
         printf '%s\n' "$present" | grep -qxF "$domain" && continue
-        add_allow "$domain" || true
+        add_entry 'domains/allow/exact' "$domain" \
+            "$(jq -nc --arg d "$domain" '{domain: $d, comment: "click-redirect allow", enabled: true, groups: [0]}')" ||
+            refused=$((refused + 1))
     done
 
-    if [ "$newly_added" -gt 0 ]; then
-        log "$newly_added new list(s) added"
+    unprocessed="$(unprocessed_lists)"
+    if [ -n "$unprocessed" ]; then
         update_gravity
     else
-        log_debug "All block lists already present, skipping gravity update"
+        log_debug "Gravity already holds every block list, skipping its update"
     fi
+
+    [ "$refused" -eq 0 ] || die "Pi-hole refused $refused block list(s) or allowed domain(s)"
 
     log_debug "Pi-hole block lists configured"
 }
