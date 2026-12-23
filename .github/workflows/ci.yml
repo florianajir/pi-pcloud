@@ -385,6 +385,12 @@ jobs:
           # every single call and buries the log it is meant to help read.
           HOST_LAN_SUBNET6=
           WAN_HAIRPIN_IP=
+          # What makes backrest-pre-start.sh render the s3-backup plan. restic
+          # takes a directory as well as a bucket, and leaves the keys unused.
+          BACKREST_S3_URI=/repos/ci
+          BACKREST_S3_REPO_PASSWORD=ci-only-password
+          S3_ACCESS_KEY_ID=unused
+          S3_SECRET_ACCESS_KEY=unused
           EOF
           # The same line a real install carries: without it, compose and
           # run-if-enabled.sh run the core services only.
@@ -707,6 +713,12 @@ jobs:
             -e PAPERLESS_TOKEN -e NODE_EXTRA_CA_CERTS=/tls/cert -e N8N_DIAGNOSTICS_ENABLED=false \
             --entrypoint node "$(docker inspect --format '{{.Image}}' pi-n8n)" --input-type=module - \
             < tests/n8n-drive-paperless-contract.mjs
+
+      # Last, so the databases hold what the checks above wrote. In both halves:
+      # each runs databases the other leaves empty.
+      - name: Check that a backup restores
+        timeout-minutes: 8
+        run: python3 tests/backup-restore.py
 
       # The failing services first, and named in an annotation: the full dump
       # runs to thousands of lines, where one service's migrations bury the

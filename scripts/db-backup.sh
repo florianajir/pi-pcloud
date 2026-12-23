@@ -83,13 +83,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # --- Nextcloud maintenance mode ---
-if [ "$SERVICE" = "nextcloud" ]; then
-    CONFIG_FILE=/userdata/nextcloud-config/config.php
-    if [ ! -f "$CONFIG_FILE" ]; then
-        echo "Nextcloud config file not found: $CONFIG_FILE" >&2
-        exit 1
-    fi
-
+# Without a config.php Nextcloud was never installed. Its database exists all the
+# same, empty, and failing on it would cancel the whole snapshot.
+CONFIG_FILE=/userdata/nextcloud-config/config.php
+if [ "$SERVICE" = "nextcloud" ] && [ -f "$CONFIG_FILE" ]; then
     current_maintenance_state() {
         state="$(sed -n "s/.*'maintenance' => \(true\|false\).*/\1/p" "$CONFIG_FILE" | head -n1 || true)"
         [ -n "$state" ] || state="false"
@@ -101,6 +98,8 @@ if [ "$SERVICE" = "nextcloud" ]; then
         if grep -Eq "'maintenance' => (true|false)" "$CONFIG_FILE"; then
             sed -E -i "s/'maintenance' => (true|false)/'maintenance' => ${target_state}/" "$CONFIG_FILE"
         else
+            # Into a copy that keeps the owner and mode: Nextcloud has to read it.
+            cp -p "$CONFIG_FILE" "${CONFIG_FILE}.tmp"
             awk -v state="${target_state}" '
                 /^\);[[:space:]]*$/ {
                     print "  '\''maintenance'\'' => " state ","
@@ -131,7 +130,7 @@ unset PGPASSWORD
 echo "${SERVICE} PostgreSQL backup created: ${out_file}"
 
 # --- Restore nextcloud maintenance state ---
-if [ "$SERVICE" = "nextcloud" ]; then
+if [ "$restore_maintenance" = "1" ]; then
     set_maintenance_state "$original_state"
     restore_maintenance=0
 fi

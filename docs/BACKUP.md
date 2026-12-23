@@ -206,7 +206,11 @@ bucket versioned — see [Configuration](CONFIGURATION.md#backrest-restic-backup
 ## Restoring on new hardware
 
 Rehearse this on spare hardware before you need it: a backup you have never restored is
-a hypothesis.
+a hypothesis. CI rehearses part of it on the stack it boots (`tests/backup-restore.py`):
+Backrest runs `s3-backup` into a local repository, the snapshot is restored, each
+PostgreSQL dump is replayed into a new cluster and compared, and each SQLite copy is
+checked. Your bucket, Tuwunel's backup and a whole install on a blank host are not
+covered.
 
 | You lost | You still have | Where things come from |
 |----------|----------------|------------------------|
