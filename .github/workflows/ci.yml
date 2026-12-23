@@ -244,7 +244,7 @@ jobs:
 
       # qBittorrent is not in the boot below (it needs gluetun), so this is
       # what stands between an automatic bump and a host that cannot start.
-      - name: Check whether the image or the login helpers changed
+      - name: Check whether the image or what configures it changed
         id: scope
         run: |
           set -euo pipefail
@@ -252,13 +252,14 @@ jobs:
           # so -G would miss an edit to them, and the test takes seconds.
           if [ -n "$(git diff --name-only -G 'qbittorrent' "${BASE_SHA}...HEAD" -- compose/)" ] \
               || ! git diff --quiet "${BASE_SHA}...HEAD" -- \
+                config/qbittorrent/ scripts/qbittorrent-pre-start.sh scripts/qbittorrent-bootstrap.sh \
                 scripts/lib.sh tests/qbittorrent-login-contract.py tests/testlib.py; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
-      - name: Set and verify the WebUI login on the pinned image
+      - name: Run its two hooks against the pinned image
         if: steps.scope.outputs.changed == 'true'
         run: python3 tests/qbittorrent-login-contract.py
 
@@ -284,6 +285,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           persist-credentials: false
+          # And the commit before, the version agentgateway's contract updates from.
+          fetch-depth: 2
 
       # The runner's default pools hand out /16s, so an unpinned network can take
       # the one holding a subnet compose pins, and creating that network fails
@@ -413,6 +416,16 @@ jobs:
           # register layer" reads like a registry fault until you see the disk.
           df -h /
           sh ./scripts/pull-images.sh
+
+      # In this job rather than one of its own: the images it needs are here, and
+      # it takes seconds. Before the stack starts, so a gateway that lets anyone
+      # in fails by name. HEAD^1 is the base branch on a pull request's merge
+      # commit, and the previous commit on a push.
+      - name: Check agentgateway's keys, model chain and update
+        timeout-minutes: 4
+        run: python3 tests/agentgateway-contract.py
+        env:
+          AGENTGATEWAY_CONTRACT_FROM: HEAD^1
 
       - name: Start the stack
         run: |

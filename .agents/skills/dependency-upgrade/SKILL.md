@@ -1,6 +1,6 @@
 ---
 name: dependency-upgrade
-description: Take a dependency bump that did not merge on its own — a Dependabot major, a digest-only bump, an image the auto-merge workflow excludes (agentgateway, qBittorrent), a grouped bump, or one whose CI went red — through release-note review, config compatibility, deprecation cleanup, merge and deployment, and report the useful new features and the follow-ups. Use whenever a Dependabot PR is still open after CI, when the maintainer names a bump PR or asks to upgrade a service to a new major, or asks whether a new version of a stack service is safe to take.
+description: Take a dependency bump that did not merge on its own — a Dependabot major, a digest-only bump, a grouped bump, or one whose CI went red — through release-note review, config compatibility, deprecation cleanup, merge and deployment, and report the useful new features and the follow-ups. Use whenever a Dependabot PR is still open after CI, when the maintainer names a bump PR or asks to upgrade a service to a new major, or asks whether a new version of a stack service is safe to take.
 ---
 
 # Upgrading a dependency Dependabot could not merge alone
@@ -35,8 +35,7 @@ which is green even when it skipped the merge.
 | Why it stayed open | Start with |
 |---|---|
 | Major (`semver-major`) | the upgrade guide and every breaking-change section |
-| Excluded in `.github/workflows/dependabot-auto-merge.yml` | the reason written beside the exclusion in that file |
-| Digest-only (empty `update-type`) | what was rebuilt: base image, bundled tools; usually the shortest path |
+| Digest-only, on a tag with a `v` or a suffix (empty `update-type`) | what was rebuilt: base image, bundled tools; usually the shortest path |
 | CI red | the failing job: `gh run view <run-id> --log-failed` |
 | Grouped with a major | each member separately |
 
@@ -187,7 +186,9 @@ you could not.
   is no diff of ours to review.
 - `make lint` and `make test`, after the review's fixes.
 - The service's contract test against the target tag, if it has one:
-  `make openclaw-check image=<ref>`, `make maigret-check image=<ref>`,
+  `make openclaw-check image=<ref>`, `make agentgateway-check image=<ref>`,
+  `make qbittorrent-check image=<ref>`, `make shelfmark-check image=<ref>`,
+  `make maigret-check image=<ref>`,
   `TRILIUM_CONTRACT_IMAGE=<ref> sh tests/trilium-api-contract.sh`. Immich's
   public routes are checked against the new OpenAPI document by
   `tests/immich-share-surface.py`, which the smoke test runs.
