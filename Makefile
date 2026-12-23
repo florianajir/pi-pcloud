@@ -128,6 +128,8 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/backrest-pre-start-test.sh
 	@sh tests/postgres-bootstrap-test.sh
 	@sh tests/prowlarr-bootstrap-test.sh
+	@sh tests/qbittorrent-bootstrap-test.sh
+	@sh tests/changedetection-bootstrap-test.sh
 	@sh tests/authelia-pre-start-test.sh
 	@sh tests/immich-server-pre-start-test.sh
 	@sh tests/compose-test.sh
@@ -138,6 +140,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/openclaw-bootstrap-test.py
 	@python3 tests/kapowarr-bootstrap-test.py
 	@python3 tests/lidarr-bootstrap-test.py
+	@python3 tests/beszel-agent-bootstrap-test.py
 	@python3 tests/gitignore-secrets-test.py
 	@python3 tests/uptime-kuma-bootstrap-test.py
 	@python3 tests/update-check-test.py
