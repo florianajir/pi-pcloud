@@ -229,6 +229,12 @@ catches "a Postgres-backed service with no role" POSTGRES '{"services":{
   "newthing": {"image": "x:1", "depends_on": {"postgres": {"condition": "service_started"}}}
 }}'
 
+ok "a Postgres-backed service whose container pg-major-upgrade.sh would not stop is reported" "$(
+    printf '{"services": {"paperless": {"image": "x:1", "container_name": "pi-docs",
+      "depends_on": {"postgres": {"condition": "service_healthy"}}}}}' |
+        python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^POSTGRES .*pg-major-upgrade.sh' || true
+)" "POSTGRES no service of role paperless is named pi-paperless, which pg-major-upgrade.sh stops"
+
 # dump_findings <role> <ro|none>: the dump-directory findings for a backrest
 # that binds every database's directory writable, except <role>'s.
 dump_findings() {

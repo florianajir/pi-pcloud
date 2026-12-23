@@ -56,13 +56,10 @@ DATABASES="$(postgres_backed_services)"
 # through the whole cutover. The one visible effect of authelia being down is
 # that SSO logins fail for the duration; established sessions and the network
 # itself are untouched.
-WRITER_CONTAINERS="pi-immich pi-immich-machine-learning pi-nextcloud pi-authelia pi-lldap pi-open-webui pi-vaultwarden pi-freshrss pi-forgejo pi-paperless pi-backrest"
-# A database whose container is missing above would keep writing past its dump.
+WRITER_CONTAINERS="pi-immich-machine-learning pi-backrest"
+# tests/compose-invariants.py checks that each database has a pi-<name>.
 for db in $DATABASES; do
-    case " $WRITER_CONTAINERS " in
-        *" pi-$db "*) ;;
-        *) die "no writer container listed for database $db: add pi-$db to WRITER_CONTAINERS" ;;
-    esac
+    WRITER_CONTAINERS="$WRITER_CONTAINERS pi-$db"
 done
 
 while [ "$#" -gt 0 ]; do

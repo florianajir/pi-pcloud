@@ -238,6 +238,7 @@ def project(service):
         "mem_reservation": bytes_of(service.get("mem_reservation")),
         "memswap_limit": bytes_of(service.get("memswap_limit")),
         "image": service.get("image"),
+        "container_name": service.get("container_name"),
         "has_build": bool(service.get("build")),
         "skips_update_check": labels_of(service).get("dockhand.update") == "false",
         "has_healthcheck": bool(healthcheck.get("test")),
@@ -1242,6 +1243,11 @@ def main():
         expected = {PG_ROLE_ALIAS.get(name, name) for name in backed}
         for role in sorted(roles - expected):
             report("POSTGRES", f"init-databases.sh creates role {role}, which no service depends on postgres for")
+        # pg-major-upgrade.sh stops pi-<role> before it dumps the database.
+        containers = {services[name]["container_name"] for name in backed}
+        for role in sorted(roles & expected):
+            if f"pi-{role}" not in containers:
+                report("POSTGRES", f"no service of role {role} is named pi-{role}, which pg-major-upgrade.sh stops")
         # A typo here would leave a role on PASSWORD while its service reads a
         # file that init-databases.sh never used.
         own = postgres_roles(repo_dir, "OWN_PASSWORD_SERVICES")
