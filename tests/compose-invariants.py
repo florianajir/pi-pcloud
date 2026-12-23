@@ -493,7 +493,7 @@ def dependabot_blind_spots(repo_dir):
             )
 
     for name, keys in sorted(dependabot_registries(config).items()):
-        missing = [k for k in ("username", "password") if k not in keys]
+        missing = [k for k in ("username", "password") if keys.get(k) is None]
         if keys.get("type") == "docker-registry" and missing:
             messages.append(
                 f"registry {name} has no {' or '.join(missing)}: GitHub's validator then "
@@ -651,13 +651,18 @@ def dependabot_directories(config, ecosystem):
 
 
 def dependabot_registries(config):
-    """The top-level `registries:` entries, each a map of its keys to their scalars."""
+    """The top-level `registries:` entries, each a map of its keys to their scalars.
+
+    A key with no value maps to None: YAML reads it as null, not as "".
+    """
     registries = {}
-    top = re.search(r"^registries:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", config, re.M)
+    top = re.search(r"^registries:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n|#.*\n)*)", config, re.M)
     keys = None
     entry_indent = None
     for line in (top.group(1) if top else "").split("\n"):
-        item = re.match(r'^([ \t]+)([A-Za-z0-9_-]+):[ \t]*"?([^"\s#]*)"?[ \t]*(#.*)?$', line)
+        item = re.match(
+            r"""^([ \t]+)([A-Za-z0-9_-]+):(?:[ \t]+("[^"]*"|'[^']*'|[^\s#].*?))?(?:[ \t]+#.*)?[ \t]*$""", line
+        )
         if not item:
             continue
         indent, key, value = item.group(1), item.group(2), item.group(3)
@@ -667,7 +672,7 @@ def dependabot_registries(config):
         if indent == entry_indent:
             keys = registries.setdefault(key, {})
         elif keys is not None:
-            keys[key] = value
+            keys[key] = None if value is None else value.strip("\"'")
     return registries
 
 

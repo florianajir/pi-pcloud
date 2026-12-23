@@ -508,6 +508,24 @@ blind "a declared registry the docker-compose update does not list" compose/comp
 # GitHub checks this only on the default branch, after the merge.
 blind "a declared registry without username" compose/compose-core.yaml 'username: ""' \
     "registry forgejo has no username"
+blind "a declared registry without password" compose/compose-core.yaml 'password: ""' \
+    "registry forgejo has no password"
+
+# The same check over other spellings of the entries: $2 is a sed script.
+registry_login() {
+    _t="$(mktemp -d)"
+    dependabot_tree "$_t"
+    cp "$REPO_DIR"/compose/*.yaml "$_t/compose/"
+    sed -E "$2" "$REPO_DIR/.github/dependabot.yml" > "$_t/.github/dependabot.yml"
+    _hits="$(tree_findings "$_t" | grep -c '^DEPENDABOT registry forgejo has no username or password' || true)"
+    rm -rf "$_t"
+    ok "$1" "$_hits" "$3"
+}
+registry_login "a login key left without a value is null, not an empty string" \
+    's/^( +(username|password):) ""$/\1/' 1
+registry_login "a login read from a Dependabot secret is accepted" \
+    's/^( +(username|password):) ""$/\1 ${{ secrets.LOGIN }}/' 0
+registry_login "an unindented comment does not end the registries" 's/^( +url: .*)$/\1\n# note/' 0
 
 # --- and it must never echo a value it was handed ---------------------------
 #
