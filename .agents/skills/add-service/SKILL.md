@@ -223,7 +223,8 @@ env_file:
   - path: ./config/ntfy/ntfy.env
     required: false
 extra_hosts:
-  - "ntfy.${HOST_NAME:-pi.lan}:172.30.11.1"
+  # Traefik's address on frontend. Off frontend, its address on the service's own network.
+  - "ntfy.${HOST_NAME:-pi.lan}:172.30.11.250"
 ```
 
 ## 7. Uptime Kuma

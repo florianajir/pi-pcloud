@@ -65,7 +65,7 @@ The aim: an image bump is a tag change, and a new service is its own files plus 
 - Pin every image to an explicit version after checking upstream for the newest stable release (registry tag list, GitHub releases, `docker buildx imagetools inspect`): never `latest`, never a tag copied from another service, no pre-release unless the feature needed exists only there (say so). Record the version and where you verified it in the PR description.
 - Pull from Docker Hub when upstream publishes the same digest there and leaves version tags alone once pushed: it is the only registry whose push dates Dependabot's cooldown reads. LinuxServer re-pushes its tags, which would restart the cooldown each time, so its images stay on `lscr.io`.
 - Dependabot's patch and minor bumps merge on their own once CI passes, so CI is the only review most bumps get. For a bump you handle: read upstream's release notes between the two versions for every setting, variable, endpoint and path the stack relies on; run the service's contract test against the new tag; keep the bump in its own PR so it reverts alone; and state whether it is one-way (a database migration means a backup first).
-- `tests/compose-test.sh` checks the compose conventions (health dependencies, pinned tags, middlewares and `tls` on public routers, Postgres roles, memory limits, bind sources, file naming); its message names the rule that failed.
+- `tests/compose-test.sh` checks the compose conventions (health dependencies, pinned tags, middlewares and `tls` on public routers, `extra_hosts` addresses, Postgres roles, memory limits, bind sources, file naming); its message names the rule that failed.
 
 ## Makefile
 

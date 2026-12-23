@@ -112,6 +112,7 @@ def exposes_docker_socket(source):
 MIN_SERVICES = 38
 MIN_ROUTERS = 28
 MIN_HEALTH_DEPS = 18
+MIN_PINNED_HOSTS = 20
 MIN_MEM_RESERVATIONS = 12
 
 # The basename pattern Dependabot's docker-compose fetcher matches, copied from
@@ -241,6 +242,12 @@ def bind_targets(service):
     }
 
 
+def pinned_hosts(service):
+    """The (name, address) pairs of extra_hosts, rendered `name=address`."""
+    pairs = (re.split("[=:]", entry, maxsplit=1) for entry in service.get("extra_hosts") or [])
+    return [(name, address.strip("[]")) for name, address in pairs]
+
+
 def sql_backup_dirs(service):
     """The *_SQL_BACKUP_DIR variables a service sets: paths, and no other
     variable is read."""
@@ -297,10 +304,11 @@ def project(service):
         "reconfigure_on": (labels_of(service).get("pi-pcloud.reconfigure-on") or "").split(),
         # Names, never values: what the systemd gates are checked against.
         "profiles": sorted(service.get("profiles") or []),
-        "ipv4_addresses": {
-            network: (spec or {}).get("ipv4_address")
+        "static_addresses": {
+            network: [spec[key] for key in ("ipv4_address", "ipv6_address") if key in (spec or {})]
             for network, spec in (service.get("networks") or {}).items()
         },
+        "pinned_hosts": pinned_hosts(service),
         # What scripts/bind-sources.py reads, in the render's shape: bind paths
         # and modes, and the uid:gid a service declares - no other variable.
         "bind_spec": {
@@ -1109,6 +1117,25 @@ def script_image_pins(repo_dir, services):
     return messages
 
 
+def misdirected_hosts(services, host_name, host_lan_ip):
+    """The stack names extra_hosts pins to an address that is not Traefik's.
+
+    A network's gateway seems to work: it reaches Traefik through the port
+    published on the host, which CI does not publish. A service on the host's
+    own network joins none, and reaches Traefik on all of them.
+    """
+    traefik = services["traefik"]["static_addresses"] if "traefik" in services else {}
+    messages = []
+    for name, service in sorted(services.items()):
+        joined = service["static_addresses"] or traefik
+        expected = [address for network in joined for address in traefik.get(network, [])]
+        for host, address in service["pinned_hosts"]:
+            if host.endswith(f".{host_name}") and address not in (host_lan_ip, *expected):
+                messages.append(f"{name} pins {host} to {address}, which is not Traefik's address on a network "
+                                f"it joins: {' or '.join(expected) or 'give Traefik a static one there'}")  # fmt: skip
+    return messages
+
+
 def looks_like_a_file(bind):
     return bind.target.startswith("/run/secrets/") or bool(bind.source.suffix)
 
@@ -1193,6 +1220,12 @@ def main():
 
     for message in bind_gaps(repo_dir, services):
         report("BIND", message)
+
+    for message in misdirected_hosts(services, os.environ["HOST_NAME"], os.environ["HOST_LAN_IP"]):
+        report("HOSTS", message)
+    pins = sum(len(service["pinned_hosts"]) for service in services.values())
+    if pins < MIN_PINNED_HOSTS:
+        report("FLOOR", f"found only {pins} extra_hosts entries, expected at least {MIN_PINNED_HOSTS}")
 
     if len(services) < MIN_SERVICES:
         report("FLOOR", f"rendered only {len(services)} services, expected at least {MIN_SERVICES}")
@@ -1325,10 +1358,10 @@ def main():
     # request as coming from an untrusted proxy, with nothing else failing.
     if "openclaw" in services and "traefik" in services:
         expected = openclaw_proxy_address(repo_dir)
-        actual = services["traefik"]["ipv4_addresses"].get("openclaw_web")
-        if expected != actual:
+        actual = services["traefik"]["static_addresses"].get("openclaw_web", [])
+        if expected not in actual:
             report("OPENCLAW", f"scripts/openclaw-pre-start.py trusts Traefik at {expected}, "
-                               f"but Traefik's openclaw_web address is {actual}")
+                               f"but Traefik's openclaw_web address is {' or '.join(actual) or 'not static'}")
 
     # A bare "443:443" binds [::] as well as 0.0.0.0, and an IPv6 listener in
     # front of a container with no IPv6 address is served by userland

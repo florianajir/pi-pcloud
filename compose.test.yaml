@@ -83,7 +83,7 @@ services:
     extra_hosts: !override
       - "beszel.${HOST_NAME:-pi.lan}:172.30.11.250"
 
-  # --- tailscale and headplane: reach headscale the same way ---
+  # --- tailscale: reach headscale the same way ---
   tailscale:
     <<: *trust-ci-ca
     labels:
@@ -92,13 +92,12 @@ services:
     extra_hosts: !override
       - "headscale.${HOST_NAME:-pi.lan}:172.30.11.250"
 
+  # --- headplane: trust the CI certificate authority ---
   headplane:
     <<: *trust-ci-ca
     labels:
       # Its config is empty until headscale-init.sh writes it.
       - "pi-pcloud.ci-ready-after-hooks=true"
-    extra_hosts: !override
-      - "headscale.${HOST_NAME:-pi.lan}:172.30.11.250"
 
   # --- open-webui: run without the excluded inference backend, and be signed in to ---
   open-webui:
