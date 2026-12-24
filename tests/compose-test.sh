@@ -38,6 +38,9 @@ trap 'rm -f "$render_errors"' EXIT
 # the `:-` of a literal ${DATA_LOCATION:-./data} as a volume separator and
 # rejects the file: "invalid spec ... too many colons".
 data_location=/nonexistent/compose-test
+# HOSTS tells a stack name, and a pin to HOST_LAN_IP from a literal address, by
+# these: a documentation address no compose file spells out.
+export HOST_NAME=pi.lan HOST_LAN_IP=192.0.2.30
 out="$(DATA_LOCATION="$data_location" COMPOSE_PROFILES="$PROFILES" \
     docker compose --env-file /dev/null -f "$REPO_DIR/compose.yaml" \
     config --format json 2>"$render_errors" \
@@ -88,6 +91,10 @@ none "every gating access_control rule serves an authelia@docker router" AUTHRUL
 # OpenClaw believes Remote-User from one address only: a renumbered Traefik
 # would be refused as an untrusted proxy on every Control UI request.
 none "OpenClaw's trusted proxy is Traefik's openclaw_web address" OPENCLAW
+
+# A network's gateway answers for Traefik only through the 443 published on the
+# host. CI publishes none, so it would need an address production does not use.
+none "every stack name in extra_hosts is pinned to Traefik on a shared network" HOSTS
 
 # A config tree or a script the naming convention does not cover is answered by
 # changed-services.sh with ALL - a full-stack down/up on every `make update`
@@ -268,6 +275,22 @@ catches "a bare port that also binds [::]" PORT '{"services": {"exposed": {"imag
 
 catches "IPv6 on a network gluetun sits on" NETWORK '{"services": {"x": {"image": "x:1"}},
   "networks": {"frontend": {"enable_ipv6": true, "ipam": {"config": [{"subnet": "fd00:30:11::/64"}]}}}}'
+
+hosts_out="$(printf '%s' '{"services": {
+  "traefik": {"image": "x:1", "networks": {
+    "frontend": {"ipv4_address": "172.30.11.250"}, "backup": null,
+    "ingress6": {"ipv4_address": "172.30.15.250", "ipv6_address": "fd00:30:15::250"}}},
+  "right": {"image": "x:1", "networks": {"frontend": null},
+    "extra_hosts": ["auth.pi.lan=172.30.11.250", "ntfy.pi.lan=192.0.2.30", "example.org=203.0.113.9"]},
+  "gateway": {"image": "x:1", "networks": {"frontend": null}, "extra_hosts": ["auth.pi.lan=172.30.11.1"]},
+  "elsewhere": {"image": "x:1", "networks": {"backup": null}, "extra_hosts": ["auth.pi.lan=172.30.11.250"]},
+  "on-host": {"image": "x:1", "network_mode": "host",
+    "extra_hosts": ["auth.pi.lan=fd00:30:15::250", "auth.pi.lan=172.30.11.1"]}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^HOSTS ' || true)"
+ok "a stack name pinned to a gateway, or to Traefik on a network the service is not on, is reported" "$hosts_out" \
+    "HOSTS elsewhere pins auth.pi.lan to 172.30.11.250, which is not Traefik's address on a network it joins: give Traefik a static one there
+HOSTS gateway pins auth.pi.lan to 172.30.11.1, which is not Traefik's address on a network it joins: 172.30.11.250
+HOSTS on-host pins auth.pi.lan to 172.30.11.1, which is not Traefik's address on a network it joins: 172.30.11.250 or 172.30.15.250 or fd00:30:15::250"
 
 catches "a rendering that came back nearly empty" FLOOR '{"services": {"lonely": {"image": "x:1"}}}'
 

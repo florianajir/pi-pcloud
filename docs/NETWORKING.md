@@ -22,7 +22,7 @@ Pi-hole answers `<HOST_NAME>` and every `*.<HOST_NAME>` with the Pi's LAN addres
 Two exceptions:
 
 - Tailnet devices resolve `headscale.<HOST_NAME>` through public resolvers — see [DNS on the VPN](#dns-on-the-vpn).
-- Nothing points the Pi's own resolver at Pi-hole. `make install` writes `headscale.<HOST_NAME> → HOST_LAN_IP` into the host's `/etc/hosts`, the `tailscale` container pins the same name with `extra_hosts`, and a container that calls a stack hostname server-side pins it with `extra_hosts` too — mostly `auth.<HOST_NAME>` to Traefik's `172.30.11.250` — rather than rely on Docker's embedded resolver, which may answer with the WAN address.
+- Nothing points the Pi's own resolver at Pi-hole. `make install` writes `headscale.<HOST_NAME> → HOST_LAN_IP` into the host's `/etc/hosts`, the `tailscale` container pins the same name with `extra_hosts`, and a container that calls a stack hostname server-side pins it with `extra_hosts` too, to Traefik's address on a network it joins — mostly `auth.<HOST_NAME>` to `172.30.11.250` — rather than rely on Docker's embedded resolver, which may answer with the WAN address.
 
 ## Pi-hole on the physical LAN
 
