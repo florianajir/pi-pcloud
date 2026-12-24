@@ -51,11 +51,13 @@ confirm() {
     echo "   - Every database: $databases"
     echo "     (among them the password vault, accounts, calendars, contacts, photo"
     echo "     albums, the documents' index and tags, feeds, issues, AI conversations)"
-    echo "   - The Docker volumes of the enabled services"
+    echo "   - The Docker volumes of the enabled services, and every volume Backrest"
+    echo "     backs up, even one whose service is disabled"
     echo "     (among them the chat's history and media, the assistant's memory, n8n's"
     echo "     workflows, Kavita's reading progress, Pi-hole's and Headscale's settings)"
     echo
-    echo "   To keep any of it, export it or run a backup first (docs/BACKUP.md)."
+    echo "   To keep any of it, export it or run the s3-backup plan first: without S3"
+    echo "   credentials, Backrest saves .env alone (docs/BACKUP.md)."
     echo
     echo "   This also removes:"
     for dir in $STATE_DIRS; do
