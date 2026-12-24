@@ -1,8 +1,8 @@
 #!/bin/sh
 # Configure the Shelfmark settings that live in its own config files rather than
 # in its environment: the Authelia OIDC client, the proxy that puts direct
-# downloads on the VPN, the Hardcover audiobook metadata provider, and the
-# direct-download mirror list.
+# downloads on the VPN, the Hardcover and Google Books metadata providers, and
+# the default search language.
 # A post-start hook (scripts/stack-up.sh). Idempotent: it writes, and restarts
 # Shelfmark, only when something actually differs.
 #
@@ -33,9 +33,6 @@ PLUGINS_DIR="/config/plugins"
 SETTINGS_FILE="/config/settings.json"
 OIDC_ADMIN_GROUP="admin"
 GLUETUN_HTTP_PROXY="http://gluetun:8888"
-# The one mirror seeded into an empty list: other domains of the same site resolve
-# but do not work as a source, per upstream's readme.
-AA_MIRROR_URL="https://annas-archive.gl"
 
 CHANGED=0
 
@@ -299,15 +296,6 @@ seed_book_language() {
         'if (.BOOK_LANGUAGE // []) == [] then .BOOK_LANGUAGE = [$lang] else . end'
 }
 
-# Seeded, not reconciled: mirror availability moves on its own schedule and the
-# list is the user's to curate in Settings -> Mirrors. Only an empty list is
-# filled, so an edited one is left alone.
-seed_mirrors() {
-    apply mirrors \
-        --arg mirror "$AA_MIRROR_URL" \
-        'if (.AA_MIRROR_URLS // []) == [] then .AA_MIRROR_URLS = [$mirror] else . end'
-}
-
 main() {
     log_debug "=== Shelfmark Settings Bootstrap ==="
 
@@ -321,7 +309,6 @@ main() {
     configure_hardcover
     configure_googlebooks
     seed_book_language
-    seed_mirrors
 
     if [ "$CHANGED" = "0" ]; then
         log_debug "Shelfmark settings already configured; nothing to do"

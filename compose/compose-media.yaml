@@ -696,7 +696,7 @@ services:
   shelfmark:
     <<: *service-defaults
     # The full image, for its bundled bypasser: the -lite one relies on an external
-    # FlareSolverr, which reports the direct-download mirror's DDoS-Guard as solved
+    # FlareSolverr, which reports a direct-download site's DDoS-Guard as solved
     # while returning the interstitial. Hence Chromium's mem_limit and shm_size.
     image: ghcr.io/calibrain/shelfmark:v1.9.0@sha256:ff21733a627aba694581440605e5aee0431ea323eea42e2c6e85a3c4b9ee0c51
     container_name: pi-shelfmark
@@ -742,10 +742,6 @@ services:
       # deployment.
       - USING_EXTERNAL_BYPASSER=false
       - BYPASS_BROWSER_SANDBOX=true
-      - DIRECT_DOWNLOAD_ENABLED=true
-      # Most direct-download results carry no language: without this
-      # BOOK_LANGUAGE drops them before the path's language tag is read.
-      - DIRECT_DOWNLOAD_LANGUAGE_FROM_PATH=true
       # Reruns an empty query variant without its category filter: the only way
       # to reach indexers that never declare 3030 for audiobooks. It cannot
       # rescue a release filed under 7000. docs/TROUBLESHOOTING.md.

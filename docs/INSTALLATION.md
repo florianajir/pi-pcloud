@@ -110,8 +110,7 @@ Visit `https://auth.<HOST_NAME>` and sign in with an LLDAP account. Admins are a
 
 Sign-in, Prowlarr, qBittorrent, ntfy and SMTP are configured for you, and every Authelia user is provisioned on first sign-in, as an admin if they are in `admin`. Optionally:
 
-- **Mirrors** for direct downloads: one is seeded; the list is yours to edit under **Settings → Mirrors**, and the bootstrap leaves it alone.
-- **A donator key** under **Settings → Direct Download** skips the queue on the slow download hosts; without one, a download that looks stuck is usually queued.
+- **Direct Download**, which fetches from websites instead of your indexers, is off and has no mirror: which sites to use is your choice. Turn it on under **Settings → Download Sources**, then add a mirror that can be searched under **Settings → Mirrors** ([which ones can](TROUBLESHOOTING.md#books-and-audiobooks)).
 - **Metadata keys**: [`HARDCOVER_API_KEY`](CONFIGURATION.md#third-party-api-keys) for audiobooks, `GOOGLE_API_KEY` for book summaries and editions.
 
 The default search language is seeded once from `DEFAULT_LANGUAGE`; each user changes theirs under **Settings → Search Mode**.
