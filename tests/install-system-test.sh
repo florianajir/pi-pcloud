@@ -271,12 +271,23 @@ ok "with the chat selected, the assistant's accounts there go too" \
 # Kept: who the assistant answers, what they chose, and what the hooks render or
 # compare again.
 kept="admins.json memory-index-scope morning-photos.json openclaw.json people.json room-key-backup-checked"
-undecided=""
-for name in $(grep -ohE '_FILE = "[^"]+"|data_dir(\(\))? / "[^"]+"|cache\("[^"]+"' \
-    "$REPO_DIR"/scripts/openclaw-*.py | sed 's/.*"\(.*\)"$/\1/' | sort -u); do
-    case " $(assistant_removed)$kept " in *" $name "*) ;; *) undecided="$undecided $name" ;; esac
-done
-ok "  every other file its hooks keep there is kept on purpose" "$undecided" ""
+
+# The files its hooks keep there, named in their source by a literal or a constant.
+assistant_files() {
+    local ref=""
+    set -- "$REPO_DIR"/scripts/openclaw-*.py "$REPO_DIR/scripts/pilib.py"
+    grep -ohE '(data_dir(\(\))?|data_location_path\(\) / "openclaw") / ("[^"]+"|[A-Z0-9_]+)|cache\(("[^"]+"|[A-Z0-9_]+)' "$@" |
+        sed 's/.*[ (]//' | sort -u |
+        while read -r ref; do
+            case "$ref" in
+                \"*) echo "$ref" | tr -d '"' ;;
+                *) sed -n "s/^$ref = \"\(.*\)\"\$/\1/p" "$@" | grep . || echo "$ref" ;;
+            esac
+        done | sort -u
+}
+# shellcheck disable=SC2046,SC2086 # one name per word, split on purpose
+ok "  every file its hooks keep there is deleted, or kept on purpose" "$(assistant_files)" \
+    "$(printf '%s\n' $(assistant_removed) $kept | sort -u)"
 
 # --- uninstall: a data root outside the checkout ------------------------------------------
 

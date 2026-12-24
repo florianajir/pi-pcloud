@@ -215,9 +215,12 @@ S3 credentials set, take a last snapshot of what they hold:
 2. Run the `s3-backup` plan from Backrest's UI, and check that it succeeded.
 3. Copy `<DATA_LOCATION>/n8n`, the directory n8n's workflows see as `/files`, if it holds
    anything: no plan takes it.
+4. With the assistant enabled, copy `<DATA_LOCATION>/openclaw/family-room.json`: no plan
+   takes it either, and it ties the assistant to the family room.
 
 To put it back on the same host, follow the restore below from step 4, and copy only the
-directories the uninstall deleted.
+directories the uninstall deleted. Put `family-room.json` back before step 6: without it,
+the install creates a second family room and the assistant ignores the restored one.
 
 ## Restoring on new hardware
 
