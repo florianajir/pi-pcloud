@@ -250,8 +250,6 @@ services:
       # frontend alone: everything Grafana dials is there, and `ai` would reach
       # the segment where system-tools holds the Docker socket.
       - frontend
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 3000
     environment:
@@ -479,7 +477,6 @@ services:
     extra_hosts:
       # So the widget's https:// call passes Nextcloud's trusted-domains check.
       - "nextcloud.${HOST_NAME:-pi.lan}:172.30.11.250"
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     volumes:
       - ./config/homepage:/app/config
       # /app/public is the only path served over HTTP, so local icons live

@@ -181,11 +181,10 @@ services:
     dns:
       - 1.1.1.1
       - 1.0.0.1
-    # Every stack name it fetches, pinned to Traefik: through public resolvers
-    # they would hairpin through the WAN and land on the rate-limited public
-    # routers. Its own name included, since BASE_URL generates its stream URLs.
+    # Pinned to Traefik: through public resolvers these names would hairpin
+    # through the WAN and land on the rate-limited public routers. Its own is
+    # included, since BASE_URL generates its stream URLs.
     extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
       - "aiostreams.${HOST_NAME:-pi.lan}:172.30.11.250"
       - "aiometadata.${HOST_NAME:-pi.lan}:172.30.11.250"
       - "stremthru.${HOST_NAME:-pi.lan}:172.30.11.250"
@@ -337,8 +336,6 @@ services:
     networks:
       - frontend
       - aiometadata
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 3232
     depends_on:
@@ -632,8 +629,6 @@ services:
     profiles: ["kavita", "all"]
     networks:
       - frontend
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 5000
     environment:
@@ -721,8 +716,6 @@ services:
     dns:
       - 1.1.1.1
       - 1.0.0.1
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.17.250"
     expose:
       - 8084
     environment:
@@ -812,8 +805,6 @@ services:
     profiles: ["audiobookshelf", "all"]
     networks:
       - frontend
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 80
     environment:
@@ -1066,9 +1057,6 @@ services:
     networks:
       - frontend
       - digarr
-    # The issuer has to resolve to the pinned traefik address inside Docker.
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 3000
     user: "1000:1000"

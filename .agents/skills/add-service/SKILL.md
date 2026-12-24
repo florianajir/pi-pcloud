@@ -164,10 +164,9 @@ render, and never build a custom image for it.
      `scripts/<service>-oidc-bootstrap.sh` (or `.py`) built on lib.sh
      `ensure_authelia_oidc_materials`, `get_oidc_secret`, `wait_for_container` and
      `wait_for_http_endpoint`, and wired as in step 10.
-4. If the service must reach Authelia's discovery endpoint from inside Docker, add
-   `extra_hosts: ["auth.${HOST_NAME:-pi.lan}:172.30.11.250"]`. That is Traefik's
-   address on `frontend`: a service kept off it names Traefik's address on its own
-   network.
+4. On `frontend`, `auth.<HOST_NAME>` already resolves to Traefik. A service kept off
+   it needs the same alias on Traefik's entry for its own network, in
+   `compose/compose-core.yaml`.
 
 ## 4. Postgres
 

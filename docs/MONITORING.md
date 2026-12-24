@@ -114,7 +114,7 @@ Docker monitors only prove a container is running. These cover what they cannot 
 | `internet` | DNS | The uplink itself: at least one of `1.1.1.1`, `9.9.9.9`, `8.8.8.8` answering |
 | `dns resolution` | DNS | Pi-hole up, forwarding to Unbound, and Unbound still reaching the internet |
 | `vpn public ip` | JSON query | gluetun running *and* egress going through the tunnel |
-| `TLS certificate` | HTTP | Wildcard certificate expiry, checked daily on `auth.<HOST_NAME>`, which is outside the `lan` allowlist |
+| `TLS certificate` | HTTP | Wildcard certificate expiry, checked daily on `auth.<HOST_NAME>`, which containers resolve to Traefik |
 | `backup freshness` | JSON query | A backup plan that never *started*, checked hourly |
 
 **Route checks talk to the Traefik container with a `Host` header**, not to the public URL: the public name resolves to the WAN address, and the hairpinned request would hit the `lan` allowlist with an outside source IP (403). They skip TLS verification, which is why expiry has its own monitor. A `302` towards the Authelia portal counts as healthy: these checks validate the routing chain, and the app's own container monitor covers the app.

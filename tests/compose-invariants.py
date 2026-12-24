@@ -22,7 +22,7 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from testlib import labels_of
+from testlib import AUTHELIA_TEMPLATE, authelia_clients, labels_of
 
 # The pre-start step itself, so BIND judges a render by the rules that apply it.
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
@@ -60,6 +60,9 @@ NO_SWAP = set()
 
 # Where the compose service name and the postgres role name differ.
 PG_ROLE_ALIAS = {"immich-server": "immich"}
+
+# Where the compose service name and Authelia's client_id differ.
+OIDC_CLIENT_SERVICE = {"immich": "immich-server"}
 
 # Services released together: the skew is an API mismatch at runtime, which a
 # start and a health check do not show.
@@ -301,12 +304,12 @@ def project(service):
             network: [spec[key] for key in ("ipv4_address", "ipv6_address") if key in (spec or {})]
             for network, spec in (service.get("networks") or {}).items()
         },
+        "aliases": {
+            network: (spec or {}).get("aliases") or []
+            for network, spec in (service.get("networks") or {}).items()
+        },
         # The render spells every entry `name=address`.
         "extra_hosts": [entry.split("=", 1) for entry in service.get("extra_hosts") or []],
-        # Host names, never the values naming them.
-        "issuer_hosts": set(
-            re.findall(r"https://(auth\.[A-Za-z0-9.-]+)", json.dumps(service.get("environment") or {}))
-        ),
         # What scripts/bind-sources.py reads, in the render's shape: bind paths
         # and modes, and the uid:gid a service declares - no other variable.
         "bind_spec": {
@@ -1132,15 +1135,25 @@ def misdirected_hosts(services, host_name, host_lan_ip):
     return messages
 
 
-def unpinned_authelia(services, host_name):
-    """The services whose environment names Authelia's URL and whose extra_hosts does not pin it."""
-    host = f"auth.{host_name}"
-    return [
-        f"{name} names https://{host} in its environment: pin {host} in its extra_hosts, or Docker's resolver "
-        "may answer with the WAN address"
-        for name, service in sorted(services.items())
-        if host in service["issuer_hosts"] and host not in dict(service["extra_hosts"])
-    ]
+def unreachable_issuer(repo_dir, services, host_name):
+    """The OIDC clients on no network where Traefik answers for Authelia's name."""
+    clients = authelia_clients(repo_dir)
+    if clients is None:
+        return []
+    if not clients:
+        return [f"no client_id found in {AUTHELIA_TEMPLATE}"]
+    alias = f"auth.{host_name}"
+    traefik = services["traefik"]["aliases"] if "traefik" in services else {}
+    answered = {network for network, aliases in traefik.items() if alias in aliases}
+    messages = []
+    for client in clients:
+        name = OIDC_CLIENT_SERVICE.get(client, client)
+        if name not in services:
+            messages.append(f"{client} is a client of Authelia but no service: name its service in OIDC_CLIENT_SERVICE")
+        elif not answered & set(services[name]["aliases"]):
+            messages.append(f"{name} joins no network where Traefik has the alias {alias}, so Docker's resolver may "
+                            "answer with the WAN address: add the alias to one they share")  # fmt: skip
+    return messages
 
 
 def looks_like_a_file(bind):
@@ -1228,12 +1241,11 @@ def main():
     for message in bind_gaps(repo_dir, services):
         report("BIND", message)
 
-    host_name = os.environ["HOST_NAME"]
-    for message in [
-        *misdirected_hosts(services, host_name, os.environ["HOST_LAN_IP"]),
-        *unpinned_authelia(services, host_name),
-    ]:
+    for message in misdirected_hosts(services, os.environ["HOST_NAME"], os.environ["HOST_LAN_IP"]):
         report("HOSTS", message)
+
+    for message in unreachable_issuer(repo_dir, services, os.environ["HOST_NAME"]):
+        report("ISSUER", message)
 
     if len(services) < MIN_SERVICES:
         report("FLOOR", f"rendered only {len(services)} services, expected at least {MIN_SERVICES}")

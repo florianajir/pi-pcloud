@@ -68,15 +68,9 @@ source_id() {
         | awk -F'\t+' -v name="$SOURCE_NAME" 'NR > 1 && $2 == name { print $1; exit }'
 }
 
-# Curl from *inside* Forgejo. This is the only URL a hook here reaches by
-# hostname rather than by container name, and Forgejo is the only container that
-# resolves it: `extra_hosts` pins auth.<HOST_NAME> to Traefik for this container
-# alone. lib.sh's wait_for_http_endpoint would run a throwaway curl on
-# `frontend` instead, which gets whatever public DNS answers - in CI, where
-# HOST_NAME is `test.local`, that is NXDOMAIN for the whole retry budget, twice
-# per run, and the source is never created. Probing here also uses the trust
-# store `forgejo admin` itself will, so a certificate it would reject shows up
-# as an unreachable endpoint rather than as a failed command.
+# Curl from *inside* Forgejo, whose trust store `forgejo admin` uses: a
+# certificate it would reject shows up as an unreachable endpoint rather than as
+# a failed command.
 forgejo_can_reach() {
     docker exec -u git "$FORGEJO_CONTAINER" sh -ec '
         url="$1"
