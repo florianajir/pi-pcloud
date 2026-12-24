@@ -153,7 +153,7 @@ lldap-bootstrap.py
 headscale-init.sh
 @tailnet:tailscale-post-start.sh
 beszel,beszel-agent,@ntfy,@s3-keys:beszel-agent-bootstrap.py
-dockhand,@ntfy:dockhand-oidc-bootstrap.sh
+dockhand,@ntfy:dockhand-oidc-bootstrap.py
 nextcloud:nextcloud-oidc-bootstrap.sh
 forgejo:forgejo-oidc-bootstrap.sh
 pihole-bootstrap.sh

@@ -1296,23 +1296,9 @@ docker_curl_send_json() {
         -H 'Content-Type: application/json' --data @- "$@" || true
 }
 
-# Usage: api_send_json_stdin <method> <base_url> <path> [cookie]  (body on stdin)
+# Usage: api_send_json_stdin <method> <base_url> <path>  (body on stdin)
 api_send_json_stdin() {
-    local method="$1"
-    local base_url="$2"
-    local path="$3"
-    local cookie="${4:-}"
-
-    if [ -n "$cookie" ]; then
-        docker_curl_stdin -X "$method" \
-            -H "Cookie: $cookie" \
-            -H 'Content-Type: application/json' \
-            "$base_url$path"
-    else
-        docker_curl_stdin -X "$method" \
-            -H 'Content-Type: application/json' \
-            "$base_url$path"
-    fi
+    docker_curl_stdin -X "$1" -H 'Content-Type: application/json' "$2$3"
 }
 
 # The ntfy container's address on any of its networks. Container IPs change on
@@ -1441,32 +1427,6 @@ render_template() {
     done | sed -f - "$_file"
 }
 
-is_truthy() {
-    case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
-        1|true|yes|on) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 sql_escape() {
     printf '%s' "$1" | sed "s/'/''/g"
-}
-
-# Deduped, in the given priority order, always ending with "admin".
-# Usage: build_candidate_usernames "$EMAIL" "$ADMIN_USER"
-build_candidate_usernames() {
-    local result="" candidate
-    for candidate in "$@"; do
-        [ -n "$candidate" ] || continue
-        case " $result " in
-            *" $candidate "*) ;;
-            *) result="${result:+$result }$candidate" ;;
-        esac
-    done
-    [ -n "$result" ] || result="admin"
-    case " $result " in
-        *" admin "*) ;;
-        *) result="$result admin" ;;
-    esac
-    printf '%s' "$result"
 }

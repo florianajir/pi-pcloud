@@ -566,44 +566,18 @@ rotate_trilium() {
     fi
 }
 
-# --- Dockhand: authenticate with the OLD password, then update it ---
+# --- Dockhand: through its hook, which reads the new PASSWORD from .env ---
 
 rotate_dockhand() {
-    local url usernames candidate cookie users_json user_id response status
-    # Dockhand sits alone with Traefik on `dockhand`. Scoped to this function:
-    # every other target in this file is still on frontend.
-    # shellcheck disable=SC2034 # read by lib.sh's docker_curl_* helpers
-    local DOCKER_CURL_NETWORK="dockhand"
-
+    local account=""
     if is_stopped dockhand "Dockhand"; then return 0; fi
-    url="http://pi-dockhand:3000"
-    usernames="$(build_candidate_usernames "$ADMIN_USER" "$EMAIL")"
-
-    cookie=""
-    for candidate in $usernames; do
-        # Both hops keep the password out of a process table: the environment
-        # rather than jq's --arg, and stdin rather than `curl -d`. -f is
-        # deliberately absent because a 401 here is an expected answer.
-        response="$(RP_OLD_PASSWORD="$OLD_PASSWORD" jq -nc --arg u "$candidate" \
-                '{username:$u,password:$ENV.RP_OLD_PASSWORD,provider:"local"}' \
-            | docker_curl_raw -sS -i -X POST -H 'Content-Type: application/json' --data @- \
-                "$url/api/auth/login" 2>/dev/null || true)"
-        status="$(printf '%s' "$response" | awk 'NR==1 {print $2}')"
-        cookie="$(printf '%s' "$response" | awk 'tolower($0) ~ /^set-cookie:/ {sub(/^[^:]*:[[:space:]]*/, "", $0); split($0, a, ";"); print a[1]; exit}' | tr -d '\r\n')"
-        [ "$status" = "200" ] && [ -n "$cookie" ] && break
-        cookie=""
-    done
-    [ -n "$cookie" ] || { note "✘ FAILED to rotate Dockhand admin password (could not authenticate with old password)"; return 0; }
-
-    users_json="$(api_get_with_cookie "$url" "/api/users" "$cookie")"
-    user_id="$(printf '%s' "$users_json" | jq -r --arg u "$candidate" '[.[] | select(.username==$u)] | first | .id // empty')"
-    [ -n "$user_id" ] || { note "✘ FAILED to rotate Dockhand admin password (could not find user id for '$candidate')"; return 0; }
-
-    if RP_NEW_PASSWORD="$NEW_PASSWORD" jq -nc '{password:$ENV.RP_NEW_PASSWORD}' \
-        | api_send_json_stdin PUT "$url" "/api/users/$user_id" "$cookie" >/dev/null 2>&1; then
-        note "✔ Rotated Dockhand password for local user '$candidate'"
+    if ! account="$(run_script dockhand-oidc-bootstrap.py rotate-password)"; then
+        note "✘ FAILED to rotate Dockhand's local administrator (its error is above). Once fixed, run:"
+        note "   python3 scripts/dockhand-oidc-bootstrap.py rotate-password"
+    elif [ -n "$account" ]; then
+        note "✔ Rotated Dockhand password for local user '$account'"
     else
-        note "✘ FAILED to rotate Dockhand admin password (PUT /api/users/$user_id rejected)"
+        note "… Skipped Dockhand (no account there has a password)"
     fi
 }
 

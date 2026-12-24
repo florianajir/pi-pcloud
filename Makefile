@@ -143,7 +143,6 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/authelia-pre-start-test.sh
 	@sh tests/immich-server-pre-start-test.sh
 	@sh tests/shelfmark-pre-start-test.sh
-	@sh tests/dockhand-oidc-bootstrap-test.sh
 	@sh tests/compose-test.sh
 	@sh tests/trilium-api-contract.sh
 	@python3 tests/shelfmark-epub-hook-test.py
@@ -156,6 +155,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/trackhop-bootstrap-test.py
 	@python3 tests/lldap-bootstrap-test.py
 	@python3 tests/beszel-agent-bootstrap-test.py
+	@python3 tests/dockhand-oidc-bootstrap-test.py
 	@python3 tests/trilium-bootstrap-test.py
 	@python3 tests/service-not-ready-test.py
 	@python3 tests/immich-server-bootstrap-test.py
