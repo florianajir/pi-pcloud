@@ -1,7 +1,8 @@
 #!/bin/sh
 # `make uninstall`: remove the stack, its state and everything it installed on
-# the host, after an explicit "yes". The media libraries and .env are kept:
-# nothing a person put into the stack is deleted by it.
+# the host, after an explicit "yes". What people entered in the services goes
+# with the databases and the volumes; .env, the media libraries and the rest of
+# DATA_LOCATION are kept.
 #
 # Host-only, never mounted into a container, so sourcing lib.sh is fine here.
 
@@ -41,11 +42,22 @@ removable_root() {
 DATA_ROOT="$(removable_root "$(resolve_data_location_path)")" || DATA_ROOT=""
 
 confirm() {
-    local dir="" file="" root="${DATA_ROOT:-<DATA_LOCATION>}"
+    local dir="" file="" databases="" root="${DATA_ROOT:-<DATA_LOCATION>}"
+    databases="$(postgres_backed_services)"
+    [ -n "$databases" ] || die "could not read SERVICES from config/postgres/init-databases.sh"
     echo "🗑️  Uninstalling pi-pcloud..."
     echo
-    echo "⚠️  WARNING: This will remove:"
-    echo "   - Docker volumes (pi-hole, headscale, etc.)"
+    echo "⚠️  WARNING: This deletes for good what people entered in the services:"
+    echo "   - Every database: $databases"
+    echo "     (the password vault, accounts, calendars, contacts, photo albums, the"
+    echo "     documents' index and tags, feeds, issues, AI conversations)"
+    echo "   - The Docker volumes of the enabled services"
+    echo "     (the chat's history and media, the assistant's memory, n8n's workflows,"
+    echo "     Kavita's accounts and reading progress, Pi-hole's and Headscale's settings)"
+    echo
+    echo "   To keep any of it, export it or run a backup first (docs/BACKUP.md)."
+    echo
+    echo "   This also removes:"
     for dir in $STATE_DIRS; do
         echo "   - State dir: $root/$dir"
     done
@@ -56,7 +68,7 @@ confirm() {
     done
     echo "   - The systemd units, sysctl and journald drop-ins, /etc/hosts record and pi-pcloud command"
     echo
-    echo "   Kept: .env and the media libraries ($MEDIA_DIRS under $root)."
+    echo "   Kept: .env, the media libraries ($MEDIA_DIRS) and the rest of $root."
     echo
     confirm_or_abort "Are you sure?"
     echo
@@ -102,12 +114,28 @@ remove_state() {
     done
 }
 
-report_kept_media() {
-    local dir=""
+# The directories left with a dump in them. Each one exists even when nothing
+# was ever dumped there, and root owns it.
+kept_dump_dirs() {
+    local service=""
+    [ -n "$DATA_ROOT" ] || return 0
+    set -- "$DATA_ROOT/backrest/sqlite"
+    for service in $(postgres_backed_services); do
+        set -- "$@" "$DATA_ROOT/$service/backups"
+    done
+    $SUDO find "$@" -maxdepth 1 -type f -printf '%h\n' 2>/dev/null | sort -u
+}
+
+report_kept() {
+    local dir="" dumps=""
     echo "ℹ️  Media libraries kept - delete them by hand if you no longer want them:"
     for dir in $MEDIA_DIRS; do
         echo "   - ${DATA_ROOT:-<DATA_LOCATION>}/$dir"
     done
+    dumps="$(kept_dump_dirs)"
+    [ -n "$dumps" ] || return 0
+    echo "ℹ️  Database dumps kept, as old as the last backup:"
+    printf '%s\n' "$dumps" | sed 's/^/   - /'
 }
 
 confirm
@@ -120,5 +148,5 @@ run_script install-system.sh --remove
 remove_state
 echo "✅ Uninstall complete"
 echo
-report_kept_media
+report_kept
 echo "ℹ️  Note: .env file preserved. Remove manually if needed."

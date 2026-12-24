@@ -4,10 +4,11 @@
 # that removal with the data's.
 #
 # Both run against a throwaway checkout with a `sudo` stub that records each
-# privileged command and runs none of them, so no file outside $WORK is written
-# or deleted. What a command *would* install or remove is computed by the stub,
-# which is what lets the removal be checked against the install: anything put on
-# the host must come back off it. Run with `make test`.
+# privileged command and runs none of them but `find`, which only reads here, so
+# no file outside $WORK is written or deleted. What a command *would* install or
+# remove is computed by the stub, which is what lets the removal be checked
+# against the install: anything put on the host must come back off it. Run with
+# `make test`.
 set -eu
 
 # Under root lib.sh leaves SUDO empty, so every privileged command - an rm
@@ -38,7 +39,7 @@ mkdir -p "$WORK/bin" "$UNITS_OUT"
 
 # Records the command and, for one that writes or deletes a host path, which
 # path: the destination of a cp/install/ln (a directory destination gets the
-# source's name, as cp would), every operand of an rm. Runs nothing.
+# source's name, as cp would), every operand of an rm. Runs only a find.
 cat >"$WORK/bin/sudo" <<'STUB'
 #!/bin/sh
 echo "sudo $*" >>"$CALLS"
@@ -60,6 +61,7 @@ case "$1" in
         done
         ;;
     tee) cat >>"$HOSTS_OUT" ;;
+    find) "$@" || exit ;;
 esac
 exit 0
 STUB
@@ -76,11 +78,13 @@ export PATH
 # --- a checkout ------------------------------------------------------------------
 
 APP="$WORK/app"
-mkdir -p "$APP/scripts" "$APP/config"
+mkdir -p "$APP/scripts" "$APP/config/postgres"
 cp "$REPO_DIR/scripts/install-system.sh" "$REPO_DIR/scripts/uninstall.sh" \
     "$REPO_DIR/scripts/lib.sh" "$APP/scripts/"
 cp -R "$REPO_DIR/config/systemd" "$REPO_DIR/config/sysctl.d" "$REPO_DIR/config/journald" \
     "$REPO_DIR/config/completion" "$APP/config/"
+sed 's/^SERVICES="/&newservice /' "$REPO_DIR/config/postgres/init-databases.sh" \
+    >"$APP/config/postgres/init-databases.sh"
 for stub in configure-swap.sh configure-kernel-params.sh; do
     printf '#!/bin/sh\necho "%s $*" >>"$CALLS"\n' "$stub" >"$APP/scripts/$stub"
 done
@@ -205,6 +209,9 @@ ok "anything but yes aborts" "$failed" yes
 contains "  and says so" "$out" "Aborted"
 ok "  before anything runs" "$(cat "$CALLS")" ""
 ok "  and leaves the generated config" "$([ -f "$APP/config/headscale/config.yaml" ] && echo kept)" kept
+contains "the prompt says what people lose" "$out" "the password vault"
+contains "  and names each database" "$out" " vaultwarden "
+contains "  one just added to SERVICES included" "$out" ": newservice "
 
 uninstall YES
 contains "the confirmation is exact" "$out" "Aborted"
@@ -215,6 +222,10 @@ out="$(sh "$APP/scripts/uninstall.sh" </dev/null 2>&1)" || rc=$?
 contains "no answer at all aborts" "$out" "Aborted"
 
 # --- uninstall: what goes -------------------------------------------------------------
+
+mkdir -p "$APP/data/vaultwarden/backups" "$APP/data/forgejo/backups" "$APP/data/backrest/sqlite"
+: >"$APP/data/vaultwarden/backups/vaultwarden-sqlbkp_20260101_040000.bak"
+: >"$APP/data/backrest/sqlite/n8n.db"
 
 uninstall yes
 ok "yes uninstalls" "$rc" 0
@@ -227,6 +238,9 @@ ok "  Nextcloud's config.php with them" "$(removed "$APP/./data/nextcloud-config
 contains "  the versioned Postgres cluster too" "$(cat "$REMOVED")" "$APP/./data/postgres18"
 ok "the media libraries stay" "$(media_removed "$APP/./data")" ""
 contains "  and the end of the run lists them by path" "$out" "   - $APP/./data/immich"
+contains "  with the database dumps left" "$out" "   - $APP/./data/vaultwarden/backups"
+contains "  and the SQLite copies" "$out" "   - $APP/./data/backrest/sqlite"
+lacks "  but no directory without a dump" "$out" "$APP/./data/forgejo/backups"
 ok "nothing is removed outside the checkout's data and the host files" "$(removed_outside)" ""
 ok "the generated config goes, Headscale's API keys included" \
     "$(cd "$APP/config" && find headscale ntfy headplane homepage -type f)" ""
