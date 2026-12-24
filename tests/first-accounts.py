@@ -17,7 +17,6 @@ only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
 """
 
 import json
-import re
 import socket
 import ssl
 import sys
@@ -26,7 +25,7 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
-from testlib import ROOT, SUITE, check, docker, finish, load_script, shell_value
+from testlib import ROOT, SUITE, check, docker, finish, load_script, rendered_compose, shell_value
 
 pilib = load_script("pilib.py")
 
@@ -155,10 +154,12 @@ def check_open_webui():
     tools = [entry["id"] for entry in browser.json(f"{OPEN_WEBUI}/api/v1/tools/")]
     check(tool in tools, f"Open WebUI offers the system-status tool: {tools}")
 
-    # Titles, follow-ups and the like, each a request to the model behind an answer.
+    # By compose's names too: one that a release renames shows up as None.
+    declared = rendered_compose("open-webui")["services"]["open-webui"]["environment"]
     settings = browser.json(f"{OPEN_WEBUI}/api/v1/system_model/config")
-    generations = {name: on for name, on in settings.items() if re.fullmatch("ENABLE_.*_GENERATION", name)}
-    check(generations and not any(generations.values()), f"Open WebUI generates nothing behind an answer: {generations}")
+    switches = {name: settings.get(name) for name in (*declared, *settings) if name.endswith("_GENERATION")}
+    left_on = {name: value for name, value in switches.items() if value is not False}
+    check(not left_on, f"Open WebUI generates nothing behind an answer: {left_on}")
 
 
 def kavita_libraries(browser):

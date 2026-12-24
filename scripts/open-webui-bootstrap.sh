@@ -45,6 +45,7 @@ GATEWAY_KEY_FILE="$(resolve_data_location_path)/agentgateway/secrets/llm_api_key
 # Must match the model `name` in config/agentgateway/config.yaml, which is in
 # turn LLAMA_ARG_ALIAS in compose/compose-ai.yaml.
 LLAMA_MODEL="gemma-4-e2b-it"
+
 # Each settings group carries its own marker row, so it is seeded once and never
 # re-imposed - anything changed afterwards in Admin Settings stays changed. Bump
 # a version to seed that group's new values once.

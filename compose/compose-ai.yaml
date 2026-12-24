@@ -301,9 +301,8 @@ services:
       - ENABLE_OLLAMA_API=false
       - ENABLE_VERSION_UPDATE_CHECK=false
       - DEFAULT_LOCALE=${DEFAULT_LANGUAGE:-en-US}
-      # Each is one more request to the model behind an answer: unnoticed on a
-      # cloud API, but at ~10 tok/s it multiplies the wait. Read on a fresh
-      # instance only; Admin Settings owns them afterwards.
+      # Each is one more request to the model behind an answer, at ~10 tok/s.
+      # PersistentConfig, which the hook does not carry to an existing instance.
       - ENABLE_TITLE_GENERATION=false
       - ENABLE_TAGS_GENERATION=false
       - ENABLE_FOLLOW_UP_GENERATION=false

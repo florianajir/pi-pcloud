@@ -30,7 +30,7 @@ At ~40 tok/s of prompt processing, latency comes from prompt size, not the model
 
 - **Thinking is off** (`LLAMA_ARG_REASONING=off`): Gemma 4 would otherwise reason for about a minute before the first visible word.
 - **One server slot** (`LLAMA_ARG_N_PARALLEL=1`): two parallel slots each run at half speed, so requests queue instead.
-- **Open WebUI's built-in tools are off except web search**, and so are title, tag, follow-up, query and autocomplete generation. The tools' schemas add ~5000 tokens — about three minutes — to every message, and each generation task is a hidden extra model call. Web search stays because the chat's toggle does nothing without it ([Web search](#web-search-searxng)).
+- **Open WebUI's built-in tools are off except web search**, and so are title, tag, follow-up and query generation. The tools' schemas add ~5000 tokens — about three minutes — to every message, and each generation task is a hidden extra model call. Web search stays because the chat's toggle does nothing without it ([Web search](#web-search-searxng)).
 
 All of them can be turned back on in **Admin Settings** and the model's **Capabilities**.
 
