@@ -39,13 +39,14 @@ FIXED='"traefik": {"image": "x:1",
       "traefik.http.routers.internalapi.rule": "PathPrefix(`/api`)",
       "traefik.http.routers.internalapi.entrypoints": "traefik",
       "traefik.http.routers.internalapi.middlewares": "internalapi-allow@docker",
-      "traefik.http.services.traefik.loadbalancer.server.port": "8080"}},
-  "reader": {"image": "x:1", "networks": {"frontend": {"ipv4_address": "172.30.11.240"}}},
-  "auth": {"image": "x:1", "labels": {
+      "traefik.http.services.traefik.loadbalancer.server.port": "8080",
       "traefik.http.routers.portal.rule": "Host(`auth.test`)",
       "traefik.http.routers.portal.entrypoints": "websecure",
       "traefik.http.routers.portal.middlewares": "frame-deny@docker",
-      "traefik.http.middlewares.authelia.forwardauth.address": "http://auth:9091/api/authz/forward-auth"}}'
+      "traefik.http.routers.portal.service": "sso",
+      "traefik.http.services.sso.loadbalancer.server.url": "http://auth:9091",
+      "traefik.http.middlewares.authelia.forwardauth.address": "http://auth:9091/api/authz/forward-auth"}},
+  "reader": {"image": "x:1", "networks": {"frontend": {"ipv4_address": "172.30.11.240"}}}'
 
 # render [extra-services-json] : a table broad enough to clear the floors in
 # traefik-routers.py, so a case below fails on what it changed rather than on
@@ -218,6 +219,10 @@ refuses "a render where no router sits behind the forward auth" \
 refuses "a forward auth whose portal has no host" \
     "portal answers on" 10.199.0.250 \
     "$(render | sed 's/"traefik.http.routers.portal.rule": "Host(`auth.test`)",//')"
+
+refuses "a forward auth that asks a server no router leads to" \
+    "portal answers on" 10.199.0.250 \
+    "$(render | sed 's|"http://auth:9091"|"http://elsewhere:9091"|')"
 
 # Without the container pinned to the address its own allowlist admits, nothing
 # can read the runtime API, and half the file would quietly not run.

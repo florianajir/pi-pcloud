@@ -25,6 +25,7 @@ import ipaddress
 import json
 import re
 import sys
+from urllib.parse import urlsplit
 
 from testlib import labels_of
 
@@ -52,9 +53,10 @@ MIN_AUTH_PROBES = 5
 # negated with `!` is skipped for the same reason.
 MATCHER = re.compile(r"(!\s*)?(Host|PathPrefix|Path)\(\s*`([^`]+)`")
 
-ROUTER_LABEL = re.compile(r"traefik\.http\.routers\.([^.]+)\.(rule|entrypoints|middlewares)$")
+ROUTER_LABEL = re.compile(r"traefik\.http\.routers\.([^.]+)\.(rule|entrypoints|middlewares|service)$")
 ALLOWLIST_LABEL = re.compile(r"traefik\.http\.middlewares\.([^.]+)\.ipallowlist\.sourcerange$")
 FORWARD_AUTH_LABEL = re.compile(r"traefik\.http\.middlewares\.([^.]+)\.forwardauth\.address$")
+SERVER_URL_LABEL = re.compile(r"traefik\.http\.services\.([^.]+)\.loadbalancer\.server\.url$")
 
 
 def pinned_addresses(service):
@@ -132,7 +134,8 @@ def main():
     routers = {}
     allowlists = {}
     forward_auths = {}
-    for service_name, labels in labels_by_service.items():
+    server_urls = {}
+    for labels in labels_by_service.values():
         for key, value in labels.items():
             match = ROUTER_LABEL.match(key)
             if match:
@@ -147,7 +150,11 @@ def main():
                 continue
             match = FORWARD_AUTH_LABEL.match(key)
             if match:
-                forward_auths[match.group(1)] = service_name
+                forward_auths[match.group(1)] = urlsplit(value).netloc
+                continue
+            match = SERVER_URL_LABEL.match(key)
+            if match:
+                server_urls[match.group(1)] = urlsplit(value).netloc
 
     findings = []
     out = []
@@ -188,11 +195,12 @@ def main():
         probes += 1
 
     # Shared hosts included: a higher-priority router answering the gated path
-    # first is exactly the failure. The portal is the auth service's own host.
+    # first is exactly the failure. The portal is the host routed to the server
+    # the forward auth asks.
     portals = {}
-    for middleware, service_name in forward_auths.items():
-        own_routers = {match.group(1) for key in labels_by_service[service_name] if (match := ROUTER_LABEL.match(key))}
-        hosts_served = sorted({host_and_path(routers[name].get("rule") or "")[0] for name in own_routers} - {None})
+    for middleware, server in forward_auths.items():
+        served = [router for router in routers.values() if server_urls.get(router.get("service")) == server]
+        hosts_served = sorted({host_and_path(router.get("rule") or "")[0] for router in served} - {None})
         if len(hosts_served) == 1:
             portals[middleware] = hosts_served[0]
         else:

@@ -154,21 +154,8 @@ services:
       - "homepage.icon=authelia.png"
       - "homepage.href=https://auth.${HOST_NAME:-pi.lan}"
       - "homepage.description=Single sign-on portal"
-      - "traefik.enable=true"
-      - "traefik.docker.network=frontend"
-      - "traefik.http.routers.authelia.rule=Host(`auth.${HOST_NAME:-pi.lan}`)"
-      - "traefik.http.routers.authelia.entrypoints=websecure"
-      - "traefik.http.routers.authelia.middlewares=frame-deny@docker,rate-limit-portal@docker,security-headers@docker"
-      - "traefik.http.routers.authelia.tls=true"
-      - "traefik.http.services.authelia.loadbalancer.server.port=9091"
-      - "traefik.http.middlewares.authelia.forwardauth.address=http://authelia:9091/api/authz/forward-auth"
-      # false so Traefik derives Method/Proto/Host/Uri from the request it
-      # actually received; true forwards the client's own, i.e. what the caller
-      # chose.
-      - "traefik.http.middlewares.authelia.forwardauth.trustForwardHeader=false"
-      - "traefik.http.middlewares.authelia.forwardauth.authRequestHeaders=Accept,Cookie,Authorization"
-      - "traefik.http.middlewares.authelia.forwardauth.authResponseHeaders=Remote-User,Remote-Groups,Remote-Name,Remote-Email"
-      - "traefik.http.middlewares.authelia.forwardauth.maxResponseBodySize=4096"
+      # No Traefik label: its route and forward-auth are on Traefik's container, in
+      # compose-core.yaml.
     cpu_shares: *cpu-prio-critical
     # Generous on purpose: an OOM here takes every gated router down with it.
     mem_limit: 192m

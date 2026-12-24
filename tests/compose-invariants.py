@@ -1414,6 +1414,11 @@ def main():
                 report("AUTHRULE", f"access_control gates {host}.<HOST_NAME> with {policy}, "
                                    "but no authelia@docker router serves that host")
 
+    # Only the traefik.* labels are kept, so any at all is one too many.
+    if services.get("authelia", {}).get("labels"):
+        report("PORTAL", "authelia carries Traefik labels, which Traefik loads only seconds after Compose has started "
+                         "the OIDC clients: declare its route and forward-auth on traefik")  # fmt: skip
+
     # A renumbered Traefik would have the gateway refuse every Control UI
     # request as coming from an untrusted proxy, with nothing else failing.
     if "openclaw" in services and "traefik" in services:

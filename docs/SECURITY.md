@@ -174,6 +174,8 @@ Its own password stays empty; `config/changedetection/healthcheck.py` tolerates 
 
 Every `websecure` request passes the entrypoint's middlewares (`compress`, `security-headers`, `autodetect`), then its router's own, in the order the router lists them: a frame middleware, `lan` (a `403` outside the allowlist), a rate limiter where one applies, and `authelia` (a redirect to the portal without a session).
 
+**Forward-auth fails closed.** While Authelia is down, every router that carries `authelia` answers `500`, signed in or not. The portal's route and the `authelia` middleware are labels on Traefik's container, not on Authelia's, so that they are loaded before Authelia is healthy: some OIDC clients read its settings as soon as it is.
+
 **TLS 1.2 is limited to AEAD suites.** `config/traefik/tls.yaml`, the only file Traefik's file provider loads, restricts the `default` TLS options to ECDHE with AES-GCM or ChaCha20-Poly1305; TLS 1.3 negotiates its own. `make smoke` checks that a CBC handshake fails.
 
 **Security headers**, on the `websecure` entrypoint:
