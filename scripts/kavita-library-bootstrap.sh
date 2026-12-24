@@ -97,22 +97,16 @@ library_payload() {
         }'
 }
 
-# Fails when the answer is not a list. The emptiness check is for jq 1.6, whose -e
-# passes on no input at all.
+# Fails when the answer is not a list. `-n` and `input` because jq 1.6's -e passes
+# on no input at all.
 list_libraries() {
-    local answer=""
-    answer="$(kv_get Library/libraries 2>/dev/null)" || return 1
-    [ -n "$answer" ] || return 1
-    printf '%s' "$answer" | jq -ce 'if type == "array" then . else empty end' 2>/dev/null
+    kv_get Library/libraries 2>/dev/null | jq -nce 'input | arrays' 2>/dev/null
 }
 
 ensure_libraries() {
     local existing="" desired="" name="" current="" id="" code="" drift="" excludes=""
-    existing="$(list_libraries)" || {
-        log_error "could not list Kavita's libraries; none was created or updated"
-        failed=1
-        return 0
-    }
+    existing="$(list_libraries)" ||
+        die "could not list Kavita's libraries; none was created or updated"
 
     # One desired library per line, compact, so the loop can stay POSIX. Not piped
     # into it: `failed` would be set in a subshell.
@@ -160,15 +154,10 @@ EOF
 # is invisible to them until it is added.
 ensure_oidc_default_libraries() {
     local settings="" ids="" updated="" code=""
-    settings="$(kv_get Settings 2>/dev/null)" || settings=""
-    ids="$(list_libraries)" || ids=""
-    if [ -z "$settings" ] || [ -z "$ids" ] ||
-        ! printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1; then
-        log_error "could not read Kavita's settings and libraries; the default libraries of new accounts are unchanged"
-        failed=1
-        return 0
-    fi
-    ids="$(printf '%s' "$ids" | jq -c '[.[].id] | sort')"
+    settings="$(kv_get Settings 2>/dev/null | jq -nce 'input | select(.oidcConfig)' 2>/dev/null)" ||
+        die "could not read Kavita's settings; the default libraries of new accounts are unchanged"
+    ids="$(list_libraries | jq -nce '[input[].id] | sort')" ||
+        die "could not list Kavita's libraries; the default libraries of new accounts are unchanged"
 
     if [ "$(printf '%s' "$settings" | jq -c --argjson i "$ids" '(.oidcConfig.defaultLibraries | sort) == $i')" = "true" ]; then
         log_debug "OIDC default libraries already cover every library"
@@ -188,7 +177,7 @@ main() {
     wait_for_http_endpoint "$API/health" "Kavita HTTP API" 60 5 >/dev/null 2>&1 || true
 
     TOKEN="$(kavita_token "$KAVITA_CONTAINER")" ||
-        die "Kavita gave no token for its admin's API key; its libraries are not configured"
+        die "Kavita's admin API key could not be read, or gets no token; its libraries are not configured"
     if [ -z "$TOKEN" ]; then
         # Expected on a fresh install: no admin has registered yet, so no API key.
         log_warn "no Kavita admin API key yet; skipping library bootstrap"

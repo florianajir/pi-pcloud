@@ -68,18 +68,15 @@ sync_oidc_policy() {
     local token="" settings="" desired="" code=""
 
     token="$(kavita_token "$KAVITA_CONTAINER")" ||
-        die "Kavita gave no token for its admin's API key; its provisioning and role settings are not applied"
+        die "Kavita's admin API key could not be read, or gets no token; its provisioning and role settings are not applied"
     if [ -z "$token" ]; then
         log_warn "no Kavita admin API key yet; leaving provisioning and role settings alone"
         return 0
     fi
 
     settings="$(docker_curl_raw -sS -H "Authorization: Bearer $token" \
-        "$KAVITA_URL_DOCKER/api/Settings" 2>/dev/null)" || settings=""
-    # jq 1.6's -e passes on no input at all.
-    if [ -z "$settings" ] || ! printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1; then
+        "$KAVITA_URL_DOCKER/api/Settings" 2>/dev/null | jq -nce 'input | select(.oidcConfig)' 2>/dev/null)" ||
         die "Could not read Kavita's settings; its provisioning and role settings are not applied"
-    fi
 
     # The GET masks the secret as a run of asterisks and Kavita patches the real one
     # back in when it receives that same run - so the whole payload can be round-tripped

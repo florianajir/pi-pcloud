@@ -803,30 +803,29 @@ expire_headscale_api_key() {
     fi
 }
 
-# Echo a Kavita admin's API key, or nothing (scripts/kavita-admin-api-key.py).
+# Echo a Kavita admin's API key (scripts/kavita-admin-api-key.py), or nothing when
+# there is no admin yet. Fails when Kavita's database cannot be read.
 # Usage: kavita_admin_api_key [container]
 kavita_admin_api_key() {
-    run_script kavita-admin-api-key.py "${1:-pi-kavita}" 2>/dev/null || true
+    run_script kavita-admin-api-key.py "${1:-pi-kavita}" 2>/dev/null
 }
 
 # A short-lived admin JWT for Kavita's API. /api/Plugin/authenticate is the only
 # credential path left once our OIDC config sets DisablePasswordAuthentication, so
 # every script that has to talk to Kavita goes through here. Empty output with
 # status 0 means no admin exists yet (fresh install), which callers skip on; a
-# key Kavita gives no token for is a failure.
+# key that cannot be read, or that Kavita gives no token for, is a failure.
 # Usage: kavita_token [container]
 kavita_token() {
     _kt_container="${1:-pi-kavita}"
-    _kt_key="$(kavita_admin_api_key "$_kt_container")"
+    _kt_key="$(kavita_admin_api_key "$_kt_container")" || return 1
     [ -n "$_kt_key" ] || return 0
 
     # The URL holds the key, so it goes in on stdin: a container's processes are
     # in the host's process table too.
-    _kt_token="$(printf 'url = "http://localhost:5000/api/Plugin/authenticate?apiKey=%s&pluginName=pi-web-bootstrap"\n' "$_kt_key" \
+    printf 'url = "http://localhost:5000/api/Plugin/authenticate?apiKey=%s&pluginName=pi-web-bootstrap"\n' "$_kt_key" \
         | docker exec -i "$_kt_container" curl -sS -X POST --config - 2>/dev/null \
-        | jq -r '.token // empty' 2>/dev/null)" || _kt_token=""
-    [ -n "$_kt_token" ] || return 1
-    printf '%s' "$_kt_token"
+        | jq -nre 'input.token // empty' 2>/dev/null
 }
 
 # Echo changedetection.io's API access token, or nothing. Minted into the
@@ -834,9 +833,9 @@ kavita_token() {
 # is the only way to get it. From inside the container: on the host that file is
 # a root-owned 0600 a non-root `make update` could not open.
 #
-# Empty output, never a failing status - same contract as kavita_admin_api_key:
-# callers assign it, and `set -e` does not exempt an assignment, so a failing
-# status here would kill the hook before it could log its own warning.
+# Empty output, never a failing status: callers assign it, and `set -e` does not
+# exempt an assignment, so a failing status here would kill the hook before it
+# could log its own warning.
 # Usage: changedetection_api_key [container]
 changedetection_api_key() {
     local container="${1:-pi-changedetection}"

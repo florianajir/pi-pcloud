@@ -24,6 +24,8 @@ echo secret >"$AUTHELIA/secrets/oidc_kavita_secret.txt"
 # Stands in for the script that reads the key out of Kavita's database.
 cat >"$WORK/scripts/kavita-admin-api-key.py" <<'STUB'
 import os
+if os.environ["FAILS"] == "key":
+    raise SystemExit(1)
 print(open(os.environ["WORK"] + "/kavita/key").read().strip(), end="")
 STUB
 
@@ -180,9 +182,9 @@ done
 
 for hook in library oidc; do
     fresh
-    for answer in token silent-token; do
+    for answer in key token silent-token; do
         bootstrap "$hook" "$answer"
-        fails "$hook: an API key Kavita gives no token for ($answer)" "no token"
+        fails "$hook: an API key that cannot be used ($answer)" "admin API key"
         ok "  and nothing is written" "$calls" ""
     done
 

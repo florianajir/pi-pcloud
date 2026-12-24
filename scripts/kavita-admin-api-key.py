@@ -8,9 +8,8 @@ with - and the one endpoint that works without a password
 because the volume is not host-readable without root; the -wal file comes too,
 or a key created since the last checkpoint would be missed.
 
-Called through lib.sh's kavita_admin_api_key, which turns any failure into empty
-output: the schema is not stable across Kavita majors, and a widget key is never
-worth failing a boot over.
+Printing nothing means that no admin exists yet. A database that cannot be read is
+a failure instead: the schema is not stable across Kavita majors.
 """
 
 import contextlib
@@ -38,7 +37,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "kavita.db"
         if docker("cp", f"{container}:/config/kavita.db", str(db)).returncode != 0:
-            return 0
+            return 1
         docker("cp", f"{container}:/config/kavita.db-wal", f"{db}-wal")
         with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
             row = conn.execute(ADMIN_KEY_QUERY).fetchone()
