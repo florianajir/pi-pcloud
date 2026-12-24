@@ -4,6 +4,7 @@ sign-in through Authelia, the S3 keys, the ntfy password or an alert has to show
 in its exit status, which rotate-secret.sh reads; and which alerts it writes.
 PocketBase's API is a stand-in."""
 
+import ast
 import copy
 import re
 import sys
@@ -110,6 +111,29 @@ def check_alerts():
         check(followed, f"the temperature follows .env, but its minutes not when {minutes}: {values}")
 
 
+def check_assistant_thresholds():
+    """The assistant's `anomalies` topic calls abnormal what the default alerts
+    push to the phone. Its app.py is parsed: importing it takes FastAPI."""
+    alerts = bootstrap.resource_alerts()
+    wanted = {
+        constant: alerts[name]["value"]
+        for constant, name in (("DISK_PCT", "Disk"), ("MEMORY_PCT", "Memory"), ("TEMP_C", "Temperature"))
+    }
+    app = ast.parse((ROOT / "config/system-tools/app.py").read_text(encoding="utf-8"))
+    judged = {
+        ast.unparse(node.targets[0]): node.value.value
+        for node in app.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+    }
+    table = (ROOT / "docs/AI.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| \w+ \| `(\w+)`: (\d+)(?:%| °C)", table, re.MULTILINE)
+    documented = {constant: int(value) for constant, value in rows}
+
+    for source, values in (("app.py", judged), ("docs/AI.md", documented)):
+        ours = {constant: values.get(constant) for constant in wanted}
+        check(ours == wanted, f"{source} gives the assistant Beszel's default thresholds, {wanted}: {ours}")
+
+
 def main():
     others = {SETTINGS, SYSTEM, WEBHOOK, ALERTS}
     everything = {SIGN_IN, *others}
@@ -167,6 +191,7 @@ def main():
     check(rc == 0 and "WARNING" in log, "refused system access only warns")
 
     check_alerts()
+    check_assistant_thresholds()
     finish()
 
 
