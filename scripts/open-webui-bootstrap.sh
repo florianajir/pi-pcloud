@@ -1,10 +1,10 @@
 #!/bin/sh
-# Sets what no variable of the open-webui service can: the connections to
+# Sets what the open-webui service's variables cannot: the connections to
 # agentgateway, and what belongs to the local model and to the accounts.
 #
-# OPENAI_API_BASE_URL and friends are "PersistentConfig" variables: Open WebUI
-# copies them into its database on first start and reads the database from then
-# on, so a rotated key would never reach an instance that already has one.
+# OPENAI_API_KEY and friends are "PersistentConfig" variables: Open WebUI copies
+# them into its database on first start and reads the database from then on, so a
+# rotated key would never reach an instance that already has one.
 #
 # The connection API needs an admin session token, and logins go through Authelia
 # SSO (ENABLE_LOGIN_FORM=false), so there is no scriptable credential to obtain
@@ -23,10 +23,8 @@ set -eu
 # database directly, and so never sees the variables compose expands.
 DEFAULT_LANGUAGE="$(get_env_value DEFAULT_LANGUAGE)"
 [ -n "$DEFAULT_LANGUAGE" ] || DEFAULT_LANGUAGE="en-US"
-# This value is spliced into SQL through SUGGESTIONS_VERSION, so a quote in it
-# would run as SQL against a superuser connection. env_value_is_safe does not
-# cover that: it only rejects a quote at the very start or end of the value. A
-# BCP-47 tag needs nothing outside this set.
+# SUGGESTIONS_VERSION splices it into SQL a superuser runs, and env_value_is_safe
+# only rejects a quote at either end. A BCP-47 tag needs nothing outside this set.
 case "$DEFAULT_LANGUAGE" in
     *[!A-Za-z0-9_-]*)
         die "DEFAULT_LANGUAGE may only contain letters, digits, '-' and '_'"
@@ -283,8 +281,8 @@ ensure_connection() {
     esac
 }
 
-# On the model's workspace row, which no variable writes, so the tool is offered
-# without being ticked per chat.
+# On the model's workspace row, so the tool is offered without being ticked per
+# chat.
 attach_tool_server() {
     cat <<SQL
 INSERT INTO model (id, user_id, base_model_id, name, meta, params, created_at, updated_at, is_active)
@@ -360,9 +358,7 @@ INSERT INTO config (key, value, updated_at)
 SQL
 }
 
-# Every write to the model row is guarded by `WHERE EXISTS (... role = 'admin')`,
-# and on a fresh install nobody has signed in yet. Prints t or f, or nothing when
-# it could not be asked.
+# Prints t or f, or nothing when it could not be asked.
 admin_present() {
     psql_owui -tAc "SELECT EXISTS (SELECT 1 FROM \"user\" WHERE role = 'admin');" 2>/dev/null \
         | tr -d '[:space:]'
@@ -396,11 +392,9 @@ seed() {
     fi
 }
 
-# Rows no variable writes. An account parked as `pending` had passed Authelia. And
-# get_filtered_models keeps a model that has a workspace row for its owner and
-# named grantees only: that row being the admin's, every other account would get
-# an empty model picker. ('user', '*', 'read') is the public-read shape the code
-# documents, and stays revocable in the UI.
+# An account parked as `pending` had passed Authelia. A model with a workspace row
+# shows to its owner, the admin, and to named grantees only: without this grant,
+# everyone else gets an empty model picker.
 apply_open_access() {
     cat <<SQL
 UPDATE "user" SET role = 'user' WHERE role = 'pending';
@@ -455,10 +449,8 @@ main() {
         ensure_connection "$OPENROUTER_URL" "$_key" "openrouter"
     fi
 
-    # The groups under `t` write the model's workspace row or grant access to it,
-    # and every one of their statements is guarded by `WHERE EXISTS (... role =
-    # 'admin')` - so before the first SSO login they would write nothing, exit 0,
-    # and be marked as seeded forever.
+    # Before the first SSO login, the model's row has no admin to belong to: its
+    # seeds would write nothing, exit 0, and be marked as done forever.
     case "$(admin_present)" in
         t)
             seed "$TOOLS_MARKER" "$TOOLS_VERSION" \

@@ -447,7 +447,7 @@ Most settings come from the variables of the `open-webui` service. They are *Per
 | Title, tag, follow-up and query generation | `ENABLE_*_GENERATION` | Off (below) |
 | Speech | `AUDIO_TTS_*`, `AUDIO_STT_*` | [Piper](#text-to-speech-piper) and [Parakeet](#speech-to-text-parakeet) |
 | Web search | `ENABLE_WEB_SEARCH`, `WEB_SEARCH_*`, `SEARXNG_*` | [SearXNG](#web-search-searxng) |
-| Interface language | `DEFAULT_LOCALE`, which is not stored: a change of `DEFAULT_LANGUAGE` applies at the next `make restart` | [`DEFAULT_LANGUAGE`](#language) |
+| Interface language | `DEFAULT_LOCALE`, the one read at every start | [`DEFAULT_LANGUAGE`](#language) |
 | Status tool | `TOOL_SERVER_CONNECTIONS`, then the hook (`pi-pcloud.system_tools`) | Registers `system-tools`, then attaches it to `gemma-4-e2b-it` |
 | Access | `DEFAULT_USER_ROLE`, `TOOL_SERVER_CONNECTIONS`, then the hook (`pi-pcloud.open_access`) | [Who may use it](#who-may-use-it) |
 | Suggestions | The hook (`pi-pcloud.prompt_suggestions`) | [The new-chat tiles](#the-new-chat-suggestions) |
@@ -460,7 +460,7 @@ The steps that write the model's workspace row — the status tool, the suggesti
 
 **Title, tag, follow-up and query generation** is off ([why](#why-the-defaults-look-aggressive)) through the `ENABLE_*_GENERATION` variables alone: on an existing database, the switches are in **Admin Settings → System Model**. Both system models there stay unset, so one switched back on uses the chat's own model. **Local System Model** would change nothing for the gateway's models, all typed External. **External System Model** applies to every one of them: the local model there would take OpenRouter's requests onto the Pi, and a cloud model would receive what is said to the local one.
 
-**Built-in tools** are turned off in `DEFAULT_MODEL_METADATA`, which applies to every model without a workspace row of its own and so covers the path route's catalogue as it changes. Not through the master switch, which would take web search down with it: `capabilities.builtin_tools` stays `true`, upstream's default, and `builtinTools` turns off every category but `web_search`. A category left out is on, so CI compares that list with the image's code, and fails on a release that adds one. Open WebUI reads none of the capability metadata providers publish, so `vision` does not switch itself on for models that have it.
+**Built-in tools** are turned off in `DEFAULT_MODEL_METADATA`, which applies to every model without a workspace row of its own and so covers the path route's catalogue as it changes. Not through the master switch, which would take web search down with it: `capabilities.builtin_tools` stays `true`, upstream's default, and `builtinTools` turns off every category but `web_search`. A category left out is on, so CI compares that list with the image's code, and fails on a release that adds one. On an existing database, turn it off under **Builtin Tools** in **Admin Settings → Models**. Open WebUI reads none of the capability metadata providers publish, so `vision` does not switch itself on for models that have it.
 
 ### Who may use it
 
@@ -587,7 +587,7 @@ Clients ask for OpenAI's voice names, none of which exist here, so Piper answers
 
 ## Speech-to-text (Parakeet)
 
-The microphone button and the assistant's [voice notes](#voice-notes) go through `parakeet`, built from `config/parakeet/`: NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), int8, run as ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) behind `config/parakeet/openai_api.py` (`POST /v1/audio/transcriptions`), since upstream publishes no image and onnx-asr has no server. The weights are baked into the image, so the container needs no network. The `AUDIO_STT_*` variables configure a fresh install; the microphone is on for every role.
+The microphone button and the assistant's [voice notes](#voice-notes) go through `parakeet`, built from `config/parakeet/`: NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), int8, run as ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) behind `config/parakeet/openai_api.py` (`POST /v1/audio/transcriptions`), since upstream publishes no image and onnx-asr has no server. The weights are baked into the image, so the container needs no network. The microphone is on for every role.
 
 Parakeet has no language setting: trained on 25 European languages, it picks one acoustically, so switching the dictation language needs nothing. The facade ignores the `language` field Open WebUI sends.
 

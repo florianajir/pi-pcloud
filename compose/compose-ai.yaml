@@ -274,6 +274,9 @@ services:
     # value sticks in the database.
     entrypoint: ["bash", "-euc", "OAUTH_CLIENT_SECRET=$(cat /run/secrets/oidc_open-webui_secret); OPENAI_API_KEY=sk-$(cat /run/secrets/agentgateway_llm_key); export OAUTH_CLIENT_SECRET OPENAI_API_KEY; exec bash start.sh"]
     environment:
+      # Most are PersistentConfig: read at the first start only, then changed in
+      # Admin Settings. docs/AI.md#how-open-webui-is-wired.
+      #
       # In the data volume: at the default path, inside the image, every
       # recreate minted a new key and logged everyone out.
       - WEBUI_SECRET_KEY_FILE=/app/backend/data/.webui_secret_key
@@ -301,9 +304,6 @@ services:
       - ENABLE_OLLAMA_API=false
       - ENABLE_VERSION_UPDATE_CHECK=false
       - DEFAULT_LOCALE=${DEFAULT_LANGUAGE:-en-US}
-      # From here on, PersistentConfig: read at the first start only, then
-      # changed in Admin Settings.
-      #
       # Each is one more request to the model behind an answer, at ~10 tok/s.
       - ENABLE_TITLE_GENERATION=false
       - ENABLE_TAGS_GENERATION=false
