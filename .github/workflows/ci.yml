@@ -677,7 +677,7 @@ jobs:
         timeout-minutes: 3
         run: python3 tests/beszel-hub.py
 
-      - name: Sign in to Open WebUI and Kavita, and check what their hooks set up
+      - name: Check who can sign in to Open WebUI, Kavita and Beszel, and what the hooks set up
         if: matrix.group != 'assistant'
         timeout-minutes: 3
         run: python3 tests/first-accounts.py check

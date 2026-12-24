@@ -506,28 +506,31 @@ def build_alert_payload(name: str, value, minutes, systems: list[dict], overwrit
     }
 
 
-def ensure_user_settings(hub: Hub) -> tuple[list[dict], bool]:
-    """Every user's settings, created where missing, and whether the hub took
+def ensure_admin_settings(hub: Hub) -> tuple[list[dict], bool]:
+    """Every admin's settings, created where missing, and whether the hub took
     them all. Beszel leaves that to the first visit of its page, and until then
     drops that user's alerts."""
+    admins = {user["id"] for user in hub.records("users", fields="id,role") if user.get("role") == "admin"}
+    if not admins:
+        log_error("Beszel has no admin to notify through ntfy")
+        return [], False
+
     created = True
-    records = hub.records("user_settings")
-    known = {record.get("user") for record in records}
-    for user in hub.records("users", fields="id"):
-        if user["id"] in known:
-            continue
+    records = [record for record in hub.records("user_settings") if record.get("user") in admins]
+    for user_id in admins - {record["user"] for record in records}:
         try:
-            records.append(hub.send("POST", "/api/collections/user_settings/records", {"user": user["id"]}))
+            records.append(hub.send("POST", "/api/collections/user_settings/records", {"user": user_id}))
         except CurlError as exc:
-            log_error(f"Failed to create the settings of user id={user['id']}: {exc}")
+            log_error(f"Failed to create the settings of user id={user_id}: {exc}")
             created = False
             continue
-        log(f"Created the settings of user id={user['id']}")
+        log(f"Created the settings of user id={user_id}")
     return records, created
 
 
 def configure_ntfy_webhook(hub: Hub) -> bool:
-    """False when the hub refused a user's settings or webhook."""
+    """False when an admin is left without it. Beszel delivers to an internal
+    address, as ntfy's is, for its admins alone."""
     if not NTFY_ENV_FILE.exists():
         log_warn(f"{NTFY_ENV_FILE} not found; skipping Beszel notifications bootstrap")
         return True
@@ -540,11 +543,11 @@ def configure_ntfy_webhook(hub: Hub) -> bool:
 
     webhook_url = f"ntfy://beszel:{quote(ntfy_password, safe='')}@ntfy/{quote(topic, safe='')}?scheme={NTFY_SCHEME}"
 
-    log_debug("Ensuring Beszel notification webhook is configured for all users")
-    records, webhooks_set = ensure_user_settings(hub)
+    log_debug("Ensuring Beszel notification webhook is configured for every admin")
+    records, webhooks_set = ensure_admin_settings(hub)
     patches = build_user_settings_patches(records, webhook_url)
     if webhooks_set and not patches:
-        log_debug("Every user already has the ntfy webhook")
+        log_debug("Every admin already has the ntfy webhook")
     for record_id, patch in patches:
         try:
             hub.send("PATCH", f"/api/collections/user_settings/records/{record_id}", patch)

@@ -18,6 +18,7 @@ USER_SETTINGS = "/api/collections/user_settings/records"
 WEBHOOK = f"{USER_SETTINGS}/u1"
 SYSTEM = "/api/collections/systems/records/s1"
 ALERTS = "/api/beszel/user-alerts"
+ADMIN = {"user1": "admin"}
 RECORDS = {
     "systems": [{"id": "s1", "name": "pi", "status": "up", "users": []}],
     "user_settings": [
@@ -26,7 +27,7 @@ RECORDS = {
 }
 
 
-def run(refused=(), unreadable=(), empty=(), users=("user1",), offers_sign_in=True, oidc_secret="secret"):
+def run(refused=(), unreadable=(), empty=(), users=ADMIN, offers_sign_in=True, oidc_secret="secret"):
     """main() on an install that already has its agent's credentials: its
     status, the paths written to and the log. The hub offers the sign-in it took,
     unless `offers_sign_in` is False."""
@@ -40,7 +41,7 @@ def run(refused=(), unreadable=(), empty=(), users=("user1",), offers_sign_in=Tr
         if collection in unreadable:
             raise bootstrap.CurlError([], 22, "HTTP 500")
         if collection == "users":
-            return [{"id": user} for user in users]
+            return [{"id": user, "role": role} for user, role in users.items()]
         # A copy: the bootstrap edits the records it patches.
         return [] if collection in empty else copy.deepcopy(RECORDS[collection])
 
@@ -90,14 +91,19 @@ def main():
     check(rc == 1 and ALERTS in written, f"so do webhooks that cannot be read: {written}")
 
     rc, written, _ = run()
-    check(USER_SETTINGS not in written, f"settings a user already has are not created again: {written}")
+    check(USER_SETTINGS not in written, f"settings an admin already has are not created again: {written}")
     rc, written, _ = run(empty=["user_settings"])
     ours = [path for path in written if path.startswith(USER_SETTINGS)]
-    check(rc == 0 and ours == [USER_SETTINGS, WEBHOOK], f"a user with no settings gets them, then the webhook: {ours}")
+    check(rc == 0 and ours == [USER_SETTINGS, WEBHOOK], f"an admin with none gets settings, then the webhook: {ours}")
     rc, _, _ = run(empty=["user_settings"], refused=[USER_SETTINGS])
     check(rc == 1, "  and settings the hub refuses fail the hook")
-    rc, written, _ = run(users=["user1", "user2"], refused=[USER_SETTINGS])
-    check(rc == 1 and WEBHOOK in written, f"  once the other users have their webhook: {written}")
+    rc, written, _ = run(users={"user1": "admin", "user2": "admin"}, refused=[USER_SETTINGS])
+    check(rc == 1 and WEBHOOK in written, f"  once the other admins have their webhook: {written}")
+    rc, written, _ = run(users={"user1": "admin", "user2": "user"})
+    check(rc == 0 and USER_SETTINGS not in written, f"an account that is no admin gets no settings: {written}")
+    rc, written, log = run(users={"user1": "user"})
+    check(WEBHOOK not in written, f"  nor the webhook in those it has: {written}")
+    check(rc == 1 and "no admin" in log, f"  and a hub with no admin to notify fails the hook: {log}")
 
     rc, _, log = run(refused=[SYSTEM, ALERTS])
     check(rc == 0 and "WARNING" in log, "refused system access and alerts, which carry no credential, only warn")

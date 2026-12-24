@@ -5,7 +5,8 @@ their work.
 
 Usage: first-accounts.py create   before the hooks: those two accounts
        first-accounts.py check    after them: what they then set up, and that
-                                  Authelia signs people in to both services
+                                  Authelia signs people in to both services,
+                                  and refuses Beszel to who is no admin
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
@@ -18,7 +19,7 @@ import sys
 import urllib.error
 import urllib.request
 from html.parser import HTMLParser
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from testlib import ROOT, SUITE, check, finish, load_script, shell_value
 
@@ -27,6 +28,7 @@ pilib = load_script("pilib.py")
 HOST_NAME = pilib.get_env_value("HOST_NAME")
 EMAIL, PASSWORD = pilib.get_env_value("EMAIL"), pilib.get_env_value("PASSWORD")
 AUTHELIA = f"https://auth.{HOST_NAME}"
+BESZEL = f"https://beszel.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
 OPEN_WEBUI = f"https://ai.{HOST_NAME}"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
@@ -54,12 +56,24 @@ class HiddenForm(HTMLParser):
             self.fields[attributes["name"]] = attributes.get("value") or ""
 
 
+class Redirects(urllib.request.HTTPRedirectHandler):
+    """Keeps every address it is sent to, not only the last."""
+
+    def __init__(self):
+        self.seen = []
+
+    def redirect_request(self, *args):
+        self.seen.append(args[-1])
+        return super().redirect_request(*args)
+
+
 class Browser:
     """What signing in needs of one: cookies, redirects and that form."""
 
     def __init__(self):
         https = urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(CI_AUTHORITY)))
-        self.opener = urllib.request.build_opener(https, urllib.request.HTTPCookieProcessor())
+        self.redirects = Redirects()
+        self.opener = urllib.request.build_opener(https, urllib.request.HTTPCookieProcessor(), self.redirects)
 
     def open(self, request, data=None):
         """(the address it ends on, the page)."""
@@ -76,7 +90,13 @@ class Browser:
         return json.loads(self.open(urllib.request.Request(url, data, {"Content-Type": "application/json"}))[1])
 
     def sign_in(self, login_url):
-        """From a service's sign-in link, through Authelia's portal, back to the service."""
+        refusal = self.try_to_sign_in(login_url)
+        if refusal:
+            sys.exit(f"{SUITE}: {login_url} refused the sign-in: {refusal}")
+
+    def try_to_sign_in(self, login_url):
+        """From a service's sign-in link, through Authelia's portal, back to the
+        service: the address that carried a refusal, if any."""
         url, _ = self.open(login_url)
         flow = query_of(url)
         if not url.startswith(AUTHELIA) or "flow_id" not in flow:
@@ -99,8 +119,8 @@ class Browser:
             if not form.action:
                 sys.exit(f"{SUITE}: signing in to {login_url} stopped at {url}")
             url, _ = self.open(form.action, urlencode(form.fields).encode())
-        if "error" in query_of(url):
-            sys.exit(f"{SUITE}: {login_url} refused the sign-in: {url}")
+        # Not the last alone: a service may move on to a page that drops the error.
+        return next((address for address in (*self.redirects.seen, url) if "error" in query_of(address)), "")
 
 
 def sign_in_to_open_webui():
@@ -150,8 +170,17 @@ def check_kavita():
     check(seen == wanted, f"and shows it every library: {seen}")
 
 
+def check_beszel():
+    # LLDAP comes without an `admin` group, so this account is not in it.
+    browser = Browser()
+    [provider] = browser.json(f"{BESZEL}/api/collections/users/auth-methods")["oauth2"]["providers"]
+    refusal = browser.try_to_sign_in(provider["authURL"] + quote(f"{BESZEL}/api/oauth2-redirect", safe=""))
+    denied = query_of(refusal).get("error") == "access_denied"
+    check(denied, f"Authelia refuses Beszel to an account outside `admin`: {refusal or 'let in'}")
+
+
 def main():
-    commands = {"create": (create,), "check": (check_open_webui, check_kavita)}
+    commands = {"create": (create,), "check": (check_open_webui, check_kavita, check_beszel)}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(f"usage: {SUITE}.py <create|check>")
     if not CI_AUTHORITY.exists():
