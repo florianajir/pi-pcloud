@@ -199,8 +199,7 @@ def main():
     # the forward auth asks.
     portals = {}
     for middleware, server in forward_auths.items():
-        backends = {name for name, netloc in server_urls.items() if netloc == server}
-        served = [router for router in routers.values() if router.get("service") in backends]
+        served = [router for router in routers.values() if server_urls.get(router.get("service")) == server]
         hosts_served = sorted({host_and_path(router.get("rule") or "")[0] for router in served} - {None})
         if len(hosts_served) == 1:
             portals[middleware] = hosts_served[0]

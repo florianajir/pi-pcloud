@@ -101,8 +101,7 @@ none "every stack name in extra_hosts is pinned to Traefik on a shared network" 
 none "every OIDC client reaches Authelia's name through Traefik's alias" ISSUER
 
 # Traefik loads a container's labels only once it is healthy, which is also when
-# Compose starts the OIDC clients. Those that ask for Authelia's settings at
-# startup got a 404 and exited, and `up --wait` failed CI on it.
+# Compose starts the OIDC clients.
 none "Authelia's route does not wait for Authelia's health" PORTAL
 
 # A config tree or a script the naming convention does not cover is answered by
