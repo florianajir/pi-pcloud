@@ -41,35 +41,37 @@ removable_root() {
 # root while the Postgres cluster, which follows it too, is gone.
 DATA_ROOT="$(removable_root "$(resolve_data_location_path)")" || DATA_ROOT=""
 
+# Another disk when POSTGRES_DATA_LOCATION names one. Resolved through lib.sh so
+# this cannot drift from what compose/compose-core.yaml mounts.
+POSTGRES_ROOT="$(removable_root "$(resolve_postgres_data_location_path)")" || POSTGRES_ROOT=""
+
+# The warning comes last, against the question: a terminal scrolls the rest away.
 confirm() {
-    local dir="" file="" databases="" root="${DATA_ROOT:-<DATA_LOCATION>}"
+    local databases="" root="${DATA_ROOT:-<DATA_LOCATION>}" cluster=""
     databases="$(postgres_backed_services)"
     [ -n "$databases" ] || die "could not read SERVICES from config/postgres/init-databases.sh"
+    cluster="$root/postgres*"
+    [ "$POSTGRES_ROOT" = "$DATA_ROOT" ] ||
+        cluster="$cluster and ${POSTGRES_ROOT:-<POSTGRES_DATA_LOCATION>}/postgres*"
     echo "🗑️  Uninstalling pi-pcloud..."
     echo
-    echo "⚠️  WARNING: This deletes for good what people entered in the services:"
-    echo "   - Every database: $databases"
-    echo "     (among them the password vault, accounts, calendars, contacts, photo"
-    echo "     albums, the documents' index and tags, feeds, issues, AI conversations)"
-    echo "   - The Docker volumes of the enabled services, and every volume Backrest"
-    echo "     backs up, even one whose service is disabled"
-    echo "     (among them the chat's history and media, the assistant's memory, n8n's"
-    echo "     workflows, Kavita's reading progress, Pi-hole's and Headscale's settings)"
+    echo "This removes:"
+    echo "   - The containers, the Docker volumes of the enabled services, and every"
+    echo "     volume Backrest backs up, even one whose service is disabled"
+    echo "   - The Postgres cluster, $cluster, with every database:"
+    echo "     $databases"
+    echo "   - In $root, with any database dump in them:" $STATE_DIRS
+    echo "   - In ./config:" $GENERATED_CONFIGS
+    echo "   - On the host: the systemd units, sysctl and journald drop-ins, swap and kernel"
+    echo "     settings, /etc/hosts record and pi-pcloud command"
+    echo "Kept: .env, the media libraries ($MEDIA_DIRS) and the rest of $root."
     echo
-    echo "   To keep any of it, export it or run the s3-backup plan first: without S3"
-    echo "   credentials, Backrest saves .env alone (docs/BACKUP.md)."
-    echo
-    echo "   This also removes:"
-    for dir in $STATE_DIRS; do
-        echo "   - State dir, with any database dump in it: $root/$dir"
-    done
-    echo "   - The Postgres cluster: $root/postgres*, and wherever POSTGRES_DATA_LOCATION puts it"
-    for file in $GENERATED_CONFIGS; do
-        echo "   - Generated config: ./config/$file"
-    done
-    echo "   - The systemd units, sysctl and journald drop-ins, /etc/hosts record and pi-pcloud command"
-    echo
-    echo "   Kept: .env, the media libraries ($MEDIA_DIRS) and the rest of $root."
+    echo "⚠️  WARNING: the password vault, the chat and other data people entered go for"
+    echo "   good: accounts, calendars, contacts, photo albums, the documents' index and"
+    echo "   tags, feeds, issues, AI conversations, the assistant's memory, n8n's"
+    echo "   workflows and files, Kavita's reading progress."
+    echo "   To keep any of it, export it or back it up first: docs/BACKUP.md, \"Before an"
+    echo "   uninstall\". Without S3 credentials, the nightly backup holds .env alone."
     echo
     confirm_or_abort "Are you sure?"
     echo
@@ -77,16 +79,14 @@ confirm() {
 
 # POSTGRES_DATA_LOCATION can put the cluster on another disk entirely, which
 # the data root glob misses - and a surviving PGDATA is exactly the failure
-# remove_state describes. Resolved through lib.sh so this cannot drift from
-# what compose/compose-core.yaml mounts.
+# remove_state describes.
 remove_postgres_cluster() {
-    local root=""
-    if ! root="$(removable_root "$(resolve_postgres_data_location_path)")"; then
+    if [ -z "$POSTGRES_ROOT" ]; then
         echo "  ⚠ could not resolve the Postgres data root; remove the cluster by hand"
         return 0
     fi
-    echo "  · Postgres cluster at $root"
-    $SUDO rm -rf "$root"/postgres*
+    echo "  · Postgres cluster at $POSTGRES_ROOT"
+    $SUDO rm -rf "$POSTGRES_ROOT"/postgres*
 }
 
 # postgres* and not postgres: from 18 the cluster directory carries the major

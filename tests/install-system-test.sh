@@ -211,7 +211,7 @@ ok "  before anything runs" "$(cat "$CALLS")" ""
 ok "  and leaves the generated config" "$([ -f "$APP/config/headscale/config.yaml" ] && echo kept)" kept
 contains "the prompt says what people lose" "$out" "the password vault"
 contains "  and names each database" "$out" " vaultwarden "
-contains "  one just added to SERVICES included" "$out" ": newservice "
+contains "  one just added to SERVICES included" "$out" " newservice "
 
 uninstall YES
 contains "the confirmation is exact" "$out" "Aborted"
@@ -252,12 +252,21 @@ lacks "an exported PROJECT_DIR is ignored" "$(cat "$REMOVED")" "$WORK/elsewhere"
 
 # --- uninstall: a data root outside the checkout ------------------------------------------
 
+# A symlink with a space in its name and a trailing slash in .env: an unquoted
+# path would send an rm run as root elsewhere.
+usb="$WORK/usb disk"
+mkdir -p "$WORK/disk/postgres18" "$WORK/disk/forgejo/backups"
+: >"$WORK/disk/forgejo/backups/forgejo-sqlbkp_20260101_040000.bak"
+ln -s "$WORK/disk" "$usb"
 write_env
-printf 'DATA_LOCATION=%s\n' "$WORK/usb" >>"$APP/.env"
+printf 'DATA_LOCATION=%s/\n' "$usb" >>"$APP/.env"
 uninstall yes
-ok "the state directories follow DATA_LOCATION" "$(removed "$WORK/usb/lldap")" yes
+ok "the state directories follow DATA_LOCATION" "$(removed "$usb/lldap")" yes
+ok "  with the cluster there" "$(removed "$usb/postgres18")" yes
 ok "  and leave the checkout's data/ alone" "$(removed "$APP/./data/lldap")" no
-ok "  without touching the media there" "$(media_removed "$WORK/usb")" ""
+ok "  without touching the media there" "$(media_removed "$usb")" ""
+ok "  nor anything beyond it" "$(removed_outside | grep -vF "$usb/")" ""
+contains "  and the dumps left there are found" "$out" "   - $usb/forgejo/backups"
 
 # --- uninstall: the cluster outside data/ ------------------------------------------------
 
@@ -265,6 +274,7 @@ mkdir -p "$WORK/nvme/postgres18"
 write_env "$WORK/nvme"
 uninstall yes
 contains "a cluster under POSTGRES_DATA_LOCATION goes too" "$(cat "$REMOVED")" "$WORK/nvme/postgres18"
+contains "  and the prompt names where it is" "$out" "$WORK/nvme/postgres*"
 
 write_env /
 uninstall yes
