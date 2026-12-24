@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The tailnet on the running stack, once its hooks have run: the Pi's node is
 online with its routes approved, the exit node's IPv6 rules match the IPv4 ones,
-Headplane works with the config and the API key it was given, and the policy
-stays valid when two accounts share an address.
+Homepage's tile asks for that node, Headplane works with the config and the API
+key it was given, and the policy stays valid when two accounts share an address.
 
 CI runs it after each pass of the hooks: the second must add nothing. Then with
 --after-reset, once `make headscale-reset` has enrolled both nodes a second time.
@@ -74,6 +74,11 @@ def check_ipv6_rules(node):
         check(expected and mirrored == expected, f"{chain} is the same in IPv6: {mirrored}, not {expected}")
 
 
+def check_homepage_tile(node):
+    stored = (ROOT / "config/homepage/secrets/headscale_node_id").read_text().strip()
+    check(stored == str(node["id"]), f"Homepage's tile asks for the Pi's node, {node['id']}: {stored!r}")
+
+
 def check_enrolled_once():
     enrolments = [key for key in headscale("preauthkeys") if key.get("acl_tags") == ["tag:router"]]
     check(len(enrolments) == 1, f"one key was minted to enrol the Pi, not {len(enrolments)}")
@@ -109,6 +114,7 @@ def main():
         check_dns_server(node)
         check_routes(node)
         check_ipv6_rules(node)
+        check_homepage_tile(node)
     # Headplane enrols its agent itself, with the API key and the config from the hook.
     online_node("headplane-agent")
     if "--after-reset" not in sys.argv:

@@ -34,14 +34,15 @@
 # separated, for a service more than one profile starts - agentgateway runs
 # whenever open-webui does, so its hook has to too.
 #
-# A gate word starting with "@" names no service: it marks a hook of an
-# always-on service that writes something for every optional one, which --only
-# then runs whichever service changes. @enable runs before an enabled service
-# starts (its OIDC client secret, its Postgres role), @change after any service
-# is enabled or disabled (its widget key, its monitor). @<target>, a target of
-# rotate-secret.sh, marks a hook that copies that credential where a consumer
-# reads it: a rotation re-runs those once it has a new value. A full start
-# ignores them all.
+# A gate word starting with "@" names no service: it marks a hook for --only to
+# run. A full start runs the marked hooks like the others.
+#   @enable    before an enabled service starts: its OIDC client secret, its
+#              Postgres role
+#   @change    after any service is enabled or disabled: its widget key, its
+#              monitor
+#   @tailnet   once headscale-nodes.sh has enrolled the Pi again, as a new node
+#   @<target>  once rotate-secret.sh has rotated that target: the hook copies
+#              the credential where a consumer reads it
 #
 # The extension is load-bearing: lib.sh's run_script picks python3 for a .py
 # and sh for everything else, so a hook that changes language changes its
@@ -150,7 +151,7 @@ POST_START_HOOKS='
 @enable:postgres-bootstrap.sh
 lldap-bootstrap.py
 headscale-init.sh
-tailscale-post-start.sh
+@tailnet:tailscale-post-start.sh
 beszel,beszel-agent,@ntfy,@s3-keys:beszel-agent-bootstrap.py
 dockhand,@ntfy:dockhand-oidc-bootstrap.sh
 nextcloud:nextcloud-oidc-bootstrap.sh
@@ -177,8 +178,8 @@ paperless:paperless-bootstrap.py
 changedetection,@ntfy:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n,n8n-runners:n8n-bootstrap.py
-@change,@backrest-auth,@qbittorrent:homepage-widgets-bootstrap.sh
-grafana,@change:grafana-bootstrap.sh
+@change,@tailnet,@backrest-auth,@qbittorrent:homepage-widgets-bootstrap.sh
+grafana,@change,@tailnet:grafana-bootstrap.sh
 '
 
 # --- Running them ---

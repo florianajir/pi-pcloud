@@ -142,8 +142,8 @@ DEPENDABOT_DEFAULT_REGISTRIES = {"docker.io", "ghcr.io", "lscr.io"}
 SKIP_DIRS = {".git", "data", "node_modules", "__pycache__"}
 
 # The words a run-hooks.sh gate may carry besides profiles and rotate-secret.sh's
-# targets: the shared hooks scripts/services.sh runs on an enable or on any change.
-HOOK_MARKS = {"@enable", "@change"}
+# targets. Its header says when each runs.
+HOOK_MARKS = {"@enable", "@change", "@tailnet"}
 
 # How a hook's source names each credential it can copy, by rotate-secret.sh
 # target. None: only the hooks of the service it belongs to read it.
