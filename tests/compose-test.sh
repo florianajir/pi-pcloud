@@ -94,8 +94,11 @@ none "OpenClaw's trusted proxy is Traefik's openclaw_web address" OPENCLAW
 
 # A network's gateway answers for Traefik only through the 443 published on the
 # host. CI publishes none, so it would need an address production does not use.
-# Unpinned, Authelia's name may need the router's NAT hairpin.
-none "extra_hosts pins stack names to Traefik on a shared network, Authelia's wherever the environment names it" HOSTS
+none "every stack name in extra_hosts is pinned to Traefik on a shared network" HOSTS
+
+# Docker's resolver may answer with the WAN address, and sign-in then needs an
+# internet connection and a router that hairpins.
+none "every OIDC client reaches Authelia's name through Traefik's alias" ISSUER
 
 # A config tree or a script the naming convention does not cover is answered by
 # changed-services.sh with ALL - a full-stack down/up on every `make update`
@@ -282,26 +285,27 @@ hosts_out="$(printf '%s' '{"services": {
     "frontend": {"ipv4_address": "172.30.11.250"}, "backup": null,
     "ingress6": {"ipv4_address": "172.30.15.250", "ipv6_address": "fd00:30:15::250"}}},
   "right": {"image": "x:1", "networks": {"frontend": null},
-    "extra_hosts": ["auth.pi.lan=172.30.11.250", "ntfy.pi.lan=192.0.2.30", "example.org=203.0.113.9"]},
-  "gateway": {"image": "x:1", "networks": {"frontend": null}, "extra_hosts": ["auth.pi.lan=172.30.11.1"]},
-  "elsewhere": {"image": "x:1", "networks": {"backup": null}, "extra_hosts": ["auth.pi.lan=172.30.11.250"]},
+    "extra_hosts": ["nextcloud.pi.lan=172.30.11.250", "ntfy.pi.lan=192.0.2.30", "example.org=203.0.113.9"]},
+  "gateway": {"image": "x:1", "networks": {"frontend": null}, "extra_hosts": ["nextcloud.pi.lan=172.30.11.1"]},
+  "elsewhere": {"image": "x:1", "networks": {"backup": null}, "extra_hosts": ["nextcloud.pi.lan=172.30.11.250"]},
   "on-host": {"image": "x:1", "network_mode": "host",
-    "extra_hosts": ["auth.pi.lan=fd00:30:15::250", "auth.pi.lan=172.30.11.1"]}}}' \
+    "extra_hosts": ["nextcloud.pi.lan=fd00:30:15::250", "nextcloud.pi.lan=172.30.11.1"]}}}' \
     | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^HOSTS ' || true)"
 ok "a stack name pinned to a gateway, or to Traefik on a network the service is not on, is reported" "$hosts_out" \
-    "HOSTS elsewhere pins auth.pi.lan to 172.30.11.250, which is not Traefik's address on a network it joins: give Traefik a static one there
-HOSTS gateway pins auth.pi.lan to 172.30.11.1, which is not Traefik's address on a network it joins: 172.30.11.250
-HOSTS on-host pins auth.pi.lan to 172.30.11.1, which is not Traefik's address on a network it joins: 172.30.11.250 or 172.30.15.250 or fd00:30:15::250"
+    "HOSTS elsewhere pins nextcloud.pi.lan to 172.30.11.250, which is not Traefik's address on a network it joins: give Traefik a static one there
+HOSTS gateway pins nextcloud.pi.lan to 172.30.11.1, which is not Traefik's address on a network it joins: 172.30.11.250
+HOSTS on-host pins nextcloud.pi.lan to 172.30.11.1, which is not Traefik's address on a network it joins: 172.30.11.250 or 172.30.15.250 or fd00:30:15::250"
 
-hosts_out="$(printf '%s' '{"services": {
-  "pinned": {"image": "x:1", "environment": {"ISSUER": "https://auth.pi.lan"},
-    "extra_hosts": ["auth.pi.lan=192.0.2.30"]},
-  "another-issuer": {"image": "x:1", "environment": {"ISSUER": "https://auth.example.org", "EMPTY": null}},
-  "unpinned": {"image": "x:1", "environment": {"ISSUER": "https://auth.pi.lan/.well-known/openid-configuration"},
-    "extra_hosts": ["headscale.pi.lan=192.0.2.30"]}}}' \
-    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^HOSTS ' || true)"
-ok "a service whose environment names Authelia, unpinned, is reported" "$hosts_out" \
-    "HOSTS unpinned names https://auth.pi.lan in its environment: pin auth.pi.lan in its extra_hosts, or Docker's resolver may answer with the WAN address"
+issuer_out="$(printf '%s' '{"services": {
+  "traefik": {"image": "x:1", "networks": {"frontend": {"aliases": ["auth.pi.lan"]}, "dockhand": null}},
+  "grafana": {"image": "x:1", "networks": {"frontend": null}},
+  "immich-server": {"image": "x:1", "networks": {"immich": null, "frontend": null}},
+  "dockhand": {"image": "x:1", "networks": {"dockhand": null}}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" \
+    | grep -E '^ISSUER (grafana|immich|immich-server|dockhand|kavita) ' || true)"
+ok "an OIDC client off the alias's networks, or that no service answers to, is reported" "$issuer_out" \
+    "ISSUER dockhand joins no network where Traefik has the alias auth.pi.lan, so Docker's resolver may answer with the WAN address: add the alias to one they share
+ISSUER kavita is a client of Authelia but no service: name its service in OIDC_CLIENT_SERVICE"
 
 catches "a rendering that came back nearly empty" FLOOR '{"services": {"lonely": {"image": "x:1"}}}'
 

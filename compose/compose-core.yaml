@@ -179,16 +179,19 @@ services:
     networks:
       frontend:
         ipv4_address: 172.30.11.250
+        # For the OIDC clients: Docker's resolver may otherwise answer with the
+        # WAN address, and sign-in then needs the router's NAT hairpin.
+        aliases: &authelia-alias
+          - "auth.${HOST_NAME:-pi.lan}"
       # backup, dockhand, vaultwarden_web, shelfmark and openclaw_web: to route
-      # the services kept off frontend. Static .250 where something names
-      # Traefik by address.
+      # the services kept off frontend.
       backup: {}
       dockhand:
-        ipv4_address: 172.30.13.250
+        aliases: *authelia-alias
       vaultwarden_web:
-        ipv4_address: 172.30.14.250
+        aliases: *authelia-alias
       shelfmark:
-        ipv4_address: 172.30.17.250
+        aliases: *authelia-alias
       # OpenClaw's trustedProxies (scripts/openclaw-pre-start.py).
       openclaw_web:
         ipv4_address: 172.30.16.250

@@ -62,8 +62,6 @@ services:
       # job.
       - frontend
       - rss
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 80
     # Neither OIDC secret has a *_FILE variant: Apache expands both from its own
@@ -228,10 +226,6 @@ services:
       # SQLite, so no database segment. OIDC discovery and the token exchange go
       # out here.
       - frontend
-    extra_hosts:
-      # Probed lazily at the first sign-in: a missing entry is a failed login,
-      # not a failed start.
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 8080
     # oauthClientSecret has no *_FILE variant, and rendering it into config.ini

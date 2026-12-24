@@ -938,14 +938,10 @@ class UptimeKumaBootstrap:
         return self.ensure_monitor(f"route {subdomain}", desired, defaults={"conditions": []})
 
     def ensure_tls_monitor(self, host_name, parent_id, group, notification_id):
-        """Ensure the wildcard certificate is checked daily via a public HTTPS route.
+        """Ensure the wildcard certificate is checked daily.
 
-        The URL has to be a route that is NOT behind the lan@docker allowlist.
-        Kuma resolves the public hostname to the WAN address, so the request comes
-        back through the router with a source IP outside ALLOW_IP_RANGES; on a
-        LAN-restricted route Traefik answers 403 and the monitor can never be up.
-        auth is deliberately public (external SSO needs it) and serves the same
-        wildcard certificate, so it is the one host that works here.
+        On auth, the one name Docker resolves to Traefik: any other may get the
+        WAN address, and a hairpinned request a 403 from lan@docker.
         """
         desired = {
             "type": "http",

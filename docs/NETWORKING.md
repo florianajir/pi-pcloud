@@ -19,10 +19,11 @@ Pi-hole filters, and Unbound resolves recursively from the root servers, so most
 
 Pi-hole answers `<HOST_NAME>` and every `*.<HOST_NAME>` with the Pi's LAN address (`FTLCONF_misc_dnsmasq_lines: address=/${HOST_NAME}/${HOST_LAN_IP}`), and Traefik routes by `Host` header. On the LAN and the tailnet, every service therefore resolves to the Pi and presents the wildcard certificate. The rule covers the whole domain, so give the stack a name of its own: if `HOST_NAME` also serves a website or mail, Pi-hole's clients reach the Pi instead, `www` and MX lookups included.
 
-Two exceptions:
+Three exceptions:
 
 - Tailnet devices resolve `headscale.<HOST_NAME>` through public resolvers — see [DNS on the VPN](#dns-on-the-vpn).
-- Nothing points the Pi's own resolver at Pi-hole. `make install` writes `headscale.<HOST_NAME> → HOST_LAN_IP` into the host's `/etc/hosts`, the `tailscale` container pins the same name with `extra_hosts`, and a container that calls a stack hostname server-side pins it with `extra_hosts` too, to Traefik's address on a network it joins — mostly `auth.<HOST_NAME>` to `172.30.11.250` — rather than rely on Docker's embedded resolver, which may answer with the WAN address.
+- Nothing points the Pi's own resolver at Pi-hole. `make install` writes `headscale.<HOST_NAME> → HOST_LAN_IP` into the host's `/etc/hosts`, and the `tailscale` container pins the same name with `extra_hosts`.
+- A container that asks Docker's embedded resolver for a stack hostname may get the WAN address. Traefik therefore carries `auth.<HOST_NAME>` as a network alias on `frontend`, `dockhand`, `vaultwarden_web` and `shelfmark`, one of which every OIDC client joins, so sign-in needs neither the internet nor the router's NAT hairpin. The few other names a container calls server-side are pinned with `extra_hosts`, to Traefik's address on a network it joins.
 
 ## Pi-hole on the physical LAN
 
@@ -47,7 +48,7 @@ Containers use Docker's embedded resolver (`127.0.0.11`), which forwards to the 
 
 | Service | Why |
 |---------|-----|
-| `prowlarr`, `shelfmark`, `aiostreams` | Pi-hole's block lists cover many indexer and release-source domains, and a blocked name surfaces as a fetch failure or a timeout, not as a DNS error. The exception stays per container, so the filter holds for every device. `shelfmark` and `aiostreams` pin the stack hostnames they call with `extra_hosts`, since a public resolver returns the WAN address |
+| `prowlarr`, `shelfmark`, `aiostreams` | Pi-hole's block lists cover many indexer and release-source domains, and a blocked name surfaces as a fetch failure or a timeout, not as a DNS error. The exception stays per container, so the filter holds for every device. `aiostreams` pins the stack hostnames it calls with `extra_hosts`, since a public resolver returns the WAN address |
 | `ddns-updater` | On a cold boot the embedded resolver has no working upstream until Pi-hole and Unbound are up, and ddns-updater stays unhealthy after that failure until restarted. It also sets `RESOLVER_ADDRESS: 1.1.1.1:53`: it looks each record up before writing it, and through the router the first AAAA would seed a cached `NODATA` that its healthcheck then reports as a mismatch. After a genuine address change it reads unhealthy for a few minutes, until the old record's TTL runs out |
 
 ## DNS on the VPN
@@ -71,9 +72,9 @@ Every network, its subnet when pinned, and its members. Hand-pinned subnets sit 
 |---------|--------|---------|---------|
 | `frontend` | `172.30.11.0/24` (Traefik `.250`, Homepage `.240`, Pi-hole `.241`) | Traefik; every routed service except Backrest, Dockhand, Vaultwarden, Shelfmark and OpenClaw (`gluetun` carries qBittorrent and Kapowarr); `system-tools` and Prometheus | Traefik's default backend network (`--providers.docker.network=frontend`) and the apps' route to the internet. No isolation inside it. The static addresses are named by number elsewhere: Traefik by the `extra_hosts` entries and Homepage's Traefik widget, Homepage by `internalapi-allow`, Pi-hole by `FTLCONF_webserver_port` |
 | `backup` | `172.30.12.0/24` | Traefik, Homepage, Backrest | Backrest's `:9898` returns the restic key and the S3 credentials to any authenticated caller, so it stays off `frontend`. Not internal: restic reaches S3 through it |
-| `dockhand` | `172.30.13.0/24` (Traefik `.250`) | Traefik, Dockhand | Dockhand holds the Docker socket, so its `:3000` stays off `frontend` |
-| `vaultwarden_web` | `172.30.14.0/24` (Traefik `.250`) | Traefik, Vaultwarden | The vault has no east-west consumer. Traefik is static because Vaultwarden's `extra_hosts` names it for OIDC discovery |
-| `shelfmark` | `172.30.17.0/24` (Traefik `.250`) | Traefik, Shelfmark, Prowlarr, gluetun | Shelfmark's bypasser renders third-party pages in Chromium, so it keeps no seat on `frontend`; it reaches Prowlarr, qBittorrent and the VPN proxy here. `config/gluetun/iptables-post-rules.txt` admits only gluetun's `8080` and `8888` from this subnet, so Kapowarr and the control server stay out of reach, and qBittorrent's auth bypass leaves the subnet out. Traefik is static because Shelfmark's `extra_hosts` names it for OIDC. Not internal: downloads leave through it when gluetun is off |
+| `dockhand` | `172.30.13.0/24` | Traefik, Dockhand | Dockhand holds the Docker socket, so its `:3000` stays off `frontend` |
+| `vaultwarden_web` | `172.30.14.0/24` | Traefik, Vaultwarden | The vault has no east-west consumer |
+| `shelfmark` | `172.30.17.0/24` | Traefik, Shelfmark, Prowlarr, gluetun | Shelfmark's bypasser renders third-party pages in Chromium, so it keeps no seat on `frontend`; it reaches Prowlarr, qBittorrent and the VPN proxy here. `config/gluetun/iptables-post-rules.txt` admits only gluetun's `8080` and `8888` from this subnet, so Kapowarr and the control server stay out of reach, and qBittorrent's auth bypass leaves the subnet out. Not internal: downloads leave through it when gluetun is off |
 | `ingress6` | `172.30.15.0/24`, `fd00:30:15::/64` (Traefik `.250`, `::250`) | Traefik | The stack's only IPv6 address, target of the `[::]` publishes — see [IPv6](#ipv6) |
 | `openclaw_web` | `172.30.16.0/24`, internal (Traefik `.250`) | Traefik, OpenClaw | The Control UI. Internal, so the assistant keeps no route out; Traefik is static because OpenClaw trusts `Remote-User` from that address alone ([AI → The Control UI](AI.md#the-control-ui)) |
 | `dns_internal` | `172.30.53.0/24`, internal (Unbound `.53`) | Pi-hole, Unbound | Only Pi-hole can query Unbound |

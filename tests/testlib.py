@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+AUTHELIA_TEMPLATE = "config/authelia/configuration.yml.template"
 SUITE = Path(sys.argv[0]).stem
 
 # As testlib.sh does. pilib reads them at import, so it comes after this module.
@@ -109,6 +110,14 @@ class JsonStub(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(payload)
+
+
+def authelia_clients(repo):
+    """The client_ids Authelia's template declares, or None without a template."""
+    template = Path(repo, AUTHELIA_TEMPLATE)
+    if not template.is_file():
+        return None
+    return re.findall(r"^\s*- client_id:\s*([a-z0-9-]+)\s*$", template.read_text(encoding="utf-8"), re.MULTILINE)
 
 
 def docker(*args, check=True):

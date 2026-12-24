@@ -115,8 +115,6 @@ services:
       - <<: *generated-file
         source: ${DATA_LOCATION:-./data}/redis/redis-password
         target: /run/secrets/redis_password
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     networks:
       - frontend
       - nextcloud
@@ -325,9 +323,6 @@ services:
       - vault
     expose:
       - 8080
-    # OIDC discovery through Traefik, on vaultwarden_web.
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.14.250"
     environment:
       - DOMAIN=https://vault.${HOST_NAME:-pi.lan}
       # Unprivileged whatever the daemon's ip_unprivileged_port_start. The
@@ -439,10 +434,6 @@ services:
       - forge
       # The assistant's repositories, pushed by scripts/openclaw-sync.py.
       - assistant
-    extra_hosts:
-      # Forgejo validates the discovery URL when the auth source is created, so
-      # scripts/forgejo-oidc-bootstrap.sh fails without this, not only sign-in.
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 3000
     environment:
@@ -550,8 +541,6 @@ services:
       - paperless
       # The assistant's document search (config/openclaw/plugins/paperless).
       - assistant
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 8000
     environment:
@@ -654,9 +643,6 @@ services:
       - frontend
       - assistant
     extra_hosts:
-      # Fetched at the first sign-in. ip_range_denylist, whose default covers
-      # 172.16.0.0/12, does not refuse it (verified at v1.9.3).
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
       # Tuwunel calls LiveKit's API at the address clients get, through
       # Traefik. Its LiveKit client applies no ip_range_denylist.
       - "livekit.${HOST_NAME:-pi.lan}:172.30.11.250"

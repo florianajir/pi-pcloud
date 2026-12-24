@@ -90,8 +90,8 @@ oidc:
   # page instead of redirecting to Authelia, which is all a TV's QR code has to
   # go on. Nothing else breaks, so the stack looks healthy for weeks.
   # True turns that into a refusal to start, and restart: unless-stopped retries
-  # until Authelia answers. The compose service pins auth.<HOST_NAME> to Traefik
-  # so this only ever waits on Authelia, never on public DNS or NAT hairpinning.
+  # until Authelia answers through Traefik, whose network alias resolves
+  # auth.<HOST_NAME>.
   only_start_if_oidc_is_available: true
 
 logtail:

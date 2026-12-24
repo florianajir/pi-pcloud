@@ -22,6 +22,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from testlib import AUTHELIA_TEMPLATE, authelia_clients
+
 REPO = Path(__file__).resolve().parent.parent
 GITHUB_BLOB = "https://github.com/florianajir/pi-pcloud/blob/main/"
 
@@ -52,10 +54,8 @@ INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 REFERENCE_LINK = re.compile(r"^\s*\[[^\]]+\]:\s*(\S+)")
 DOC_REFERENCE = re.compile(r"(?<![\w/.-])(docs/[A-Za-z0-9_-]+\.md)(?:#([A-Za-z0-9_-]+))?")
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
-AUTHELIA_TEMPLATE = "config/authelia/configuration.yml.template"
 CLIENTS_PAGE = "docs/SECURITY.md"
 CLIENTS_MARKER = "**Registered clients**"
-CLIENT_ID = re.compile(r"^\s*- client_id:\s*([a-z0-9-]+)\s*$", re.MULTILINE)
 CLIENT_ROW = re.compile(r"^\| `([a-z0-9-]+)` \|")
 
 findings = []
@@ -186,7 +186,7 @@ def check_comments(rel, text):
 
 
 def check_oidc_clients():
-    declared = set(CLIENT_ID.findall(read_text(AUTHELIA_TEMPLATE) or ""))
+    declared = set(authelia_clients(REPO) or ())
     if not declared:
         report("oidc-clients", AUTHELIA_TEMPLATE, 1, "no client_id found; did the template's layout change?")
         return

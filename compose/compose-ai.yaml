@@ -263,8 +263,6 @@ services:
     networks:
       - frontend
       - ai
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 8080
     # Plain assignments, not `export X=$(...)`: export's own status masks a
@@ -385,8 +383,6 @@ services:
     networks:
       - frontend
       - ai
-    extra_hosts:
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 4000
       # The stats listener, on by default; this only opens it to Prometheus.

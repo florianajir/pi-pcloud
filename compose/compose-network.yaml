@@ -163,11 +163,6 @@ services:
       - HEADSCALE_DNS_BASE_DOMAIN=tailnet.${HOST_NAME:-pi.lan}
     networks:
       - frontend
-    extra_hosts:
-      # Headscale resolves the OIDC provider once, at startup, and
-      # only_start_if_oidc_is_available makes a failure fatal: keep it off
-      # public DNS and the router's hairpin.
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 8080
       - 9090
@@ -238,7 +233,6 @@ services:
       - frontend
     extra_hosts:
       - "headscale.${HOST_NAME:-pi.lan}:172.30.11.250"
-      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 3000
     volumes:
