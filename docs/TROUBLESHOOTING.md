@@ -132,11 +132,13 @@ If no server ever answers, check the credentials in `config/gluetun/gluetun.env`
 
 ## Books and audiobooks
 
-**Shelfmark finds nothing on Direct Download.** It is off and has no mirror until an admin [sets it up](INSTALLATION.md#5-shelfmark--optional-sources). Most mirrors only download what another one found, so one of them alone still finds nothing. A search that stays empty while the log shows it running is usually the challenge solve, which takes a couple of minutes cold.
+**Shelfmark finds nothing on Direct Download.** It is off and has no mirror until an admin [sets it up](INSTALLATION.md#5-shelfmark--optional-sources). Most mirrors only download what another one found, so one of them alone still finds nothing. In the log, `External bypasser request failed` means the site served a challenge page and no solver answered, and `External bypasser reported success but returned a challenge page` that yours could not clear it.
 
 **Book search and direct downloads fail together.** Shelfmark sends both through gluetun's HTTP proxy ([Architecture → Shelfmark](ARCHITECTURE.md#shelfmark)): check `docker compose ps gluetun`. Changing `PROXY_MODE` under **Settings → Network** does not stick: the bootstrap restores gluetun's proxy on every start while gluetun is part of the stack, which it is whenever qBittorrent or Kapowarr is enabled.
 
 **Nothing downloads and the log mentions the torrent client.** When `ADMIN_USER` is shorter than 3 characters, qBittorrent rejects it and keeps its generated login, so `scripts/shelfmark-pre-start.sh` leaves Shelfmark's torrent client unset and says so in the start log. The hooks then leave the login stored in Prowlarr's and Lidarr's qBittorrent client alone: enter qBittorrent's own there.
+
+**A book ends on `unrar binary not found - install unrar package`.** The release ships it as a `.rar`, and Shelfmark's image has no tool to unpack one. The torrent itself is complete in `download/shelfmark/`: unpack it on a computer and put the book in `download/books/<Author>/`, or grab another release.
 
 **A torrent added by hand never reaches a reader.** Without a category it saves to the `download/` root, which nothing indexes. Pick the destination's category: `books`, `manga`, `comics`, `magazines` or `audiobooks`. `shelfmark` and `shelfmark-audiobooks` are Shelfmark's staging area, where a manual add downloads and then sits forever ([Architecture → qBittorrent categories](ARCHITECTURE.md#qbittorrent-categories)).
 

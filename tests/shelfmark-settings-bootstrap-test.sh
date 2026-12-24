@@ -68,10 +68,17 @@ ok "a fresh Shelfmark takes its settings, with one restart" "$rc [$calls]" "0 [r
 lacks "  with no error" "$log" "ERROR"
 ok "  sign-in is through Authelia" "$(setting plugins/security.json .AUTH_METHOD)" '"oidc"'
 ok "  its traffic goes through gluetun" "$(setting plugins/network.json .HTTP_PROXY)" '"http://gluetun:8888"'
+ok "  but what the stack serves, Authelia included" "$(setting plugins/network.json .NO_PROXY)" \
+    '"gluetun,prowlarr,ntfy,*.test.local"'
 ok "  the search language is DEFAULT_LANGUAGE's" "$(setting settings.json .BOOK_LANGUAGE)" '["fr"]'
 ok "  and no direct-download mirror is set" "$(setting plugins/mirrors.json .AA_MIRROR_URLS)" '[]'
 
 bootstrap
 ok "a second run changes nothing" "$rc [$calls]" "0 []"
+
+echo '{"NO_PROXY":"*.example.org,ntfy"}' >"$WORK/config/plugins/network.json"
+bootstrap
+ok "a host an admin added to No Proxy stays" "$rc $(setting plugins/network.json .NO_PROXY)" \
+    '0 "*.example.org,ntfy,gluetun,prowlarr,*.test.local"'
 
 finish

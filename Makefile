@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check shelfmark-check qbittorrent-check kapowarr-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check qbittorrent-check kapowarr-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -172,9 +172,6 @@ smoke: ## Probe the running stack through Traefik: every router loaded, LAN admi
 # candidate before the bump is committed.
 maigret-check: ## [image=<ref>] | Check the private scan API the assistant's maigret plugin drives, against the pinned image: session, CSRF token, scan, event stream
 	@MAIGRET_CONTRACT_IMAGE="$(image)" python3 tests/maigret-api-contract.py
-
-shelfmark-check: ## [image=<ref>] | Run Shelfmark's bypasser with Chrome's sandbox on, as compose starts it: non-root, no capabilities, the browser seccomp profile, behind a proxy
-	@SHELFMARK_CONTRACT_IMAGE="$(image)" python3 tests/shelfmark-browser-contract.py
 
 qbittorrent-check: ## [image=<ref>] | Run qBittorrent's two hooks against the pinned image: the rendered config loaded, the login, categories and notification set, nothing left to change on a second run
 	@QBITTORRENT_CONTRACT_IMAGE="$(image)" python3 tests/qbittorrent-login-contract.py

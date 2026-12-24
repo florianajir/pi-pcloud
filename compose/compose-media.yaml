@@ -690,24 +690,16 @@ services:
 
   shelfmark:
     <<: *service-defaults
-    # The full image, for its bundled bypasser: the -lite one relies on an external
-    # FlareSolverr, which reports a direct-download site's DDoS-Guard as solved
-    # while returning the interstitial. Hence Chromium's mem_limit and shm_size.
-    image: ghcr.io/calibrain/shelfmark:v1.9.0@sha256:ff21733a627aba694581440605e5aee0431ea323eea42e2c6e85a3c4b9ee0c51
+    # -lite: no Chromium and no unrar. docs/ARCHITECTURE.md.
+    image: ghcr.io/calibrain/shelfmark-lite:v1.9.0@sha256:ca79511f02d4fa2764e929b52e90a26c37e3e6faa38e52ba156b93422ae70ad9
     container_name: pi-shelfmark
     profiles: ["shelfmark", "all"]
-    # The image's own non-root mode: no gosu, no chown at start. Chrome's
-    # sandbox needs it, and creates user, PID and net namespaces, which Docker's
-    # default seccomp profile refuses. The profile is upstream's copy of that
-    # default plus those namespaces: re-fetch it from the new tag on every bump
-    # (https://github.com/calibrain/shelfmark/blob/main/docs/browser-sandbox.md);
-    # make shelfmark-check runs the browser with it.
+    # The image's own non-root mode: no gosu, no chown at start.
     user: "1000:1000"
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
-      - seccomp=./config/shelfmark/browser-seccomp.json
     networks:
       - shelfmark
       - ntfy
@@ -731,10 +723,6 @@ services:
       # local admin Shelfmark demands before enabling OIDC, which no unattended
       # install can create.
       - DISABLE_LOCAL_AUTH=true
-      # The default, set to override a true persisted by the former lite
-      # deployment.
-      - USING_EXTERNAL_BYPASSER=false
-      - BYPASS_BROWSER_SANDBOX=true
       # Reruns an empty query variant without its category filter: the only way
       # to reach indexers that never declare 3030 for audiobooks. It cannot
       # rescue a release filed under 7000. docs/TROUBLESHOOTING.md.
@@ -792,10 +780,7 @@ services:
       <<: *healthcheck-default
       test: ["CMD", "curl", "-fsS", "http://localhost:8084/api/health"]
     cpu_shares: *cpu-prio-normal
-    # Chromium needs more than the default 64 MB /dev/shm.
-    shm_size: "256m"
-    mem_limit: 2g
-    memswap_limit: 2560m
+    mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize
 
   audiobookshelf:
