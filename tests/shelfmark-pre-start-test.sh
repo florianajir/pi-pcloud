@@ -15,7 +15,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/scripts" "$WORK/config/ntfy"
 cp "$REPO_DIR/scripts/shelfmark-pre-start.sh" "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/run-if-enabled.sh" \
     "$WORK/scripts/"
-printf 'COMPOSE_PROFILES=shelfmark\nSMTP_HOST=smtp.example\n' >"$WORK/settings"
+printf 'SMTP_HOST=smtp.example\n' >"$WORK/settings"
 ENV_FILE="$WORK/settings"
 export ENV_FILE
 RENDER="$WORK/config/shelfmark/shelfmark.env"

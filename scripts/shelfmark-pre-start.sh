@@ -83,7 +83,9 @@ write_qbittorrent() {
 }
 
 write_notifications() {
-    [ -z "$NTFY_ROUTE" ] || printf 'ADMIN_NOTIFICATION_ROUTES=%s\n' "$(escape_compose_env_value "$NTFY_ROUTE")"
+    local route=""
+    route="$(ntfy_route_json)" || return 0
+    printf 'ADMIN_NOTIFICATION_ROUTES=%s\n' "$(escape_compose_env_value "$route")"
 }
 
 # Only the transport: whether anything is sent is a per-user recipient the
@@ -122,7 +124,6 @@ render() {
 main() {
     [ -f "$ENV_FILE" ] || die ".env not found at $ENV_FILE"
 
-    NTFY_ROUTE="$(ntfy_route_json)" || NTFY_ROUTE=""
     mkdir -p "$(dirname "$OUTPUT_FILE")"
     local before=""
     before="$(file_digest "$OUTPUT_FILE")"
@@ -137,7 +138,7 @@ main() {
     [ "$(file_digest "$OUTPUT_FILE")" = "$before" ] || log "Rendered Shelfmark env to $OUTPUT_FILE"
     # Once the rest is rendered. ntfy-pre-start.sh, which runs first, stops the
     # start itself when it cannot write this token.
-    [ -n "$NTFY_ROUTE" ] || die "NTFY_SHELFMARK_TOKEN not found in $NTFY_ENV_FILE; Shelfmark's notifications are off"
+    ntfy_route_json >/dev/null || die "NTFY_SHELFMARK_TOKEN not found in $NTFY_ENV_FILE; Shelfmark's notifications are off"
 }
 
 main "$@"

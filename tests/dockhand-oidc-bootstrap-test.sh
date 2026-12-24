@@ -12,11 +12,16 @@ trap 'rm -rf "$WORK"' EXIT
 # shellcheck source=tests/testlib.sh
 . "$(dirname "$0")/testlib.sh"
 
-mkdir -p "$WORK/scripts" "$WORK/config/ntfy"
+mkdir -p "$WORK/scripts" "$WORK/config/ntfy" "$WORK/bin"
 cp "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 printf 'HOST_NAME=pi.example\n' >"$WORK/settings"
 ENV_FILE="$WORK/settings"
 export ENV_FILE
+
+# A function renamed in the hook escapes its stub: it must not reach the host's Dockhand.
+printf '#!/bin/sh\nexit 1\n' >"$WORK/bin/docker"
+chmod +x "$WORK/bin/docker"
+PATH="$WORK/bin:$PATH"
 
 # As from the second start on: the local sign-in is closed.
 {
