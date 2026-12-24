@@ -196,6 +196,8 @@ make disable kavita      # remove from COMPOSE_PROFILES and stop it
 | `make rotate-password` | The LLDAP `admin` account and Authelia's LDAP bind secret, the SSO master credential | Unchanged, so `PASSWORD` no longer matches the LLDAP admin |
 | `make rotate-password-full` | The same, plus the Postgres roles that use `PASSWORD` and every service that keeps its own copy; the confirmation prompt lists them | Backed up to `.env.bak.<timestamp>`, then updated |
 
+Both end with one line per service and exit non-zero when a line is marked `✘`: change the password of that service by hand. A disabled service is skipped, and keeps the old password if it was ever set up; an enabled one that is stopped is marked for the same reason. With `rotate-password-full`, Trilium is always marked once its SSO is enrolled, because no script can sign in to it any more: change its password in *Options → Password*.
+
 Do not edit `PASSWORD` by hand instead: LLDAP never resets an existing admin to match it, and the services whose Postgres role uses `PASSWORD` keep running on the old one until their next recreate, then fail to connect. The order of `rotate-password-full` matters; its reasons are in the header of `scripts/rotate-password.sh`. The Postgres roles with a password of their own (Vaultwarden, Authelia, LLDAP, Paperless-ngx) are rotated with `make rotate-secret TARGET=postgres-roles`.
 
 **A regular user** resets their own password from the Authelia portal, or an admin sets it in LLDAP.

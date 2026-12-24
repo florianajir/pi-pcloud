@@ -35,7 +35,7 @@
 #
 # Best-effort past the Postgres/LDAP/Authelia core: a partial rotation you can
 # read the report for is safer to recover from than one that dies halfway with no
-# summary. Fix up anything marked FAILED manually.
+# summary. Fix up anything marked ✘ manually.
 #
 # Usage: sh scripts/rotate-password.sh [--yes] [--skip-postgres]
 #   --yes             Skip the interactive confirmation.
@@ -67,11 +67,24 @@ LLDAP_ADMIN_USERNAME="admin"
 # no registry fetch in the middle of a credential rotation.
 LDAP_CLIENT_IMAGE="pi-backrest:local"
 
+# ✔ done, … skipped, ⚠ to know, ✘ failed: main() exits 1 when the summary holds a ✘.
 SUMMARY=""
 note() {
     SUMMARY="${SUMMARY}$1
 "
     log "$1"
+}
+
+# For a service that stores its own copy of PASSWORD: a disabled one is skipped,
+# an enabled one that is stopped failed, because it keeps the old password.
+# Usage: is_stopped <service> <what it holds> [profiles that start it]
+is_stopped() {
+    container_is_running "pi-$1" && return 1
+    if service_enabled "${3:-$1}"; then
+        note "✘ FAILED to rotate $2 (pi-$1 not running)"
+    else
+        note "… Skipped $2 ($1 is disabled; if it was ever set up, it keeps the old password)"
+    fi
 }
 
 confirm() {
@@ -174,7 +187,7 @@ rotate_postgres_role() {
 # not rotated: it has no password at all (scripts/postgres-bootstrap.sh).
 rotate_postgres_roles() {
     if ! container_is_running "pi-postgres"; then
-        note "✘ SKIPPED all postgres roles (pi-postgres not running)"
+        note "✘ FAILED to rotate the postgres roles (pi-postgres not running)"
         IMMICH_ROLE_OK=0; OPEN_WEBUI_ROLE_OK=0
         FRESHRSS_ROLE_OK=0; FORGEJO_ROLE_OK=0
         return 0
@@ -196,7 +209,7 @@ rotate_lldap_admin_password() {
     local bind_dn="uid=${LLDAP_ADMIN_USERNAME},ou=people,${LLDAP_BASE_DN}"
 
     if ! container_is_running "pi-lldap"; then
-        note "✘ SKIPPED LLDAP admin password (pi-lldap not running)"
+        note "✘ FAILED to rotate LLDAP admin password (pi-lldap not running)"
         LLDAP_ADMIN_OK=0
         return 1
     fi
@@ -256,7 +269,7 @@ rotate_authelia_ldap_secret() {
     data_root="$(resolve_data_location_path)"
     secrets_dir="$data_root/authelia-config/secrets"
     if [ ! -d "$secrets_dir" ]; then
-        note "✘ SKIPPED Authelia ldap_password ($secrets_dir missing)"
+        note "✘ FAILED to rewrite Authelia ldap_password ($secrets_dir missing)"
         return 0
     fi
 
@@ -274,11 +287,10 @@ rotate_authelia_ldap_secret() {
     fi
 
     if container_is_running "pi-authelia"; then
-        if compose restart authelia >/dev/null 2>&1; then
-            wait_for_health_warning pi-authelia 60 2
+        if compose restart authelia >/dev/null 2>&1 && wait_for_health pi-authelia 60 2; then
             note "✔ Restarted Authelia to load new ldap_password"
         else
-            note "✘ FAILED to restart Authelia (ldap_password written but not loaded - restart manually)"
+            note "✘ FAILED to restart Authelia on the new ldap_password (check 'docker compose logs authelia')"
         fi
     fi
 }
@@ -291,10 +303,7 @@ rotate_authelia_ldap_secret() {
 rotate_nextcloud_db_password() {
     NEXTCLOUD_ROLE_OK=0
 
-    if ! container_is_running "pi-nextcloud"; then
-        note "✘ SKIPPED Nextcloud dbpassword (pi-nextcloud not running)"
-        return 0
-    fi
+    if is_stopped nextcloud "Nextcloud dbpassword"; then return 0; fi
 
     # Handed over on stdin, not on `--value=`, where it would sit in the process
     # table for the life of the exec. config:import merges: every config.php key
@@ -323,10 +332,7 @@ rotate_nextcloud_db_password() {
 
 rotate_nextcloud_admin_password() {
     local username
-    if ! container_is_running "pi-nextcloud"; then
-        note "✘ SKIPPED Nextcloud admin password (pi-nextcloud not running)"
-        return 0
-    fi
+    if is_stopped nextcloud "Nextcloud admin password"; then return 0; fi
 
     # NEXTCLOUD_ADMIN_USER only applied at first install, where it resolved to
     # $EMAIL - so that, not $ADMIN_USER, is the account that exists.
@@ -359,10 +365,7 @@ rotate_nextcloud_admin_password() {
 rotate_freshrss() {
     FRESHRSS_ROLE_OK=0
 
-    if ! container_is_running "pi-freshrss"; then
-        note "… SKIPPED FreshRSS (pi-freshrss not running)"
-        return 0
-    fi
+    if is_stopped freshrss "FreshRSS"; then return 0; fi
 
     if FRESHRSS_NEW_PASSWORD="$NEW_PASSWORD" docker exec -e FRESHRSS_NEW_PASSWORD pi-freshrss \
         sh -c './cli/update-user.php --user "$1" --password "$FRESHRSS_NEW_PASSWORD" --api-password "$FRESHRSS_NEW_PASSWORD"' \
@@ -419,7 +422,7 @@ rotate_ntfy() {
 # every installed addon URL stays valid across this.
 rotate_aiostreams() {
     if ! container_is_running "pi-aiostreams"; then
-        note "✘ SKIPPED AIOStreams (pi-aiostreams not running)"
+        note "… SKIPPED AIOStreams (pi-aiostreams not running)"
         return 0
     fi
     if ! run_script aiostreams-pre-start.sh >/dev/null 2>&1; then
@@ -447,10 +450,7 @@ rotate_aiostreams() {
 rotate_audiobookshelf() {
     local url response token user_id
 
-    if ! container_is_running "pi-audiobookshelf"; then
-        note "✘ SKIPPED Audiobookshelf (pi-audiobookshelf not running)"
-        return 0
-    fi
+    if is_stopped audiobookshelf "Audiobookshelf"; then return 0; fi
     url="http://pi-audiobookshelf"
 
     token="$(audiobookshelf_api_key "$url" || true)"
@@ -488,10 +488,7 @@ rotate_audiobookshelf() {
 rotate_navidrome() {
     local url="" response="" token="" user_id="" updated="" code=""
 
-    if ! container_is_running "pi-navidrome"; then
-        note "✘ SKIPPED Navidrome (pi-navidrome not running)"
-        return 0
-    fi
+    if is_stopped navidrome "Navidrome"; then return 0; fi
     url="http://pi-navidrome:4533"
 
     response="$(RP_OLD_PASSWORD="$OLD_PASSWORD" jq -nc --arg u "$ADMIN_USER" \
@@ -528,10 +525,7 @@ rotate_navidrome() {
 rotate_trilium() {
     local url session material cookies token
 
-    if ! container_is_running "pi-trilium"; then
-        note "✘ SKIPPED Trilium (pi-trilium not running)"
-        return 0
-    fi
+    if is_stopped trilium "Trilium"; then return 0; fi
     url="http://trilium:8080"
 
     session="$(trilium_open_session "$url" "$OLD_PASSWORD")" || session=""
@@ -581,10 +575,7 @@ rotate_dockhand() {
     # shellcheck disable=SC2034 # read by lib.sh's docker_curl_* helpers
     local DOCKER_CURL_NETWORK="dockhand"
 
-    if ! container_is_running "pi-dockhand"; then
-        note "✘ SKIPPED Dockhand (pi-dockhand not running)"
-        return 0
-    fi
+    if is_stopped dockhand "Dockhand"; then return 0; fi
     url="http://pi-dockhand:3000"
     usernames="$(build_candidate_usernames "$ADMIN_USER" "$EMAIL")"
 
@@ -616,23 +607,20 @@ rotate_dockhand() {
     fi
 }
 
-# --- Beszel: best-effort PocketBase superuser reset ---
-# DISABLE_PASSWORD_AUTH=true means this account is a break-glass credential
-# (normal login goes through Authelia OIDC), so a failure here is low-impact.
+# --- Beszel: PocketBase superuser reset ---
+# People sign in through Authelia, but beszel-agent-bootstrap.py signs in as this
+# account with PASSWORD on every start, and fails while it keeps the old one.
 
 rotate_beszel_superuser() {
-    if ! container_is_running "pi-beszel"; then
-        note "✘ SKIPPED Beszel (pi-beszel not running)"
-        return 0
-    fi
-    [ -n "$EMAIL" ] || { note "✘ SKIPPED Beszel superuser (EMAIL not set)"; return 0; }
+    if is_stopped beszel "Beszel superuser password" beszel,beszel-agent; then return 0; fi
+    [ -n "$EMAIL" ] || { note "… SKIPPED Beszel superuser (EMAIL not set)"; return 0; }
 
     # The beszel CLI takes the password as a positional argument only - no stdin
     # or env form exists - so this one call unavoidably puts it in argv.
     if docker exec pi-beszel /beszel superuser upsert "$EMAIL" "$NEW_PASSWORD" >/dev/null 2>&1; then
-        note "✔ Rotated Beszel superuser password (break-glass only, DISABLE_PASSWORD_AUTH is on)"
+        note "✔ Rotated Beszel superuser password"
     else
-        note "… Beszel superuser reset unavailable via CLI - low impact, login is via OIDC (DISABLE_PASSWORD_AUTH=true)"
+        note "✘ FAILED to rotate Beszel superuser password ('beszel superuser upsert' failed)"
     fi
 }
 
@@ -754,8 +742,13 @@ main() {
     fi
     echo "New password recorded at: $RESULT_FILE (chmod 600) - read it, then delete it:"
     echo "  cat $RESULT_FILE && rm -f $RESULT_FILE"
-    echo ""
-    echo "Review any '✘ FAILED' lines above and fix those services manually."
+    case "$SUMMARY" in
+        *✘*)
+            echo ""
+            echo "Not everything was rotated: fix the services marked ✘ above manually."
+            return 1
+            ;;
+    esac
 }
 
 main "$@"
