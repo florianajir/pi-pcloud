@@ -463,12 +463,18 @@ class UptimeKumaBootstrap:
         self.docker_hosts = []
         self.notifications = []
         self.monitors = {}
+        self.failed = False
 
         for event in ("autoLogin", "loginRequired"):
             self.sio.on(event, lambda *_, event=event: self._announced.add(event))
         self.sio.on("dockerHostList", self._on_docker_host_list)
         self.sio.on("notificationList", self._on_notification_list)
         self.sio.on("monitorList", self._on_monitor_list)
+
+    def refused(self, msg):
+        """Log what could not be set up, and have main() fail once the other steps have run."""
+        log_error(msg)
+        self.failed = True
 
     @property
     def login_mode(self):
@@ -611,10 +617,9 @@ class UptimeKumaBootstrap:
     def get_settings(self):
         """Return the general settings dict."""
         r = self._call("getSettings")
-        if isinstance(r, dict) and r.get("ok"):
-            return r.get("data", {}) or {}
-        log_warn(f"getSettings failed: {r}")
-        return {}
+        if not r.get("ok"):
+            raise Exception(r.get("msg", "Failed to read the settings"))
+        return r["data"]
 
     def apply_settings(self, patch, password):
         """Merge `patch` into the general settings and save them.
@@ -623,21 +628,20 @@ class UptimeKumaBootstrap:
         server assigns `server.entryPage = data.entryPage` unconditionally, and
         it logs every connected client out when `disableAuth` is missing while
         auth is currently disabled. Sending only the changed keys would silently
-        break the entry page and kick browser sessions.
+        break the entry page and kick browser sessions, so settings that cannot
+        be read are not written either.
         """
-        current = self.get_settings()
-        drift = {k: v for k, v in patch.items() if current.get(k) != v}
-        if not drift:
-            return False
-
-        data = dict(current)
-        data.update(patch)
-        r = self._call("setSettings", data, password)
-        if isinstance(r, dict) and r.get("ok"):
+        try:
+            current = self.get_settings()
+            drift = {k: v for k, v in patch.items() if current.get(k) != v}
+            if not drift:
+                return
+            r = self._call("setSettings", {**current, **patch}, password)
+            if not r.get("ok"):
+                raise Exception(r.get("msg", "Failed to save the settings"))
             log(f"Settings updated: {', '.join(f'{k}={v}' for k, v in drift.items())}")
-            return True
-        log_warn(f"setSettings failed: {r}")
-        return False
+        except Exception as e:
+            self.refused(f"Failed to set {', '.join(patch)}: {e}")
 
     def auth_already_disabled(self):
         """True when the server auto-logged us in, which only happens with auth off.
@@ -814,7 +818,7 @@ class UptimeKumaBootstrap:
                 log(f"Paused monitor '{name}' (service disabled via COMPOSE_PROFILES)")
         except Exception as e:
             action = "resume" if should_be_active else "pause"
-            log_warn(f"Failed to {action} monitor '{name}': {e}")
+            self.refused(f"Failed to {action} monitor '{name}': {e}")
 
     @staticmethod
     def _comparable(value):
@@ -1229,7 +1233,7 @@ def main():
                     tier, ntfy_url, ntfy_topic, ntfy_username, ntfy_password,
                 )
             except Exception as e:
-                log_warn(f"Failed to ensure notification '{tier['name']}': {e}")
+                api.refused(f"Failed to ensure notification '{tier['name']}': {e}")
                 existing = api.find_notification(tier["name"], ntfy_url)
                 tier_ids[key] = existing["id"] if existing else None
 
@@ -1249,7 +1253,7 @@ def main():
         default_group = fallback_group()
         container_services = container_services_from_compose(project_dir)
         if not container_services:
-            log_warn("No container names found in compose/*.yaml")
+            api.refused("No container names found in compose/*.yaml; no container is monitored")
         else:
             log_debug(f"Found {len(container_services)} containers to monitor")
 
@@ -1282,7 +1286,7 @@ def main():
                     monitor_should_be_active(service, enabled_services),
                 )
             except Exception as e:
-                log_warn(f"Failed to ensure monitor for {container_name}: {e}")
+                api.refused(f"Failed to ensure monitor for {container_name}: {e}")
 
         groups_by_name = {group["name"]: group for group in GROUPS}
 
@@ -1306,7 +1310,7 @@ def main():
                         monitor_should_be_active(route_service(subdomain), enabled_services),
                     )
                 except Exception as e:
-                    log_warn(f"Failed to ensure route monitor for {subdomain}: {e}")
+                    api.refused(f"Failed to ensure route monitor for {subdomain}: {e}")
 
             group = groups_by_name["External Chain"]
             try:
@@ -1320,15 +1324,15 @@ def main():
                     ),
                 )
             except Exception as e:
-                log_warn(f"Failed to ensure TLS certificate monitor: {e}")
+                api.refused(f"Failed to ensure TLS certificate monitor: {e}")
         else:
-            log_warn("HOST_NAME is not set; skipping route and TLS certificate monitors")
+            api.refused("HOST_NAME is not set; skipping route and TLS certificate monitors")
 
         group = groups_by_name["Internet"]
         try:
             api.ensure_internet_monitor(group_ids["Internet"], group, tier_for(group))
         except Exception as e:
-            log_warn(f"Failed to ensure internet monitor: {e}")
+            api.refused(f"Failed to ensure internet monitor: {e}")
 
         # In Internet, not Core: past Pi-hole's one-hour stale-serving window
         # (dns.cache.optimizer) a WAN cut fails this check too, while Pi-hole
@@ -1345,9 +1349,9 @@ def main():
                     ),
                 )
             except Exception as e:
-                log_warn(f"Failed to ensure DNS monitor: {e}")
+                api.refused(f"Failed to ensure DNS monitor: {e}")
         else:
-            log_warn("pi-pihole did not resolve; skipping the DNS resolution monitor")
+            api.refused("pi-pihole did not resolve; skipping the DNS resolution monitor")
 
         try:
             monitor_id = api.ensure_vpn_monitor(group_ids["Internet"], group, tier_for(group))
@@ -1358,7 +1362,7 @@ def main():
                 ),
             )
         except Exception as e:
-            log_warn(f"Failed to ensure VPN monitor: {e}")
+            api.refused(f"Failed to ensure VPN monitor: {e}")
 
         # Personal Data, where pi-backrest already sits, and it alerts per child:
         # a missed backup is worth its own message rather than a group aggregate.
@@ -1374,7 +1378,7 @@ def main():
                 ),
             )
         except Exception as e:
-            log_warn(f"Failed to ensure backup freshness monitor: {e}")
+            api.refused(f"Failed to ensure backup freshness monitor: {e}")
 
         # Public status page consumed by the Homepage 'uptimekuma' widget
         try:
@@ -1383,8 +1387,10 @@ def main():
                 [group_ids[group["name"]] for group in GROUPS],
             )
         except Exception as e:
-            log_warn(f"Failed to ensure Homepage status page: {e}")
+            api.refused(f"Failed to ensure Homepage status page: {e}")
 
+        if api.failed:
+            sys.exit(1)
         log_debug("Bootstrap completed successfully")
 
     finally:
