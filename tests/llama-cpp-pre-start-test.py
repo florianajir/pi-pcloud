@@ -29,15 +29,20 @@ esac
 
 class ModelHost(JsonStub):
     """Serves `files` by path, ranges included, and records each request. A path
-    in `cut` closes the connection after that many bytes."""
+    in `cut` closes the connection after that many bytes, one in `refused` gets
+    that status."""
 
     files: ClassVar = {}
     cut: ClassVar = {}
+    refused: ClassVar = {}
     requests: ClassVar = []
 
     def do_GET(self):
         wanted = self.headers["Range"]
         self.requests.append((self.path, wanted))
+        if self.path in self.refused:
+            self.send_error(self.refused[self.path])
+            return
         content = self.files.get(self.path)
         if content is None:
             self.send_error(404)
@@ -131,6 +136,10 @@ def check_starts(install):
     check(status == 0 and requests == [], f"models no start has checked yet are not downloaded again: {requests}")
     check(install.state().keys() == before.keys(), f"  and are remembered: {sorted(install.state())}")
 
+    (install.volume / "weights.gguf.checked").write_text("", encoding="utf-8")
+    status, _, requests, _ = install.start()
+    check(status == 0 and requests == [], f"nor is one whose record was left empty: {requests}")
+
     (install.volume / "weights.gguf").write_bytes(weights[:-1])
     status, _, requests, _ = install.start()
     check(status == 0 and len(requests) == 1, f"a model cut short is downloaded again: {status} {requests}")
@@ -144,6 +153,11 @@ def check_interrupted(install):
     status, log, _, _ = install.start()
     check(status != 0 and install.models() == {}, f"a truncated download fails the hook, unused: {status} {log}")
     del ModelHost.cut[path]
+    # Not a 5xx, which curl would retry for seconds.
+    ModelHost.refused[path] = 403
+    status, _, _, _ = install.start()
+    check(status != 0 and len(install.leftovers()) == 1, f"  a host that refuses keeps the partial: {status}")
+    del ModelHost.refused[path]
     status, _, requests, _ = install.start()
     check(requests == [(path, "bytes=4000-")], f"  the next start resumes it: {requests}")
     check(status == 0 and install.models() == {"weights": weights}, f"  to the whole file: {status}")
@@ -179,7 +193,17 @@ def check_upgrade(install):
     check(install.models() == {"weights": old}, "  as does one that stops halfway")
     del ModelHost.cut[path]
 
+    [part] = install.volume.glob("*.part")
+    part.unlink()
+    part.symlink_to("/dev/full")
+    status, log, _, _ = install.start()
+    check(status == 0 and install.models() == {"weights": old}, f"  or fills the disk: {status} {log}")
+    check(install.leftovers() == [], f"  which it gives back: {install.leftovers()}")
+
     newer = b"revision-3" * 1000
+    ModelHost.cut[path] = 4000
+    install.start()
+    del ModelHost.cut[path]
     install.pin(weights=newer)
     status, _, requests, _ = install.start()
     check([wanted for _, wanted in requests] == [None], f"a partial of another revision is not resumed: {requests}")

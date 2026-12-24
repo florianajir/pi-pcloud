@@ -56,13 +56,14 @@ is_remembered() {
 }
 
 fetch() {
-    local dest="$MODELS_DIR/$1" sha256="$2" url="$3" failed=0
+    local dest="$MODELS_DIR/$1" sha256="$2" url="$3" failed=0 status=""
     # Named after its checksum, so that a partial of another revision is never
     # resumed into this one.
     local part="$dest.$sha256.part"
 
     ! is_remembered "$dest" "$sha256" || return 0
-    if [ -f "$dest" ] && [ ! -f "$dest.checked" ] && matches "$dest" "$sha256"; then
+    # -s: a power cut or a full disk can leave the record empty.
+    if [ -f "$dest" ] && [ ! -s "$dest.checked" ] && matches "$dest" "$sha256"; then
         remember "$dest" "$sha256"
         return 0
     fi
@@ -70,7 +71,8 @@ fetch() {
     log "Downloading $1"
     # No progress meter: this runs from systemd, where it would be thousands of
     # journald lines. The two log lines around it are the progress report.
-    curl -fL --retry 3 --retry-delay 2 --no-progress-meter --continue-at - -o "$part" "$url" || failed=$?
+    status="$(curl -fL --retry 3 --retry-delay 2 --no-progress-meter --continue-at - \
+        -w '%{http_code}' -o "$part" "$url")" || failed=$?
 
     if [ "$failed" -eq 0 ]; then
         if ! matches "$part" "$sha256"; then
@@ -87,8 +89,11 @@ fetch() {
         return 0
     fi
 
-    # An HTTP error (22) can be about the bytes asked for: start over next time.
-    [ "$failed" -ne 22 ] || rm -f "$part"
+    # 416: the partial has no byte left to ask for. 23: it could not be written, and
+    # one that filled the disk would leave no room to the databases beside it.
+    if [ "$status" = 416 ] || [ "$failed" -eq 23 ]; then
+        rm -f "$part"
+    fi
     # This hook blocks the whole start, and the model already there still answers.
     if [ -f "$dest" ]; then
         printf '%s ' "$1"
