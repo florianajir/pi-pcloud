@@ -44,7 +44,7 @@ case "$path" in
         body="$(cat)"
         printf '%s\n' "$body" >>"$WORK/writes"
         case "$body" in
-            *"\"${REFUSED:-none}\""*) printf 403 ;;
+            *"\"$REFUSED\""*) printf 403 ;;
             *) printf 200 ;;
         esac
         ;;
@@ -62,7 +62,7 @@ export PATH
 bootstrap() {
     : >"$WORK/writes"
     rc=0
-    REFUSED="${1:-}" /bin/sh "$WORK/scripts/qbittorrent-bootstrap.sh" 2>"$WORK/log" || rc=$?
+    REFUSED="${1:-none}" /bin/sh "$WORK/scripts/qbittorrent-bootstrap.sh" 2>"$WORK/log" || rc=$?
     writes="$(cat "$WORK/writes")"
     log="$(cat "$WORK/log")"
 }

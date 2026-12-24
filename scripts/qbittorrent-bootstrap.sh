@@ -155,8 +155,7 @@ configure_autorun() {
 # Path changed" are separate switches (save_path_changed_tmm_enabled and
 # torrent_changed_tmm_enabled), and the latter is why ensure_library_categories must
 # not rewrite the save path of a category holding torrents that are seeding.
-# Idempotent: reads the preference first. Returns 1 when it is refused: a corrected
-# category would then leave the files where they are.
+# Idempotent: reads the preference first. Returns 1 when it is refused.
 configure_category_relocation() {
     local current prefs http_code
     current="$(qb_curl "$QB_API/app/preferences" 2>/dev/null \
