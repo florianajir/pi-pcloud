@@ -36,10 +36,11 @@ QBITTORRENT_URL="http://gluetun:8080"
 
 # Apprise's ntfy plugin reads the token out of the userinfo field; mode and auth
 # are spelled out rather than left to its hostname/`tk_` heuristics.
+# Prints nothing without a token, which main reports; fails when jq does.
 ntfy_route_json() {
     local token="" topic=""
     token="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_SHELFMARK_TOKEN)"
-    [ -n "$token" ] || return 1
+    [ -n "$token" ] || return 0
     topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_SHELFMARK_TOPIC)"
     jq -cn --arg url "ntfy://${token}@ntfy/${topic}?mode=private&auth=token" \
         '[{event: ["all"], url: $url}]'
@@ -84,10 +85,8 @@ write_qbittorrent() {
 
 write_notifications() {
     local route=""
-    route="$(ntfy_route_json)" || {
-        log_warn "NTFY_SHELFMARK_TOKEN not found in $NTFY_ENV_FILE; leaving notifications unset"
-        return 0
-    }
+    route="$(ntfy_route_json)" || return 1
+    [ -n "$route" ] || return 0
     printf 'ADMIN_NOTIFICATION_ROUTES=%s\n' "$(escape_compose_env_value "$route")"
 }
 
@@ -120,7 +119,7 @@ render() {
     printf '# Managed by scripts/shelfmark-pre-start.sh\n'
     write_prowlarr
     write_qbittorrent
-    write_notifications
+    write_notifications || return 1
     write_smtp
 }
 
@@ -139,6 +138,10 @@ main() {
     # fails with "permission denied" until someone chowns it by hand.
     fix_ownership "$OUTPUT_FILE"
     [ "$(file_digest "$OUTPUT_FILE")" = "$before" ] || log "Rendered Shelfmark env to $OUTPUT_FILE"
+    # Last, so the rest is rendered. At a start, ntfy-pre-start.sh has already
+    # stopped on a token it cannot write.
+    [ -n "$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_SHELFMARK_TOKEN)" ] ||
+        die "NTFY_SHELFMARK_TOKEN not found in $NTFY_ENV_FILE; cannot set Shelfmark's notifications"
 }
 
 main "$@"

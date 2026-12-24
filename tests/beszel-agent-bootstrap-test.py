@@ -191,6 +191,11 @@ def main():
     check("ntfy webhook" in log, f"  which the log names: {log}")
     check(ALERTS in written, f"  once the alerts are set: {written}")
 
+    with mock.patch.object(bootstrap, "NTFY_ENV_FILE", Path("/nonexistent/ntfy.env")):
+        rc, written, log = run()
+    check(rc == 1 and "ERROR: NTFY_BESZEL_PASSWORD not found" in log, f"so does a missing ntfy password: {log}")
+    check(set(written) == everything - {WEBHOOK}, f"  once every other step has run: {written}")
+
     rc, written, _ = run(unreadable=["user_settings"])
     check(rc == 1 and ALERTS in written, f"so do webhooks that cannot be read: {written}")
 

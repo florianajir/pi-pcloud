@@ -79,6 +79,10 @@ credential_keys() {
 run_hook
 ok "a fresh install gets a credential for every publisher in the table" \
     "$(credential_keys | tr '\n' ' ')" "$(expected_keys | tr '\n' ' ')"
+expected_keys >"$WORK/expected"
+ok "  and the other scripts read none it does not have" \
+    "$(grep -ohE --exclude=ntfy-pre-start.sh 'NTFY_[A-Z_]+_(PASSWORD|TOKEN)' "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/*.py |
+        sort -u | grep -vxFf "$WORK/expected" || true)" ""
 contains "  and the admin's hash" "$(cat "$RENDERED")" 'NTFY_ADMIN_HASH=$$2y$$10$$test-placeholder-password'
 ok "  its topic, the one it may write to" \
     "$(grep -oE '^NTFY_[A-Z_]+_TOPIC=.*' "$RENDERED" | sed 's/^NTFY_//; s/_TOPIC=/:/' | tr 'A-Z_' 'a-z-' | sort)" \

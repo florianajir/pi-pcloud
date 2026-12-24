@@ -93,4 +93,10 @@ refusal autorun_program "autorun setPreferences returned HTTP 403"
 refusal category_changed_tmm_enabled "category_changed_tmm_enabled: setPreferences returned HTTP 403"
 refusal manga "'manga' category: torrents/createCategory returned HTTP 409"
 
+printf 'NTFY_QBITTORRENT_TOPIC=downloads\n' >"$WORK/config/ntfy/ntfy.env"
+bootstrap
+ok "a missing ntfy token fails the hook" "$rc" 1
+contains "  which the log names" "$log" "ERROR: NTFY_QBITTORRENT_TOKEN not found"
+ok "  once every other setting is made" "$writes" "$(printf '%s\n' "$every_write" | grep -v autorun)"
+
 finish
