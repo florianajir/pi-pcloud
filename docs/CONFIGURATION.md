@@ -92,9 +92,9 @@ For a local-only setup, add a repository under `/repos` (`${DATA_LOCATION}/backr
 | `BESZEL_S3_FORCE_PATH_STYLE` | `true` | Needed by most non-AWS providers |
 | `BESZEL_BACKUP_CRON` | `0 3 * * *` | PocketBase snapshot schedule; empty turns them off |
 | `BESZEL_BACKUP_MAX_KEEP` | `7` | Snapshots kept |
-| `BESZEL_TEMP_ALERT_VALUE` | `70` | Temperature alert threshold, °C |
+| `BESZEL_TEMP_ALERT_VALUE` | `70` | Temperature alert threshold, °C; `make doctor` and the assistant judge by it too |
 | `BESZEL_TEMP_ALERT_MIN` | `5` | Minutes over the threshold before alerting, 60 at most |
-| `BESZEL_TEMP_ALERT_OVERWRITE` | `false` | `true` lets the bootstrap overwrite any of the four alerts edited in the Beszel UI |
+| `BESZEL_TEMP_ALERT_OVERWRITE` | `false` | `true` lets the bootstrap overwrite the four alerts already in Beszel, which otherwise keep their values |
 
 The CPU, memory and disk alerts are fixed — see [Monitoring](MONITORING.md#beszel--the-hardware).
 

@@ -505,9 +505,9 @@ Every topic but `anomalies` hands the model a measurement and leaves the conclus
 
 | Reading | Abnormal when | Why |
 |---------|---------------|-----|
-| Disk | `DISK_PCT`: 85% used | Beszel's own alert values (`scripts/beszel-agent-bootstrap.py`), so the chat never disagrees with an ntfy alert |
+| Disk | `DISK_PCT`: 85% used | What Beszel's alerts are created with, so the chat agrees with ntfy unless [an alert kept another value](MONITORING.md#beszel--the-hardware) |
 | RAM | `MEMORY_PCT`: 90% used | Same |
-| Temperature | `TEMP_C`: 70 °C | Same |
+| Temperature | `TEMP_C`: 70 °C, or `BESZEL_TEMP_ALERT_VALUE` | Same |
 | Memory pressure | `PSI_MEM_FULL_PCT`: `full avg300` at 5% | Time every task lost stalled on memory; the finding names the worst containers |
 | Swap, on a kernel without PSI | `SWAP_PCT` 50% **and** `RAM_PRESSURE_PCT` 80% | Fallback between `make install` and the reboot that enables PSI |
 | Load | 5-minute average above the core count | Sustained saturation |

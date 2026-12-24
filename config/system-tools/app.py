@@ -16,6 +16,7 @@ nothing to steer.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import socket
@@ -66,13 +67,23 @@ RECENT_START = 3600
 LOG_LINES = 3
 LOG_WIDTH = 120
 
-# Thresholds for the `anomalies` topic. The first three are Beszel's own alert
-# values (scripts/beszel-agent-bootstrap.py), so anything this topic calls
-# abnormal is something Beszel has already pushed to ntfy: two voices, one
-# number, rather than a second opinion nobody asked for.
+
+def temperature_threshold(default: float = 70) -> float:
+    """BESZEL_TEMP_ALERT_VALUE, refused for the default when Beszel's hook refuses
+    it (env_number in scripts/beszel-agent-bootstrap.py), which logs the warning."""
+    try:
+        value = float(os.environ.get("BESZEL_TEMP_ALERT_VALUE") or default)
+    except ValueError:
+        return default
+    return value if 0 <= value < math.inf else default
+
+
+# Thresholds for the `anomalies` topic. The first three are those Beszel's alerts
+# are created with (scripts/beszel-agent-bootstrap.py): two voices, one number,
+# rather than a second opinion nobody asked for.
 DISK_PCT = 85
 MEMORY_PCT = 90
-TEMP_C = 70
+TEMP_C = temperature_threshold()
 # Beszel has no swap alert, and swap that is merely full is not one either: a
 # service that loaded a model and went idle has its cold pages evicted once and
 # never faults them back, which is precisely what swap is for. Measured here at
@@ -666,7 +677,7 @@ def topic_anomalies() -> str:
 
     temp = read(SYS / "class/thermal/thermal_zone0/temp").strip()
     if temp.isdigit() and int(temp) / 1000 >= TEMP_C:
-        findings.append(f"temperature: {int(temp) / 1000:.1f}C (threshold {TEMP_C}C)")
+        findings.append(f"temperature: {int(temp) / 1000:.1f}C (threshold {TEMP_C:g}C)")
 
     load = read(PROC / "loadavg").split()
     cores = max(len(cpu_times()) - 1, 1)
