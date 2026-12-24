@@ -30,7 +30,7 @@ At ~40 tok/s of prompt processing, latency comes from prompt size, not the model
 
 - **Thinking is off** (`LLAMA_ARG_REASONING=off`): Gemma 4 would otherwise reason for about a minute before the first visible word.
 - **One server slot** (`LLAMA_ARG_N_PARALLEL=1`): two parallel slots each run at half speed, so requests queue instead.
-- **Open WebUI's built-in tools are off except web search**, and so are title, tag, follow-up, query and autocomplete generation. The tools' schemas add ~5000 tokens — about three minutes — to every message, and each generation task is a hidden extra model call. Web search stays because the chat's toggle does nothing without it ([Web search](#web-search-searxng)).
+- **Open WebUI's built-in tools are off except web search**, and so are title, tag, follow-up and query generation. The tools' schemas add ~5000 tokens — about three minutes — to every message, and each generation task is a hidden extra model call. Web search stays because the chat's toggle does nothing without it ([Web search](#web-search-searxng)).
 
 All of them can be turned back on in **Admin Settings** and the model's **Capabilities**.
 
@@ -437,12 +437,11 @@ A change made there cannot be saved, the config being read-only: change `scripts
 
 ## How Open WebUI is wired
 
-The `open-webui` service's `OPENAI_API_*`, `AUDIO_*`, `DEFAULT_LOCALE`, `ENABLE_WEB_SEARCH`, `WEB_SEARCH_*` and `SEARXNG_*` variables are *PersistentConfig*: Open WebUI reads them on a fresh instance's first start only. `scripts/open-webui-bootstrap.sh`, a post-start hook, carries the stack's settings into an existing database. Each group is seeded once, behind its own marker row in the `config` table, so anything changed afterwards in **Admin Settings** stays changed; the hook restarts open-webui only when it changed something.
+The `open-webui` service's `OPENAI_API_*`, `AUDIO_*`, `DEFAULT_LOCALE`, `ENABLE_*_GENERATION`, `ENABLE_WEB_SEARCH`, `WEB_SEARCH_*` and `SEARXNG_*` variables are *PersistentConfig*: Open WebUI reads them on a fresh instance's first start only. `scripts/open-webui-bootstrap.sh`, a post-start hook, carries the settings below into an existing database. Each group is seeded once, behind its own marker row in the `config` table, so anything changed afterwards in **Admin Settings** stays changed; the hook restarts open-webui only when it changed something.
 
 | Group | Marker | Seeds |
 |-------|--------|-------|
 | Connections | none, matched by URL | `http://agentgateway:4000/v1`, and `/openrouter/v1` as a separate connection with the `prefix_id` `openrouter`, both with Open WebUI's gateway key. A connection switched off in Admin Settings stays off; a deleted one comes back |
-| Low-latency defaults | `pi-pcloud.local_ai_defaults` | Title, tag, follow-up, query and autocomplete generation off |
 | Built-in tools | `pi-pcloud.global_model_metadata` | Every category off but `web_search` (below) |
 | Interface language | `pi-pcloud.default_locale` | `ui.default_locale` from `DEFAULT_LANGUAGE` |
 | Speech | `pi-pcloud.local_tts_defaults`, `pi-pcloud.local_stt_defaults` | [Piper](#text-to-speech-piper) and [Parakeet](#speech-to-text-parakeet) |
@@ -454,6 +453,8 @@ The `open-webui` service's `OPENAI_API_*`, `AUDIO_*`, `DEFAULT_LOCALE`, `ENABLE_
 The steps that write the model's workspace row — the status tool, the suggestions — need an admin account to own the row, which exists only after the first SSO sign-in. On a fresh install they are skipped and applied by the next run; run `sh scripts/open-webui-bootstrap.sh` by hand after the first sign-in, or after a database restore.
 
 **The connections carry no `model_ids` filter**: naming models there would be the hardcoded list the path route exists to avoid, so OpenRouter's whole catalogue arrives. Filter in **Admin Settings → Connections**. The path route uses Open WebUI's own key rather than the agent key, so revoking the latter does not 401 the chat. A model without a workspace row is shown to admins only: users see none of the OpenRouter catalogue until an admin grants a model in **Admin Settings → Models**.
+
+**Title, tag, follow-up and query generation** is off ([why](#why-the-defaults-look-aggressive)) through the `ENABLE_*_GENERATION` variables alone: on an existing database, the switches are in **Admin Settings → System Model**. `SYSTEM_MODEL` stays unset, so one switched back on uses the chat's own model; set to the local model, it would move OpenRouter's requests onto the Pi.
 
 **Built-in tools** are turned off in `models.default_metadata`, which applies to every model without a workspace row of its own and so covers the path route's catalogue as it changes. Not through the master switch, which would take web search down with it: `capabilities.builtin_tools` stays `true`, and `meta.builtinTools` (`BUILTIN_TOOLS_MAP` in the hook) turns off every category but `web_search`. Every category defaults to on upstream, so that map has to stay complete when a release adds one. Open WebUI reads none of the capability metadata providers publish, so `vision` does not switch itself on for models that have it.
 

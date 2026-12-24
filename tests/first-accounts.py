@@ -25,7 +25,7 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
-from testlib import ROOT, SUITE, check, docker, finish, load_script, shell_value
+from testlib import ROOT, SUITE, check, docker, finish, load_script, rendered_compose, shell_value
 
 pilib = load_script("pilib.py")
 
@@ -149,9 +149,17 @@ def create():
 
 
 def check_open_webui():
+    browser = sign_in_to_open_webui()
     tool = "server:" + shell_value("open-webui-bootstrap.sh", "TOOLS_ID")
-    tools = [entry["id"] for entry in sign_in_to_open_webui().json(f"{OPEN_WEBUI}/api/v1/tools/")]
+    tools = [entry["id"] for entry in browser.json(f"{OPEN_WEBUI}/api/v1/tools/")]
     check(tool in tools, f"Open WebUI offers the system-status tool: {tools}")
+
+    # By compose's names too: one that a release renames shows up as None.
+    declared = rendered_compose("open-webui")["services"]["open-webui"]["environment"]
+    settings = browser.json(f"{OPEN_WEBUI}/api/v1/system_model/config")
+    switches = {name: settings.get(name) for name in (*declared, *settings) if name.endswith("_GENERATION")}
+    left_on = {name: value for name, value in switches.items() if value is not False}
+    check(not left_on, f"Open WebUI generates nothing behind an answer: {left_on}")
 
 
 def kavita_libraries(browser):

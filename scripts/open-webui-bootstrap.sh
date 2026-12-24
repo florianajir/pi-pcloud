@@ -45,11 +45,11 @@ GATEWAY_KEY_FILE="$(resolve_data_location_path)/agentgateway/secrets/llm_api_key
 # Must match the model `name` in config/agentgateway/config.yaml, which is in
 # turn LLAMA_ARG_ALIAS in compose/compose-ai.yaml.
 LLAMA_MODEL="gemma-4-e2b-it"
+
 # Each settings group carries its own marker row, so it is seeded once and never
 # re-imposed - anything changed afterwards in Admin Settings stays changed. Bump
 # a version to seed that group's new values once.
-DEFAULTS_MARKER="pi-pcloud.local_ai_defaults"
-DEFAULTS_VERSION='"2"'
+
 # models.default_metadata. A config row, not a workspace one, so it needs no
 # admin account and applies from the first boot rather than the first SSO login.
 GLOBAL_META_MARKER="pi-pcloud.global_model_metadata"
@@ -632,27 +632,6 @@ WHERE key = 'tool_server.connections'
 SQL
 }
 
-# Open WebUI fires an extra, invisible LLM call per message for each of these:
-# a chat title, chat tags, follow-up suggestions, a search query rewrite. Against
-# a cloud API that is free; against a Pi generating ~10 tok/s it multiplies the
-# wait for the answer the user is actually looking at, several times over, all
-# competing for the same three CPU threads. Off by default here.
-apply_task_defaults() {
-    cat <<SQL
-INSERT INTO config (key, value, updated_at) VALUES
-    ('task.title.enable',                'false'::json,          extract(epoch from now())::bigint),
-    ('task.tags.enable',                 'false'::json,          extract(epoch from now())::bigint),
-    ('task.follow_up.enable',            'false'::json,          extract(epoch from now())::bigint),
-    ('task.query.search.enable',         'false'::json,          extract(epoch from now())::bigint),
-    ('task.query.retrieval.enable',      'false'::json,          extract(epoch from now())::bigint),
-    ('task.autocomplete.enable',         'false'::json,          extract(epoch from now())::bigint),
-    ('memories.background_review.enable','false'::json,          extract(epoch from now())::bigint),
-    ('task.model.default',               '"$LLAMA_MODEL"'::json, extract(epoch from now())::bigint)
-ON CONFLICT (key) DO UPDATE
-    SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
-SQL
-}
-
 # Built-in tools (time, memory, chats, notes, knowledge, channels) are on by
 # default for every model, and their schemas go into the prompt of every message
 # sent from the browser - about 5000 tokens, ~3 minutes of prompt processing on
@@ -740,9 +719,6 @@ main() {
         ensure_connection "$OPENROUTER_URL" "$_key" "openrouter"
     fi
 
-    seed "$DEFAULTS_MARKER" "$DEFAULTS_VERSION" \
-        "Seeding low-latency defaults (title/tags/follow-up generation off)" \
-        "the low-latency defaults" apply_task_defaults
     seed "$LOCALE_MARKER" "$LOCALE_VERSION" \
         "Setting the default interface language to $DEFAULT_LANGUAGE" \
         "the default language" apply_locale_default

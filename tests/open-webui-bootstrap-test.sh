@@ -104,7 +104,7 @@ bootstrap
 every_write="$calls"
 ok "an Open WebUI that takes everything succeeds" "$rc" 0
 lacks "  with no error" "$log" "ERROR"
-ok "  two connections, ten seeds and a restart" "$(printf '%s\n' "$every_write" | wc -l)" 13
+ok "  two connections, nine seeds and a restart" "$(printf '%s\n' "$every_write" | wc -l)" 12
 bootstrap
 ok "a second run changes nothing and says nothing" "$rc [$calls] [$log]" "0 [] []"
 
@@ -132,7 +132,6 @@ restart"
 
 refusals <<'LIST'
 target text := 'http://agentgateway:4000/v1'|http://agentgateway:4000/v1|register http://agentgateway:4000/v1
-'task.title.enable'|pi-pcloud.local_ai_defaults|seed the low-latency defaults
 DELETE FROM model|pi-pcloud.ollama_model_cleanup|seed the removal of the stale gemma4:e2b model row
 'audio.stt.engine'|pi-pcloud.local_stt_defaults|seed the speech-to-text settings
 'models.default_metadata'|pi-pcloud.global_model_metadata|seed the global model metadata
@@ -185,7 +184,7 @@ echo f >"$WORK/db/admin"
 bootstrap
 ok "an Open WebUI without an account succeeds" "$rc" 0
 contains "  and leaves the rest for later" "$log" "no Open WebUI account yet"
-ok "  but takes what needs none" "$(printf '%s\n' "$calls" | wc -l)" 10
+ok "  but takes what needs none" "$(printf '%s\n' "$calls" | wc -l)" 9
 bootstrap
 ok "  once" "$rc [$calls]" "0 []"
 
