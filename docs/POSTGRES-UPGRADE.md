@@ -73,7 +73,10 @@ make pg-upgrade to=$(grep -m1 'image: ghcr.io/immich-app/postgres:' compose/comp
 
 Pi-hole, Unbound, Headscale and Tailscale use no Postgres and keep running, so tailnet devices resolve and route throughout. The window costs the stopped services and SSO logins, since Authelia is down. The writers stop *before* the dump, so nothing written meanwhile is missing from the new cluster.
 
-**If the counts differ**, the script stops with the old cluster untouched and the new one left for inspection. The checked-out compose file already points at the new cluster, so `git checkout main` (or revert its image and volume lines) before bringing the services back with `make update-images`.
+**If it fails**, the counts differ, or you interrupt it (a dropped SSH session included), the script starts the old cluster again, waits for it to answer, then starts the services it had stopped, and exits non-zero. A service that was not running before stays stopped. If one does not start, it prints the commands to run by hand. Two things are left to you:
+
+- The checked-out compose file still names the new cluster, so `git checkout main` (or revert its image and volume lines) before any start, update or reboot.
+- The unfinished `postgres<major>` directory stays for inspection, and the script refuses to run while it exists: move it aside before trying again. The dumps stay too, in `postgres-upgrade-<old>-to-<new>` under `DATA_LOCATION`. They hold every database in clear; the next attempt overwrites them, and deletes them once it succeeds.
 
 ```sh
 # 5. Rebuild Backrest's pg client, then bring the stack back on the new cluster.
@@ -138,7 +141,7 @@ sudo rm -rf "${pgdata:-${data:-./data}}/postgres$old"
 
 ## Rollback
 
-The old cluster was never written to, so rollback is complete:
+This is for a cutover that completed; [one that failed](#the-cutover) has already gone back by itself. The old cluster was never written to, so rollback is complete:
 
 ```sh
 make stop
