@@ -41,7 +41,7 @@ One topic per reading mode, so each can be muted, scheduled or exempted from do-
 | Memory | 90% | 5 min |
 | Disk | 85% | 5 min |
 
-Only the temperature alert is set from `.env`; the other three are constants in the script. They are set at the first start that finds the agent registered with the hub: on a new install, the second. An alert edited in the UI is kept unless `BESZEL_TEMP_ALERT_OVERWRITE=true`; one switched off there comes back at the next start, so raise its threshold instead. `make doctor` and the `anomalies` chat topic judge disk, memory and temperature against the same default values (constants in `config/system-tools/app.py`), so the terminal and the phone agree.
+Only the temperature alert is set from `.env`; the other three are constants in the script. An alert edited in the UI is kept unless `BESZEL_TEMP_ALERT_OVERWRITE=true`; one switched off there comes back at the next start, so raise its threshold instead. `make doctor` and the `anomalies` chat topic judge disk, memory and temperature against the same default values (constants in `config/system-tools/app.py`), so the terminal and the phone agree.
 
 The webhook and the alerts go to the accounts whose role in Beszel is `admin`, the only ones it lets notify an internal address. The account created from `EMAIL` has that role; one created by signing in does not, until it is given at `https://beszel.<HOST_NAME>/_/`, PocketBase's console, which opens with `EMAIL` and `PASSWORD` rather than through Authelia.
 
