@@ -205,6 +205,8 @@ main() {
     NTFY_ADMIN_PASSWORD="$(get_env_value PASSWORD)"
     [ -n "$NTFY_ADMIN_PASSWORD" ] || die "PASSWORD is not set in .env"
 
+    refuse_unreadable "$OUTPUT_FILE" || exit 1
+
     read_publishers
     HASHED_KEYS="ADMIN"
     for entry in $PUBLISHERS; do

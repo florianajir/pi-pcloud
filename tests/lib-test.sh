@@ -229,17 +229,28 @@ OWNED="$WORK/secrets/owned"
 ok "a new secret goes back to the project owner" "$(handed_back ensure_secret_file "$OWNED" "a test secret")" "$OWNED"
 ok "  and so does a kept one"                    "$(handed_back ensure_secret_file "$OWNED" "a test secret")" "$OWNED"
 
-# Root reads any file, so only an unprivileged run can see the refusal.
-if [ "$(id -u)" != 0 ]; then
-    LOCKED="$WORK/secrets/locked"
-    printf 'keep' > "$LOCKED"
-    chmod 000 "$LOCKED"
-    rc=0
-    ensure_secret_file "$LOCKED" "a test secret" >/dev/null 2>&1 || rc=$?
-    chmod 600 "$LOCKED"
-    ok "an unreadable secret is refused" "$rc" 1
-    ok "  and left as it was"            "$(cat "$LOCKED")" keep
-fi
+# --- refuse_unreadable ---------------------------------------------------------
+#
+# What stands before every secret a hook generates once.
+
+# Usage: refused <file> - the status, then whether an error named the file.
+refused() {
+    local rc=0 err=""
+    err="$(refuse_unreadable "$1" 2>&1)" || rc=$?
+    printf '%s %s' "$rc" "$(printf '%s' "$err" | grep -c "ERROR: $1 " || true)"
+}
+
+ok "a missing file is not refused"  "$(refused "$WORK/no-such-file")" "0 0"
+ok "nor one that can be read"       "$(refused "$SECRET")" "0 0"
+# Opens, passes [ -r ], and fails every read with EIO as a dying disk does.
+ln -s /proc/self/mem "$WORK/failing-disk"
+ok "one whose read fails is"        "$(refused "$WORK/failing-disk")" "1 1"
+rc=0
+ensure_env_secrets "$WORK/failing-disk" A_TOKEN >/dev/null 2>&1 || rc=$?
+ok "ensure_env_secrets stops there" "$rc $(readlink "$WORK/failing-disk")" "1 /proc/self/mem"
+rc=0
+ensure_secret_file "$WORK/failing-disk" "a test secret" >/dev/null 2>&1 || rc=$?
+ok "and so does ensure_secret_file" "$rc $(readlink "$WORK/failing-disk")" "1 /proc/self/mem"
 
 # --- set_env_value ---------------------------------------------------------------
 
@@ -490,6 +501,39 @@ HEADSCALE_LIST=''
 ok "an empty answer fails"                 "$(to_replace hskey-api-fixtureKeyA1-secret)" "1 "
 docker() { return 1; }
 ok "an unreachable Headscale fails"        "$(to_replace hskey-api-fixtureKeyA1-secret)" "1 "
+
+# --- container_json ------------------------------------------------------------
+#
+# Its callers write the answer back: {} for a file that is there would drop
+# every setting they do not manage.
+
+# The container's files are the host's here; $EXEC_STATUS is an exec that never
+# ran, which docker reports as 1 when the container has stopped.
+docker() {
+    [ "$1 $2" = "exec pi-service" ] || return 1
+    shift 2
+    [ -z "$EXEC_STATUS" ] || return "$EXEC_STATUS"
+    "$@"
+}
+
+# Usage: json_of <path> [exec status] - prints the status, then the answer.
+json_of() {
+    local rc=0 out=""
+    out="$(EXEC_STATUS="${2:-}" container_json pi-service "$1" 2>/dev/null)" || rc=$?
+    printf '%s %s' "$rc" "$out"
+}
+
+SETTINGS="$WORK/settings.json"
+ok "a file that is not there yet is {}"  "$(json_of "$SETTINGS")" "0 {}"
+printf '{\n  "kept": 1\n}\n' >"$SETTINGS"
+ok "one that is there is its content"    "$(json_of "$SETTINGS")" '0 {"kept":1}'
+ok "a container that stopped fails"      "$(json_of "$SETTINGS" 1)" "1 "
+ok "so does one killed during the read"  "$(json_of "$SETTINGS" 137)" "1 "
+ok "and a read that fails"               "$(json_of "$WORK/failing-disk")" "1 "
+for damaged in '' '{"kept": 1' '["kept"]' '{} {}'; do
+    printf '%s' "$damaged" >"$SETTINGS"
+    ok "a file holding [$damaged] fails" "$(json_of "$SETTINGS")" "1 "
+done
 
 # --- arr_api_key_from_xml ------------------------------------------------------
 

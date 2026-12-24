@@ -16,8 +16,10 @@ trap 'rm -rf "$WORK"' EXIT
 
 AUTHELIA="$WORK/data/authelia-config"
 mkdir -p "$WORK/scripts" "$WORK/bin" "$AUTHELIA/secrets"
-cp "$REPO_DIR/scripts/kavita-library-bootstrap.sh" "$REPO_DIR/scripts/kavita-oidc-bootstrap.sh" \
-    "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
+cp "$REPO_DIR/scripts/kavita-library-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
+# The container's /config is $WORK/kavita.
+sed "s|\"/config/|\"$WORK/kavita/|" "$REPO_DIR/scripts/kavita-oidc-bootstrap.sh" \
+    >"$WORK/scripts/kavita-oidc-bootstrap.sh"
 printf 'HOST_NAME=test.local\nDATA_LOCATION=%s\n' "$WORK/data" >"$WORK/.env"
 echo 'client_id: kavita' >"$AUTHELIA/configuration.yml"
 echo secret >"$AUTHELIA/secrets/oidc_kavita_secret.txt"
@@ -45,9 +47,12 @@ case "$*" in
             *) echo '{"token":"jwt"}' ;;
         esac
         ;;
-    "exec -i pi-kavita sh"*) cat >"$WORK/kavita/appsettings" ;;
-    "exec pi-kavita sh"*) [ -e "$WORK/kavita/appsettings" ] ;;
-    "exec pi-kavita cat"*) cat "$WORK/kavita/appsettings" ;;
+    "exec -i pi-kavita sh"*) shift 3; exec "$@" ;;
+    "exec pi-kavita sh"*)
+        [ "$FAILS" != exec ] || { echo "Error response from daemon: container is not running" >&2; exit 1; }
+        shift 2
+        exec "$@"
+        ;;
     "compose restart kavita") ;;
     *) echo "unexpected: docker $*" >&2; exit 1 ;;
 esac
@@ -100,7 +105,7 @@ fresh() {
     rm -rf "$WORK/kavita"
     mkdir -p "$WORK/kavita"
     echo admin-key >"$WORK/kavita/key"
-    echo '{"TokenKey":"kept"}' >"$WORK/kavita/appsettings"
+    echo '{"TokenKey":"kept"}' >"$WORK/kavita/appsettings.json"
     echo '{"allowStatCollection":true,"oidcConfig":{"defaultLibraries":[]}}' >"$WORK/kavita/settings"
     echo '[]' >"$WORK/kavita/libraries"
 }
@@ -166,7 +171,7 @@ fresh
 bootstrap oidc
 ok "a new Kavita takes the settings" "$rc $calls" "0 POST Settings"
 ok "  usage statistics off" "$(jq .allowStatCollection "$WORK/kavita/settings")" false
-ok "  and its own keys kept on disk" "$(jq -r .TokenKey "$WORK/kavita/appsettings")" kept
+ok "  and its own keys kept on disk" "$(jq -r .TokenKey "$WORK/kavita/appsettings.json")" kept
 bootstrap oidc
 ok "a second run changes nothing and says nothing" "$rc [$calls] [$log]" "0 [] []"
 
@@ -177,6 +182,17 @@ for answer in GET unauthorized; do
     bootstrap oidc "$answer Settings"
     fails "settings that cannot be read ($answer)" "Could not read Kavita's settings"
 done
+
+fresh
+bootstrap oidc exec
+fails "a file on disk that cannot be read" "$WORK/kavita/appsettings.json in pi-kavita cannot be read"
+ok "  and it stays as it was" "$(cat "$WORK/kavita/appsettings.json")" '{"TokenKey":"kept"}'
+
+fresh
+rm "$WORK/kavita/appsettings.json"
+bootstrap oidc
+ok "one Kavita has not written yet is created" \
+    "$rc $(jq -c '[.OpenIdConnectSettings.ClientId, .TokenKey]' "$WORK/kavita/appsettings.json")" '0 ["kavita",null]'
 
 # --- What both start from ---
 

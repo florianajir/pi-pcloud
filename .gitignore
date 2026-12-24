@@ -58,6 +58,7 @@
 /config/aiostreams/addons-config.env.*
 /config/aiometadata/aiometadata.env.*
 /config/aiometadata/api-keys.env.*
+/config/backrest/config.json.??????
 /config/gluetun/openvpn.ovpn
 /config/homepage/secrets/*
 !/config/homepage/secrets/.gitkeep

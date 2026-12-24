@@ -79,10 +79,7 @@ class AgentEnv:
         """Replace `key`'s first line, drop any later duplicate, append it if
         absent. The value goes in verbatim, never interpreted."""
         prefix = key + "="
-        try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            lines = []
+        lines = (pilib.read_if_exists(self.path) or "").splitlines()
         out: list[str] = []
         done = False
         for line in lines:

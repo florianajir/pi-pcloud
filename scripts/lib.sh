@@ -385,6 +385,18 @@ write_secret_file() {
     write_file_atomic "$1" cat
 }
 
+# Fails on a file that is there but cannot be read: its values would pass for
+# missing, and the caller would mint new secrets over good ones. Reads it for
+# real, because a failing disk passes `[ -r ]`.
+# Usage: refuse_unreadable <file>
+refuse_unreadable() {
+    [ -e "$1" ] || return 0
+    cat "$1" >/dev/null || {
+        log_error "$1 exists but cannot be read - refusing to replace it: run this as root, or restore the file"
+        return 1
+    }
+}
+
 generate_secret() {
     if command -v openssl >/dev/null 2>&1; then
         openssl rand -hex 32
@@ -408,11 +420,7 @@ ensure_secret_file() {
 
     # A directory has a size, so the -s test below would keep it as the secret.
     ensure_config_target_is_file "$file" || return 1
-    # Not missing, just someone else's: see ensure_env_secrets.
-    if [ -e "$file" ] && [ ! -r "$file" ]; then
-        log_error "$file exists but is not readable - refusing to touch $label"
-        return 1
-    fi
+    refuse_unreadable "$file" || return 1
 
     if [ -s "$file" ]; then
         log_debug "Kept $label"
@@ -490,16 +498,9 @@ ensure_env_secrets() {
     mkdir -p "$(dirname "$_file")" || return 1
     [ -z "$_created" ] || fix_ownership "$_created"
 
-    # An existing file we cannot read reads back as "no value at all", and the
-    # loop below would then mint a fresh secret over a perfectly good one -
-    # silently, because the running container froze the old value at creation
-    # and only fails auth somewhere else. This is exactly the state a root-run
-    # hook leaves behind when fix_ownership had nothing to hand back to (a
-    # root-owned PROJECT_DIR), so refuse instead of rotating blind.
-    if [ -e "$_file" ] && [ ! -r "$_file" ]; then
-        log_error "$_file exists but is not readable - refusing to overwrite it with new secrets"
-        return 1
-    fi
+    # The state a root-run hook leaves behind when fix_ownership had nothing to
+    # hand back to (a root-owned PROJECT_DIR).
+    refuse_unreadable "$_file" || return 1
 
     for _key in "$@"; do
         case "$_key" in
@@ -729,6 +730,23 @@ wait_for_health() {
 # Usage: wait_for_health_warning <name> [max_retries] [interval_seconds]
 wait_for_health_warning() {
     wait_until --warn "$1 to be healthy" "${2:-120}" "${3:-2}" container_is_healthy "$1"
+}
+
+# The JSON object in <path> inside a container, {} when there is no such file
+# yet, to merge settings into. Fails on anything else, a container that stopped
+# included, or the write back would drop the rest of the file.
+# Usage: container_json <container> <path>
+container_json() {
+    local _json=""
+    _json="$(docker exec "$1" sh -c 'if [ -e "$1" ]; then cat "$1"; else echo "{}"; fi' _ "$2")" || {
+        log_error "$2 in $1 cannot be read - refusing to replace it"
+        return 1
+    }
+    # Slurped, so that an empty file is an answer to refuse, not one jq skips.
+    printf '%s' "$_json" | jq -sce 'select(map(type) == ["object"]) | .[0]' 2>/dev/null || {
+        log_error "$2 in $1 is not a JSON object - refusing to replace it"
+        return 1
+    }
 }
 
 # Prowlarr's API key, from the host copy of its config.xml rather than through

@@ -126,6 +126,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/uptime-kuma-watchdog-test.sh
 	@sh tests/ntfy-pre-start-test.sh
 	@sh tests/backrest-pre-start-test.sh
+	@sh tests/headscale-pre-start-test.sh
 	@sh tests/postgres-bootstrap-test.sh
 	@sh tests/pihole-bootstrap-test.sh
 	@sh tests/prowlarr-bootstrap-test.sh
@@ -146,6 +147,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/maigret-watch-test.py
 	@python3 tests/openclaw-rooms-test.py
 	@python3 tests/openclaw-bootstrap-test.py
+	@python3 tests/kept-files-test.py
 	@python3 tests/kapowarr-bootstrap-test.py
 	@python3 tests/lidarr-bootstrap-test.py
 	@python3 tests/lldap-bootstrap-test.py

@@ -90,6 +90,20 @@ for path in "$REPO_DIR"/scripts/*-pre-start.sh "$REPO_DIR"/scripts/*-pre-start.p
         grep -qE 'fix_ownership|hand_to_gateway' "$path"
 done
 
+# --- a file is not replaced because it could not be read ----------------------
+#
+# lib.sh's read_env_value_from_file answers "" for a value it cannot read, so a
+# hook that carries its secrets over from the file it renders would mint them
+# again. The signal is one variable both read and written.
+for path in "$REPO_DIR"/scripts/*.sh; do
+    [ "$(basename "$path")" != lib.sh ] || continue
+    for file in $(grep -oE 'read_env_value_from_file "\$\{?[A-Za-z0-9_]+' "$path" | grep -oE '[A-Za-z0-9_]+$' | sort -u); do
+        grep -qE "write_(file_atomic|secret_file) \"\\$\{?$file\}?\"" "$path" || continue
+        check "$(basename "$path") carries values over from \$$file without refuse_unreadable" \
+            grep -qE "refuse_unreadable \"\\$\{?$file\}?\"" "$path"
+    done
+done
+
 # The agentgateway LLM key is stored bare - 64 hex characters, no prefix - and
 # all three sides that present or compare it add `sk-` themselves. compose.yaml
 # shipped without it while the hook and the bootstrap had it, so the `strict`

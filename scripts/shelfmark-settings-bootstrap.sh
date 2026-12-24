@@ -34,39 +34,6 @@ GLUETUN_HTTP_PROXY="http://gluetun:8888"
 
 CHANGED=0
 
-read_json() {
-    # read_json <path> ; echoes the file, or {} when absent. Returns non-zero if it
-    # exists but cannot be read or is not a JSON object - the caller must not
-    # merge into a default in that case.
-    #
-    # The emptiness test has to be the shell's, not jq's: `jq -e` reports success
-    # on empty input, because "no values out" is not an error to it - only a
-    # parse failure is. A missing file would fall through as the empty string,
-    # apply() would compare "" against the "" jq echoes back for it, and every
-    # tab whose file did not exist yet would be reported as already current.
-    #
-    # Absent is a legitimate {} (Shelfmark has not written that tab yet), but an
-    # exec that *failed* is not: treating it as {} makes the merge write back a
-    # file holding only the keys this script manages, dropping the neighbours
-    # (PROXY_AUTH_*, OIDC_SCOPES, SEARCH_MODE, CALIBRE_WEB_URL...).
-    local raw=""
-    if ! docker exec "$SHELFMARK_CONTAINER" sh -c '[ -e "$1" ]' _ "$1" 2>/dev/null; then
-        printf '%s' '{}'
-        return 0
-    fi
-    raw="$(docker exec "$SHELFMARK_CONTAINER" cat "$1")" || {
-        log_error "could not read $1 from $SHELFMARK_CONTAINER"
-        return 1
-    }
-    # `type == "object"` rather than `.`: it also rejects a file holding a bare
-    # array or scalar, which the merges below would fail on.
-    printf '%s' "$raw" | jq -e 'type == "object"' >/dev/null 2>&1 || {
-        log_error "$1 in $SHELFMARK_CONTAINER is not a JSON object"
-        return 1
-    }
-    printf '%s' "$raw"
-}
-
 write_json() {
     # write_json <path> <json> ; docker exec runs as the container's user, so
     # the file is Shelfmark's own. The mkdir is belt and braces: Shelfmark
@@ -102,8 +69,7 @@ apply() {
     local path="" current="" desired=""
     path="$(tab_path "$tab")"
 
-    current="$(read_json "$path")" ||
-        die "Refusing to rewrite $path: its current contents could not be read"
+    current="$(container_json "$SHELFMARK_CONTAINER" "$path")" || exit 1
     desired="$(printf '%s' "$current" | jq "$@")" || die "Failed to build $tab.json"
 
     if [ "$(printf '%s' "$current" | jq -S .)" = "$(printf '%s' "$desired" | jq -S .)" ]; then

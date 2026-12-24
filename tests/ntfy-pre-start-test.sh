@@ -107,6 +107,17 @@ ok "  the publishers keep their hashes" "$(value_of NTFY_BACKREST_HASH)" \
 contains "  the user table follows" "$(value_of NTFY_AUTH_USERS)" 'admin:$$2y$$10$$stub-password:admin,backrest:'
 printf 'ADMIN_USER=admin\nPASSWORD=test-placeholder-password\n' >"$WORK/.env"
 
+# --- a file that cannot be read --------------------------------------------------
+
+# Opens, then fails every read with EIO as a dying disk does.
+ln -sf /proc/self/mem "$RENDERED"
+rc=0
+run_hook || rc=$?
+ok "a file that cannot be read fails the hook" "$rc" 1
+contains "  with an error that names it" "$(cat "$WORK/log")" "ERROR: $RENDERED"
+ok "  and nothing is minted over it" "$(readlink "$RENDERED")" /proc/self/mem
+rm "$RENDERED"
+
 # --- rotation --------------------------------------------------------------------
 
 # What rotate-secret.sh's ntfy target leaves before it calls the hook.

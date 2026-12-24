@@ -81,6 +81,7 @@ from pilib import (
     matrix_api,
     matrix_login,
     matrix_logout,
+    read_json,
     read_stripped,
     resolve_data_location_path,
 )
@@ -439,10 +440,7 @@ FAMILY_ROOM_TOPIC = (
 
 
 def family_room_state():
-    try:
-        return json.loads((data_dir() / FAMILY_ROOM_FILE).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return read_json(data_dir() / FAMILY_ROOM_FILE, {})
 
 
 def save_family_room_state(state):

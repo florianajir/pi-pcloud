@@ -43,9 +43,11 @@ S3_ACCESS_KEY_ID="stub-access-key-id"
 S3_SECRET_ACCESS_KEY="fake-test-secret-value"
 export ENV_FILE BACKREST_S3_URI BACKREST_S3_REPO_PASSWORD S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
 
+# TMPDIR is nowhere: config.json holds the repositories' passwords, and is
+# prepared beside itself, where the rename that ends the write is atomic.
 run_hook() {
     : >"$WORK/calls"
-    sh "$WORK/scripts/backrest-pre-start.sh" >"$WORK/log" 2>&1 ||
+    TMPDIR="$WORK/nowhere" sh "$WORK/scripts/backrest-pre-start.sh" >"$WORK/log" 2>&1 ||
         { cat "$WORK/log"; return 1; }
 }
 
@@ -130,9 +132,22 @@ ok "  and nothing else in the config changes" \
 ok "  Backrest restarts to load it" "$(cat "$WORK/calls")" "compose restart backrest"
 contains "  and says so" "$(cat "$WORK/log")" "Added the db-backup.sh hooks of newdb"
 
+# --- A config without an instance gets one, and keeps the rest ---
+jq 'del(.instance)' "$WORK/edited.json" >"$CONFIG"
+cp "$REPO_DIR/config/postgres/init-databases.sh" "$WORK/config/postgres/"
+run_hook
+ok "a config without an instance gets one, and keeps the rest" \
+    "$(jq -S . "$CONFIG")" "$(jq -S '.instance = "pi.example"' "$WORK/edited.json")"
+
+# --- A config jq cannot read is left as it is ---
+printf '{"instance": "pi' >"$CONFIG"
+rc=0
+run_hook >/dev/null || rc=$?
+ok "a damaged config fails the hook, and stays" "$rc $(cat "$CONFIG")" '1 {"instance": "pi'
+ok "no temporary copy is left behind" "$(find "$WORK/config/backrest" -name 'config.json.??????')" ""
+
 # --- Without the off-site repo there is no plan to add them to ---
 rm -rf "$CONFIG" "$WORK/data"
-cp "$REPO_DIR/config/postgres/init-databases.sh" "$WORK/config/postgres/"
 BACKREST_S3_URI="" run_hook
 ok "no s3-backup plan, no dump hook" "$(jq '[.plans[].id]' "$CONFIG" | jq -c .)" '["usb-env"]'
 

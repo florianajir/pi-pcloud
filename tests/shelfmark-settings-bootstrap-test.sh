@@ -30,6 +30,8 @@ case "$*" in
     ps*) echo pi-shelfmark ;;
     inspect*) echo "192.0.2.20 pi-shelfmark" ;;
     "compose restart shelfmark") echo restart >>"$WORK/calls" ;;
+    # One read that never runs, in a container that answers the next exec.
+    "exec pi-shelfmark sh -c "*"$UNREAD") echo "Error response from daemon: container is not running" >&2; exit 1 ;;
     exec*)
         shift
         [ "$1" != -i ] || shift
@@ -45,10 +47,11 @@ chmod +x "$WORK/bin/docker" "$WORK/bin/curl" "$WORK/bin/sleep"
 PATH="$WORK/bin:$PATH"
 export PATH
 
+# Usage: bootstrap [settings file the container fails to read]
 bootstrap() {
     : >"$WORK/calls"
     rc=0
-    SELECTED_SERVICES="shelfmark gluetun" sh "$WORK/scripts/shelfmark-settings-bootstrap.sh" \
+    UNREAD="${1:-none}" SELECTED_SERVICES="shelfmark gluetun" sh "$WORK/scripts/shelfmark-settings-bootstrap.sh" \
         >"$WORK/log" 2>&1 || rc=$?
     log="$(cat "$WORK/log")"
     calls="$(cat "$WORK/calls")"
@@ -80,5 +83,14 @@ echo '{"NO_PROXY":"*.example.org,ntfy"}' >"$WORK/config/plugins/network.json"
 bootstrap
 ok "a host an admin added to No Proxy stays" "$rc $(setting plugins/network.json .NO_PROXY)" \
     '0 "*.example.org,ntfy,gluetun,prowlarr,*.test.local"'
+
+echo '{"AUTH_METHOD":"none","OIDC_SCOPES":"kept"}' >"$WORK/config/plugins/security.json"
+bootstrap "$WORK/config/plugins/security.json"
+ok "a settings file that cannot be read fails the hook" "$rc [$calls]" "1 []"
+contains "  with an error that names it" "$log" "ERROR: $WORK/config/plugins/security.json in pi-shelfmark cannot be read"
+ok "  and it stays as it was" "$(cat "$WORK/config/plugins/security.json")" '{"AUTH_METHOD":"none","OIDC_SCOPES":"kept"}'
+bootstrap
+ok "the next run keeps the settings it does not manage" \
+    "$rc $(setting plugins/security.json '[.AUTH_METHOD, .OIDC_SCOPES]')" '0 ["oidc","kept"]'
 
 finish

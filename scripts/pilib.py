@@ -200,6 +200,33 @@ def read_stripped(path) -> str:
         return ""
 
 
+def read_if_exists(path) -> str | None:
+    """A file's content, None when there is no such file. One that is there and
+    cannot be read ends the run: taken for missing, it would be replaced."""
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        die(f"cannot read {path}: {exc}")
+
+
+def read_json(path, default):
+    """The JSON in a file, `default` when there is no such file. A damaged one,
+    or one holding another type than `default`'s, ends the run as an unreadable
+    one does."""
+    text = read_if_exists(path)
+    if text is None:
+        return default
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as exc:
+        die(f"cannot read {path}: {exc}")
+    if not isinstance(value, type(default)):
+        die(f"cannot read {path}: not a JSON {'object' if isinstance(default, dict) else 'array'}")
+    return value
+
+
 def safe_chmod(mode: int, path) -> None:
     try:
         os.chmod(path, mode)
@@ -712,13 +739,7 @@ def assistant_secret_dir(plugin: str):
 def assistant_people() -> list:
     """The people the assistant answers, as openclaw-bootstrap.py caches them
     from LLDAP: none before its first run."""
-    path = resolve_data_location_path() / "openclaw" / "people.json"
-    try:
-        people = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {path}: {exc}")
+    people = read_json(resolve_data_location_path() / "openclaw" / "people.json", [])
     return sorted(people, key=lambda person: person["id"])
 
 

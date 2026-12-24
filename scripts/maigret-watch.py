@@ -59,6 +59,7 @@ from pilib import (
     matrix_login,
     matrix_logout,
     read_env_value_from_file,
+    read_json,
     resolve_data_location_path,
     safe_chmod,
     service_enabled,
@@ -291,15 +292,6 @@ def message(person: Person, breaches: list[dict], accounts: list[dict], first: b
 
 
 # --- Files ---
-
-
-def read_json(path, default):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return default
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {path}: {exc}")
 
 
 def write_json(path, value):

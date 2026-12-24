@@ -50,6 +50,8 @@ from pilib import (
     hand_to_gateway,
     log,
     read_env_value_from_file,
+    read_if_exists,
+    read_json,
     resolve_data_location_path,
     safe_chmod,
     service_enabled,
@@ -115,17 +117,15 @@ def ensure_env_file():
     the LLM key is copied from agentgateway's on every run, so a rotation there
     reaches the assistant at the next `up -d` (env_file values are frozen at
     container creation)."""
+    # First: it refuses a file whose passwords would read back as missing.
+    current = read_if_exists(ENV_FILE)
     values = {
         GATEWAY_PASSWORD: read_env_value_from_file(ENV_FILE, GATEWAY_PASSWORD) or secrets.token_hex(32),
         MATRIX_PASSWORD: read_env_value_from_file(ENV_FILE, MATRIX_PASSWORD) or secrets.token_hex(32),
         LLM_KEY: gateway_key("openclaw"),
     }
     rendered = "".join(f"{name}={value}\n" for name, value in values.items())
-    try:
-        unchanged = ENV_FILE.read_text(encoding="utf-8") == rendered
-    except OSError:
-        unchanged = False
-    if not unchanged:
+    if rendered != current:
         ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
         write_file_atomic(ENV_FILE, rendered)
         log(f"Wrote {ENV_FILE.name}")
@@ -136,22 +136,10 @@ def ensure_env_file():
 def read_admins(data_dir):
     """Who the Control UI admits: none before the bootstrap's first run."""
     path = data_dir / ADMINS_FILE
-    try:
-        admins = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
-    except (OSError, json.JSONDecodeError) as exc:
-        die(f"cannot read {path}: {exc}")
-    if not isinstance(admins, list) or not all(isinstance(uid, str) for uid in admins):
+    admins = read_json(path, [])
+    if not all(isinstance(uid, str) for uid in admins):
         die(f"{path} is not a list of uids")
     return admins
-
-
-def read_family_room(data_dir):
-    try:
-        return json.loads((data_dir / FAMILY_ROOM_FILE).read_text(encoding="utf-8")).get("room_id", "")
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return ""
 
 
 def agents_for(people, server_name, family_room):
@@ -789,7 +777,7 @@ def main():
 
     people = assistant_people()
     config_file = data_dir / "openclaw.json"
-    family_room = read_family_room(data_dir)
+    family_room = read_json(data_dir / FAMILY_ROOM_FILE, {}).get("room_id", "")
     config = render_config(
         people,
         host_name,

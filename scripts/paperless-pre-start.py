@@ -38,8 +38,10 @@ from pilib import (
     log,
     log_debug,
     log_warn,
+    read_if_exists,
     read_stripped,
     resolve_data_location_path,
+    safe_chmod,
     write_file_atomic,
 )
 
@@ -85,7 +87,7 @@ def ocr_language(default_language: str) -> str:
     return "eng" if model == "eng" else f"{model}+eng"
 
 
-def desired_values(data_dir, secrets_dir) -> dict:
+def desired_values(data_dir, rendered_dir) -> dict:
     """Each file's content, or None when its source cannot be read: the file
     already rendered is then kept, and a missing one is fatal."""
     redis_password = read_stripped(data_dir / "redis" / "redis-password")
@@ -93,7 +95,7 @@ def desired_values(data_dir, secrets_dir) -> dict:
     client_secret = get_oidc_secret("paperless")
     host_name = get_env_value("HOST_NAME") or "pi.lan"
     return {
-        "secret_key": read_stripped(secrets_dir / "secret_key") or secrets.token_hex(32),
+        "secret_key": (read_if_exists(rendered_dir / "secret_key") or "").strip() or secrets.token_hex(32),
         "db_password": db_password or None,
         # Hex, so nothing in it needs percent-encoding.
         "redis_url": f"redis://:{redis_password}@redis:6379/{REDIS_DATABASE}" if redis_password else None,
@@ -104,14 +106,14 @@ def desired_values(data_dir, secrets_dir) -> dict:
 
 def main() -> None:
     data_dir = resolve_data_location_path()
-    secrets_dir = data_dir / "paperless-secrets"
-    secrets_dir.mkdir(parents=True, exist_ok=True)
-    # Not safe_chmod: CodeQL reads this path as a secret and its warning logs it.
-    secrets_dir.chmod(0o700)
+    # Not called secrets_dir: CodeQL would read the path as a secret, and errors log it.
+    rendered_dir = data_dir / "paperless-secrets"
+    rendered_dir.mkdir(parents=True, exist_ok=True)
+    safe_chmod(0o700, rendered_dir)
 
     changed = []
-    for name, content in desired_values(data_dir, secrets_dir).items():
-        path = secrets_dir / name
+    for name, content in desired_values(data_dir, rendered_dir).items():
+        path = rendered_dir / name
         if content is None:
             if not read_stripped(path):
                 die(f"cannot render Paperless {name}: its source is missing or unreadable")
@@ -122,7 +124,7 @@ def main() -> None:
         # mkstemp: created 0600.
         write_file_atomic(path, content)
         changed.append(name)
-    fix_ownership(secrets_dir)
+    fix_ownership(rendered_dir)
 
     if not changed:
         log_debug("Paperless secrets already in place")
