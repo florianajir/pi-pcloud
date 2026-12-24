@@ -868,7 +868,7 @@ services:
 
   lidarr:
     <<: *service-defaults
-    image: lscr.io/linuxserver/lidarr:3.1.6@sha256:840da67c4cb3994238e3d05002851a0ff8f311eb0a37e622720b1e909ee987c9
+    image: lscr.io/linuxserver/lidarr:3.1.6@sha256:a41dc107e2ef71a8f6dd4dffb0e3d996dbdf1861203198f59b8a522953d1e77d
     container_name: pi-lidarr
     profiles: ["lidarr", "all"]
     networks:
