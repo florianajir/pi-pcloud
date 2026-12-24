@@ -21,9 +21,9 @@ cp "$REPO_DIR/scripts/postgres-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/s
 cp "$REPO_DIR/config/postgres/init-databases.sh" "$WORK/config/postgres/"
 printf 'PASSWORD=stub-password\nDATA_LOCATION=%s/data\n' "$WORK" >"$WORK/.env"
 
-# EXISTING: the databases their role owns; ROLSUPER and HAS_PASSWORD: the answers
-# about the immich role and the superuser; EXTENSIONS: the statements the immich
-# database's extensions need; REFUSE: refuse what contains it; STOPPED: no container.
+# EXISTING: the databases their role owns; NOSUPERUSER, EXTENSIONS and NO_PASSWORD:
+# the statements the immich role, its database's extensions and the superuser
+# need; REFUSE: refuse what contains it; STOPPED: no container.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 [ "$1" = ps ] && { [ -n "$STOPPED" ] || echo pi-postgres; exit 0; }
@@ -46,9 +46,9 @@ if [ -n "$REFUSE" ]; then
 fi
 case "$query" in
     *datdba*) printf '%s\n' $EXISTING ;;
-    *"SELECT rolsuper"*) printf '%s\n' "$ROLSUPER" ;;
-    *pg_available_extensions*) [ -z "$EXTENSIONS" ] || printf '%s\n' "$EXTENSIONS" ;;
-    *"SELECT rolpassword"*) printf '%s\n' "$HAS_PASSWORD" ;;
+    *"FROM pg_roles"*) printf '%s\n' "$NOSUPERUSER" ;;
+    *"FROM pg_extension"*) printf '%s\n' "$EXTENSIONS" ;;
+    *"FROM pg_authid"*) printf '%s\n' "$NO_PASSWORD" ;;
     *) printf '%s\n' "$sent" | sed "s/^/$database: /" >>"$WORK/statements" ;;
 esac
 STUB
@@ -65,10 +65,10 @@ without() {
 
 # A cluster in shape. Set one of these before `bootstrap` to break it.
 in_shape() {
-    EXISTING="$services" ROLSUPER=f HAS_PASSWORD=f EXTENSIONS="" REFUSE="" STOPPED=""
+    EXISTING="$services" NOSUPERUSER="" EXTENSIONS="" NO_PASSWORD="" REFUSE="" STOPPED=""
 }
 in_shape
-export EXISTING ROLSUPER HAS_PASSWORD EXTENSIONS REFUSE STOPPED
+export EXISTING NOSUPERUSER EXTENSIONS NO_PASSWORD REFUSE STOPPED
 
 # Sets $status, $statements and $log, and puts the cluster back in shape.
 bootstrap() {
@@ -80,88 +80,85 @@ bootstrap() {
     in_shape
 }
 
-bootstrap
-ok "a cluster in shape is sent no statement" "$statements" ""
-ok "  and passes" "$status" 0
-ok "  without a line in the log" "$log" ""
+# Usage: passes <description>
+passes() {
+    bootstrap
+    ok "$1: the hook passes" "$status" 0
+}
+
+# Usage: fails <description> <what the error names>
+fails() {
+    bootstrap
+    ok "$1: the hook fails" "$status" 1
+    contains "  with an error that names it" "$log" "ERROR: $2"
+}
+
+passes "a cluster in shape"
+ok "  without sending a statement" "$statements" ""
+ok "  nor logging a line" "$log" ""
 
 STOPPED=yes REFUSE="SELECT"
-bootstrap
-ok "a Postgres that does not run is left alone" "$status" 0
+passes "a Postgres that does not run"
 
-ROLSUPER=t
-bootstrap
-ok "a superuser immich role is demoted" "$statements" 'postgres: ALTER ROLE "immich" WITH NOSUPERUSER;'
-ok "  and the hook passes" "$status" 0
+NOSUPERUSER='ALTER ROLE immich NOSUPERUSER'
+passes "a superuser immich role"
+ok "  is demoted" "$statements" "postgres: ALTER ROLE immich NOSUPERUSER"
+contains "  and reported" "$log" "postgres database: ALTER ROLE immich NOSUPERUSER"
 
-HAS_PASSWORD=t
-bootstrap
-ok "the superuser's password is removed" "$statements" 'postgres: ALTER ROLE postgres WITH PASSWORD NULL;'
-ok "  and the hook passes" "$status" 0
+NO_PASSWORD='ALTER ROLE postgres PASSWORD NULL'
+passes "a superuser with a password"
+ok "  loses it" "$statements" "postgres: ALTER ROLE postgres PASSWORD NULL"
 
 EXTENSIONS="ALTER EXTENSION vector UPDATE
 ALTER EXTENSION vchord UPDATE
 CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE"
-bootstrap
-ok "the immich extensions are updated and created as postgres, in order" "$statements" \
+passes "outdated and missing immich extensions"
+ok "  are updated and created there as postgres, in order" "$statements" \
     "immich: ALTER EXTENSION vector UPDATE
 immich: ALTER EXTENSION vchord UPDATE
 immich: CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE"
-contains "  and reported" "$log" "immich database: ALTER EXTENSION vchord UPDATE"
-ok "  and the hook passes" "$status" 0
 
 EXISTING="$(without freshrss)"
-bootstrap
-contains "a missing role is created" "$statements" "PASSWORD %L', 'freshrss'"
+passes "a missing role"
+contains "  is created" "$statements" "PASSWORD %L', 'freshrss'"
 lacks "  and no other" "$statements" "PASSWORD %L', 'immich'"
-ok "  and the hook passes" "$status" 0
 
-# --- What is refused fails the hook, once the other steps have run ------------
+NO_PASSWORD='ALTER ROLE postgres PASSWORD NULL' REFUSE=datdba
+fails "roles that cannot be listed" "could not list the roles and databases"
+ok "  before any other step" "$statements" ""
 
-ROLSUPER=t HAS_PASSWORD=t REFUSE="SELECT datname"
-bootstrap
-ok "a cluster whose roles cannot be listed fails the hook" "$status" 1
-contains "  and the log says so" "$log" "ERROR: could not list the roles and databases"
+# --- Every other refusal leaves the steps after it to run ---------------------
 
-EXISTING="$(without freshrss | grep -vx forgejo)" ROLSUPER=t REFUSE="PASSWORD %L', 'freshrss'"
-bootstrap
-ok "a role that cannot be created fails the hook" "$status" 1
-contains "  and is named" "$log" "ERROR: could not create the freshrss role and database"
-contains "  after the other roles" "$statements" "PASSWORD %L', 'forgejo'"
-contains "  and the other steps" "$statements" "NOSUPERUSER"
+# Usage: fails_at_the_end <description> <what the error names>
+fails_at_the_end() {
+    NO_PASSWORD='ALTER ROLE postgres PASSWORD NULL'
+    fails "$1" "$2"
+    contains "  once the last step has run" "$statements" "ALTER ROLE postgres PASSWORD NULL"
+}
+
+EXISTING="$(without freshrss | grep -vx forgejo)" REFUSE="PASSWORD %L', 'freshrss'"
+fails_at_the_end "a role that is refused" "could not create the freshrss role and database"
+contains "  and the other roles are created" "$statements" "PASSWORD %L', 'forgejo'"
 
 EXISTING="$(without digarr)"
-bootstrap
-ok "a role without its password file fails the hook" "$status" 1
-contains "  and is named" "$log" "ERROR: no password to create the digarr role with"
+fails_at_the_end "a role without its password file" "no password to create the digarr role with"
 lacks "  rather than created with PASSWORD" "$statements" "PASSWORD %L', 'digarr'"
 
-HAS_PASSWORD=t REFUSE="SELECT rolsuper"
-bootstrap
-ok "a role whose attributes cannot be read fails the hook" "$status" 1
-contains "  after the other steps" "$statements" "PASSWORD NULL"
+REFUSE="FROM pg_roles"
+fails_at_the_end "attributes that cannot be read" "could not read what to repair in the postgres database"
 
-ROLSUPER=t HAS_PASSWORD=t REFUSE=NOSUPERUSER
-bootstrap
-ok "a role that stays superuser fails the hook" "$status" 1
-contains "  and is named" "$log" "ERROR: could not revoke SUPERUSER from the immich role"
-contains "  after the other steps" "$statements" "PASSWORD NULL"
+NOSUPERUSER='ALTER ROLE immich NOSUPERUSER' REFUSE="immich NOSUPERUSER"
+fails_at_the_end "a role that stays superuser" "the postgres database refused: ALTER ROLE immich NOSUPERUSER"
 
-HAS_PASSWORD=t REFUSE=pg_available_extensions
-bootstrap
-ok "extensions that cannot be read fail the hook" "$status" 1
-contains "  after the other steps" "$statements" "PASSWORD NULL"
+REFUSE="FROM pg_extension"
+fails_at_the_end "extensions that cannot be read" "could not read what to repair in the immich database"
 
-HAS_PASSWORD=t REFUSE="EXTENSION vector" EXTENSIONS="ALTER EXTENSION vector UPDATE
+REFUSE="EXTENSION vector" EXTENSIONS="ALTER EXTENSION vector UPDATE
 CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE"
-bootstrap
-ok "an extension that cannot be updated fails the hook" "$status" 1
-contains "  and is named" "$log" "ERROR: the immich database refused: ALTER EXTENSION vector UPDATE"
-contains "  after the other extensions" "$statements" "EXTENSION IF NOT EXISTS earthdistance"
-contains "  and the other steps" "$statements" "PASSWORD NULL"
+fails_at_the_end "an extension that cannot be updated" "the immich database refused: ALTER EXTENSION vector UPDATE"
+contains "  and the other extensions are handled" "$statements" "IF NOT EXISTS earthdistance"
 
-HAS_PASSWORD=t REFUSE="PASSWORD NULL"
-bootstrap
-ok "a superuser that keeps its password fails the hook" "$status" 1
+NO_PASSWORD='ALTER ROLE postgres PASSWORD NULL' REFUSE="postgres PASSWORD NULL"
+fails "a superuser that keeps its password" "the postgres database refused: ALTER ROLE postgres PASSWORD NULL"
 
 finish

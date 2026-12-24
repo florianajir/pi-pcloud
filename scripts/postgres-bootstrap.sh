@@ -32,9 +32,8 @@
 #
 # Being a post-start hook, this races immich-server's own boot rather than
 # preceding it: `compose up -d` returns once immich-server has *started*, not
-# once it is healthy. The hook is one psql round-trip against a database Immich
-# spends far longer migrating, so it normally wins — and when it does not,
-# `restart: unless-stopped` costs one immich-server restart, not an outage.
+# once it is healthy. Losing costs one immich-server restart
+# (`restart: unless-stopped`), not an outage.
 
 set -eu
 
@@ -50,7 +49,7 @@ fi
 
 failed=0
 
-# Logs what could not be repaired, and has the hook fail once every step has run.
+# Logs what could not be repaired, and has the hook fail at the end.
 refused() {
     log_error "$@"
     failed=1
@@ -87,10 +86,9 @@ superuser_extensions() {
 # or `rotate-secret.sh postgres-roles`, and re-asserting it would undo a
 # rotation. A new role gets what its service reads: PASSWORD, or its own file.
 
-# The SQL init-databases.sh runs for one service, minus its ELSE ALTER branch.
-# Heredoc on stdin, never argv: the host's process table is world-readable. No DO
-# block, and no failed statement in the server log: either would quote the
-# password when the role is refused.
+# What init-databases.sh does for one service, never altering a role. On stdin,
+# as the process table is world-readable. No DO block, no failed statement in the
+# server log: either would quote the password of a role that is refused.
 create_role_and_database() {
     service="$1"
     password_sql="$2"
@@ -104,13 +102,14 @@ SELECT 'CREATE DATABASE "$service"'
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '$service')
 \gexec
 GRANT ALL PRIVILEGES ON DATABASE "$service" TO "$service";
-ALTER DATABASE "$service" OWNER TO "$service";
 
 \connect "$service"
 GRANT ALL ON SCHEMA public TO "$service";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO "$service";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO "$service";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO "$service";
+-- Last: ensure_service_roles takes a database its role owns for complete.
+ALTER DATABASE "$service" OWNER TO "$service";
 EOF
 }
 
@@ -127,8 +126,7 @@ ensure_service_roles() {
     # more than the query, and this runs on every boot. The databases their role
     # owns, so a creation that stopped halfway is found and finished too.
     existing="$(psql_postgres -c \
-        "SELECT datname FROM pg_database JOIN pg_roles ON pg_roles.oid = datdba
-         WHERE rolname = datname;")" \
+        "SELECT datname FROM pg_database WHERE datname = pg_get_userbyid(datdba);")" \
         || die "could not list the roles and databases of this cluster; nothing was checked"
 
     missing=""
@@ -158,73 +156,22 @@ ensure_service_roles() {
             refused "no password to create the $service role with; it stays missing"
             continue
         fi
-        if ! create_role_and_database "$service" "$(sql_escape "$password")" >/dev/null; then
+        if create_role_and_database "$service" "$(sql_escape "$password")"; then
+            log "$service: set up its role and database, which this cluster lacked or had half created"
+        else
             refused "could not create the $service role and database"
-            continue
         fi
-        log "$service: set up its role and database, which this cluster lacked or had half created"
     done
 }
 
-# --- A role whose extensions postgres creates must not be a superuser ---
+# --- What the superuser alone can repair ---
 
-ensure_not_superuser() {
-    is_super="$(psql_postgres -c \
-        "SELECT rolsuper FROM pg_roles WHERE rolname = '$1';")" \
-        || { refused "could not read whether the $1 role is a superuser"; return 0; }
-
-    [ "$is_super" = t ] || return 0
-    if psql_postgres -c "ALTER ROLE \"$1\" WITH NOSUPERUSER;"; then
-        log "revoked SUPERUSER from the $1 role (restored or pre-migration cluster)"
-    else
-        refused "could not revoke SUPERUSER from the $1 role"
-    fi
-}
-
-# --- The superuser must have no password ---
-#
-# With one, every container holding PASSWORD could log in as postgres over TCP.
-ensure_superuser_without_password() {
-    has_password="$(psql_postgres -c \
-        "SELECT rolpassword IS NOT NULL FROM pg_authid WHERE rolname = 'postgres';")" \
-        || { refused "could not read whether the postgres superuser has a password"; return 0; }
-
-    case "$has_password" in
-        f) log_debug "the postgres superuser has no password" ;;
-        t)
-            if psql_postgres -c 'ALTER ROLE postgres WITH PASSWORD NULL;'; then
-                log "removed the postgres superuser's password: TCP logins as postgres are refused"
-            else
-                refused "could not remove the postgres superuser's password"
-            fi
-            ;;
-        *) refused "unexpected answer '$has_password' about the postgres superuser's password" ;;
-    esac
-}
-
-# --- A database's extensions must match the image ---
-
-# The statements that would bring a database's extensions to the versions the
-# image ships, and create those of init-databases.sh it lacks: without them, a
-# first migration fails on "permission denied to create extension". By oid, as an
-# update can need its dependencies updated first (vchord requires vector) and
-# Postgres creates those before the extension that requires them.
-# Usage: extension_statements <database> <extension>[,<extension>]
-extension_statements() {
-    psql_on "$1" -c "
-        SELECT format('ALTER EXTENSION %I UPDATE', extname)
-        FROM pg_extension JOIN pg_available_extensions ON name = extname
-        WHERE installed_version <> default_version
-        ORDER BY pg_extension.oid;" -c "
-        SELECT format('CREATE EXTENSION IF NOT EXISTS %I CASCADE', wanted)
-        FROM unnest('{$2}'::name[]) AS wanted
-        WHERE wanted NOT IN (SELECT extname FROM pg_extension);"
-}
-
-# Usage: ensure_extensions <database> <extension>[,<extension>]
-ensure_extensions() {
-    statements="$(extension_statements "$1" "$2")" \
-        || { refused "could not read the extensions of the $1 database"; return 0; }
+# Runs in <database> each statement the queries answer: Postgres itself says
+# what is to be repaired. Never one holding a password, as they are logged.
+# Usage: repair <database> -c <query> [-c <query>]
+repair() {
+    statements="$(psql_on "$@")" \
+        || { refused "could not read what to repair in the $1 database"; return 0; }
 
     # Not piped into the loop, whose `failed` would be lost with the subshell.
     # /dev/null, or `docker exec -i` would read the statements left.
@@ -238,6 +185,37 @@ ensure_extensions() {
     done <<EOF
 $statements
 EOF
+}
+
+# A role whose extensions postgres creates needs no SUPERUSER, and must not keep
+# one from a restored cluster.
+# Usage: ensure_not_superuser <role>
+ensure_not_superuser() {
+    repair postgres -c "
+        SELECT format('ALTER ROLE %I NOSUPERUSER', rolname)
+        FROM pg_roles WHERE rolname = '$1' AND rolsuper;"
+}
+
+# The image's versions, then the extensions still missing, without which a first
+# migration fails on "permission denied to create extension". By oid: Postgres
+# creates a dependency (vector) before the extension that requires it (vchord).
+# Usage: ensure_extensions <database> <extension>[,<extension>]
+ensure_extensions() {
+    repair "$1" -c "
+        SELECT format('ALTER EXTENSION %I UPDATE', extname)
+        FROM pg_extension JOIN pg_available_extensions ON name = extname
+        WHERE installed_version <> default_version
+        ORDER BY pg_extension.oid;" -c "
+        SELECT format('CREATE EXTENSION IF NOT EXISTS %I CASCADE', wanted)
+        FROM unnest('{$2}'::name[]) AS wanted
+        WHERE wanted NOT IN (SELECT extname FROM pg_extension);"
+}
+
+# With one, every container holding PASSWORD could log in as postgres over TCP.
+ensure_superuser_without_password() {
+    repair postgres -c "
+        SELECT format('ALTER ROLE %I PASSWORD NULL', rolname)
+        FROM pg_authid WHERE rolname = 'postgres' AND rolpassword IS NOT NULL;"
 }
 
 ensure_service_roles
