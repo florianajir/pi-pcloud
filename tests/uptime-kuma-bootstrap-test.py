@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """scripts/uptime-kuma-bootstrap.py: which compose service each container is
 filed under (a container it cannot place gets no monitor), which login path it
-takes on the events Uptime Kuma announces, and that it fails, once every other
-step has run, when Uptime Kuma refuses one."""
+takes on the events Uptime Kuma announces, what a monitor takes from its group,
+which service pauses it, that a second run changes none, and that it fails, once
+every other step has run, when Uptime Kuma refuses one."""
 
 import os
 import sys
@@ -148,6 +149,7 @@ class FakeKuma(bootstrap.UptimeKumaBootstrap):
         super().__init__("http://kuma.invalid")
         self.refuses, self.answer, self.monitors_before = refuses, answer, monitors
         self.calls = []
+        self.added = {}
 
     def connect(self):
         self.sio.handlers["loginRequired"]()
@@ -170,7 +172,10 @@ class FakeKuma(bootstrap.UptimeKumaBootstrap):
             if isinstance(self.answer, Exception):
                 raise self.answer
             return self.answer
-        return {"ok": True, "id": 1, "monitorID": name, "data": dict(GENERAL)}
+        if event == "add":
+            self.added[name] = args[0]
+        # A name for an id, so that a payload says which group and which tier it points to.
+        return {"ok": True, "id": name or 1, "monitorID": name, "data": dict(GENERAL)}
 
 
 SETTINGS = ("disableAuth", "keepDataPeriodDays")
@@ -185,8 +190,8 @@ services:
 """
 
 
-def run_main(refuses=None, answer=REFUSAL, monitors=(), compose=KUMA_COMPOSE, resolver="192.0.2.53", **variables):
-    """main() against a FakeKuma: (exit status, its log, the calls it made)."""
+def run_kuma(refuses=None, answer=REFUSAL, monitors=(), compose=KUMA_COMPOSE, resolver="192.0.2.53", **variables):
+    """main() against a FakeKuma: (exit status, its log, that Uptime Kuma)."""
     kuma = FakeKuma(refuses, answer, monitors)
     bootstrap.UptimeKumaBootstrap = lambda _: kuma
     bootstrap.resolve_container_ip = lambda _: resolver
@@ -201,7 +206,71 @@ def run_main(refuses=None, answer=REFUSAL, monitors=(), compose=KUMA_COMPOSE, re
             "ENABLED_SERVICES": "traefik,authelia,pihole,gluetun,system-tools,kavita", **variables,
         })  # fmt: skip
         status, logged = exit_and_stderr(bootstrap.main)
+    return status, logged, kuma
+
+
+def run_main(*args, **kwargs):
+    """run_kuma, for the calls made: (exit status, its log, the calls)."""
+    status, logged, kuma = run_kuma(*args, **kwargs)
     return status, logged, kuma.calls
+
+
+SELDOM = {"retry": 3600, "maxretries": 1, "resend": 0}
+# (monitor, its group, the service that owns it, the timing it sets itself, the tier it alerts)
+MEMBERS = [
+    ("traefik", "Core", "traefik", {}, "ntfy-critical"),
+    ("route auth", "External Chain", "authelia", {}, "ntfy-high"),
+    ("route qbittorrent", "Media & Downloads", "qbittorrent", {}, None),
+    ("TLS certificate", "External Chain", "traefik", {"interval": 86400, **SELDOM}, "ntfy-high"),
+    ("internet", "Internet", None, {"maxretries": 0}, None),
+    ("dns resolution", "Internet", "pihole", {}, None),
+    ("vpn public ip", "Internet", "gluetun", {}, None),
+    ("backup freshness", "Personal Data", "system-tools", {"interval": 3600, **SELDOM}, "ntfy"),
+]
+
+
+def check_members():
+    added = run_kuma()[2].added
+    for name, group, _, own, tier in MEMBERS:
+        monitor, timing = added[name], {**bootstrap.GROUPS_BY_NAME[group], **own}
+        found = [monitor[key] for key in ("parent", "interval", "retryInterval", "maxretries", "resendInterval")]
+        wanted = [group, *(timing[key] for key in ("interval", "retry", "maxretries", "resend"))]
+        check(found == wanted, f"{name} takes its group's parent and timing, but its own: {found}, not {wanted}")
+        alerts = monitor["notificationIDList"]
+        check(alerts == ({tier: True} if tier else {}), f"{name} alerts {alerts}, not {tier}")
+    alerts = added["Internet"]["notificationIDList"]
+    check(alerts == {"ntfy-high": True}, f"a group whose monitors stay silent alerts for them: {alerts}")
+
+
+def check_pauses():
+    """A monitor paused with the wrong service alerts nobody while its own runs."""
+    owners = {service for _, _, service, *_ in MEMBERS if service}
+    for disabled in (None, *sorted(owners)):
+        calls = run_main(ENABLED_SERVICES=",".join(owners - {disabled}))[2]
+        paused = [name for name, *_ in MEMBERS if f"pauseMonitor {name}" in calls]
+        wanted = [name for name, _, service, *_ in MEMBERS if service and service == disabled]
+        check(paused == wanted, f"{disabled or 'no owner'} disabled pauses {paused}, not {wanted}")
+    paused = [call for call in run_main(ENABLED_SERVICES="")[2] if call.startswith("pause")]
+    check(not paused, f"an unknown list of services pauses none: {paused}")
+
+
+def check_second_run():
+    """An edit restarts a monitor, so an instance that is up to date must get none."""
+    first = run_kuma()[2]
+    left = {
+        name: {**monitor, "id": name, "active": f"pauseMonitor {name}" not in first.calls}
+        for name, monitor in first.added.items()
+    }
+    for why, name, changed, wanted in (
+        ("nothing to change", "kavita", {}, []),
+        ("a field that drifted", "kavita", {"interval": 1}, ["editMonitor kavita"]),
+        ("a pause by hand", "kavita", {"active": False}, ["resumeMonitor kavita"]),
+        ("a pause by hand, on a monitor no service owns", "internet", {"active": False}, []),
+    ):
+        known = {**left, name: {**left[name], **changed}}
+        calls = run_main(monitors=known.values())[2]
+        written = [call for call in calls if call.startswith(("add ", "edit", "pause", "resume"))]
+        check(written == wanted, f"a second run, {why}: {written}, not {wanted}")
 
 
 # (call refused, what the error names, calls that are then left out)
@@ -209,13 +278,13 @@ REFUSALS = [
     ("setSettings disableAuth", "Failed to set disableAuth", []),
     ("setSettings keepDataPeriodDays", "Failed to set keepDataPeriodDays, checkUpdate", []),
     ("addNotification ntfy-critical", "notification 'ntfy-critical'", []),
-    ("add traefik", "monitor for pi-traefik", []),
-    ("add route auth", "route monitor for auth", []),
-    ("add TLS certificate", "TLS certificate monitor", []),
-    ("add internet", "internet monitor", []),
-    ("add dns resolution", "DNS monitor", []),
-    ("add vpn public ip", "VPN monitor", []),
-    ("add backup freshness", "backup freshness monitor", []),
+    ("add traefik", "monitor 'traefik'", []),
+    ("add route auth", "monitor 'route auth'", []),
+    ("add TLS certificate", "monitor 'TLS certificate'", []),
+    ("add internet", "monitor 'internet'", []),
+    ("add dns resolution", "monitor 'dns resolution'", []),
+    ("add vpn public ip", "monitor 'vpn public ip'", []),
+    ("add backup freshness", "monitor 'backup freshness'", []),
     ("addStatusPage", "Homepage status page", ["saveStatusPage"]),
     ("saveStatusPage", "Homepage status page", []),
 ]
@@ -250,7 +319,7 @@ def check_refusals():
 
     known = [{"id": 7, "name": "kavita", "active": True}]
     for refuses, named, variables in (
-        ("editMonitor kavita", "monitor for pi-kavita", {}),
+        ("editMonitor kavita", "Failed to ensure monitor 'kavita'", {}),
         ("pauseMonitor 7", "Failed to pause monitor 'kavita'", {"ENABLED_SERVICES": "traefik"}),
     ):
         status, logged, calls = run_main(refuses, monitors=known, **variables)
@@ -282,6 +351,9 @@ def main():
     check_container_services_of_the_stack()
     check_login_wait()
     check_login_paths()
+    check_members()
+    check_pauses()
+    check_second_run()
     check_refusals()
     check_what_is_missing()
     finish()
