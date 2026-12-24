@@ -100,6 +100,11 @@ none "every stack name in extra_hosts is pinned to Traefik on a shared network" 
 # internet connection and a router that hairpins.
 none "every OIDC client reaches Authelia's name through Traefik's alias" ISSUER
 
+# Traefik loads a container's labels only once it is healthy, which is also when
+# Compose starts the OIDC clients. Those that ask for Authelia's settings at
+# startup got a 404 and exited, and `up --wait` failed CI on it.
+none "Authelia's route does not wait for Authelia's health" PORTAL
+
 # A config tree or a script the naming convention does not cover is answered by
 # changed-services.sh with ALL - a full-stack down/up on every `make update`
 # that touches it. Correct, and exactly the cost the targeted recreate exists to
@@ -310,6 +315,9 @@ issuer_out="$(printf '%s' '{"services": {
 ok "an OIDC client off the alias's networks, or that no service answers to, is reported" "$issuer_out" \
     "ISSUER dockhand joins no network where Traefik has the alias auth.pi.lan, so Docker's resolver may answer with the WAN address: add the alias to one they share
 ISSUER kavita is a client of Authelia but no service: name its service in OIDC_CLIENT_SERVICE"
+
+catches "Authelia's route declared on its own container" PORTAL '{"services": {"authelia": {"image": "x:1",
+  "labels": {"traefik.enable": "true", "traefik.http.routers.authelia.rule": "Host(`auth.pi.lan`)"}}}}'
 
 catches "a rendering that came back nearly empty" FLOOR '{"services": {"lonely": {"image": "x:1"}}}'
 

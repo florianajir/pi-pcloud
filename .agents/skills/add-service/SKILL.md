@@ -166,7 +166,8 @@ render, and never build a custom image for it.
      `wait_for_http_endpoint`, and wired as in step 10.
 4. On `frontend`, `auth.<HOST_NAME>` already resolves to Traefik. A service kept off
    it needs the same alias on Traefik's entry for its own network, in
-   `compose/compose-core.yaml`.
+   `compose/compose-core.yaml`. One that reads Authelia's discovery document at
+   startup waits for both `authelia` and `traefik` to be healthy.
 
 ## 4. Postgres
 

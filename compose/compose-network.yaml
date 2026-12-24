@@ -176,7 +176,11 @@ services:
       - ./config/headscale:/etc/headscale:ro
       - headscale_data:/var/lib/headscale
     depends_on:
+      # Both healthy: it fetches the OIDC discovery document at startup and
+      # exits when that fails, and the issuer resolves through Traefik.
       authelia:
+        condition: service_healthy
+      traefik:
         condition: service_healthy
     tmpfs:
       - /var/run/headscale

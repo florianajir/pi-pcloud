@@ -64,6 +64,8 @@ IPv6 timing out from **outside** while IPv4 works is the router's IPv6 firewall:
 
 **A service returns Traefik's generic 404.** Its router is not loaded: the service is disabled (`make services`), its container is stopped or unhealthy, or a label names a middleware that does not exist — `make smoke` names the router. qBittorrent's and Kapowarr's routes all vanish at once when **gluetun** is unhealthy, since they share its network namespace: `docker compose ps gluetun`, then `docker compose logs gluetun`.
 
+**Every service behind Authelia returns 500, and `auth.<HOST_NAME>` 502.** Authelia is stopped or still starting: `docker compose ps authelia`, then `docker compose logs authelia`.
+
 **Nextcloud returns 502.** Its PHP workers are segfaulting (`docker logs pi-nextcloud | grep 'Segmentation fault'`), and `docker restart pi-nextcloud` clears it. `config/nextcloud/zz-opcache-jit.ini` turns the opcache JIT off to prevent this; `docker exec pi-nextcloud php -i | grep '^opcache.jit =>'` should report `disable`.
 
 **Nothing resolves from outside.** `ddns-updater` publishes the public records: `nslookup auth.<HOST_NAME> 1.1.1.1` should return your public IP. If it does not, read `docker compose logs ddns-updater` (`CLOUDFLARE_ZONE_ID`, the token's rights). If it does, check that the router forwards `443`, then `docker compose logs traefik`.
