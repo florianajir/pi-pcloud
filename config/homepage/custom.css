@@ -1,0 +1,13 @@
+/* The "(disabled)" tiles of services.yaml. Homepage calls a container it cannot find "not found";
+   a service that fails still has one, and keeps its own tile. */
+.service[data-name$="(disabled)"] {
+  display: none;
+}
+.service[data-name$="(disabled)"]:has(.docker-status-not-found) {
+  display: list-item;
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+.service[data-name$="(disabled)"] .service-tags {
+  display: none;
+}

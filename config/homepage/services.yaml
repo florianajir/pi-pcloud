@@ -1,3 +1,76 @@
 ---
-# For configuration options and examples, please see:
-# https://gethomepage.dev/configs/services/
+# What Homepage shows of a disabled service: an optional service's own tile comes
+# from its container's labels, and goes with it. custom.css shows these only while
+# the container does not exist.
+#
+# - The groups are those of settings.yaml's layout, empty ones included: Homepage
+#   takes their nesting and order from here first.
+# - The names end in "(disabled)" because Homepage looks a widget up here, by group
+#   and name, before it reads the labels: a tile named as the real one breaks its
+#   widget.
+#
+# tests/compose-invariants.py (TILE) compares both with the labels and the layout, and
+# prints the line to add.
+# yamllint disable rule:line-length
+- Services:
+    - AI & Automation:
+        - AI:
+            - Agentgateway (disabled): {icon: agentgateway.png, description: "LLM and MCP gateway", server: my-docker, container: pi-agentgateway}
+            - llama.cpp (disabled): {icon: mdi-brain, description: "Local language model engine", server: my-docker, container: pi-llama-cpp}
+            - Open WebUI (disabled): {icon: open-webui.png, description: "AI chat interface", server: my-docker, container: pi-open-webui}
+            - Parakeet (disabled): {icon: mdi-microphone-message, description: "Speech-to-text engine", server: my-docker, container: pi-parakeet}
+            - Piper (disabled): {icon: mdi-text-to-speech, description: "Text-to-speech engine", server: my-docker, container: pi-piper}
+            - System Tools (disabled): {icon: mdi-tools, description: "Host status tools for the local AI", server: my-docker, container: pi-system-tools}
+        - Automation:
+            - n8n (disabled): {icon: n8n.png, description: "Workflow automation", server: my-docker, container: pi-n8n}
+    - Half:
+        - Storage:
+            - Forgejo (disabled): {icon: forgejo.png, description: "Self-hosted git forge", server: my-docker, container: pi-forgejo}
+            - Immich (disabled): {icon: immich.png, description: "Photo and video library", server: my-docker, container: pi-immich}
+            - Nextcloud (disabled): {icon: nextcloud.png, description: "File sync and collaboration", server: my-docker, container: pi-nextcloud}
+            - Paperless-ngx (disabled): {icon: paperless-ngx.png, description: "Scanned documents, OCR and full-text search", server: my-docker, container: pi-paperless}
+        - Books:
+            - Audiobookshelf (disabled): {icon: audiobookshelf.png, description: "Audiobook library and player", server: my-docker, container: pi-audiobookshelf}
+            - Kavita (disabled): {icon: kavita.png, description: "Comic, manga and ebook reader", server: my-docker, container: pi-kavita}
+        - Music:
+            - digarr (disabled): {icon: mdi-music-note-plus, description: "Artist and album suggestions, sent to Lidarr once approved", server: my-docker, container: pi-digarr}
+            - Navidrome (disabled): {icon: navidrome.png, description: "Music streaming, web player and Subsonic apps", server: my-docker, container: pi-navidrome}
+            - Trackhop (disabled): {icon: mdi-playlist-music, description: "Daily sync of streaming playlists into Navidrome", server: my-docker, container: pi-trackhop}
+            - yubal (disabled): {icon: mdi-youtube, description: "Daily download of YouTube Music playlists into Navidrome", server: my-docker, container: pi-yubal}
+        - Notes:
+            - Trilium (disabled): {icon: trilium.png, description: "Personal knowledge base and notes", server: my-docker, container: pi-trilium}
+        - Communication:
+            - Assistant (disabled): {icon: mdi-robot-outline, description: "Family assistant, @assistant in the chat", server: my-docker, container: pi-openclaw}
+            - Chat (disabled): {icon: element.png, description: "Family chat (Matrix)", server: my-docker, container: pi-tuwunel}
+        - News:
+            - changedetection.io (disabled): {icon: changedetection.png, description: "Web page change monitoring and alerts", server: my-docker, container: pi-changedetection}
+            - FreshRSS (disabled): {icon: freshrss.png, description: "RSS and Atom feed reader", server: my-docker, container: pi-freshrss}
+            - SearXNG (disabled): {icon: searxng.png, description: "Private metasearch engine", server: my-docker, container: pi-searxng}
+        - Download:
+            - Kapowarr (disabled): {icon: kapowarr.png, description: "Automated comic downloader", server: my-docker, container: pi-kapowarr}
+            - Lidarr (disabled): {icon: lidarr.png, description: "Music downloader, follows artists' new releases", server: my-docker, container: pi-lidarr}
+            - Prowlarr (disabled): {icon: prowlarr.png, description: "Torrent search aggregator", server: my-docker, container: pi-prowlarr}
+            - qBittorrent (disabled): {icon: qbittorrent.png, description: "Torrent client (VPN protected)", server: my-docker, container: pi-qbittorrent}
+            - Shelfmark (disabled): {icon: shelfmark.png, description: "Book and audiobook search", server: my-docker, container: pi-shelfmark}
+        - Security:
+            - Maigret (disabled): {icon: mdi-account-search, description: "Accounts a username holds across thousands of sites", server: my-docker, container: pi-maigret}
+            - Vaultwarden (disabled): {icon: vaultwarden.png, description: "Bitwarden-compatible password manager", server: my-docker, container: pi-vaultwarden}
+        - Video:
+            - AIOMetadata (disabled): {icon: stremio.png, description: "Catalogs and metadata addon for Stremio", server: my-docker, container: pi-aiometadata}
+            - AIOStreams (disabled): {icon: stremio.png, description: "Stream aggregator and filtering for Stremio", server: my-docker, container: pi-aiostreams}
+            - StremThru (disabled): {icon: stremio.png, description: "Reorder and edit the Stremio addon collection", server: my-docker, container: pi-stremthru}
+- Administration:
+    - Notifications: []
+    - Backup & Recovery: []
+    - Monitoring:
+        - Beszel (disabled): {icon: beszel.png, description: "Server resource monitoring", server: my-docker, container: pi-beszel}
+        - Dockhand (disabled): {icon: docker.png, description: "Docker container management", server: my-docker, container: pi-dockhand}
+        - Grafana (disabled): {icon: grafana.png, description: "Metric dashboards and visualisation", server: my-docker, container: pi-grafana}
+        - Prometheus (disabled): {icon: prometheus.png, description: "Metrics collection and storage", server: my-docker, container: pi-prometheus}
+        - Uptime Kuma (disabled): {icon: uptime-kuma.png, description: "Service uptime monitoring", server: my-docker, container: pi-uptime-kuma}
+    - Network:
+        - Headplane (disabled): {icon: headscale.png, description: "Web admin interface for Headscale", server: my-docker, container: pi-headplane}
+    - Authentication: []
+    - Privacy:
+        - Gluetun (disabled): {icon: gluetun.png, description: "VPN tunnel for downloads and streaming", server: my-docker, container: pi-gluetun}
+    - Dashboard: []

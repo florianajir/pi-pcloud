@@ -297,6 +297,10 @@ def project(service):
             if key.startswith("traefik.")
         },
         "homepage_label_keys": sorted(key for key in labels_of(service) if key.startswith("homepage.")),
+        # The text a tile shows, none of its widget's settings.
+        "homepage_tile": {
+            key: labels_of(service).get(f"homepage.{key}") for key in ("group", "name", "icon", "description")
+        },
         "reconfigure_on": (labels_of(service).get("pi-pcloud.reconfigure-on") or "").split(),
         # Names, never values: what the systemd gates are checked against.
         "profiles": sorted(service.get("profiles") or []),
@@ -777,6 +781,57 @@ def homepage_secret_vars(service):
         if match:
             names.add(match.group(1))
     return names
+
+
+def nested_groups(text):
+    """The keys of an indented YAML block that hold other keys or list entries,
+    each as its path from the top, in file order: `layout:` in Homepage's
+    settings.yaml and the whole of its services.yaml, whose nesting must agree."""
+    paths, stack = [], []
+    for line in text.splitlines():
+        match = re.fullmatch(r"( *)(?:- )?([^:#]+):(?: \[\])?", line)
+        if not match:
+            continue
+        indent = len(match.group(1))
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        stack.append((indent, match.group(2)))
+        paths.append(tuple(name for _, name in stack))
+    return paths
+
+
+def disabled_tile_gaps(repo_dir, services):
+    """config/homepage/services.yaml against the labels and the layout it repeats.
+
+    Homepage nests and orders the groups by that file before settings.yaml, so
+    one that is missing or misplaced there moves on the dashboard, for the
+    enabled services too.
+    """
+    source = Path(repo_dir, "config/homepage/services.yaml").read_text()
+    layout = nested_groups(Path(repo_dir, "config/homepage/settings.yaml").read_text().partition("\nlayout:\n")[2])
+    # A top-level group with none inside holds bookmarks, not services.
+    parents = {path[0] for path in layout if len(path) > 1}
+    layout = [path for path in layout if path[0] in parents]
+    if nested_groups(source) != layout:
+        yield "services.yaml does not list the groups of settings.yaml's layout, in its order"
+
+    expected = set()
+    for service in services.values():
+        tile = service["homepage_tile"]
+        if service["profiles"] and tile["name"]:
+            expected.add((tile["group"], f"- {tile['name']} (disabled): {{icon: {tile['icon']}, "
+                          f"description: {json.dumps(tile['description'], ensure_ascii=False)}, "
+                          f"server: my-docker, container: {service['container_name']}}}"))
+    found, group = set(), None
+    for line in source.splitlines():
+        if match := re.fullmatch(r" *- ([^:#]+):(?: \[\])?", line):
+            group = match.group(1)
+        elif line.lstrip().startswith("- "):
+            found.add((group, line.strip()))
+    for name, line in sorted(expected - found):
+        yield f"services.yaml lacks, under {name}: {line}"
+    for name, line in sorted(found - expected):
+        yield f"services.yaml has, under {name}, a tile that matches no optional service: {line}"
 
 
 def recreate_exceptions(repo_dir):
@@ -1456,6 +1511,10 @@ def main():
         missing = sorted({"homepage.name", "homepage.group"} - keys)
         if keys and missing:
             report("DASHBOARD", f"{name} has homepage.* labels but no {' or '.join(missing)}")
+
+    if "homepage" in services:
+        for message in disabled_tile_gaps(repo_dir, services):
+            report("TILE", message)
 
     # Homepage reads each of these files on every render, so one that no run
     # creates is an ENOENT thrown out of the dashboard page - which is what an
