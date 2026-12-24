@@ -25,6 +25,14 @@ make logs       # follow every container
 
 **Everything that uses Redis fails at once, and `pi-redis` is healthy.** The shared password has drifted between Valkey and a consumer: Immich and Nextcloud log `NOAUTH Authentication required`, Authelia fails every protected route. `make check-secrets` confirms it (`redis-auth`), and `make rotate-secret TARGET=redis-auth` re-renders and propagates it. If `pi-redis` itself will not start and logs `can't open config file '/run/secrets/redis-auth.conf'`, its pre-start hook never ran: `sudo sh scripts/redis-pre-start.sh`.
 
+**Paperless-ngx never starts, and logs `bad marshal data` or `marshal data too short`.** A compiled file in its `paperless_pycache` volume is damaged, and outlives the container. Empty the volume; the next start fills it again.
+
+```bash
+docker compose stop paperless
+docker compose run --rm --no-deps --entrypoint find paperless /var/cache/pycache -mindepth 1 -delete
+docker compose start paperless
+```
+
 ## Access
 
 **A service returns 403.** The `lan` allowlist refused the source address: you are outside your LAN and tailnet, or the request hairpinned through the router and arrived from the WAN address. Traefik's access log names the refused address in `"ClientHost"`:

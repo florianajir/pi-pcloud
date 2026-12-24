@@ -47,10 +47,10 @@ RocksDB write-ahead logs carry that extension.
 Postgres cluster's files (the dumps replace them), Tuwunel's live database (its own
 backup is taken instead), the Pi's Tailscale node state, and volumes holding only caches
 or re-downloadable data: model weights, Prometheus and Grafana, Redis, SearXNG,
-StremThru. Dockhand's and ddns-updater's volumes are set again from `.env` and their
-start hooks. Secrets the start hooks generate (`*-secrets/` and `redis/` under
-`DATA_LOCATION`) are written again on the next start; for Vaultwarden, `/admin` then
-takes a new token.
+StremThru, Paperless-ngx's compiled code. Dockhand's and ddns-updater's volumes are set
+again from `.env` and their start hooks. Secrets the start hooks generate (`*-secrets/`
+and `redis/` under `DATA_LOCATION`) are written again on the next start; for
+Vaultwarden, `/admin` then takes a new token.
 
 **Configuration.** Set the `S3_*` and `BACKREST_*` variables
 ([Configuration](CONFIGURATION.md#backrest-restic-backups)). Without complete S3

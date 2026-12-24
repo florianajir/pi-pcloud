@@ -577,6 +577,10 @@ services:
       # Re-read from the `groups` claim at every sign-in. Other accounts start
       # with no permission: an admin grants them in Settings > Users & Groups.
       - PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP=admin
+      # The image compiles its Python code in each new container, before it
+      # serves anything (paperless-ngx/paperless-ngx#13819). In a volume, that is
+      # done once per version: tests/paperless-bytecode-contract.py.
+      - PYTHONPYCACHEPREFIX=/var/cache/pycache
     volumes:
       - ${DATA_LOCATION:-./data}/paperless/data:/usr/src/paperless/data
       - ${DATA_LOCATION:-./data}/paperless/media:/usr/src/paperless/media
@@ -584,6 +588,7 @@ services:
       # imported, then removed.
       - ${DATA_LOCATION:-./data}/paperless/consume:/usr/src/paperless/consume
       - ${DATA_LOCATION:-./data}/paperless-secrets:/run/secrets/paperless:ro
+      - paperless_pycache:/var/cache/pycache
     depends_on:
       postgres:
         condition: service_healthy
