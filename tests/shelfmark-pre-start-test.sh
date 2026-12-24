@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests for scripts/shelfmark-pre-start.sh: a missing ntfy token fails it, once
-# the rest of Shelfmark's environment is rendered. Runs in a scratch project
-# where neither Prowlarr nor qBittorrent is enabled. Run with `make test`.
+# the rest of Shelfmark's environment is rendered; a route that cannot be built
+# fails it too. Runs in a scratch project where neither Prowlarr nor qBittorrent
+# is enabled. Run with `make test`.
 set -eu
 
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -37,5 +38,13 @@ ok "a missing ntfy token fails the hook" "$rc" 1
 contains "  which the log names" "$(cat "$WORK/log")" "ERROR: NTFY_SHELFMARK_TOKEN not found"
 lacks "  the route is left out" "$rendered" "ADMIN_NOTIFICATION_ROUTES"
 contains "  and the rest is rendered" "$rendered" "EMAIL_SMTP_HOST=smtp.example"
+
+mkdir "$WORK/bin"
+printf '#!/bin/sh\nexit 1\n' >"$WORK/bin/jq"
+chmod +x "$WORK/bin/jq"
+PATH="$WORK/bin:$PATH"
+render 'NTFY_SHELFMARK_TOKEN=tk_1\nNTFY_SHELFMARK_TOPIC=downloads\n'
+ok "a route that cannot be built fails the hook" "$rc" 1
+contains "  which the log names" "$(cat "$WORK/log")" "ERROR: Failed to render"
 
 finish

@@ -223,7 +223,7 @@ docker compose logs nextcloud | grep -i mail
 curl -u "<ADMIN_USER>" -d "test alert" https://ntfy.<HOST_NAME>/monitoring
 ```
 
-A hook that fails because an `NTFY_…` password or token was not found has no credential to give its service. `make restart` generates the missing ones and runs the hooks again.
+A hook that fails because an `NTFY_…` password or token was not found has no credential to give its service. `make restart` generates the missing ones and runs the hooks again. A `make enable` or `make rotate-secret` that stopped on one changed nothing: run it again afterwards.
 
 **Authelia login alerts stopped.**
 
