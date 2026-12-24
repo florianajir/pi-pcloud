@@ -441,7 +441,7 @@ class UptimeKumaBootstrap:
         self.monitors = {}
         self.failed = False
 
-        # What ensure_member gives each monitor, filled by main() on the way.
+        # Filled by main(), before the monitors that need them.
         self.tier_ids = {}
         self.group_ids = {}
         self.enabled_services = None  # unknown
@@ -823,7 +823,7 @@ class UptimeKumaBootstrap:
         restarts a monitor that is already active), so this method never flips
         a paused monitor back on. Pause state is owned by
         reconcile_monitor_active, which runs after this and tracks
-        COMPOSE_PROFILES; monitors it does not manage (groups) keep whatever
+        COMPOSE_PROFILES; monitors it does not manage keep whatever
         the user set by hand.
         """
         existing = self.monitors.get(name)
@@ -847,10 +847,10 @@ class UptimeKumaBootstrap:
 
     def notification_for(self, group, attached_to):
         """The group's alert tier where its `notify` attaches it ("group" or "children"), nothing elsewhere."""
-        tier_id = self.tier_ids.get(group["tier"])
+        tier_id = self.tier_ids[group["tier"]]
         return {str(tier_id): True} if tier_id and group["notify"] == attached_to else {}
 
-    def ensure_group_monitor(self, name, parent_id, resend=0, notification=None):
+    def ensure_group_monitor(self, name, parent_id, resend, notification):
         """Ensure a group monitor exists, with the right parent and alert binding.
 
         Group monitors are checked often and with no retry of their own: their
@@ -865,7 +865,7 @@ class UptimeKumaBootstrap:
             "retryInterval": 60,
             "maxretries": 0,
             "resendInterval": resend,
-            "notificationIDList": notification or {},
+            "notificationIDList": notification,
         })
 
     def ensure_member(self, group_name, name, service, particular):
@@ -1122,19 +1122,15 @@ def status_page_matches(current, config, groups):
 
 
 def build_container_map():
-    """container name -> group definition, for every explicitly mapped container."""
-    mapping = {}
-    for group in GROUPS:
-        for container in group["containers"]:
-            mapping[container] = group
-    return mapping
+    """container name -> group name, for every explicitly mapped container."""
+    return {container: group["name"] for group in GROUPS for container in group["containers"]}
 
 
 def fallback_group():
     for group in GROUPS:
         if group.get("fallback"):
-            return group
-    return GROUPS[-1]
+            return group["name"]
+    return GROUPS[-1]["name"]
 
 
 def main():
@@ -1195,7 +1191,7 @@ def main():
         # already alerts, and a nested group would otherwise fire a third,
         # redundant push for the same outage.
         with api.step(f"ensure group '{ROOT_GROUP}'", required=True):
-            root_id = api.ensure_group_monitor(ROOT_GROUP, None)
+            root_id = api.ensure_group_monitor(ROOT_GROUP, None, resend=0, notification={})
 
         for group in GROUPS:
             with api.step(f"ensure group '{group['name']}'", required=True):
@@ -1225,12 +1221,12 @@ def main():
         for container_name, service in container_services.items():
             if container_name == "pi-uptime-kuma":
                 continue
-            group = container_map.get(container_name)
-            if group is None:
-                group = default_group
+            group_name = container_map.get(container_name)
+            if group_name is None:
+                group_name = default_group
                 log_warn(f"{container_name} is not mapped to a group, "
-                    f"falling back to '{group['name']}'")
-            api.ensure_container_monitor(container_name, service, group["name"], docker_host_id)
+                    f"falling back to '{group_name}'")
+            api.ensure_container_monitor(container_name, service, group_name, docker_host_id)
 
         # End-to-end checks: what a docker monitor cannot see
         # uptime-kuma-bootstrap.sh resolves HOST_NAME from .env and passes it
