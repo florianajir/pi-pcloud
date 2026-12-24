@@ -144,14 +144,10 @@ def check_login_paths():
 class FakeKuma(bootstrap.UptimeKumaBootstrap):
     """An Uptime Kuma with auth on, which takes every call but the one named `refuses`."""
 
-    monitors_before = ()
-    refuses = None
-    answer = None
-
-    def __init__(self, url):
-        super().__init__(url)
+    def __init__(self, refuses, answer, monitors):
+        super().__init__("http://kuma.invalid")
+        self.refuses, self.answer, self.monitors_before = refuses, answer, monitors
         self.calls = []
-        FakeKuma.last = self
 
     def connect(self):
         self.sio.handlers["loginRequired"]()
@@ -161,14 +157,13 @@ class FakeKuma(bootstrap.UptimeKumaBootstrap):
         return None
 
     def _call(self, event, *args, timeout=None):
-        name = {
-            "setSettings": lambda: next(key for key in SETTINGS if args[0].get(key) != GENERAL.get(key)),
-            "addNotification": lambda: args[0]["name"],
-            "add": lambda: args[0]["name"],
-            "editMonitor": lambda: args[0]["name"],
-            "pauseMonitor": lambda: args[0],
-            "resumeMonitor": lambda: args[0],
-        }.get(event, str)()
+        name = ""
+        if event == "setSettings":
+            name = next(key for key in SETTINGS if args[0].get(key) != GENERAL.get(key))
+        elif event in ("addNotification", "add", "editMonitor"):
+            name = args[0]["name"]
+        elif event in ("pauseMonitor", "resumeMonitor"):
+            name = args[0]
         call = f"{event} {name}".strip()
         self.calls.append(call)
         if call == self.refuses:
@@ -178,7 +173,7 @@ class FakeKuma(bootstrap.UptimeKumaBootstrap):
         return {"ok": True, "id": 1, "monitorID": name, "data": dict(GENERAL)}
 
 
-SETTINGS = ("disableAuth", "keepDataPeriodDays", "checkUpdate")
+SETTINGS = ("disableAuth", "keepDataPeriodDays")
 GENERAL = {"entryPage": "dashboard"}
 REFUSAL = {"ok": False, "msg": "refused by Kuma"}
 KUMA_COMPOSE = """\
@@ -192,8 +187,8 @@ services:
 
 def run_main(refuses=None, answer=REFUSAL, monitors=(), compose=KUMA_COMPOSE, resolver="192.0.2.53", **variables):
     """main() against a FakeKuma: (exit status, its log, the calls it made)."""
-    FakeKuma.refuses, FakeKuma.answer, FakeKuma.monitors_before = refuses, answer, monitors
-    bootstrap.UptimeKumaBootstrap = FakeKuma
+    kuma = FakeKuma(refuses, answer, monitors)
+    bootstrap.UptimeKumaBootstrap = lambda _: kuma
     bootstrap.resolve_container_ip = lambda _: resolver
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp)
@@ -206,14 +201,13 @@ def run_main(refuses=None, answer=REFUSAL, monitors=(), compose=KUMA_COMPOSE, re
             "ENABLED_SERVICES": "traefik,authelia,pihole,gluetun,system-tools,kavita", **variables,
         })  # fmt: skip
         status, logged = exit_and_stderr(bootstrap.main)
-    return status, logged, FakeKuma.last.calls
+    return status, logged, kuma.calls
 
 
 # (call refused, what the error names, calls that are then left out)
 REFUSALS = [
     ("setSettings disableAuth", "Failed to set disableAuth", []),
-    ("setSettings keepDataPeriodDays", "Failed to set keepDataPeriodDays", []),
-    ("setSettings checkUpdate", "Failed to set checkUpdate", []),
+    ("setSettings keepDataPeriodDays", "Failed to set keepDataPeriodDays, checkUpdate", []),
     ("addNotification ntfy-critical", "notification 'ntfy-critical'", []),
     ("add traefik", "monitor for pi-traefik", []),
     ("add route auth", "route monitor for auth", []),
@@ -239,6 +233,15 @@ def check_refusals():
             check(len(errors) == 1 and named in errors[0], f"  with one error, which names it: {errors}")
             wanted = [call for call in every_call if call not in left_out]
             check(calls == wanted, f"  once the other steps have run: {sorted(set(wanted) ^ set(calls))}")
+
+    for refuses, named in (
+        ("addDockerHost", "Failed to save the Docker host"),
+        ("add pi-pcloud", "Failed to ensure group 'pi-pcloud'"),
+        ("add Core", "Failed to ensure group 'Core'"),
+    ):
+        status, logged, calls = run_main(refuses)
+        check(status == 1 and named in logged, f"{refuses}, refused: exit {status}, {logged}")
+        check(calls[-1] == refuses, f"  and stops there, since the monitors need it: {calls[-1]}")
 
     status, logged, calls = run_main("getSettings")
     check(status == 1 and "Failed to set disableAuth" in logged, f"settings that cannot be read: {status}, {logged}")

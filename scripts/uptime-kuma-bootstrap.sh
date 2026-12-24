@@ -32,8 +32,6 @@ main() {
     docker build --quiet --tag "$BOOTSTRAP_IMAGE" "$PROJECT_DIR/config/uptime-kuma" >/dev/null ||
         die "could not build $BOOTSTRAP_IMAGE from config/uptime-kuma"
 
-    # Passed explicitly: the script's fallback shells out to `docker inspect`, which
-    # cannot work inside this container (no docker CLI, no socket mounted).
     HOST_NAME="${HOST_NAME:-$(get_env_value HOST_NAME)}"
 
     # This one value rather than the .env bind-mounted, which would put every
