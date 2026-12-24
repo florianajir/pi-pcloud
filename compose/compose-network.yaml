@@ -238,6 +238,7 @@ services:
       - frontend
     extra_hosts:
       - "headscale.${HOST_NAME:-pi.lan}:172.30.11.250"
+      - "auth.${HOST_NAME:-pi.lan}:172.30.11.250"
     expose:
       - 3000
     volumes:
@@ -256,12 +257,12 @@ services:
     environment:
       - NODE_OPTIONS=--max-old-space-size=160
       - HEADPLANE_HEADSCALE__URL=https://headscale.${HOST_NAME:-pi.lan}
+      - HEADPLANE_HEADSCALE__API_KEY_PATH=/run/secrets/headplane_headscale_api_key
       - HEADPLANE_OIDC__ISSUER=https://auth.${HOST_NAME:-pi.lan}
       - HEADPLANE_OIDC__CLIENT_ID=headplane
       - HEADPLANE_OIDC__CLIENT_SECRET_PATH=/run/secrets/oidc_headplane_secret
       - HEADPLANE_OIDC__TOKEN_ENDPOINT_AUTH_METHOD=client_secret_basic
       - HEADPLANE_OIDC__DISABLE_API_KEY_LOGIN=true
-      - HEADPLANE_OIDC__HEADSCALE_API_KEY_PATH=/run/secrets/headplane_headscale_api_key
       - HEADPLANE_OIDC__SCOPE=openid email profile
     depends_on:
       - headscale

@@ -45,7 +45,7 @@ create_preauthkey() {
         grep -o '"key": *"[^"]*"' | sed 's/"key": *"\([^"]*\)"/\1/'
 }
 
-ensure_headplane_oidc_api_key() {
+ensure_headplane_api_key() {
     local key_file="$PROJECT_DIR/config/headplane/headscale_api_key"
     local current_key=""
     local new_key=""
@@ -65,22 +65,22 @@ ensure_headplane_oidc_api_key() {
 
     if [ -n "$current_key" ] && [ "$current_key" != "pending-headscale-api-key" ]; then
         if ! replaced_key_id="$(headscale_api_key_to_replace "$current_key")"; then
-            log_error "could not check the Headplane OIDC key in $key_file; if Headscale no longer lists it, remove the file to mint a new one"
+            log_error "could not check Headplane's Headscale API key in $key_file; if Headscale no longer lists it, remove the file to mint a new one"
             return 1
         fi
         if [ -z "$replaced_key_id" ]; then
-            log_debug "Headplane OIDC Headscale API key is valid"
+            log_debug "Headplane's Headscale API key is valid"
             return 0
         fi
-        log "Renewing the Headscale API key for Headplane OIDC (it expires within $HEADSCALE_API_KEY_RENEW_DAYS days)..."
+        log "Renewing Headplane's Headscale API key (it expires within $HEADSCALE_API_KEY_RENEW_DAYS days)..."
     else
-        log "Creating Headscale API key for Headplane OIDC (expires in 1 year)..."
+        log "Creating Headplane's Headscale API key (expires in 1 year)..."
     fi
 
     new_key=$(create_headscale_api_key)
 
     if [ -z "$new_key" ]; then
-        log_error "Failed to create Headscale API key for Headplane OIDC"
+        log_error "Failed to create Headplane's Headscale API key"
         return 1
     fi
 
@@ -95,7 +95,7 @@ ensure_headplane_oidc_api_key() {
     # Only now: a failed renewal leaves Headplane on the old key.
     HEADPLANE_REPLACED_KEY_ID="$replaced_key_id"
     HEADPLANE_CHANGED=1
-    log "Stored Headplane OIDC Headscale API key at $key_file"
+    log "Stored Headplane's Headscale API key at $key_file"
 }
 
 init_headplane_config() {
@@ -192,7 +192,7 @@ main() {
     # the DNS server config.yaml.template gives every client.
     connect_tailscale_if_needed
 
-    ensure_headplane_oidc_api_key || key_failed=1
+    ensure_headplane_api_key || key_failed=1
     init_headplane_config || log_warn "the Headplane UI may need manual setup"
 
     if [ "$HEADPLANE_CHANGED" -eq 1 ]; then
