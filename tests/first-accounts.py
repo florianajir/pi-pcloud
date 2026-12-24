@@ -19,6 +19,7 @@ only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
 """
 
 import json
+import re
 import socket
 import ssl
 import sys
@@ -183,18 +184,76 @@ def create():
     check(seen == 401, f"Headscale refuses Homepage's tile until the hooks have run: {seen}")
 
 
-def check_open_webui():
-    browser = sign_in_to_open_webui()
-    tool = "server:" + shell_value("open-webui-bootstrap.sh", "TOOLS_ID")
-    tools = [entry["id"] for entry in browser.json(f"{OPEN_WEBUI}/api/v1/tools/")]
-    check(tool in tools, f"Open WebUI offers the system-status tool: {tools}")
+def open_webui_settings(browser):
+    """What Admin Settings shows, by the variable that sets it on a fresh install."""
+    api = f"{OPEN_WEBUI}/api/v1"
+    audio = browser.json(f"{api}/audio/config")
+    return {
+        **browser.json(f"{api}/system_model/config"),
+        **browser.json(f"{api}/retrieval/config")["web"],
+        **browser.json(f"{api}/configs/models/defaults"),
+        **browser.json(f"{api}/configs/connectors"),
+        **{f"AUDIO_{way.upper()}_{name}": value for way in ("stt", "tts") for name, value in audio[way].items()},
+        "DEFAULT_USER_ROLE": browser.json(f"{api}/auths/admin/config")["DEFAULT_USER_ROLE"],
+        "DEFAULT_LOCALE": browser.json(f"{OPEN_WEBUI}/api/config")["default_locale"],
+    }
 
-    # By compose's names too: one that a release renames shows up as None.
+
+def follows(setting, variable):
+    """Whether <setting> has all that <variable> gives, which the API completes with defaults."""
+    if isinstance(variable, dict):
+        return isinstance(setting, dict) and all(follows(setting.get(key), value) for key, value in variable.items())
+    if isinstance(variable, list):
+        return isinstance(setting, list) and len(setting) == len(variable) and all(map(follows, setting, variable))
+    return setting == variable
+
+
+def parsed(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def check_open_webui_settings(browser):
+    # By compose's names: one that a release renames is missing from the settings.
     declared = rendered_compose("open-webui")["services"]["open-webui"]["environment"]
-    settings = browser.json(f"{OPEN_WEBUI}/api/v1/system_model/config")
+    settings = open_webui_settings(browser)
+    groups = ("AUDIO_", "DEFAULT_", "ENABLE_WEB_SEARCH", "SEARXNG_", "TOOL_SERVER_", "WEB_SEARCH_")
+    lost = [
+        name
+        for name, value in declared.items()
+        if name.startswith(groups) and not follows(settings.get(name), parsed(value))
+    ]
+    # Their names alone: a lost audio key shows the gateway's in its place.
+    check(not lost, f"Open WebUI has the settings compose gives it: not {lost}")
+
+    # From its code, which no route lists: a category that a release adds is on
+    # until compose turns it off, and its schemas then go with every message.
+    gates = docker("exec", "pi-open-webui", "grep", "is_builtin_tool_enabled('", "open_webui/utils/tools.py").stdout
+    chosen = (settings["DEFAULT_MODEL_METADATA"] or {}).get("builtinTools", {})
+    categories = re.findall(r"is_builtin_tool_enabled\('(\w+)'(, False)?", gates)
+    left_on = sorted({name for name, off in categories if chosen.get(name, not off)})
+    check(left_on == ["web_search"], f"web search is the only built-in tool Open WebUI gives a model: {left_on}")
+
     switches = {name: settings.get(name) for name in (*declared, *settings) if name.endswith("_GENERATION")}
     left_on = {name: value for name, value in switches.items() if value is not False}
     check(not left_on, f"Open WebUI generates nothing behind an answer: {left_on}")
+
+
+def check_open_webui():
+    browser = sign_in_to_open_webui()
+    check_open_webui_settings(browser)
+
+    # Of who is no admin: an admin is offered every tool, whatever its access rights.
+    create_account("visitor")
+    visitor = Browser("visitor")
+    visitor.sign_in(f"{OPEN_WEBUI}/oauth/oidc/login")
+    role = visitor.json(f"{OPEN_WEBUI}/api/v1/auths/")["role"]
+    check(role == "user", f"Open WebUI lets in who Authelia signs in, without an approval: {role}")
+    tool = "server:" + shell_value("open-webui-bootstrap.sh", "TOOLS_ID")
+    tools = [entry["id"] for entry in visitor.json(f"{OPEN_WEBUI}/api/v1/tools/")]
+    check(tool in tools, f"and offers them the system-status tool: {tools}")
 
     # "Local" is what someone picks to keep a conversation at home.
     connections = browser.json(f"{OPEN_WEBUI}/openai/config")
