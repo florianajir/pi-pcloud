@@ -126,6 +126,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/operator-commands-test.sh
 	@sh tests/uptime-kuma-watchdog-test.sh
 	@sh tests/ntfy-pre-start-test.sh
+	@python3 tests/llama-cpp-pre-start-test.py
 	@sh tests/backrest-pre-start-test.sh
 	@sh tests/headscale-pre-start-test.sh
 	@sh tests/postgres-bootstrap-test.sh

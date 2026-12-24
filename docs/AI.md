@@ -50,9 +50,18 @@ All of them can be turned back on in **Admin Settings** and the model's **Capabi
 
 ### Where the weights live
 
-`scripts/llama-cpp-pre-start.sh` downloads them into the `llama_models` Docker volume (not under `DATA_LOCATION`) before the stack starts, since `llama-cpp` sits on the internal `ai` network and runs with `LLAMA_ARG_OFFLINE=1`. It re-downloads only a file whose size differs from the remote one; run `sh scripts/llama-cpp-pre-start.sh` to re-check by hand. Its `LLAMA_IMAGE` must match the `llama-cpp` image tag, which is bumped by hand.
+`scripts/llama-cpp-pre-start.sh` downloads them into the `llama_models` Docker volume (not under `DATA_LOCATION`) before the stack starts, since `llama-cpp` sits on the internal `ai` network and runs with `LLAMA_ARG_OFFLINE=1`. Each file is pinned to a commit of its Hugging Face repository and to its SHA-256, in `DOWNLOADS` in `config/llama-cpp/fetch-models.sh`. A file that passed that check is not read again unless its size changes, so a start that has the models makes no request.
 
-To change the model, edit `DOWNLOADS` in `config/llama-cpp/fetch-models.sh` and point `LLAMA_ARG_MODEL` (and the draft model and projector, or drop them) at the new files. Keep `LLAMA_ARG_ALIAS` (`gemma-4-e2b-it`), or change it in `config/agentgateway/config.yaml` and `scripts/open-webui-bootstrap.sh` too. Prefer `Q4_0`, which llama.cpp repacks for the Pi 5's ARM dotprod kernels; much past ~4B parameters is too slow to chat with.
+Nothing announces a newer revision. This lists what a repository serves now: each file, its SHA-256 and the commit it comes from.
+
+```bash
+curl -s 'https://huggingface.co/api/models/google/gemma-4-E2B-it-qat-q4_0-gguf/tree/main?expand=true' |
+  jq -r '.[] | select(.lfs) | "\(.path) \(.lfs.oid) \(.lastCommit.id)"'
+```
+
+Put the new commit and SHA-256 in `DOWNLOADS`: the next start downloads the file and replaces the old one once the checksum matches, so the volume needs room for both. If the download fails, the old model stays and the start log says so.
+
+To change the model, edit `DOWNLOADS` too, and point `LLAMA_ARG_MODEL` (and the draft model and projector, or drop them) at the new files. Keep `LLAMA_ARG_ALIAS` (`gemma-4-e2b-it`), or change it in `config/agentgateway/config.yaml` and `scripts/open-webui-bootstrap.sh` too. Prefer `Q4_0`, which llama.cpp repacks for the Pi 5's ARM dotprod kernels; much past ~4B parameters is too slow to chat with.
 
 ## The gateway (Agentgateway)
 
