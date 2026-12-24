@@ -131,19 +131,18 @@ ensure_local_env_repo() {
 
   # Same reason as the render below: the password is a secret going into JSON
   # that also defines shell hook commands, so it must be escaped by jq.
-  if patched="$(jq \
+  if patched="$(LOCAL_REPO_PASSWORD="${LOCAL_REPO_PASSWORD}" jq \
       --arg repo "${LOCAL_REPO_ID}" \
       --arg plan "${LOCAL_PLAN_ID}" \
       --arg uri "${LOCAL_REPO_URI}" \
-      --arg password "${LOCAL_REPO_PASSWORD}" \
       '.repos = ((.repos // []) as $r
          | if ($r | map(.id) | index($repo)) then
-             $r | map(if .id == $repo then .uri = $uri | .password = $password else . end)
+             $r | map(if .id == $repo then .uri = $uri | .password = $ENV.LOCAL_REPO_PASSWORD else . end)
            else
              $r + [{
                id: $repo,
                uri: $uri,
-               password: $password,
+               password: $ENV.LOCAL_REPO_PASSWORD,
                env: [],
                autoInitialize: true,
                commandPrefix: {},
@@ -330,30 +329,32 @@ if [ -z "${BACKREST_S3_URI}" ] || [ -z "${BACKREST_S3_REPO_PASSWORD}" ] || \
   log "An existing config is left alone, so it will not appear by itself."
 fi
 
-# jq --arg rather than sed: the values are user-supplied secrets going into
-# JSON that defines shell hook commands, so a " or \ in a password must become
-# a JSON escape, never a structure change.
-write_file_atomic "${CONFIG_FILE}" jq \
+# jq rather than sed: the values are user-supplied secrets going into JSON that
+# defines shell hook commands, so a " or \ in a password must become a JSON
+# escape, never a structure change.
+render_config() {
+  BACKREST_S3_REPO_PASSWORD="${BACKREST_S3_REPO_PASSWORD}" \
+  S3_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}" \
+  S3_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}" jq \
   --arg instance "${BACKREST_INSTANCE}" \
   --arg uri "${BACKREST_S3_URI}" \
-  --arg password "${BACKREST_S3_REPO_PASSWORD}" \
-  --arg access_key "${S3_ACCESS_KEY_ID}" \
-  --arg secret_key "${S3_SECRET_ACCESS_KEY}" \
   --arg region "${S3_REGION}" \
   --argjson s3_configured "${S3_CONFIGURED}" \
   'walk(if type == "string" then
       gsub("__BACKREST_INSTANCE__"; $instance)
     | gsub("__BACKREST_S3_URI__"; $uri)
-    | gsub("__BACKREST_S3_REPO_PASSWORD__"; $password)
-    | gsub("__BACKREST_S3_ACCESS_KEY_ID__"; $access_key)
-    | gsub("__BACKREST_S3_SECRET_ACCESS_KEY__"; $secret_key)
+    | gsub("__BACKREST_S3_REPO_PASSWORD__"; $ENV.BACKREST_S3_REPO_PASSWORD)
+    | gsub("__BACKREST_S3_ACCESS_KEY_ID__"; $ENV.S3_ACCESS_KEY_ID)
+    | gsub("__BACKREST_S3_SECRET_ACCESS_KEY__"; $ENV.S3_SECRET_ACCESS_KEY)
     | gsub("__BACKREST_S3_REGION__"; $region)
     else . end)
   | if $s3_configured then . else
       # The plan too: Backrest refuses one whose repo is gone.
       del((.repos[] | select(.id == "s3")), (.plans[] | select(.repo == "s3")))
     end' \
-  "${TEMPLATE_FILE}" || die "failed to render config from template"
+  "${TEMPLATE_FILE}"
+}
+write_file_atomic "${CONFIG_FILE}" render_config || die "failed to render config from template"
 
 converge_config
 fix_ownership "${CONFIG_DIR}"

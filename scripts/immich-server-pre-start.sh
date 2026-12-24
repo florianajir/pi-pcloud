@@ -23,13 +23,8 @@ HOST_NAME="${HOST_NAME:-$(get_env_value HOST_NAME)}"
 HOST_NAME="${HOST_NAME:-pi.lan}"
 SECRET="$(cat "$SECRET_FILE")"
 
-# sed_escape: an '&' in HOST_NAME would otherwise stand for the whole match,
-# and a '\' or '|' corrupt the expression.
 RENDERED="$(
-    sed \
-        -e "s|__HOST_NAME__|$(sed_escape "$HOST_NAME")|g" \
-        -e "s|__OIDC_IMMICH_SECRET__|$(sed_escape "$SECRET")|g" \
-        "$OAUTH_TEMPLATE"
+    render_template "$OAUTH_TEMPLATE" __HOST_NAME__ "$HOST_NAME" __OIDC_IMMICH_SECRET__ "$SECRET"
     printf '\n'
     cat "$SETTINGS"
 )"

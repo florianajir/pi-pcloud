@@ -16,13 +16,16 @@ from types import SimpleNamespace
 
 from testlib import ROOT, JsonStub, check, finish, serve
 
-OWN = {"id": "mine", "name": "Mine"}
+# What jq or a shell could mangle in a credential.
+AWKWARD = """p|a&s\\s"w'o$HOME`r`d%s\\n é€"""
+OWN = {"id": "mine", "name": "Mine", "apiKey": AWKWARD}
 GATEWAY = {"id": "agentgateway", "name": "Agentgateway"}
 
-# Trilium's options, the writes they got, how many requests the gateway still
-# refuses, whether Trilium lets its options be read, and what it answers about
-# its setup and to a browser that opens it.
-state = SimpleNamespace(options={}, writes=[], unanswered=0, readable=True, setup=(200, {"isInitialized": True}))
+# Trilium's options, the writes they got, what each sign-in endpoint was sent, how
+# many requests the gateway still refuses, whether Trilium lets its options be
+# read, and what it answers about its setup and to a browser that opens it.
+state = SimpleNamespace(options={}, writes=[], posted={}, unanswered=0, readable=True)
+state.setup = (200, {"isInitialized": True})
 state.bootstrap = {"loggedIn": True, "csrfToken": "token"}
 
 
@@ -41,9 +44,9 @@ class Stack(JsonStub):
             self.answer(*state.setup)
 
     def do_POST(self):
-        self.body()
+        state.posted[self.path] = json.loads(self.body())
         refused = self.path.startswith("/api/setup/new-document")
-        self.answer(500 if refused else 200, {}, cookie="trilium.sid=s; Path=/")
+        self.answer(500 if refused else 200, {"token": "etapi"}, cookie="trilium.sid=s; Path=/")
 
     def do_PUT(self):
         state.writes.append(json.loads(self.body()))
@@ -52,9 +55,10 @@ class Stack(JsonStub):
 
 
 def bootstrap(selected, providers, unanswered=0, running="pi-trilium", health="healthy"):
-    """Run the hook on options holding <providers>: its status, and the ids of
-    the providers it leaves."""
-    state.options = {"aiEnabled": "true" if providers else "false", "llmProviders": json.dumps(providers)}
+    """Run the hook on options holding <providers>, or on those the last run left
+    when None: its status, and the ids of the providers it leaves."""
+    if providers is not None:
+        state.options = {"aiEnabled": "true" if providers else "false", "llmProviders": json.dumps(providers)}
     state.writes = []
     state.unanswered = unanswered
     run = subprocess.run(
@@ -77,9 +81,8 @@ with tempfile.TemporaryDirectory() as work:
         (stubs / name).chmod(0o755)
     keys = Path(work, "data/agentgateway/secrets")
     keys.mkdir(parents=True)
-    (keys / "trilium_llm_key").write_text("key")
-    (keys / "trilium_etapi_token").write_text("token")
-    Path(work, ".env").write_text(f"PASSWORD=test\nDATA_LOCATION={work}/data\n")
+    (keys / "trilium_llm_key").write_text(AWKWARD)
+    Path(work, ".env").write_text(f"PASSWORD={AWKWARD}\nDATA_LOCATION={work}/data\n")
     url = serve(Stack)
     environment = {
         **os.environ,
@@ -93,6 +96,21 @@ with tempfile.TemporaryDirectory() as work:
     left = bootstrap("trilium agentgateway", [], unanswered=3)
     check(left == (0, ["agentgateway"]), "a gateway still starting is waited for")
     check(state.options["aiEnabled"] == "true", "  and the assistant is turned on")
+    provider = json.loads(state.options["llmProviders"])[0]
+    check(provider["apiKey"] == f"sk-{AWKWARD}", f"  with the gateway's key as it is: {provider}")
+    check(
+        state.posted
+        == {
+            "/set-password": {"password1": AWKWARD, "password2": AWKWARD},
+            "/login": {"password": AWKWARD},
+            "/api/login/token": {"password": AWKWARD, "tokenName": "agentgateway-mcp"},
+        },
+        f"  PASSWORD claims the instance, signs in and gets the token: {state.posted}",
+    )
+    check((keys / "trilium_etapi_token").read_text() == "etapi", "  which the hook keeps")
+
+    left = bootstrap("trilium agentgateway", None)
+    check(left == (0, ["agentgateway"]) and not state.writes, f"a second run writes nothing: {state.writes}")
 
     left = bootstrap("trilium agentgateway", [GATEWAY], unanswered=1000)
     check(left == (0, ["agentgateway"]), "a gateway that never answers leaves the provider alone")
@@ -104,6 +122,7 @@ with tempfile.TemporaryDirectory() as work:
 
     left = bootstrap("trilium", [OWN, GATEWAY])
     check(left == (0, ["mine"]), "a provider added by hand stays")
+    check(json.loads(state.options["llmProviders"]) == [OWN], "  with its own key")
     check(state.options["aiEnabled"] == "true", "  and keeps the assistant on")
 
     bootstrap("trilium", [OWN])

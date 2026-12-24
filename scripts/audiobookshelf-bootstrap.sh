@@ -71,7 +71,7 @@ ensure_root_user() {
         return 1
     }
 
-    jq -cn --arg u "$user" --arg p "$password" '{newRoot: {username: $u, password: $p}}' \
+    ABS_PASSWORD="$password" jq -cn --arg u "$user" '{newRoot: {username: $u, password: $ENV.ABS_PASSWORD}}' \
         | docker_curl_stdin -X POST -H 'Content-Type: application/json' "$ABS_URL/init" >/dev/null 2>&1 || {
         log_error "Audiobookshelf /init failed"
         return 1
@@ -222,10 +222,9 @@ configure_oidc() {
     # have carried - see docs/SECURITY.md.
     local logout_url="https://auth.${host_name}/logout?rd=https%3A%2F%2Faudiobooks.${host_name}%2Flogin%2F"
 
-    desired="$(printf '%s' "$current" | jq -c \
+    desired="$(printf '%s' "$current" | ABS_OIDC_SECRET="$secret" jq -c \
         --argjson e "$endpoints" \
         --argjson methods "$methods" \
-        --arg secret "$secret" \
         --arg logout_url "$logout_url" \
         '. + {
             authActiveAuthMethods: $methods,
@@ -236,7 +235,7 @@ configure_oidc() {
             authOpenIDJwksURL: $e.jwks_uri,
             authOpenIDLogoutURL: $logout_url,
             authOpenIDClientID: "audiobookshelf",
-            authOpenIDClientSecret: $secret,
+            authOpenIDClientSecret: $ENV.ABS_OIDC_SECRET,
             authOpenIDTokenSigningAlgorithm: "RS256",
             authOpenIDButtonText: "Login",
             authOpenIDAutoRegister: true,

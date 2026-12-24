@@ -40,8 +40,8 @@ write_credentials_overwrite() {
     fi
     key="$(cat "$key_file")" || die "cannot read $key_file"
 
-    data="$(jq -cn --arg key "sk-${key}" --arg url "$GATEWAY_URL" \
-        '{openAiApi: {apiKey: $key, url: $url}}')"
+    data="$(LLM_KEY="sk-${key}" jq -cn --arg url "$GATEWAY_URL" \
+        '{openAiApi: {apiKey: $ENV.LLM_KEY, url: $url}}')"
     [ -n "$data" ] || die "could not render n8n's credential overwrite"
     # Single quotes: Compose interpolates `$` in an unquoted or double-quoted
     # env_file value. The key is hex and the URL fixed, so neither holds one.

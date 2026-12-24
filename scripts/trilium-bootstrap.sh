@@ -72,7 +72,7 @@ claim_instance() {
     # Attempted, never judged: success and checkPasswordNotSet's refusal are both
     # `res.redirect("login")`, so no status distinguishes them. Whether the stack
     # owns the password is answered by the sign-in below instead.
-    jq -cn --arg p "$password" '{password1: $p, password2: $p}' \
+    TRILIUM_PASSWORD="$password" jq -cn '$ENV.TRILIUM_PASSWORD as $p | {password1: $p, password2: $p}' \
         | docker_curl_stdin -X POST \
             -H 'Content-Type: application/json' \
             "$TRILIUM_URL/set-password" >/dev/null 2>&1 || true
@@ -108,10 +108,10 @@ fetch_gateway_models() {
 # the others stay, and the assistant is turned off when there is none.
 # Usage: without_gateway <current> <desired>
 without_gateway() {
-    printf '%s' "$1" | jq -c --arg id "$PROVIDER_ID" --argjson desired "$2" '
+    printf '%s' "$1" | DESIRED="$2" jq -c --arg id "$PROVIDER_ID" '
         ((.llmProviders // "[]") | fromjson? // []) as $all
         | ($all | map(select(.id != $id))) as $others
-        | $desired
+        | ($ENV.DESIRED | fromjson)
         + if $others == $all then {}
           else {llmProviders: ($others | tostring)}
                + if $others == [] then {aiEnabled: "false"} else {} end
@@ -120,7 +120,7 @@ without_gateway() {
 
 apply_options() {
     local cookies="$1" csrf_token="$2"
-    local key_file="" key="" models="" providers="" current="" desired="" outcome=""
+    local key_file="" key="" models="" current="" desired="" outcome=""
 
     current="$(api_get_with_cookie "$TRILIUM_URL" "/api/options" "$cookies" 2>/dev/null)" || current='{}'
 
@@ -154,20 +154,20 @@ apply_options() {
 
             # `openai-compatible`, not `openai`: the latter talks to
             # api.openai.com and ignores baseURL when listing models.
-            providers="$(jq -cn --arg id "$PROVIDER_ID" --arg key "$key" \
+            desired="$(LLM_KEY="$key" jq -cn --arg id "$PROVIDER_ID" \
                 --arg url "$AGENTGATEWAY_URL/v1" --argjson models "$models" \
                 '[{id: $id, name: "Agentgateway", provider: "openai-compatible",
-                   apiKey: $key, baseURL: $url, selectedModels: $models}]')"
-            desired="$(jq -cn --argjson p "$providers" \
-                '{aiEnabled: "true", mcpEnabled: "true", checkForUpdates: "false", llmProviders: ($p | tostring)}')"
+                   apiKey: $ENV.LLM_KEY, baseURL: $url, selectedModels: $models}] as $p
+                 | {aiEnabled: "true", mcpEnabled: "true", checkForUpdates: "false", llmProviders: ($p | tostring)}')"
             outcome="Enabled Trilium's AI assistant against agentgateway, and its MCP server"
         fi
     fi
 
     # Only write when something actually differs: every PUT is an entity change
     # Trilium syncs and shows in its options history.
-    if printf '%s' "$current" | jq -e --argjson d "$desired" \
-        'to_entries | map(select(.key as $k | $d | has($k))) | from_entries == $d' >/dev/null 2>&1; then
+    if printf '%s' "$current" | DESIRED="$desired" jq -e \
+        '($ENV.DESIRED | fromjson) as $d
+         | to_entries | map(select(.key as $k | $d | has($k))) | from_entries == $d' >/dev/null 2>&1; then
         log_debug "Trilium options already match"
         return 0
     fi
@@ -204,7 +204,7 @@ mint_etapi_token() {
     # `.token`, not the `.authToken` the internal OpenAPI document advertises -
     # that spelling belongs to /etapi/auth/login. Both accepted. A 401 here just
     # means the owner chose their own password, which is not an error.
-    token="$(jq -cn --arg p "$password" '{password: $p, tokenName: "agentgateway-mcp"}' \
+    token="$(TRILIUM_PASSWORD="$password" jq -cn '{password: $ENV.TRILIUM_PASSWORD, tokenName: "agentgateway-mcp"}' \
         | api_send_json_stdin POST "$TRILIUM_URL" "/api/login/token" 2>/dev/null \
         | jq -r '.token // .authToken // empty')"
     if [ -z "$token" ]; then

@@ -99,14 +99,13 @@ sync_appsettings() {
     # Kavita keeps TokenKey there too: a file rewritten without it ends every session.
     current="$(container_json "$KAVITA_CONTAINER" "$APPSETTINGS_PATH")" || exit 1
 
-    desired="$(printf '%s' "$current" | jq \
+    desired="$(printf '%s' "$current" | KAVITA_OIDC_SECRET="$secret" jq \
         --arg authority "$authority" \
-        --arg secret "$secret" \
         --argjson scopes "$CUSTOM_SCOPES" \
         '.OpenIdConnectSettings = ((.OpenIdConnectSettings // {}) + {
             Authority: $authority,
             ClientId: "kavita",
-            Secret: $secret,
+            Secret: $ENV.KAVITA_OIDC_SECRET,
             CustomScopes: $scopes,
             Enabled: true
          })')"

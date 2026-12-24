@@ -17,11 +17,12 @@ trap 'rm -rf "$WORK"' EXIT
 AUTHELIA="$WORK/data/authelia-config"
 mkdir -p "$WORK/scripts" "$WORK/bin" "$AUTHELIA/secrets"
 cp "$REPO_DIR/scripts/audiobookshelf-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
-printf 'HOST_NAME=test.local\nEMAIL=me@example.com\nADMIN_USER=admin\nPASSWORD=pw\nDATA_LOCATION=%s\n' "$WORK/data" >"$WORK/.env"
+printf 'HOST_NAME=test.local\nEMAIL=me@example.com\nADMIN_USER=admin\nPASSWORD=%s\nDATA_LOCATION=%s\n' \
+    "$AWKWARD" "$WORK/data" >"$WORK/.env"
 
 # FAILS: the request that fails, "<method> <path>", or a word the stubs look for.
-# Audiobookshelf's state is in $WORK/abs; $WORK/calls has every write to it, and
-# its restarts.
+# Audiobookshelf's state is in $WORK/abs, with what /init and /login were sent;
+# $WORK/calls has every write to it, and its restarts.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 case "$*" in
@@ -51,8 +52,8 @@ abs="$WORK/abs"
 case "$method $path" in
     "GET /healthcheck") ;;
     "GET /status") cat "$abs/status" ;;
-    "POST /init") echo '{"isInit":true}' >"$abs/status" ;;
-    "POST /login") echo '{"user":{"accessToken":"password-token"}}' ;;
+    "POST /init") cat >"$abs/init"; echo '{"isInit":true}' >"$abs/status" ;;
+    "POST /login") cat >"$abs/login"; echo '{"user":{"accessToken":"password-token"}}' ;;
     "GET /api/me") cat "$abs/me" ;;
     "PATCH /api/users/u1") sed 's/^{/{"id":"u1",/' >"$abs/me" ;;
     "GET /api/api-keys") echo '{"apiKeys":[]}' ;;
@@ -81,7 +82,7 @@ fresh() {
     echo '{"authActiveAuthMethods":["local"],"authOpenIDIssuerURL":null}' >"$WORK/abs/settings"
     echo '{"libraries":[]}' >"$WORK/abs/libraries"
     echo 'client_id: audiobookshelf' >"$AUTHELIA/configuration.yml"
-    echo secret >"$AUTHELIA/secrets/oidc_audiobookshelf_secret.txt"
+    printf '%s\n' "$AWKWARD" >"$AUTHELIA/secrets/oidc_audiobookshelf_secret.txt"
 }
 
 # The same with its root account and API key: sign-in and the library are left.
@@ -124,6 +125,9 @@ ok "a fresh Audiobookshelf takes everything" "$rc" 0
 lacks "  with no error" "$log" "ERROR"
 lacks "  nor warning" "$log" "WARNING"
 ok "  sign-in is through Authelia only" "$(methods)" '["openid"]'
+ok "  with the client secret Authelia has" "$(jq -r .authOpenIDClientSecret "$WORK/abs/settings")" "$AWKWARD"
+ok "  the root account's password is PASSWORD" "$(jq -r .newRoot.password "$WORK/abs/init")" "$AWKWARD"
+ok "  as the hook then signs in" "$(jq -r '"\(.username) \(.password)"' "$WORK/abs/login")" "admin $AWKWARD"
 contains "  and the library is there" "$calls" "POST /api/libraries"
 bootstrap
 ok "a second run changes nothing and says nothing" "$rc [$calls] [$log]" "0 [] []"

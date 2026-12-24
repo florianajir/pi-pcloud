@@ -176,7 +176,7 @@ set_env_value() (
     tmp="$(mktemp "$ENV_FILE.tmp.XXXXXX")" || exit 1
     trap 'rm -f "$tmp"' EXIT
     trap 'exit 1' INT TERM
-    sed "s|^$key=.*|$key=$(sed_escape "$value")|" "$ENV_FILE" >"$tmp" || {
+    render_template "$ENV_FILE" "^$key=.*" "$key=$value" >"$tmp" || {
         log_error "could not write $key to a copy of $ENV_FILE"
         exit 1
     }
@@ -971,7 +971,7 @@ audiobookshelf_password_token() {
     password="$(get_env_value PASSWORD)"
     [ -n "$user" ] && [ -n "$password" ] || return 1
 
-    jq -cn --arg u "$user" --arg p "$password" '{username: $u, password: $p}' \
+    ABS_PASSWORD="$password" jq -cn --arg u "$user" '{username: $u, password: $ENV.ABS_PASSWORD}' \
         | api_send_json_stdin POST "$base_url" "/login" 2>/dev/null \
         | jq -r '.user.accessToken // empty'
 }
@@ -1108,7 +1108,7 @@ trilium_open_session() {
 
     [ -n "$password" ] || return 1
 
-    headers="$(jq -cn --arg p "$password" '{password: $p}' \
+    headers="$(TRILIUM_PASSWORD="$password" jq -cn '{password: $ENV.TRILIUM_PASSWORD}' \
         | docker_curl_stdin -X POST -D - -o /dev/null \
             -H 'Content-Type: application/json' \
             "$base_url/login" 2>/dev/null)" || return 1
@@ -1431,6 +1431,23 @@ qbittorrent_webui_value() {
 # cannot contain newlines (it is line-based), so those need no handling.
 sed_escape() {
     printf '%s' "$1" | sed 's/[\\&|]/\\&/g'
+}
+
+# Echo <file> with every match of each sed pattern replaced by its value, taken
+# literally. sed reads its script on stdin: as an argument, any local `ps` would
+# read a secret in it.
+# Usage: render_template <file> <pattern> <value> [<pattern> <value>...]
+render_template() {
+    local _file="$1" _script=""
+    shift
+    while [ "$#" -gt 1 ]; do
+        _script="${_script}s|$1|$(sed_escape "$2")|g
+"
+        shift 2
+    done
+    sed -f - "$_file" <<EOF
+$_script
+EOF
 }
 
 is_truthy() {

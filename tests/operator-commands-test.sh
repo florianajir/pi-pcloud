@@ -505,18 +505,27 @@ run env sh "$ROT/scripts/rotate-secret.sh" n8n-runner --yes
 ok "  even when that file was missing" \
     "$(grep 'compose up' "$CALLS")" "docker compose up -d --no-deps --pull=never n8n n8n-runners"
 
-printf 'S3_ACCESS_KEY_ID=ak\nS3_SECRET_ACCESS_KEY=sk\n' >>"$ROT/.env"
+printf 'S3_ACCESS_KEY_ID=i%s\nS3_SECRET_ACCESS_KEY=k%s\n' "$AWKWARD" "$AWKWARD" >>"$ROT/.env"
 mkdir -p "$ROT/config/backrest"
 echo '{"repos":[{"id":"s3","env":["AWS_ACCESS_KEY_ID=old","AWS_SECRET_ACCESS_KEY=old"]}]}' \
     >"$ROT/config/backrest/config.json"
 run env STUB_RUNNING=pi-backrest sh "$ROT/scripts/rotate-secret.sh" s3-keys --yes
 ok "an s3-keys rotation succeeds" "$rc" 0
+ok "  writes the keys as they are in .env" "$(jq -r '.repos[].env[]' "$ROT/config/backrest/config.json")" \
+    "$(printf 'AWS_ACCESS_KEY_ID=i%s\nAWS_SECRET_ACCESS_KEY=k%s' "$AWKWARD" "$AWKWARD")"
 ok "  restarts Backrest, which reads config.json only then" \
     "$(grep 'compose up' "$CALLS")" "docker compose up -d --force-recreate backrest"
 contains "  then re-runs the hooks that hand the keys over" "$calls" \
     "run-hooks post-start keep-going --only @s3-keys"
 run env COMPOSE_PROFILES=beszel sh "$REPO_DIR/scripts/run-hooks.sh" post-start --only @s3-keys --dry-run
 contains "  Beszel's among them, for a hub running without its agent" "$out" "DRY-RUN: beszel-agent-bootstrap.py"
+
+echo 'BACKREST_S3_REPO_PASSWORD=old' >>"$ROT/.env"
+run env STUB_RUNNING=pi-backrest sh "$ROT/scripts/rotate-secret.sh" restic-s3 --yes
+ok "a restic-s3 rotation succeeds" "$rc" 0
+ok "  config.json opens the repository with .env's new password" \
+    "$(jq -r '.repos[].password' "$ROT/config/backrest/config.json")" \
+    "$(sed -n 's/^BACKREST_S3_REPO_PASSWORD=//p' "$ROT/.env" | grep -v '^old$')"
 
 # Homepage's hook also fails on another widget's key, so its copy decides.
 cat >"$ROT/scripts/backrest-pre-start.sh" <<'STUB'

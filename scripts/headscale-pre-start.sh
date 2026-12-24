@@ -82,10 +82,9 @@ main() {
         exit 1
     fi
 
-    UPDATED_CONFIG=$(sed \
-        -e "s|__HOST_NAME__|$(sed_escape "$HOST_NAME")|g" \
-        -e "s|__OIDC_HEADSCALE_SECRET__|$(sed_escape "$OIDC_HEADSCALE_SECRET")|g" \
-        "$CONFIG_TEMPLATE_FILE")
+    UPDATED_CONFIG=$(render_template "$CONFIG_TEMPLATE_FILE" \
+        __HOST_NAME__ "$HOST_NAME" \
+        __OIDC_HEADSCALE_SECRET__ "$OIDC_HEADSCALE_SECRET")
 
     if [ -f "$CONFIG_FILE" ] && [ "$UPDATED_CONFIG" = "$(cat "$CONFIG_FILE")" ]; then
         log_debug "Config already up to date"

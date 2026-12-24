@@ -35,12 +35,13 @@ chmod +x "$WORK/bin/docker"
 PATH="$WORK/bin:$PATH"
 export PATH
 
-printf 'DATA_LOCATION=%s/data\nHOST_NAME=pi.example\n' "$WORK" >"$WORK/settings"
+printf 'DATA_LOCATION=%s/data\nHOST_NAME=pi.example\nBACKREST_LOCAL_REPO_PASSWORD=l%s\n' "$WORK" "$AWKWARD" >"$WORK/settings"
 ENV_FILE="$WORK/settings"
 BACKREST_S3_URI="s3:s3.example/bucket/restic"
-BACKREST_S3_REPO_PASSWORD="stub-password"
-S3_ACCESS_KEY_ID="stub-access-key-id"
-S3_SECRET_ACCESS_KEY="fake-test-secret-value"
+BACKREST_S3_REPO_PASSWORD="$(printf '%s\nsecond line' "$AWKWARD")"
+S3_ACCESS_KEY_ID="i$AWKWARD"
+S3_SECRET_ACCESS_KEY="k$AWKWARD"
+# shellcheck disable=SC2090 # the quotes are part of the value
 export ENV_FILE BACKREST_S3_URI BACKREST_S3_REPO_PASSWORD S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
 
 # TMPDIR is nowhere: config.json holds the repositories' passwords, and is
@@ -82,6 +83,12 @@ ok "  after the template's own start hooks" "$(s3_hooks | sed -n 3p)" \
     "ON_ERROR_IGNORE /bin/sh /hooks/sqlite-backup.sh"
 contains "  and before the error notification" "$(s3_hooks | tail -n1)" "backrest-post-hook.sh errors"
 ok "  in a file only its owner reads" "$(stat -c '%a' "$CONFIG")" 600
+repo() {
+    jq -r --arg id "$1" '.repos[] | select(.id == $id) | .password, (.env[] | select(test("_KEY(_ID)?=")))' "$CONFIG"
+}
+ok "  with the off-site repository's password and keys as given" "$(repo s3)" \
+    "$(printf '%s\nAWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s' "$BACKREST_S3_REPO_PASSWORD" "$S3_ACCESS_KEY_ID" "$S3_SECRET_ACCESS_KEY")"
+ok "  and the local one's" "$(repo usb)" "l$AWKWARD"
 ok "  without restarting a Backrest that is not running" "$(cat "$WORK/calls")" ""
 
 # --- An unchanged config is left exactly as it is ---

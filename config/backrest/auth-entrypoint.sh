@@ -85,15 +85,15 @@ bootstrap_auth() {
   # whole .auth object would silently delete any extra user added through the
   # Backrest UI on the next container start.
   tmp="$(mktemp)"
-  if jq --arg u "$BACKREST_AUTH_USER" --arg p "$encoded" \
+  if PASSWORD_BCRYPT="$encoded" jq --arg u "$BACKREST_AUTH_USER" \
        '.auth = (.auth // {})
         | .auth.disabled = false
         | .auth.users = (
             (.auth.users // []) as $users
             | if ($users | map(.name) | index($u)) then
-                $users | map(if .name == $u then .passwordBcrypt = $p else . end)
+                $users | map(if .name == $u then .passwordBcrypt = $ENV.PASSWORD_BCRYPT else . end)
               else
-                $users + [{"name": $u, "passwordBcrypt": $p}]
+                $users + [{"name": $u, "passwordBcrypt": $ENV.PASSWORD_BCRYPT}]
               end
           )' \
        "$CONFIG" > "$tmp" && [ -s "$tmp" ]; then

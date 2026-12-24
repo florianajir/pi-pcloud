@@ -19,9 +19,10 @@ cp "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 # The container's /config is $WORK/config.
 sed "s|\"/config/|\"$WORK/config/|" "$REPO_DIR/scripts/shelfmark-settings-bootstrap.sh" \
     >"$WORK/scripts/shelfmark-settings-bootstrap.sh"
-printf 'HOST_NAME=test.local\nDEFAULT_LANGUAGE=fr-FR\nDATA_LOCATION=%s\n' "$WORK/data" >"$WORK/.env"
+printf 'HOST_NAME=test.local\nDEFAULT_LANGUAGE=fr-FR\nDATA_LOCATION=%s\nHARDCOVER_API_KEY=h%s\nGOOGLE_API_KEY=g%s\n' \
+    "$WORK/data" "$AWKWARD" "$AWKWARD" >"$WORK/.env"
 echo 'client_id: shelfmark' >"$AUTHELIA/configuration.yml"
-echo secret >"$AUTHELIA/secrets/oidc_shelfmark_secret.txt"
+printf '%s\n' "$AWKWARD" >"$AUTHELIA/secrets/oidc_shelfmark_secret.txt"
 
 # $WORK/calls has the restarts.
 cat >"$WORK/bin/docker" <<'STUB'
@@ -70,6 +71,9 @@ bootstrap
 ok "a fresh Shelfmark takes its settings, with one restart" "$rc [$calls]" "0 [restart]"
 lacks "  with no error" "$log" "ERROR"
 ok "  sign-in is through Authelia" "$(setting plugins/security.json .AUTH_METHOD)" '"oidc"'
+ok "  with the client secret Authelia has" "$(jq -r .OIDC_CLIENT_SECRET "$WORK/config/plugins/security.json")" "$AWKWARD"
+ok "  Hardcover gets its key" "$(jq -r .HARDCOVER_API_KEY "$WORK/config/plugins/hardcover.json")" "h$AWKWARD"
+ok "  and Google Books its own" "$(jq -r .GOOGLEBOOKS_API_KEY "$WORK/config/plugins/googlebooks.json")" "g$AWKWARD"
 ok "  its traffic goes through gluetun" "$(setting plugins/network.json .HTTP_PROXY)" '"http://gluetun:8888"'
 ok "  but what the stack serves, Authelia included" "$(setting plugins/network.json .NO_PROXY)" \
     '"gluetun,prowlarr,ntfy,*.test.local"'

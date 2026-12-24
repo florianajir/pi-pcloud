@@ -1,7 +1,7 @@
 #!/bin/sh
-# Tests for the policy scripts/headscale-pre-start.sh renders: Headscale refuses
-# to start on half of one, so a new policy replaces the file whole, and the
-# project owner gets it back. Run with `make test`.
+# Tests for the policy and the config scripts/headscale-pre-start.sh renders:
+# Headscale refuses to start on half of one, so a new policy replaces the file
+# whole, and the project owner gets it back. Run with `make test`.
 set -eu
 
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -18,8 +18,9 @@ mkdir -p "$WORK/scripts" "$WORK/bin" "$WORK/config/headscale" "$WORK/config/head
 cp "$REPO_DIR/scripts/headscale-pre-start.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 cp "$REPO_DIR/config/headscale/policy.hujson.template" "$REPO_DIR/config/headscale/config.yaml.template" \
     "$WORK/config/headscale/"
-echo secret >"$AUTHELIA/secrets/oidc_headscale_secret.txt"
+printf '%s\n' "$AWKWARD" >"$AUTHELIA/secrets/oidc_headscale_secret.txt"
 POLICY="$WORK/config/headscale/policy.hujson"
+CONFIG="$WORK/config/headscale/config.yaml"
 
 # Recorded rather than observed: a run that is not root cannot chown.
 printf '#!/bin/sh\necho "$*" >>"$WORK/handed"\n' >"$WORK/bin/chown"
@@ -40,10 +41,16 @@ contains "the policy names the LAN subnet" "$(cat "$POLICY")" "192.0.2.0/24"
 [ "$(id -u)" = 0 ] ||
     contains "  and goes back to the project owner" "$(cat "$WORK/handed")" "$POLICY"
 
+contains "the config names the host" "$(cat "$CONFIG")" "https://auth.test.local"
+contains "  with the client secret Authelia has" "$(cat "$CONFIG")" "client_secret: $AWKWARD"
+lacks "  and no placeholder left" "$(grep -v '^ *#' "$CONFIG")" "__"
+rendered="$(stat -c %i "$CONFIG")"
+
 # A second name for the first file: written in place, it would change as well.
 ln "$POLICY" "$WORK/first"
 run_hook 192.0.2.0/24
 ok "an unchanged policy is left in place" "$(stat -c %i "$POLICY")" "$(stat -c %i "$WORK/first")"
+ok "  and so is an unchanged config" "$(stat -c %i "$CONFIG")" "$rendered"
 
 run_hook 198.51.100.0/24
 contains "a new subnet reaches the policy" "$(cat "$POLICY")" "198.51.100.0/24"
