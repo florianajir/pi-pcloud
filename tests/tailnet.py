@@ -80,15 +80,15 @@ def check_enrolled_once():
 
 
 def check_shared_address():
-    """LLDAP's admin has EMAIL for address, so joining a device gives EMAIL a second account."""
-    name = "same-address"
-    docker("exec", "pi-headscale", "headscale", "users", "create", name, "--email", get_env_value("EMAIL"))
-    try:
-        policy = "/etc/headscale/policy.hujson"
-        checked = docker("exec", "pi-headscale", "headscale", "policy", "check", "--file", policy, check=False)
-        check(checked.returncode == 0, f"the policy is valid with two accounts on one address: {checked.stderr}")
-    finally:
-        docker("exec", "pi-headscale", "headscale", "users", "destroy", "--name", name, "--force")
+    """Two accounts with EMAIL for address, whatever headscale-init.sh calls its own."""
+    cli = ("exec", "pi-headscale", "headscale")
+    names = ("same-address-1", "same-address-2")
+    for name in names:
+        docker(*cli, "users", "create", name, "--email", get_env_value("EMAIL"))
+    checked = docker(*cli, "policy", "check", "--file", "/etc/headscale/policy.hujson", check=False)
+    for name in names:
+        docker(*cli, "users", "destroy", "--name", name, "--force")
+    check(checked.returncode == 0, f"the policy is valid with two accounts on one address: {checked.stderr}")
 
 
 def check_nothing_twice():
