@@ -152,8 +152,8 @@ configure_oidc() {
 # Shelfmark's outbound calls are plain HTTPS from this container, so unlike the
 # torrents they would leave on the residential IP. Routing them through
 # gluetun's proxy puts them back on the tunnel. Shelfmark applies this proxy to
-# everything it sends: metadata lookups, the bypasser, direct downloads and the
-# OIDC calls. Docker service names and the No Proxy list are the exceptions.
+# everything it sends, the OIDC calls included. Docker service names and the
+# No Proxy list are the exceptions.
 configure_proxy() {
     local host_name="" no_proxy=""
 
@@ -171,21 +171,16 @@ configure_proxy() {
 
     host_name="$(get_env_value HOST_NAME)"
     host_name="${host_name:-pi.lan}"
-    # Matched with fnmatch, so the glob is the right shape here. But once its
-    # bypasser starts, Shelfmark saves the list back in its environment form:
-    # its own defaults first, and `*.` rewritten as `.`, which fnmatch never
-    # matches. auth is therefore listed by name, so the OIDC login does not go
-    # through the tunnel. The entries are compared rather than the whole string,
-    # because rewriting the value would only restart Shelfmark, which would
-    # convert it again on every run.
-    no_proxy="gluetun,prowlarr,ntfy,auth.${host_name},*.${host_name}"
+    # Shelfmark matches the list with fnmatch, so the glob covers auth, and the
+    # OIDC login does not go through the tunnel. The entries are compared rather
+    # than the whole string: an admin may have added others.
+    no_proxy="gluetun,prowlarr,ntfy,*.${host_name}"
 
     apply network \
         --arg proxy "$GLUETUN_HTTP_PROXY" \
         --arg noproxy "$no_proxy" \
-        'def entries: (. // "") | split(",") | map(ltrimstr("*"));
-         . + {PROXY_MODE: "http", HTTP_PROXY: $proxy}
-         | if (($noproxy | entries) - (.NO_PROXY | entries)) == [] then .
+        '. + {PROXY_MODE: "http", HTTP_PROXY: $proxy}
+         | if (($noproxy | split(",")) - (.NO_PROXY // "" | split(","))) == [] then .
            else .NO_PROXY = $noproxy end'
 }
 

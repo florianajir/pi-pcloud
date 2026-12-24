@@ -297,10 +297,10 @@ networks:
     ipam:
       config:
         - subnet: 172.30.16.0/24
-  # Traefik, Shelfmark and the two services it calls. Its bypasser renders
-  # third-party pages in Chromium, so it stays off frontend, where LLDAP and
-  # the rest answer without Traefik in front. Not
-  # internal: Shelfmark downloads through it when gluetun is off.
+  # Traefik, Shelfmark and the two services it calls. It parses pages and
+  # unpacks archives from third parties, so it stays off frontend, where LLDAP
+  # and the rest answer without Traefik in front. Not internal: Shelfmark
+  # reaches the internet through it when gluetun is off.
   shelfmark:
     driver: bridge
     name: shelfmark
