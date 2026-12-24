@@ -265,7 +265,7 @@ Then prune and `VACUUM` the recovered copy, swap it in owned by `1000:1000`, and
 
 ```bash
 sh scripts/llama-cpp-pre-start.sh     # checks the weights, downloads them if missing
-sh scripts/open-webui-bootstrap.sh    # re-seeds the connection, tools and suggestions
+sh scripts/open-webui-bootstrap.sh    # restores the connections and their key
 ```
 
 On a fresh install, the steps that write the model's workspace row wait for an admin account: run the bootstrap once after the first SSO login ([AI](AI.md#how-open-webui-is-wired)).

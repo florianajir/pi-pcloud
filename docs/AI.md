@@ -438,18 +438,19 @@ A change made there cannot be saved, the config being read-only: change `scripts
 
 ## How Open WebUI is wired
 
-The `open-webui` service's `OPENAI_API_*`, `AUDIO_*`, `DEFAULT_LOCALE`, `ENABLE_*_GENERATION`, `ENABLE_WEB_SEARCH`, `WEB_SEARCH_*` and `SEARXNG_*` variables are *PersistentConfig*: Open WebUI reads them on a fresh instance's first start only. `scripts/open-webui-bootstrap.sh`, a post-start hook, carries the settings below into an existing database. Each group is seeded once, behind its own marker row in the `config` table, so anything changed afterwards in **Admin Settings** stays changed; the hook restarts open-webui only when it changed something.
+Most settings come from the variables of the `open-webui` service. They are *PersistentConfig*: Open WebUI stores each at a fresh instance's first start and follows its database from then on, so a later change is made in **Admin Settings**, and stays. `scripts/open-webui-bootstrap.sh`, a post-start hook, writes into that database what no variable can, and restarts open-webui only when it changed something. Each of its groups but the connections is seeded once, behind its own marker row in the `config` table, so anything changed afterwards stays changed.
 
-| Group | Marker | Seeds |
-|-------|--------|-------|
-| Connections | none, matched by URL | `http://agentgateway:4000/v1`, and `/openrouter/v1` as a separate connection with the `prefix_id` `openrouter`, both with Open WebUI's gateway key. A connection switched off in Admin Settings stays off; a deleted one comes back |
-| Built-in tools | `pi-pcloud.global_model_metadata` | Every category off but `web_search` (below) |
-| Interface language | `pi-pcloud.default_locale` | `ui.default_locale` from `DEFAULT_LANGUAGE` |
-| Speech | `pi-pcloud.local_tts_defaults`, `pi-pcloud.local_stt_defaults` | [Piper](#text-to-speech-piper) and [Parakeet](#speech-to-text-parakeet) |
-| Web search | `pi-pcloud.web_search` | [SearXNG](#web-search-searxng) |
-| Status tool | `pi-pcloud.system_tools` | Registers `system-tools` and attaches it to `gemma-4-e2b-it` |
-| Access | `pi-pcloud.open_access` | [Who may use it](#who-may-use-it) |
-| Suggestions | `pi-pcloud.prompt_suggestions` | [The new-chat tiles](#the-new-chat-suggestions) |
+| Setting | Set by | Value |
+|---------|--------|-------|
+| Connections | The hook, at every run, matched by URL: a rotated key has to reach an existing database | `http://agentgateway:4000/v1`, and `/openrouter/v1` as a separate connection with the `prefix_id` `openrouter`, both with Open WebUI's gateway key. A connection switched off in Admin Settings stays off; a deleted one comes back |
+| Built-in tools | `DEFAULT_MODEL_METADATA` | Every category off but `web_search` (below) |
+| Title, tag, follow-up and query generation | `ENABLE_*_GENERATION` | Off (below) |
+| Speech | `AUDIO_TTS_*`, `AUDIO_STT_*` | [Piper](#text-to-speech-piper) and [Parakeet](#speech-to-text-parakeet) |
+| Web search | `ENABLE_WEB_SEARCH`, `WEB_SEARCH_*`, `SEARXNG_*` | [SearXNG](#web-search-searxng) |
+| Interface language | `DEFAULT_LOCALE`, the one read at every start | [`DEFAULT_LANGUAGE`](#language) |
+| Status tool | `TOOL_SERVER_CONNECTIONS`, then the hook (`pi-pcloud.system_tools`) | Registers `system-tools`, then attaches it to `gemma-4-e2b-it` |
+| Access | `DEFAULT_USER_ROLE`, `TOOL_SERVER_CONNECTIONS`, then the hook (`pi-pcloud.open_access`) | [Who may use it](#who-may-use-it) |
+| Suggestions | The hook (`pi-pcloud.prompt_suggestions`) | [The new-chat tiles](#the-new-chat-suggestions) |
 
 The steps that write the model's workspace row — the status tool, the suggestions — need an admin account to own the row, which exists only after the first SSO sign-in. On a fresh install they are skipped and applied by the next run; run `sh scripts/open-webui-bootstrap.sh` by hand after the first sign-in, or after a database restore.
 
@@ -459,11 +460,11 @@ The steps that write the model's workspace row — the status tool, the suggesti
 
 **Title, tag, follow-up and query generation** is off ([why](#why-the-defaults-look-aggressive)) through the `ENABLE_*_GENERATION` variables alone: on an existing database, the switches are in **Admin Settings → System Model**. Both system models there stay unset, so one switched back on uses the chat's own model. **Local System Model** would change nothing for the gateway's models, all typed External. **External System Model** applies to every one of them: the local model there would take OpenRouter's requests onto the Pi, and a cloud model would receive what is said to the local one.
 
-**Built-in tools** are turned off in `models.default_metadata`, which applies to every model without a workspace row of its own and so covers the path route's catalogue as it changes. Not through the master switch, which would take web search down with it: `capabilities.builtin_tools` stays `true`, and `meta.builtinTools` (`BUILTIN_TOOLS_MAP` in the hook) turns off every category but `web_search`. Every category defaults to on upstream, so that map has to stay complete when a release adds one. Open WebUI reads none of the capability metadata providers publish, so `vision` does not switch itself on for models that have it.
+**Built-in tools** are turned off in `DEFAULT_MODEL_METADATA`, which applies to every model without a workspace row of its own and so covers the path route's catalogue as it changes. Not through the master switch, which would take web search down with it: `capabilities.builtin_tools` stays `true`, upstream's default, and `builtinTools` turns off every category but `web_search`. A category left out is on, so CI compares that list with the image's code, and fails on a release that adds one. On an existing database, turn it off under **Builtin Tools** in **Admin Settings → Models**. Open WebUI reads none of the capability metadata providers publish, so `vision` does not switch itself on for models that have it.
 
 ### Who may use it
 
-Authelia already decides who reaches `ai.<HOST_NAME>`, so Open WebUI's `pending` role would only park every SSO sign-in behind an approval screen: `DEFAULT_USER_ROLE=user`, and the hook sets `ui.default_user_role` and releases accounts already parked. Two other things default to admin-only, and the same marker grants both a wildcard public read (`('user', '*', 'read')`):
+Authelia already decides who reaches `ai.<HOST_NAME>`, so Open WebUI's `pending` role would only park every SSO sign-in behind an approval screen: `DEFAULT_USER_ROLE=user`, and the hook releases accounts already parked. Two other things default to admin-only, and both get a wildcard public read (`('user', '*', 'read')`), the model from the hook and the tool server in `TOOL_SERVER_CONNECTIONS`:
 
 - a model with a workspace row is shown only to its owner, the admin, or those granted access, which would leave everyone else an empty picker;
 - a tool server without `access_grants` is private to admins, so a user would get an invented answer with no tool call.
@@ -569,7 +570,7 @@ One `.env` variable, `DEFAULT_LANGUAGE`, sets the language of everything in the 
 | The assistant's [morning photos](#photos-from-a-year-ago) | The caption's words (French, else English) and the date, by `config/openclaw/plugins/immich` |
 | Paperless-ngx's OCR | That language plus English, by `scripts/paperless-pre-start.py`; the image ships English, French, German, Italian and Spanish only, and anything else OCRs in English |
 
-`fr-FR` and `en-US` are the tags with voices shipped. Any other still works: the interface has its own translations, and Piper picks the closest voice it has (`fr-BE` finds `fr_FR-siwis-medium`; `de-DE` warns in the log and reads in English until a German voice is added to `VOICES` in `config/piper/Dockerfile`). Changing it later is the variable and `make restart`: the markers of the voice, the interface language and the tiles carry the language, so each re-seeds once. A voice picked afterwards in Admin Settings stays picked.
+`fr-FR` and `en-US` are the tags with voices shipped. Any other still works: the interface has its own translations, and Piper picks the closest voice it has (`fr-BE` finds `fr_FR-siwis-medium`; `de-DE` warns in the log and reads in English until a German voice is added to `VOICES` in `config/piper/Dockerfile`). Changing it later is the variable and `make restart`: the interface and Piper read it at each start, and the tiles' marker carries the language, so they re-seed once. A voice picked in Admin Settings stays picked.
 
 ## Text-to-speech (Piper)
 
@@ -582,11 +583,11 @@ The read-aloud button and the [assistant's spoken answers](#voice-notes) go thro
 | `fr_FR-upmc-medium` | French, female, another timbre |
 | `en_US-lessac-medium` | English, so English text is not read with a French phonemiser |
 
-Clients ask for OpenAI's voice names, none of which exist here, so Piper answers in the voice matching [`DEFAULT_LANGUAGE`](#language), or the one `PIPER_DEFAULT_VOICE` names when set on the service; the hook seeds the same voice into Open WebUI. Each user can pick another in **Settings → Audio**. To add voices, extend `VOICES` in `config/piper/Dockerfile` ([catalogue](https://huggingface.co/rhasspy/piper-voices)) and `docker compose up -d --build piper`. Setting the TTS engine to Web API in Admin Settings switches back to the browser's voices for good.
+Clients ask for OpenAI's voice names, none of which exist here, so Piper answers in the voice matching [`DEFAULT_LANGUAGE`](#language), or the one `PIPER_DEFAULT_VOICE` names when set on the service. **Admin Settings → Audio** therefore shows Open WebUI's default name, `alloy`, not the voice that answers. Each user can pick another in **Settings → Audio**. To add voices, extend `VOICES` in `config/piper/Dockerfile` ([catalogue](https://huggingface.co/rhasspy/piper-voices)) and `docker compose up -d --build piper`. Setting the TTS engine to Web API in Admin Settings switches back to the browser's voices for good.
 
 ## Speech-to-text (Parakeet)
 
-The microphone button and the assistant's [voice notes](#voice-notes) go through `parakeet`, built from `config/parakeet/`: NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), int8, run as ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) behind `config/parakeet/openai_api.py` (`POST /v1/audio/transcriptions`), since upstream publishes no image and onnx-asr has no server. The weights are baked into the image, so the container needs no network. The `AUDIO_STT_*` variables configure a fresh install and the hook an existing one; the microphone is on for every role.
+The microphone button and the assistant's [voice notes](#voice-notes) go through `parakeet`, built from `config/parakeet/`: NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), int8, run as ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) behind `config/parakeet/openai_api.py` (`POST /v1/audio/transcriptions`), since upstream publishes no image and onnx-asr has no server. The weights are baked into the image, so the container needs no network. The microphone is on for every role.
 
 Parakeet has no language setting: trained on 25 European languages, it picks one acoustically, so switching the dictation language needs nothing. The facade ignores the `language` field Open WebUI sends.
 

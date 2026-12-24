@@ -274,6 +274,9 @@ services:
     # value sticks in the database.
     entrypoint: ["bash", "-euc", "OAUTH_CLIENT_SECRET=$(cat /run/secrets/oidc_open-webui_secret); OPENAI_API_KEY=sk-$(cat /run/secrets/agentgateway_llm_key); export OAUTH_CLIENT_SECRET OPENAI_API_KEY; exec bash start.sh"]
     environment:
+      # Most are PersistentConfig: read at the first start only, then changed in
+      # Admin Settings. docs/AI.md#how-open-webui-is-wired.
+      #
       # In the data volume: at the default path, inside the image, every
       # recreate minted a new key and logged everyone out.
       - WEBUI_SECRET_KEY_FILE=/app/backend/data/.webui_secret_key
@@ -302,23 +305,43 @@ services:
       - ENABLE_VERSION_UPDATE_CHECK=false
       - DEFAULT_LOCALE=${DEFAULT_LANGUAGE:-en-US}
       # Each is one more request to the model behind an answer, at ~10 tok/s.
-      # PersistentConfig, which the hook does not carry to an existing instance.
       - ENABLE_TITLE_GENERATION=false
       - ENABLE_TAGS_GENERATION=false
       - ENABLE_FOLLOW_UP_GENERATION=false
       - ENABLE_SEARCH_QUERY_GENERATION=false
       - ENABLE_RETRIEVAL_QUERY_GENERATION=false
-      # PersistentConfig: applied on a fresh instance only, and
-      # scripts/open-webui-bootstrap.sh carries these to an existing one. The
-      # base URL is required: it defaults to OPENAI_API_BASE_URL, the gateway.
+      # Every built-in tool but web search off, for every model: their schemas
+      # are thousands of tokens on each message. A category left out is on.
+      - >-
+        DEFAULT_MODEL_METADATA={"builtinTools": {"web_search": true,
+        "artifacts": false, "automations": false, "calendar": false,
+        "canvas": false, "channels": false, "chats": false,
+        "code_interpreter": false, "files": false, "image_generation": false,
+        "knowledge": false, "memory": false, "models": false, "notes": false,
+        "notifications": false, "skills": false, "subagents": false,
+        "tasks": false, "time": false, "todos": false, "tools": false,
+        "user_input": false, "users": false, "video_generation": false}}
+      # system-tools, for everyone: without access_grants, admins only. No key:
+      # the ai network is internal, and it only reads. The hook attaches it to
+      # the local model by its id.
+      - >-
+        TOOL_SERVER_CONNECTIONS=[{"url": "http://system-tools:8000",
+        "path": "openapi.json", "type": "openapi", "auth_type": "none", "key": "",
+        "config": {"enable": true, "access_grants": [{"principal_type": "user",
+        "principal_id": "*", "permission": "read"}]},
+        "info": {"id": "pi-system", "name": "Server status", "description":
+        "Disk, CPU, memory, containers, restarts, errors, backups and tailnet devices"}}]
+      # The base URL is required: it defaults to OPENAI_API_BASE_URL, the gateway.
       - AUDIO_STT_ENGINE=openai
       - AUDIO_STT_OPENAI_API_BASE_URL=http://parakeet:8000/v1
       - AUDIO_STT_MODEL=parakeet-tdt-0.6b-v3
       - AUDIO_STT_OPENAI_API_KEY=parakeet
+      # Without an engine, no read-aloud button. Piper picks the voice itself.
+      - AUDIO_TTS_ENGINE=openai
+      - AUDIO_TTS_OPENAI_API_BASE_URL=http://piper:8000/v1
       # Required: it falls back to OPENAI_API_KEY, which would ship the gateway
       # credential to piper on every read-aloud.
       - AUDIO_TTS_OPENAI_API_KEY=piper
-      # PersistentConfig too, like the STT settings above.
       - ENABLE_WEB_SEARCH=true
       - WEB_SEARCH_ENGINE=searxng
       # No `?q=<query>`: the client strips the query string anyway. It sends

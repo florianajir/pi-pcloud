@@ -104,7 +104,7 @@ bootstrap
 every_write="$calls"
 ok "an Open WebUI that takes everything succeeds" "$rc" 0
 lacks "  with no error" "$log" "ERROR"
-ok "  two connections, nine seeds and a restart" "$(printf '%s\n' "$every_write" | wc -l)" 12
+ok "  two connections, three seeds and a restart" "$(printf '%s\n' "$every_write" | wc -l)" 6
 bootstrap
 ok "a second run changes nothing and says nothing" "$rc [$calls] [$log]" "0 [] []"
 
@@ -132,23 +132,17 @@ restart"
 
 refusals <<'LIST'
 target text := 'http://agentgateway:4000/v1'|http://agentgateway:4000/v1|register http://agentgateway:4000/v1
-DELETE FROM model|pi-pcloud.ollama_model_cleanup|seed the removal of the stale gemma4:e2b model row
-'audio.stt.engine'|pi-pcloud.local_stt_defaults|seed the speech-to-text settings
-'models.default_metadata'|pi-pcloud.global_model_metadata|seed the global model metadata
-'ui.default_user_role'|pi-pcloud.open_access|seed the access of every SSO user
+INSERT INTO access_grant|pi-pcloud.open_access|seed the access of every SSO user
 LIST
 refusals <<'LIST'
 target text := 'http://agentgateway:4000/openrouter/v1'|http://agentgateway:4000/openrouter/v1|register http://agentgateway:4000/openrouter/v1
-'ui.default_locale'|pi-pcloud.default_locale|seed the default language
-'audio.tts.engine'|pi-pcloud.local_tts_defaults|seed the text-to-speech settings
-'web.search.engine'|pi-pcloud.web_search|seed the web search settings
-'{toolIds}'|pi-pcloud.system_tools|seed the system-status tool server
+'{toolIds}'|pi-pcloud.system_tools|seed the system-status tool of gemma-4-e2b-it
 '{suggestion_prompts}'|pi-pcloud.prompt_suggestions|seed the new-chat suggestions
 LIST
 
 fresh
-bootstrap "VALUES ('pi-pcloud.web_search'"
-fails "a marker that cannot be written" "failed to seed the web search settings"
+bootstrap "VALUES ('pi-pcloud.system_tools'"
+fails "a marker that cannot be written" "failed to seed the system-status tool of gemma-4-e2b-it"
 
 fresh
 echo stale >"$WORK/db/others"
@@ -173,7 +167,7 @@ ok "  and nothing is written" "$calls" ""
 fresh
 bootstrap "SELECT EXISTS (SELECT 1 FROM \"user\""
 fails "accounts that cannot be read" "could not read Open WebUI's accounts"
-contains "  once what needs none is seeded" "$calls" pi-pcloud.web_search
+contains "  once what needs none is made" "$calls" "http://agentgateway:4000/openrouter/v1"
 
 fresh
 bootstrap no-restart
@@ -184,7 +178,7 @@ echo f >"$WORK/db/admin"
 bootstrap
 ok "an Open WebUI without an account succeeds" "$rc" 0
 contains "  and leaves the rest for later" "$log" "no Open WebUI account yet"
-ok "  but takes what needs none" "$(printf '%s\n' "$calls" | wc -l)" 9
+ok "  but takes what needs none" "$(printf '%s\n' "$calls" | wc -l)" 3
 bootstrap
 ok "  once" "$rc [$calls]" "0 []"
 

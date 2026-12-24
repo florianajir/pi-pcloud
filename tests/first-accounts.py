@@ -19,6 +19,7 @@ only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
 """
 
 import json
+import re
 import socket
 import ssl
 import sys
@@ -139,12 +140,12 @@ class Browser:
         return next((address for address in (*self.redirects.seen, url) if "error" in query_of(address)), "")
 
 
-def sign_in_to_open_webui():
-    browser = Browser()
+def sign_in_to_open_webui(username=EMAIL, email=EMAIL, role="admin"):
+    browser = Browser(username)
     browser.sign_in(f"{OPEN_WEBUI}/oauth/oidc/login")
     account = browser.json(f"{OPEN_WEBUI}/api/v1/auths/")
     seen = (account["email"], account["role"])
-    check(seen == (EMAIL, "admin"), f"Open WebUI's first account is the one signed in with, an admin: {seen}")
+    check(seen == (email, role), f"Open WebUI's account is the one signed in with, of role {role}: {seen}")
     return browser
 
 
@@ -183,18 +184,87 @@ def create():
     check(seen == 401, f"Headscale refuses Homepage's tile until the hooks have run: {seen}")
 
 
-def check_open_webui():
-    browser = sign_in_to_open_webui()
-    tool = "server:" + shell_value("open-webui-bootstrap.sh", "TOOLS_ID")
-    tools = [entry["id"] for entry in browser.json(f"{OPEN_WEBUI}/api/v1/tools/")]
-    check(tool in tools, f"Open WebUI offers the system-status tool: {tools}")
+def open_webui_settings(browser):
+    """What Admin Settings shows, by the variable that sets it on a fresh install."""
+    api = f"{OPEN_WEBUI}/api/v1"
+    audio = browser.json(f"{api}/audio/config")
+    return {
+        **browser.json(f"{api}/system_model/config"),
+        **browser.json(f"{api}/retrieval/config")["web"],
+        **browser.json(f"{api}/configs/models/defaults"),
+        **browser.json(f"{api}/configs/connectors"),
+        **browser.json(f"{api}/auths/admin/config"),
+        **browser.json(f"{OPEN_WEBUI}/ollama/config"),
+        **{f"AUDIO_{way.upper()}_{name}": value for way in ("stt", "tts") for name, value in audio[way].items()},
+        "DEFAULT_LOCALE": browser.json(f"{OPEN_WEBUI}/api/config")["default_locale"],
+    }
 
-    # By compose's names too: one that a release renames shows up as None.
+
+def follows(setting, variable):
+    """Whether <setting> has all that <variable> gives, which the API completes with defaults."""
+    if isinstance(variable, dict):
+        return isinstance(setting, dict) and all(follows(setting.get(key), value) for key, value in variable.items())
+    if isinstance(variable, list):
+        return isinstance(setting, list) and len(setting) == len(variable) and all(map(follows, setting, variable))
+    return setting == variable
+
+
+def parsed(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+# What no settings route shows, and the connection compose.test.yaml turns off.
+OPEN_WEBUI_UNREAD = (
+    "CORS_", "DATABASE_URL", "ENABLE_OAUTH_", "ENABLE_OPENAI_API", "ENABLE_VERSION_", "OAUTH_", "OPENAI_API_",
+    "OPENID_", "WEBUI_",
+)  # fmt: skip
+
+
+def check_open_webui_settings(browser):
+    # By compose's names: one that a release renames is missing from the settings.
     declared = rendered_compose("open-webui")["services"]["open-webui"]["environment"]
-    settings = browser.json(f"{OPEN_WEBUI}/api/v1/system_model/config")
-    switches = {name: settings.get(name) for name in (*declared, *settings) if name.endswith("_GENERATION")}
+    settings = open_webui_settings(browser)
+    lost = [
+        name
+        for name, value in declared.items()
+        if not name.startswith(OPEN_WEBUI_UNREAD) and not follows(settings.get(name), parsed(value))
+    ]
+    # Their names alone: a lost audio key shows the gateway's in its place.
+    check(not lost, f"Open WebUI has the settings compose gives it: not {lost}")
+
+    # From its code, as no route lists them: a category that a release adds is on
+    # until compose turns it off, and its schemas then go with every message.
+    code = docker("exec", "pi-open-webui", "cat", "open_webui/utils/tools.py").stdout
+    calls = re.findall(r"(?<!def )is_builtin_tool_enabled\(([^)]*)\)", code)
+    chosen = (settings["DEFAULT_MODEL_METADATA"] or {}).get("builtinTools", {})
+    left_on = set()
+    for category, _, default in (call.partition(",") for call in calls):
+        name = category.strip(" \n'\"")
+        if chosen.get(name, "False" not in default):
+            left_on.add(name)
+    check(left_on == {"web_search"}, f"Open WebUI gives a model no built-in tool but web search: {sorted(left_on)}")
+
+    switches = {name: value for name, value in settings.items() if name.endswith("_GENERATION")}
     left_on = {name: value for name, value in switches.items() if value is not False}
     check(not left_on, f"Open WebUI generates nothing behind an answer: {left_on}")
+
+
+def check_open_webui_visitor(browser):
+    tool, model = (shell_value("open-webui-bootstrap.sh", name) for name in ("TOOLS_ID", "LLAMA_MODEL"))
+    tools = [entry["id"] for entry in browser.json(f"{OPEN_WEBUI}/api/v1/tools/")]
+    check(f"server:{tool}" in tools, f"Open WebUI offers the system-status tool to who is no admin: {tools}")
+    # Refused without the hook's grant.
+    meta = browser.json(f"{OPEN_WEBUI}/api/v1/models/model?id={model}")["meta"]
+    check(f"server:{tool}" in meta.get("toolIds", []), f"and the local model, with that tool attached: {meta}")
+    check(meta.get("suggestion_prompts"), "and with its suggestions")
+
+
+def check_open_webui():
+    browser = sign_in_to_open_webui()
+    check_open_webui_settings(browser)
 
     # "Local" is what someone picks to keep a conversation at home.
     connections = browser.json(f"{OPEN_WEBUI}/openai/config")
@@ -204,6 +274,12 @@ def check_open_webui():
         for index, url in enumerate(connections["OPENAI_API_BASE_URLS"])
     }
     check("local" not in types.values(), f"Open WebUI marks no connection as local: {types}")
+    wanted = {shell_value("open-webui-bootstrap.sh", name) for name in ("GATEWAY_URL", "OPENROUTER_URL")}
+    check(wanted <= types.keys(), f"Open WebUI has both connections to the gateway: {sorted(types)}")
+
+    # An admin is offered every tool and model, whatever their access rights.
+    create_account("visitor")
+    check_open_webui_visitor(sign_in_to_open_webui("visitor", "visitor@example.com", "user"))
 
 
 def kavita_libraries(browser):
