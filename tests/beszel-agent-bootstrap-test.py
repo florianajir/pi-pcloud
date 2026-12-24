@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """When scripts/beszel-agent-bootstrap.py fails: the hub that did not take the
-sign-in through Authelia, the S3 keys or the ntfy password has to show in its
-exit status, which rotate-secret.sh reads. PocketBase's API is a stand-in."""
+sign-in through Authelia, the S3 keys, the ntfy password or an alert has to show
+in its exit status, which rotate-secret.sh reads; and which alerts it writes.
+PocketBase's API is a stand-in."""
 
 import copy
+import re
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from testlib import check, exit_and_stderr, finish, load_script
+from testlib import ROOT, check, exit_and_stderr, finish, load_script
 
 bootstrap = load_script("beszel-agent-bootstrap.py")
 
@@ -17,13 +21,14 @@ SETTINGS = "/api/settings"
 USER_SETTINGS = "/api/collections/user_settings/records"
 WEBHOOK = f"{USER_SETTINGS}/u1"
 SYSTEM = "/api/collections/systems/records/s1"
-ALERTS = "/api/beszel/user-alerts"
+ALERTS = "/api/collections/alerts/records"
 ADMIN = {"user1": "admin"}
 RECORDS = {
     "systems": [{"id": "s1", "name": "pi", "status": "up", "users": []}],
     "user_settings": [
         {"id": "u1", "user": "user1", "settings": {"webhooks": ["ntfy://beszel:old@ntfy/monitoring?scheme=http"]}}
     ],
+    "alerts": [],
 }
 
 
@@ -57,6 +62,52 @@ def run(refused=(), unreadable=(), empty=(), users=ADMIN, offers_sign_in=True, o
     bootstrap.pilib.get_oidc_secret = lambda *_: oidc_secret
     rc, log = exit_and_stderr(lambda: sys.exit(bootstrap.main()))
     return rc, written, log
+
+
+def alerts_sent(alerts, **env):
+    """What the hook writes to a hub of two systems that has these alerts, with
+    these values in .env."""
+    collections = {
+        "systems": [{"id": "s1"}, {"id": "s2"}],
+        "users": [{"id": "user1", "role": "admin"}, {"id": "user2", "role": "user"}],
+        "alerts": alerts,
+    }
+    sent = []
+    hub = SimpleNamespace(records=lambda name, **_: collections[name], send=lambda *call: sent.append(call))
+    with mock.patch.object(bootstrap, "get_env_value", lambda key: env.get(key, "")):
+        taken, log = exit_and_stderr(lambda: sys.exit(not bootstrap.configure_resource_alerts(hub)))
+    check(not taken, f"a hub that takes its alerts succeeds: {log}")
+    return sent
+
+
+def check_alerts():
+    table = (ROOT / "docs/MONITORING.md").read_text(encoding="utf-8")
+    documented = re.findall(r"^\| (\w+) \| .*?(\d+)(?:%| °C) \| .*?(\d+) min \|$", table, re.MULTILINE)
+    check(len(documented) == 4, f"docs/MONITORING.md gives the four thresholds: {documented}")
+    wanted = [
+        {"user": "user1", "system": system, "name": name, "value": int(value), "min": int(minutes)}
+        for system in ("s1", "s2")
+        for name, value, minutes in documented
+    ]
+
+    sent = alerts_sent([])
+    created = len(sent) == len(wanted) and all(("POST", ALERTS, alert) in sent for alert in wanted)
+    check(created, f"the admin gets the documented alerts, on every system: {sent}")
+
+    overwrite = {"BESZEL_TEMP_ALERT_OVERWRITE": "true"}
+    in_place = [{"id": f"{alert['system']}-{alert['name']}", **alert} for alert in wanted]
+    check(alerts_sent(in_place, **overwrite) == [], "alerts already in place are not written again")
+
+    edited = [alert | {"value": 95} if alert["id"] == "s1-CPU" else alert for alert in in_place]
+    check(alerts_sent(edited) == [], "a value edited in the UI is kept")
+    sent = alerts_sent(edited, **overwrite)
+    check(sent == [("PATCH", f"{ALERTS}/s1-CPU", {"value": 90, "min": 5})], f"  unless told to overwrite it: {sent}")
+
+    for minutes in ("ten", "nan", "inf", "-5"):
+        sent = alerts_sent(in_place, BESZEL_TEMP_ALERT_VALUE="65.5", BESZEL_TEMP_ALERT_MIN=minutes, **overwrite)
+        values = [payload for _, _, payload in sent]
+        followed = values == [{"value": 65.5, "min": 5}] * 2
+        check(followed, f"the temperature follows .env, but its minutes not when {minutes}: {values}")
 
 
 def main():
@@ -105,11 +156,17 @@ def main():
     check(WEBHOOK not in written, f"  nor the webhook in those it has: {written}")
     check(rc == 1 and "no admin" in log, f"  and a hub with no admin to notify fails the hook: {log}")
 
-    rc, _, log = run(refused=[SYSTEM, ALERTS])
-    check(rc == 0 and "WARNING" in log, "refused system access and alerts, which carry no credential, only warn")
-    rc, _, _ = run(unreadable=["systems"])
-    check(rc == 0, "  and so do systems that cannot be read")
+    rc, written, log = run(refused=[ALERTS])
+    check(rc == 1 and "CPU alert" in log, f"a refused alert fails the hook, which the log names: {log}")
+    check(written.count(ALERTS) == 4, f"  once the others are tried: {written}")
+    rc, _, log = run(unreadable=["alerts"])
+    check(rc == 1 and "resource alerts" in log, f"  and so do alerts that cannot be read: {log}")
+    rc, written, _ = run(empty=["systems"])
+    check(rc == 0 and ALERTS not in written, f"a hub whose agent has not connected yet has none to set: {written}")
+    rc, _, log = run(refused=[SYSTEM])
+    check(rc == 0 and "WARNING" in log, "refused system access only warns")
 
+    check_alerts()
     finish()
 
 

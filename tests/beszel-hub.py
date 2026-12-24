@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Beszel's hub on the running stack, once its hook has run: its agent is
-connected, and it notifies through ntfy.
+connected, it notifies through ntfy, and its admin has the threshold alerts.
 
 The agent's health check cannot say the first: it passes on an attempt to
 connect.
@@ -31,6 +31,12 @@ def main():
         for person in hub.records("user_settings")
     ]
     check(notified and all(notified), f"the hub notifies its admin through ntfy: {notified}")
+
+    alerts = {}
+    for alert in hub.records("alerts"):
+        alerts.setdefault(alert["user"], {})[alert["name"]] = {"value": alert["value"], "min": alert["min"]}
+    wanted = dict.fromkeys(bootstrap.admin_ids(hub), bootstrap.resource_alerts())
+    check(alerts and alerts == wanted, f"its admin has the threshold alerts: {alerts}, not {wanted}")
 
     finish()
 
