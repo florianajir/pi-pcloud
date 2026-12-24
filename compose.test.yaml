@@ -53,14 +53,14 @@ services:
     # Same as piper, with ~660MB of Parakeet weights.
     profiles: [ci-excluded]
 
-  # --- headscale, agentgateway, forgejo and kavita: trust the CI certificate authority ---
+  # --- trust the CI certificate authority ---
   #
   # They fetch Authelia's OIDC discovery document over TLS, and the ACME resolver
   # holds a placeholder token here: tests/ci-tls-store.sh files a throwaway leaf
   # in the ACME store instead, and they only need its root.
   #
-  # SSL_CERT_FILE is what they read: headscale and forgejo are Go, kavita is
-  # .NET, and agentgateway's own image already sets this variable.
+  # SSL_CERT_FILE is what all but homepage read: headscale and forgejo are Go,
+  # kavita is .NET, and agentgateway's own image already sets this variable.
   #
   # forgejo fetches it twice over: `forgejo admin auth add-oauth` validates the
   # URL while creating the source (scripts/forgejo-oidc-bootstrap.sh), and the
@@ -71,6 +71,7 @@ services:
   agentgateway: *trust-ci-ca
   forgejo: *trust-ci-ca
   kavita: *trust-ci-ca
+  homepage: *trust-ci-ca
 
   # --- beszel-agent: reach the hub through CI's Traefik ---
   beszel-agent:

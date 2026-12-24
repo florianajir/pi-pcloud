@@ -9,7 +9,7 @@
 # subpath of the existing ./config/homepage:/app/config mount), and is
 # referenced from compose/compose-monitoring.yaml via HOMEPAGE_FILE_* env vars, which Homepage
 # substitutes as {{HOMEPAGE_FILE_x}} in widget labels. It opens the file at each
-# request, so a new value needs no restart: tests/homepage-key-file-contract.py.
+# request, so a new value needs no restart: tests/first-accounts.py checks it.
 #
 # Runs last in the post-start chain (after Prowlarr/Headscale are already
 # bootstrapped by their own scripts). Idempotent: only (re)writes a secret

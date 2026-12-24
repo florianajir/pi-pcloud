@@ -566,8 +566,9 @@ jobs:
             python3 manage.py createsuperuser --noinput --username "$(sed -n 's/^ADMIN_USER=//p' .env)" --email "${EMAIL}"
 
       # Their hooks skip what needs an account until someone has signed in to
-      # Open WebUI, and registered with Kavita.
-      - name: Give Open WebUI and Kavita their first account
+      # Open WebUI, and registered with Kavita. Homepage has to read its key files
+      # while they are empty, for the check below to show that it reads them again.
+      - name: Give Open WebUI and Kavita their first account, and open Homepage
         if: matrix.group != 'assistant'
         timeout-minutes: 3
         run: python3 tests/first-accounts.py create
@@ -645,7 +646,7 @@ jobs:
         timeout-minutes: 3
         run: python3 tests/beszel-hub.py
 
-      - name: Check who can sign in to Open WebUI, Kavita, LLDAP and Beszel, and what the hooks set up
+      - name: Check who can sign in through Authelia, and what the hooks set up
         if: matrix.group != 'assistant'
         timeout-minutes: 3
         run: python3 tests/first-accounts.py check

@@ -3,11 +3,13 @@
 signed in to Open WebUI, and registered with Kavita, their hooks skip most of
 their work.
 
-Usage: first-accounts.py create   before the hooks: those two accounts
+Usage: first-accounts.py create   before the hooks: those two accounts, and a
+                                  first look at Homepage, whose key files are
+                                  still empty
        first-accounts.py check    after them: what they then set up, and that
-                                  Authelia signs people in to both services,
-                                  asks LLDAP's admin for a second factor, and
-                                  refuses Beszel to who is no admin
+                                  Authelia signs people in to both services and
+                                  to Homepage, asks LLDAP's admin for a second
+                                  factor, and refuses Beszel to who is no admin
        first-accounts.py check-nextcloud   after them too: which LLDAP groups
                                   Nextcloud follows. Apart, since a pull request
                                   boots it without the services above
@@ -33,6 +35,7 @@ HOST_NAME = pilib.get_env_value("HOST_NAME")
 EMAIL, PASSWORD = pilib.get_env_value("EMAIL"), pilib.get_env_value("PASSWORD")
 AUTHELIA = f"https://auth.{HOST_NAME}"
 BESZEL = f"https://beszel.{HOST_NAME}"
+HOMEPAGE = f"https://homepage.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
 LLDAP = f"https://lldap.{HOST_NAME}"
 NEXTCLOUD = f"https://nextcloud.{HOST_NAME}"
@@ -128,7 +131,11 @@ class Browser:
             if not form.action:
                 sys.exit(f"{SUITE}: signing in to {login_url} stopped at {url}")
             url, _ = self.open(form.action, urlencode(form.fields).encode())
-        # Not the last alone: a service may move on to a page that drops the error.
+        return self.refusal(url)
+
+    def refusal(self, url=""):
+        """The address that carried one, if any, <url> being where it ended. Not
+        the last alone: a service may move on to a page that drops the error."""
         return next((address for address in (*self.redirects.seen, url) if "error" in query_of(address)), "")
 
 
@@ -141,11 +148,39 @@ def sign_in_to_open_webui():
     return browser
 
 
+def sign_in_to_homepage():
+    browser = Browser()
+    # Traefik wants a session on the portal before it shows any page of Homepage,
+    # whose own script then posts this form.
+    browser.first_factor()
+    form = {"csrfToken": browser.json(f"{HOMEPAGE}/api/auth/csrf")["csrfToken"], "callbackUrl": HOMEPAGE}
+    browser.open(f"{HOMEPAGE}/api/auth/signin/homepage-oidc", urlencode(form).encode())
+    if not browser.json(f"{HOMEPAGE}/api/auth/session"):
+        error = query_of(browser.refusal()).get("error")
+        sys.exit(f"{SUITE}: Homepage opened no session after the sign-in through Authelia: {error}")
+    return browser
+
+
+def headscale_tile(browser):
+    """The name of the node Homepage's page gets for its Headscale tile, or the
+    HTTP status refusing it. Not the rest of the answer: the node's keys are in it."""
+    tile = urlencode({"group": "Network", "service": "Headscale", "index": -1, "endpoint": "node"})
+    try:
+        with browser.opener.open(f"{HOMEPAGE}/api/services/proxy?{tile}", timeout=TIMEOUT_S) as response:
+            return json.load(response)["node"]["name"]
+    except urllib.error.HTTPError as error:
+        return error.code
+
+
 def create():
     sign_in_to_open_webui()
     # Not the LLDAP admin's address: signing in then has an account to provision.
     owner = {"username": "owner", "email": "owner@example.com", "password": PASSWORD}
     Browser().json(f"{KAVITA}/api/Account/register", owner)
+    # So that Homepage has read the key files before the hooks fill them, which
+    # do not restart it. 401 is Headscale's: Homepage found the tile and asked.
+    seen = headscale_tile(sign_in_to_homepage())
+    check(seen == 401, f"Headscale refuses Homepage's tile until the hooks have run: {seen}")
 
 
 def check_open_webui():
@@ -224,6 +259,11 @@ def check_beszel():
     check(denied, f"Authelia refuses Beszel to an account outside `admin`: {refusal or 'let in'}")
 
 
+def check_homepage():
+    seen = headscale_tile(sign_in_to_homepage())
+    check(seen == "tailscale", f"Homepage's Headscale tile shows the Pi's node: {seen}")
+
+
 def check_nextcloud():
     # Mounted by compose.test.yaml. Nextcloud trusts the authorities of its own list only.
     docker("exec", "pi-nextcloud", "php", "occ", "security:certificates:import", "/ci-tls/ca-cert.pem")
@@ -237,7 +277,7 @@ def check_nextcloud():
 def main():
     commands = {
         "create": (create,),
-        "check": (check_open_webui, check_kavita, check_lldap, check_beszel),
+        "check": (check_open_webui, check_kavita, check_lldap, check_beszel, check_homepage),
         "check-nextcloud": (check_nextcloud,),
     }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
