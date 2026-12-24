@@ -166,10 +166,13 @@ ok "  before anything runs" "$(cat "$CALLS")" ""
 
 # --- uninstall: the confirmation ----------------------------------------------------
 
-mkdir -p "$APP/data/nextcloud" "$APP/data/postgres18" "$APP/config/headscale" "$APP/config/ntfy"
+mkdir -p "$APP/data/nextcloud" "$APP/data/postgres18" "$APP/config/headscale" "$APP/config/ntfy" \
+    "$APP/config/headplane" "$APP/config/homepage/secrets"
 MEDIA_DIRS='nextcloud immich comics manga download'
 : >"$APP/config/headscale/config.yaml"
 : >"$APP/config/ntfy/ntfy.env"
+: >"$APP/config/headplane/headscale_api_key"
+: >"$APP/config/homepage/secrets/headscale_api_key"
 
 # What the stub was asked to delete beyond the checkout's data and the host
 # files install put there. lib.sh spells the default data root $APP/./data.
@@ -225,7 +228,8 @@ contains "  the versioned Postgres cluster too" "$(cat "$REMOVED")" "$APP/./data
 ok "the media libraries stay" "$(media_removed "$APP/./data")" ""
 contains "  and the end of the run lists them by path" "$out" "   - $APP/./data/immich"
 ok "nothing is removed outside the checkout's data and the host files" "$(removed_outside)" ""
-ok "the generated config goes" "$([ -e "$APP/config/headscale/config.yaml" ] || echo gone)" gone
+ok "the generated config goes, Headscale's API keys included" \
+    "$(cd "$APP/config" && find headscale ntfy headplane homepage -type f)" ""
 ok ".env stays" "$([ -f "$APP/.env" ] && echo kept)" kept
 
 mkdir -p "$WORK/elsewhere/data/nextcloud"
