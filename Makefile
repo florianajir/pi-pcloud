@@ -150,6 +150,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/maigret-watch-test.py
 	@python3 tests/openclaw-rooms-test.py
 	@python3 tests/openclaw-bootstrap-test.py
+	@python3 tests/openclaw-sync-test.py
 	@python3 tests/kept-files-test.py
 	@python3 tests/kapowarr-bootstrap-test.py
 	@python3 tests/lidarr-bootstrap-test.py

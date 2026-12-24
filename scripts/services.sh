@@ -194,28 +194,27 @@ report_failed_steps() {
 # was written meanwhile, and right before it stops, so what was edited there
 # since the last pass is in the volume when it goes.
 #
-# $1 is the services being started or stopped.
+# $1 is the services being started or stopped, the rest goes to the script,
+# whose status this returns.
 sync_assistant_memory() {
     case " $1 " in
         *" forgejo "*) ;;
         *) return 0 ;;
     esac
     in_lines "$new_enabled" openclaw || return 0
+    shift
     if is_dry_run; then
-        echo "DRY-RUN: openclaw-sync.py"
+        echo "DRY-RUN: openclaw-sync.py${*:+ $*}"
         return 0
     fi
     log "Syncing the assistant's memory with Forgejo..."
-    if ! run_elevated openclaw-sync.py; then
-        log_warn "openclaw-sync.py failed (continuing)"
-        failed_steps="$failed_steps openclaw-sync.py"
-    fi
+    run_elevated openclaw-sync.py "$@"
 }
 
-# Their containers only: `rm` without -v keeps every volume.
+# Their containers only: `rm` without -v keeps every volume. Not `rm -sf`: alone,
+# `rm` leaves a service that was started again during the stop.
 # Usage: remove_services <services>
 remove_services() {
-    sync_assistant_memory "$1"
     # shellcheck disable=SC2086 # service names, split on purpose
     run_compose_quiet stop $1
     # shellcheck disable=SC2086 # service names, split on purpose
@@ -303,7 +302,10 @@ apply_selection() {
             failed_steps="$failed_steps docker compose up -d$_dependents"
     fi
     run_hooks_keep_going post-start "$newly_on $_dependents @change"
-    sync_assistant_memory "$newly_on"
+    sync_assistant_memory "$newly_on $newly_off" || {
+        log_warn "openclaw-sync.py failed (continuing)"
+        failed_steps="$failed_steps openclaw-sync.py"
+    }
 
     if [ -n "$newly_off" ]; then
         echo "🛑 Stopping and removing$newly_off..."
@@ -803,6 +805,19 @@ cmd_disable() {
     report_selection "$svc disabled"
 }
 
+# Sets new_profiles and new_enabled from the COMPOSE_PROFILES line.
+read_selection() {
+    new_profiles="$(get_env_value_clean COMPOSE_PROFILES)"
+    new_enabled="$(services_for_profiles "$new_profiles")" ||
+        die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was removed"
+}
+
+# Take <services>, one per line, out of newly_off.
+keep_services() {
+    # shellcheck disable=SC2086 # service names, split on purpose
+    newly_off="$(optional_only_in "$(printf '%s\n' $newly_off)" "$1")"
+}
+
 # A service taken out of COMPOSE_PROFILES by hand keeps its containers: to
 # compose, a profile that is off makes no orphan. The start that calls this has
 # just run every hook for the new selection; only the removal is left.
@@ -815,9 +830,7 @@ cmd_prune() {
     leftover="$(printf '%s\n' "$present" | grep . | grep -vxF "$selected")" || return 0
 
     # Read again, for a service enabled while the start ran.
-    new_profiles="$(get_env_value_clean COMPOSE_PROFILES)"
-    new_enabled="$(services_for_profiles "$new_profiles")" ||
-        die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was removed"
+    read_selection
     known="$(known_profiles)"
     newly_off="$(optional_only_in "$leftover" "$new_enabled")"
     [ -n "$newly_off" ] || return 0
@@ -831,6 +844,23 @@ cmd_prune() {
         log_warn "COMPOSE_PROFILES is empty or names unknown services${unknown:+ ($unknown)}, so what it leaves out stays:$newly_off (make disable <name> removes one)"
         return 0
     fi
+
+    # Nobody watches a start, so Forgejo goes only once what was edited there is in
+    # the assistant's memory. Unless it is stopped, by a removal cut short before
+    # its `rm` for one: no later start could sync it either, and its data stays.
+    states="$(compose_containers '{{.Label "com.docker.compose.service"}}:{{.State}}')" ||
+        die "docker did not list the containers; nothing was removed"
+    in_lines "$states" forgejo:exited || sync_assistant_memory "$newly_off" --strict || {
+        log_warn "forgejo stays: the assistant's memory could not be synced with it. The next start tries again (make disable forgejo removes it anyway)"
+        keep_services forgejo
+    }
+
+    # The renders and the sync took a while: keep what was enabled meanwhile.
+    while [ "$(get_env_value_clean COMPOSE_PROFILES)" != "$new_profiles" ]; do
+        read_selection
+        keep_services "$new_enabled"
+    done
+    [ -n "$newly_off" ] || return 0
 
     log "Removing$newly_off: no longer in COMPOSE_PROFILES (the data stays)"
     remove_services "$newly_off"

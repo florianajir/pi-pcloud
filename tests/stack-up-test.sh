@@ -169,7 +169,7 @@ case "\$*" in
     "compose config "*)
         [ ! -f "$WORK/fail-config" ] || exit 1
         printf 'traefik\nkavita\nagentgateway\nopenclaw\n'
-        case "\$*" in *--profiles) echo forgejo ;; esac
+        case "\$*" in *--profiles) printf 'forgejo\nn8n\n' ;; esac
         exit 0
         ;;
     "compose stop "* | "compose rm "*)
@@ -348,18 +348,31 @@ printf '#!/bin/sh\necho "HOOK homepage-widgets-bootstrap.sh"\n' >"$WORK/scripts/
 
 printf '#!/bin/sh\nexec "$@"\n' >"$WORK/bin/sudo"
 chmod +x "$WORK/bin/sudo"
-printf 'print("sync", file=open("%s/removed", "a"))\n' "$WORK" >"$WORK/scripts/openclaw-sync.py"
+cat >"$WORK/scripts/openclaw-sync.py" <<STUB
+import os, sys
+print("sync", *sys.argv[1:], file=open("$WORK/removed", "a"))
+sys.exit(os.path.exists("$WORK/fail-sync"))
+STUB
 printf 'traefik\nkavita\nforgejo\n' >"$WORK/containers"
 
 run_rc kavita,agentgateway,openclaw
 ok       "a start with a deselected service succeeds" "$rc" 0
 ok       "  removes its container alone, the assistant's memory synced first" \
-    "$(paste -sd, "$WORK/removed")" "sync,compose stop forgejo,compose rm -f forgejo"
+    "$(paste -sd, "$WORK/removed")" "sync --strict,compose stop forgejo,compose rm -f forgejo"
 ok       "  naming it, once the bootstraps are done" \
     "$(printf '%s\n' "$out" | grep -oE 'HOOK homepage-widgets|Removing [a-z]+|Stack is up' | paste -sd, -)" \
     "HOOK homepage-widgets,Removing forgejo,Stack is up"
 
 rm -f "$WORK/removed"
+: >"$WORK/fail-sync"
+echo n8n >>"$WORK/containers"
+run_rc kavita,agentgateway,openclaw
+ok       "a sync that did not run does not fail the start" "$rc" 0
+ok       "  removes the other services, and leaves Forgejo" \
+    "$(paste -sd, "$WORK/removed")" "sync --strict,compose stop n8n,compose rm -f n8n"
+contains "  saying so"                    "$out" "WARNING: forgejo stays"
+rm -f "$WORK/removed" "$WORK/fail-sync"
+
 : >"$WORK/fail-stop"
 run_rc kavita,agentgateway,openclaw
 ok       "a removal that fails does not fail the start" "$rc" 0

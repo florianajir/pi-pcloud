@@ -54,6 +54,10 @@ case "${1:-}" in
 esac
 # A selection compose refuses, for the case that checks it is put back.
 [ "${COMPOSE_PROFILES-}" != refused ] || exit 1
+# Another terminal's `make enable`, once prune has read the line.
+if [ "${1:-}" = --profiles ] && [ -n "${ENABLED_MEANWHILE:-}" ]; then
+    printf 'COMPOSE_PROFILES=%s\n' "$ENABLED_MEANWHILE" >"$ENV_FILE"
+fi
 awk -v mode="${1:-}" -v selection="${COMPOSE_PROFILES-all}" '
     BEGIN { gsub(/[ \t]*,[ \t]*/, ",", selection) }
     function flush() {
@@ -417,7 +421,18 @@ ok       "prune succeeds"                      "$rc" 0
 contains "  naming what it removes"            "$out" "Removing forgejo kavita:"
 ok "  the assistant's memory synced first, no hook run again" \
     "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
-    "openclaw-sync.py,docker compose stop forgejo kavita,docker compose rm -f forgejo kavita"
+    "openclaw-sync.py --strict,docker compose stop forgejo kavita,docker compose rm -f forgejo kavita"
+
+prune kavita forgejo kavita
+ok "a Forgejo the assistant does not use goes without a sync" \
+    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
+    "docker compose stop forgejo,docker compose rm -f forgejo"
+
+# The stub answers every `docker ps` alike: the second line is the state's.
+prune openclaw openclaw forgejo forgejo:exited
+ok "a Forgejo already stopped, which no sync can reach, goes without one" \
+    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
+    "docker compose stop forgejo,docker compose rm -f forgejo"
 
 prune kapowarr gluetun kapowarr qbittorrent
 contains "a dependency an enabled service still starts stays" "$out" "docker compose stop qbittorrent"
@@ -455,6 +470,15 @@ ok       "a service enabled during the start stays" "$rc:$out" "0:"
 prune refused traefik openclaw
 ok       "nothing left over renders nothing"   "$rc:$out" "0:"
 unset SELECTED_SERVICES
+
+# The same while prune itself works, which takes it seconds.
+export ENABLED_MEANWHILE="openclaw,kavita"
+prune openclaw kavita n8n openclaw
+ok       "a service enabled during the removal stays" \
+    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: docker compose stop //p')" n8n
+prune openclaw kavita openclaw
+ok       "  and nothing is left to remove"     "$rc:$out" "0:"
+unset ENABLED_MEANWHILE
 
 # --- list ------------------------------------------------------------------
 
