@@ -314,7 +314,7 @@ backups() {
     find "$ROT" -name '*.bak.rotate-secret' | wc -l | tr -d ' '
 }
 
-# A rotation that ended with a consumer possibly on the old credential.
+# A rotation with a step that failed once the new credential was in place.
 # Usage: unfinished <description> <what the report names>
 unfinished() {
     ok "$1 fails" "$rc" 1

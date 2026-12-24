@@ -155,26 +155,22 @@ def main():
         log("ERROR: could not obtain the API key")
         return 1
 
+    steps = [("root folder", configure_root_folders), ("settings", configure_settings)]
+    if QB_USER and QB_PASS:
+        steps.append(("external client (also refused while a download uses it)", configure_qbittorrent))
+    else:
+        log_debug("No qBittorrent login (qBittorrent not enabled?); skipping its client")
+
     # Each step is guarded on its own: a Kapowarr version that renamed one
     # endpoint should not cost the stack the other two.
-    for label, step in (
-        ("root folder", configure_root_folders),
-        ("settings", configure_settings),
-    ):
+    failed = 0
+    for label, step in steps:
         try:
             step(key)
         except Exception as e:
-            log(f"WARNING: {label} step failed: {e}")
-
-    if not (QB_USER and QB_PASS):
-        log_debug("No qBittorrent login (qBittorrent not enabled?); skipping its client")
-        return 0
-    try:
-        configure_qbittorrent(key)
-    except Exception as e:
-        log(f"ERROR: external client step failed: {e} (Kapowarr also refuses while a download uses the client)")
-        return 1
-    return 0
+            log(f"ERROR: {label} step failed: {e}")
+            failed = 1
+    return failed
 
 
 if __name__ == "__main__":

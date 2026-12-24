@@ -2,10 +2,9 @@
 """Kapowarr as kapowarr-bootstrap.sh leaves it: its API gives back the root
 folders, the settings and the qBittorrent client the hook writes.
 
-The hook only warns when Kapowarr refuses a folder or a setting, and Kapowarr is
-not part of the CI boot (it needs gluetun): a release that renamed
-extract_issue_ranges would merge by itself, and Kavita would then open archives
-of archives.
+Kapowarr is not part of the CI boot (it needs gluetun), so without this a release
+that renamed extract_issue_ranges would merge by itself, and Kavita would then
+open archives of archives.
 
 Runs the hook twice against the pinned image, sharing the namespace of a
 qBittorrent named `gluetun`, as on the host, on a network with no way out. The
@@ -138,7 +137,7 @@ def main():
                 return
 
             status, output = run_hook(project, "kapowarr-bootstrap.sh", KAPOWARR_CONTAINER=app)
-            check(status == 0 and "WARNING" not in output, f"the hook configures Kapowarr (exit {status})\n{output}")
+            check(status == 0, f"the hook configures Kapowarr (exit {status})\n{output}")
             status, output = run_hook(project, "kapowarr-bootstrap.sh", KAPOWARR_CONTAINER=app)
             check(status == 0 and not output, f"a second run finds nothing to change (exit {status})\n{output}")
             check_configured(hook, key, generated_password(project))
