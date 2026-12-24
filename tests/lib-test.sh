@@ -297,20 +297,22 @@ ok "so does the end of input"     "$(answer EOF)" "1 Wipe it? Type 'yes' to conf
 
 # --- what a suite inherits -----------------------------------------------------
 
-# Usage: as_caller <command...> - with another install and a log level exported.
+# Usage: as_caller <command...> - with another install, a log level and a selection exported.
 as_caller() {
-    PROJECT_DIR=/elsewhere ENV_FILE=/elsewhere/settings LOG_LEVEL=debug PYTHONPATH="$TESTS_DIR" "$@"
+    PROJECT_DIR=/elsewhere ENV_FILE=/elsewhere/settings LOG_LEVEL=debug COMPOSE_PROFILES=headplane \
+        PYTHONPATH="$TESTS_DIR" "$@"
 }
 
 # testlib.py resolves symlinks, REPO_DIR does not.
 real_repo="$(cd "$REPO_DIR" && pwd -P)"
 # shellcheck disable=SC2016
-ok "a shell suite drops the caller's install and log level" \
-    "$(as_caller sh -c '. "$0/testlib.sh"; echo "${PROJECT_DIR-}${ENV_FILE-}${LOG_LEVEL-}"' "$TESTS_DIR")" ""
+ok "a shell suite drops the caller's install, log level and selection" \
+    "$(as_caller sh -c '. "$0/testlib.sh"; echo "${PROJECT_DIR-}${ENV_FILE-}${LOG_LEVEL-}${COMPOSE_PROFILES-}"' "$TESTS_DIR")" ""
 ok "  and so does a Python one" "$(as_caller python3 -c '
-import testlib
+import os, testlib
 pilib = testlib.load_script("pilib.py")
-print(pilib.PROJECT_DIR, pilib.ENV_FILE.parent, pilib.LOG_THRESHOLD)')" "$real_repo $real_repo 6"
+print(pilib.PROJECT_DIR, pilib.ENV_FILE.parent, pilib.LOG_THRESHOLD, os.environ.get("COMPOSE_PROFILES"))')" \
+    "$real_repo $real_repo 6 None"
 
 # --- log levels ----------------------------------------------------------------
 

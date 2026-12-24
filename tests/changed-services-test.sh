@@ -119,7 +119,7 @@ answer_in() {
     done
     git -C "$_tree" add -A
     git -C "$_tree" commit -qm "$_label"
-    _got="$(env -u COMPOSE_PROFILES /bin/sh "$_tree/scripts/changed-services.sh" HEAD~1 HEAD |
+    _got="$(/bin/sh "$_tree/scripts/changed-services.sh" HEAD~1 HEAD |
         tr '\n' ' ' | sed 's/ $//')"
     ok "$_label" "$_got" "$_want"
 }
@@ -217,7 +217,7 @@ write_fixture
 # --- usage -------------------------------------------------------------------
 
 rc=0
-env -u COMPOSE_PROFILES /bin/sh "$WORK/scripts/changed-services.sh" HEAD >/dev/null 2>&1 || rc=$?
+/bin/sh "$WORK/scripts/changed-services.sh" HEAD >/dev/null 2>&1 || rc=$?
 ok "one revision is a usage error" "$rc" 1
 
 # --- the real compose files ---------------------------------------------------
