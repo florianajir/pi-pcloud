@@ -74,12 +74,7 @@ fetch() {
     status="$(curl -fL --retry 3 --retry-delay 2 --no-progress-meter --continue-at - \
         -w '%{http_code}' -o "$part" "$url")" || failed=$?
 
-    if [ "$failed" -eq 0 ]; then
-        if ! matches "$part" "$sha256"; then
-            log "ERROR: $1 does not have the checksum it is pinned to"
-            rm -f "$part"
-            return 1
-        fi
+    if [ "$failed" -eq 0 ] && matches "$part" "$sha256"; then
         # A crash here must not leave the new file under the old one's record.
         rm -f "$dest.checked"
         mv "$part" "$dest"
@@ -89,9 +84,12 @@ fetch() {
         return 0
     fi
 
+    if [ "$failed" -eq 0 ]; then
+        log "ERROR: $1 does not have the checksum it is pinned to"
+        rm -f "$part"
     # 416: the partial has no byte left to ask for. 23: it could not be written, and
     # one that filled the disk would leave no room to the databases beside it.
-    if [ "$status" = 416 ] || [ "$failed" -eq 23 ]; then
+    elif [ "$status" = 416 ] || [ "$failed" -eq 23 ]; then
         rm -f "$part"
     fi
     # This hook blocks the whole start, and the model already there still answers.
@@ -99,7 +97,7 @@ fetch() {
         printf '%s ' "$1"
         return 0
     fi
-    log "ERROR: $1 is missing and could not be downloaded"
+    log "ERROR: $1 is missing"
     return 1
 }
 

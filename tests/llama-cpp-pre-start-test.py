@@ -216,9 +216,16 @@ def check_upgrade(install):
     [path] = install.pin(weights=new)
     ModelHost.files[path] = b"something else"
     status, log, _, _ = install.start()
-    check(status != 0 and "checksum" in log, f"a file the pin does not name fails the hook: {status} {log}")
-    check(install.models() == {"weights": newer}, "  and is not used")
+    check(
+        status == 0 and install.models() == {"weights": newer},
+        f"a file with another checksum than its pin is not used, the old model kept: {status}",
+    )
+    check("checksum" in log and "WARNING" in log, f"  which the start reports: {log}")
     check(install.leftovers() == [], f"  nor resumed: {install.leftovers()}")
+
+    (install.volume / "weights.gguf").unlink()
+    status, _, _, _ = install.start()
+    check(status != 0 and install.models() == {}, f"  and with no model to keep, the hook fails: {status}")
 
 
 def main():

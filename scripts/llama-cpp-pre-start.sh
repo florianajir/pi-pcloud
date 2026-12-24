@@ -50,7 +50,7 @@ main() {
         --entrypoint sh \
         "$LLAMA_IMAGE" /fetch-models.sh)" ||
         die "Failed to prepare Gemma 4 weights; llama-cpp will not start"
-    [ -z "$kept" ] || log_warn "could not download ${kept% }; llama-cpp keeps the file already there"
+    [ -z "$kept" ] || log_warn "could not get the pinned ${kept% }; llama-cpp keeps the file already there"
 }
 
 main "$@"

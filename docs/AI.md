@@ -59,7 +59,7 @@ curl -s 'https://huggingface.co/api/models/google/gemma-4-E2B-it-qat-q4_0-gguf/t
   jq -r '.[] | select(.lfs) | "\(.path) \(.lfs.oid) \(.lastCommit.id)"'
 ```
 
-Put the new commit and SHA-256 in `DOWNLOADS`: the next start downloads the file and replaces the old one once the checksum matches, so the volume needs room for both. If the download fails, the old model stays, with a warning in the start log, and the next start tries again; a `llama-cpp` that runs by then loads the new file when it restarts.
+Put the new commit and SHA-256 in `DOWNLOADS`: the next start downloads the file and replaces the old one once the checksum matches, so the volume needs room for both. If the download fails or has another checksum, the old model stays, with a warning in the start log, and the next start tries again; a `llama-cpp` that runs by then loads the new file when it restarts.
 
 To change the model, edit `DOWNLOADS` too, and point `LLAMA_ARG_MODEL` (and the draft model and projector, or drop them) at the new files. Keep `LLAMA_ARG_ALIAS` (`gemma-4-e2b-it`), or change it in `config/agentgateway/config.yaml` and `scripts/open-webui-bootstrap.sh` too. Prefer `Q4_0`, which llama.cpp repacks for the Pi 5's ARM dotprod kernels; much past ~4B parameters is too slow to chat with.
 
