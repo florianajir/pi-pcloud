@@ -64,8 +64,7 @@ def main():
     trackhop = Trackhop()
     status, _ = run(trackhop)
     check(
-        status == 0
-        and trackhop.writes == [("", {"updatesCheck": False}), ("", link), ("alice", link), ("bob", link)],
+        status == 0 and trackhop.writes == [("", {"updatesCheck": False}), ("", link), ("alice", link), ("bob", link)],
         f"a first start turns the update check off and links everyone to Lidarr: {status} {trackhop.writes}",
     )
     check(not any("lidarr-key" in arg for arg in trackhop.argv), "  the key on no command line")

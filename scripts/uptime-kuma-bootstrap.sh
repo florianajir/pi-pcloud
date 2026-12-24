@@ -15,13 +15,12 @@ CONTEXT_LABEL="pi-pcloud.build-context"
 MAX_RETRIES=90
 RETRY_INTERVAL=2
 
-# `docker build` asks the registry for the base image even when every layer is
-# cached, and fails when it cannot, so it runs only for a context that changed.
-# The hash is a label, not the tag: the image a build replaces is then untagged,
-# which `make update` prunes.
+# Only for files that changed: even from the layer cache, `docker build` asks the
+# registry for the base image. Their hash is a label rather than the tag, so that
+# the image a build replaces is left untagged, for `make update` to prune.
 ensure_bootstrap_image() {
     local wanted="" built=""
-    wanted="$(cd "$BUILD_CONTEXT" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -d' ' -f1)"
+    wanted="$(cd "$BUILD_CONTEXT" && find . -type f -exec sha256sum {} + | sort | file_digest -)"
     built="$(docker image inspect -f "{{index .Config.Labels \"$CONTEXT_LABEL\"}}" "$BOOTSTRAP_IMAGE" 2>/dev/null || true)"
     if [ "$built" = "$wanted" ]; then
         log_debug "$BOOTSTRAP_IMAGE is already built from this config/uptime-kuma"

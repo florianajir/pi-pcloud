@@ -8,36 +8,32 @@ instead of the volume."""
 import hashlib
 import os
 import re
-import shutil
 import tempfile
-from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from typing import ClassVar
 
-from testlib import ROOT, check, finish, run_sh, serve
+from testlib import ROOT, JsonStub, check, finish, run_sh, serve, shell_value
 
-FETCH_SCRIPT = "config/llama-cpp/fetch-models.sh"
-TABLE = re.compile(r'(?<=^DOWNLOADS=")\n.*?\n(?=")', re.MULTILINE | re.DOTALL)
+FETCH_SCRIPT = ROOT / "config/llama-cpp/fetch-models.sh"
+PINS = shell_value(f"../{FETCH_SCRIPT.relative_to(ROOT)}", "DOWNLOADS")
 DOCKER = """#!/bin/sh
 printf '%s\\n' "$1 $2" >>"$WORK/calls"
 case "$1 $2" in
     "compose config") echo '{"services":{"llama-cpp":{"image":"llama-stub"}}}' ;;
     "volume inspect") [ -d "$WORK/volume" ] ;;
     "volume create") mkdir "$WORK/volume" ;;
-    "run --rm") MODELS_DIR="$WORK/volume" sh "$WORK/config/llama-cpp/fetch-models.sh" ;;
+    "run --rm") MODELS_DIR="$WORK/volume" sh "$WORK/fetch-models.sh" ;;
 esac
 """
 
 
-class ModelHost(BaseHTTPRequestHandler):
+class ModelHost(JsonStub):
     """Serves `files` by path, ranges included, and records each request. A path
     in `cut` closes the connection after that many bytes."""
 
-    files: dict[str, bytes] = {}
-    cut: dict[str, int] = {}
-    requests: list[tuple[str, str | None]] = []
-
-    def log_message(self, *args):
-        pass
+    files: ClassVar = {}
+    cut: ClassVar = {}
+    requests: ClassVar = []
 
     def do_GET(self):
         wanted = self.headers["Range"]
@@ -62,17 +58,14 @@ class ModelHost(BaseHTTPRequestHandler):
 
 
 class Install:
-    """A project directory with the two scripts, and the models it pins."""
+    """A volume, and a copy of the fetch script that pins the models of the test."""
 
     def __init__(self, host, work):
         self.host = host
         self.work = work
         self.volume = self.work / "volume"
-        for name in ("scripts/lib.sh", "scripts/llama-cpp-pre-start.sh", FETCH_SCRIPT):
-            (self.work / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / name, self.work / name)
         stub = self.work / "bin/docker"
-        stub.parent.mkdir()
+        stub.parent.mkdir(parents=True)
         stub.write_text(DOCKER, encoding="utf-8")
         stub.chmod(0o755)
 
@@ -84,9 +77,8 @@ class Install:
             path = f"/{name}/resolve/{sha256[:8]}/{name}.gguf"
             ModelHost.files[path] = content
             rows.append(f"{name}.gguf|{sha256}|{self.host}{path}")
-        script = self.work / FETCH_SCRIPT
-        table = "\n" + "\n".join(rows) + "\n"
-        script.write_text(TABLE.sub(lambda _: table, script.read_text(encoding="utf-8")), encoding="utf-8")
+        script = FETCH_SCRIPT.read_text(encoding="utf-8").replace(PINS, "\n".join(rows))
+        (self.work / "fetch-models.sh").write_text(script, encoding="utf-8")
         return [row.rsplit(self.host, 1)[1] for row in rows]
 
     def start(self):
@@ -94,7 +86,7 @@ class Install:
         ModelHost.requests.clear()
         (self.work / "calls").write_text("", encoding="utf-8")
         path = f"{self.work / 'bin'}:{os.environ['PATH']}"
-        run = run_sh(self.work, str(self.work / "scripts/llama-cpp-pre-start.sh"), WORK=str(self.work), PATH=path)
+        run = run_sh(self.work, str(ROOT / "scripts/llama-cpp-pre-start.sh"), WORK=str(self.work), PATH=path)
         calls = (self.work / "calls").read_text(encoding="utf-8").splitlines()
         return run.returncode, run.stderr, list(ModelHost.requests), calls
 
@@ -109,8 +101,7 @@ class Install:
 
 
 def check_pins():
-    table = TABLE.search((ROOT / FETCH_SCRIPT).read_text(encoding="utf-8"))
-    rows = table[0].split() if table else []
+    rows = PINS.split()
     check(bool(rows), "fetch-models.sh lists its models in DOWNLOADS")
     for row in rows:
         check(
@@ -159,21 +150,16 @@ def check_interrupted(install):
     check(install.leftovers() == [], f"  and leaves no partial file: {install.leftovers()}")
 
     part = install.volume / f"weights.gguf.{hashlib.sha256(weights).hexdigest()}.part"
-    (install.volume / "weights.gguf").rename(part)
-    status, log, _, _ = install.start()
-    check(
-        status == 0 and install.models() == {"weights": weights},
-        f"a download cut off right before its check is used: {status} {log}",
-    )
-
-    (install.volume / "weights.gguf").unlink()
-    part.write_bytes(weights[::-1])
-    install.start()
-    status, log, _, _ = install.start()
-    check(
-        status == 0 and install.models() == {"weights": weights},
-        f"a damaged one is started over: {status} {log}",
-    )
+    # curl reads the host's answer (416) as an error or not, by its version.
+    for state, content in (("whole", weights), ("damaged", weights[::-1])):
+        (install.volume / "weights.gguf").unlink()
+        part.write_bytes(content)
+        install.start()
+        status, log, _, _ = install.start()
+        check(
+            status == 0 and install.models() == {"weights": weights},
+            f"a {state} partial with no byte left to ask for holds up no more than one start: {status} {log}",
+        )
 
 
 def check_upgrade(install):
@@ -185,7 +171,7 @@ def check_upgrade(install):
     del ModelHost.files[path]
     status, log, _, _ = install.start()
     check(status == 0 and install.models() == {"weights": old}, f"a new pin out of reach keeps the old model: {status}")
-    check("WARNING" in log, f"  and says so: {log}")
+    check("WARNING" in log and "weights.gguf" in log, f"  and says so: {log}")
 
     ModelHost.files[path] = new
     ModelHost.cut[path] = 4000

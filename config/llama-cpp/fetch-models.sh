@@ -10,19 +10,20 @@
 #     --entrypoint sh ghcr.io/ggml-org/llama.cpp:server-bXXXXX /fetch-models.sh
 #
 # Idempotent: a file already checked against its pin costs no request, and a
-# partial download is resumed rather than restarted.
+# partial download is resumed rather than restarted. Prints the files it had to
+# keep although they are not the pinned ones.
 set -eu
 
 MODELS_DIR="${MODELS_DIR:-/models}"
 
 # "<destination file>|<sha256>|<url>", each url at a commit of its repository
-# rather than at main. docs/AI.md says how to move to a newer one.
+# rather than at main: docs/AI.md says how to move to a newer one.
 #
-# The main weights are Google's own QAT build: quantisation-aware training
-# recovers most of the quality that plain post-training Q4_0 loses, at identical
-# size and speed. Q4_0 specifically (not Q4_K_M) because llama.cpp repacks it
-# into the ARM dotprod kernels the Pi 5's Cortex-A76 has, which is worth more
-# than the quant format difference.
+# The main weights are Google's own QAT build:
+# quantisation-aware training recovers most of the quality that plain
+# post-training Q4_0 loses, at identical size and speed. Q4_0 specifically (not
+# Q4_K_M) because llama.cpp repacks it into the ARM dotprod kernels the
+# Pi 5's Cortex-A76 has, which is worth more than the quant format difference.
 #
 # The third file is the multi-token-prediction head, used as the draft model for
 # speculative decoding. It is 57MB and roughly doubled generation speed on the
@@ -41,17 +42,17 @@ log() {
 }
 
 matches() {
-    [ "$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)" = "$2" ]
+    [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]
 }
 
 # Hashing gigabytes at every start would cost more than the request it spares, so
 # a file that passed is remembered, with its size: one cut short since fails.
 remember() {
-    printf '%s %s\n' "$2" "$(stat -c '%s' "$1")" >"$1.checked"
+    stat -c "$2 %s" "$1" >"$1.checked"
 }
 
 is_remembered() {
-    [ -f "$1" ] && [ "$(cat "$1.checked" 2>/dev/null)" = "$2 $(stat -c '%s' "$1")" ]
+    [ -f "$1" ] && [ "$(cat "$1.checked" 2>/dev/null)" = "$(stat -c "$2 %s" "$1")" ]
 }
 
 fetch() {
@@ -61,14 +62,9 @@ fetch() {
     local part="$dest.$sha256.part"
 
     ! is_remembered "$dest" "$sha256" || return 0
-
-    if [ -f "$dest" ]; then
-        log "Checking $1"
-        if matches "$dest" "$sha256"; then
-            remember "$dest" "$sha256"
-            return 0
-        fi
-        log "$1 is not the pinned file - replacing it"
+    if [ -f "$dest" ] && [ ! -f "$dest.checked" ] && matches "$dest" "$sha256"; then
+        remember "$dest" "$sha256"
+        return 0
     fi
 
     log "Downloading $1"
@@ -76,8 +72,14 @@ fetch() {
     # journald lines. The two log lines around it are the progress report.
     curl -fL --retry 3 --retry-delay 2 --no-progress-meter --continue-at - -o "$part" "$url" || failed=$?
 
-    # Even after a failure: a partial that was whole already gets an HTTP error.
-    if matches "$part" "$sha256"; then
+    if [ "$failed" -eq 0 ]; then
+        if ! matches "$part" "$sha256"; then
+            log "ERROR: $1 does not have the checksum it is pinned to"
+            rm -f "$part"
+            return 1
+        fi
+        # A crash here must not leave the new file under the old one's record.
+        rm -f "$dest.checked"
         mv "$part" "$dest"
         remember "$dest" "$sha256"
         rm -f "$dest".*.part
@@ -85,16 +87,11 @@ fetch() {
         return 0
     fi
 
-    # Resuming after a whole answer or an HTTP error (22) would end the same way.
-    case "$failed" in 0 | 22) rm -f "$part" ;; esac
-
-    if [ "$failed" -eq 0 ]; then
-        log "ERROR: $1 does not have the checksum it is pinned to"
-        return 1
-    fi
+    # An HTTP error (22) can be about the bytes asked for: start over next time.
+    [ "$failed" -ne 22 ] || rm -f "$part"
     # This hook blocks the whole start, and the model already there still answers.
     if [ -f "$dest" ]; then
-        log "WARNING: could not download $1 - keeping the file already there"
+        printf '%s ' "$1"
         return 0
     fi
     log "ERROR: $1 is missing and could not be downloaded"

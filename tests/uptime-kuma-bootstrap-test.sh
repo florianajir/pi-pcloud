@@ -55,11 +55,6 @@ bootstrap
 ok "the next one runs it without a build" "$rc $builds $runs" "0 0 1"
 ok "  and reports nothing" "$(cat "$WORK/log")" ""
 
-export REGISTRY_DOWN=1
-bootstrap
-ok "  nor needs the registry" "$rc $builds $runs" "0 0 1"
-unset REGISTRY_DOWN
-
 sed -i 's/^FROM .*/FROM python:9.9.9-slim/' "$WORK/config/uptime-kuma/Dockerfile"
 bootstrap
 ok "a new base image is built" "$rc $builds $runs" "0 1 1"

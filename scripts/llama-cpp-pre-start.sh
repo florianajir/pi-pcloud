@@ -34,6 +34,8 @@ ensure_volume() {
 }
 
 main() {
+    local kept=""
+
     if ! docker image inspect "$LLAMA_IMAGE" >/dev/null 2>&1; then
         log "Pulling $LLAMA_IMAGE"
         docker pull -q "$LLAMA_IMAGE" >/dev/null
@@ -42,15 +44,13 @@ main() {
     ensure_volume
 
     log_debug "Checking Gemma 4 weights in $VOLUME_NAME"
-    if docker run --rm \
+    kept="$(docker run --rm \
         -v "$VOLUME_NAME:/models" \
         -v "$FETCH_SCRIPT:/fetch-models.sh:ro" \
         --entrypoint sh \
-        "$LLAMA_IMAGE" /fetch-models.sh; then
-        return 0
-    fi
-
-    die "Failed to prepare Gemma 4 weights; llama-cpp will not start"
+        "$LLAMA_IMAGE" /fetch-models.sh)" ||
+        die "Failed to prepare Gemma 4 weights; llama-cpp will not start"
+    [ -z "$kept" ] || log_warn "could not download ${kept% }; llama-cpp keeps the file already there"
 }
 
 main "$@"
