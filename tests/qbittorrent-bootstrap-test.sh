@@ -1,8 +1,8 @@
 #!/bin/sh
-# Tests for the ntfy token scripts/qbittorrent-bootstrap.sh hands qBittorrent: a
-# refusal has to show in its exit status, which rotate-secret.sh reads. A stub
-# `docker` plays qBittorrent's API; tests/qbittorrent-login-contract.py runs the
-# real one. Run with `make test`.
+# Tests for what scripts/qbittorrent-bootstrap.sh does when qBittorrent refuses a
+# setting: its exit status says so, which rotate-secret.sh reads, and the other
+# settings are still made. A stub `docker` plays qBittorrent's API;
+# tests/qbittorrent-login-contract.py runs the real one. Run with `make test`.
 set -eu
 
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -21,8 +21,8 @@ printf 'ADMIN_USER=me\n' >"$WORK/.env"
 printf 'NTFY_QBITTORRENT_TOKEN=rotated\nNTFY_QBITTORRENT_TOPIC=downloads\n' >"$WORK/config/ntfy/ntfy.env"
 printf 'QBITTORRENT_PASSWORD=pw\n' >"$WORK/config/qbittorrent/qbittorrent.env"
 
-# AUTORUN_STATUS: the answer to a new completion program; HEADER_WRITE: the exit
-# status of the write of its header file. Every other write is taken.
+# Takes every write but the one REFUSED names: header (the completion program's
+# header file), a preference or a category.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 [ "$1" = exec ] || exit 0
@@ -30,10 +30,11 @@ for arg in "$@"; do
     case "$arg" in
         http://127.0.0.1:8080/api/*) path="${arg#*/api/v2/}" ;;
         /config/ntfy-authorization) path=header ;;
+        category=*) category="${arg#*=}" ;;
     esac
 done
 case "$2 $path" in
-    "-i header") cat >"$WORK/header"; exit "$HEADER_WRITE" ;;
+    "-i header") cat >"$WORK/header"; [ "$REFUSED" != header ]; exit ;;
     *header) cat "$WORK/header"; exit ;;
 esac
 case "$path" in
@@ -43,42 +44,53 @@ case "$path" in
         body="$(cat)"
         printf '%s\n' "$body" >>"$WORK/writes"
         case "$body" in
-            *autorun*) printf '%s' "$AUTORUN_STATUS" ;;
+            *"\"$REFUSED\""*) printf 403 ;;
             *) printf 200 ;;
         esac
         ;;
-    *) printf '%s\n' "$path" >>"$WORK/writes"; printf 200 ;;
+    *)
+        printf '%s %s\n' "$path" "$category" >>"$WORK/writes"
+        if [ "$category" = "$REFUSED" ]; then printf 409; else printf 200; fi
+        ;;
 esac
 STUB
 chmod +x "$WORK/bin/docker"
 PATH="$WORK/bin:$PATH"
 export PATH
 
-# Usage: bootstrap <qBittorrent's answer to the completion program> [header write status]
+# Usage: bootstrap [what qBittorrent refuses]
 bootstrap() {
     : >"$WORK/writes"
     rc=0
-    AUTORUN_STATUS="$1" HEADER_WRITE="${2:-0}" /bin/sh "$WORK/scripts/qbittorrent-bootstrap.sh" 2>"$WORK/log" || rc=$?
+    REFUSED="${1:-none}" /bin/sh "$WORK/scripts/qbittorrent-bootstrap.sh" 2>"$WORK/log" || rc=$?
     writes="$(cat "$WORK/writes")"
     log="$(cat "$WORK/log")"
 }
 
-bootstrap 200
-ok "a qBittorrent that takes the notification succeeds" "$rc" 0
+bootstrap
+ok "a qBittorrent that takes every setting succeeds" "$rc" 0
 ok "  with ntfy.env's token in the header file" "$(cat "$WORK/header")" "Authorization: Bearer rotated"
 contains "  which the completion program names" "$writes" "-H @/config/ntfy-authorization"
 ok "  and the token in no setting" "$(printf '%s' "$writes" | grep -c rotated || true)" 0
+every_write="$writes"
 
 echo "Authorization: Bearer old" >"$WORK/header"
-bootstrap 200 1
+bootstrap header
 ok "a header file it cannot write fails the hook too" "$rc" 1
 contains "  and says so" "$log" "could not write /config/ntfy-authorization"
 
-bootstrap 403
-ok "a refused notification fails the hook, which rotate-secret.sh reports" "$rc" 1
-contains "  with qBittorrent's answer" "$log" "HTTP 403"
-contains "  once the relocation is set" "$writes" "category_changed_tmm_enabled"
-contains "  and the categories" "$writes" "torrents/createCategory"
-contains "  and the login step has run" "$log" "3-char minimum"
+# Usage: refusal <what qBittorrent refuses> <what the error says>
+refusal() {
+    bootstrap "$1"
+    ok "a refused $1 fails the hook" "$rc" 1
+    ok "  with one error" "$(grep -c ERROR "$WORK/log" || true)" 1
+    contains "  which names it" "$(grep ERROR "$WORK/log" || true)" "$2"
+    ok "  once every other setting is made" "$writes" "$every_write"
+    contains "  and the login step has run" "$log" "3-char minimum"
+}
+
+refusal autorun_program "autorun setPreferences returned HTTP 403"
+refusal category_changed_tmm_enabled "category_changed_tmm_enabled: setPreferences returned HTTP 403"
+refusal manga "'manga' category: torrents/createCategory returned HTTP 409"
 
 finish
