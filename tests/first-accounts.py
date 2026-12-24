@@ -161,6 +161,15 @@ def check_open_webui():
     left_on = {name: value for name, value in switches.items() if value is not False}
     check(not left_on, f"Open WebUI generates nothing behind an answer: {left_on}")
 
+    # "Local" is what someone picks to keep a conversation at home.
+    connections = browser.json(f"{OPEN_WEBUI}/openai/config")
+    configs = connections["OPENAI_API_CONFIGS"]
+    types = {
+        url: configs.get(str(index), {}).get("connection_type", "external")
+        for index, url in enumerate(connections["OPENAI_API_BASE_URLS"])
+    }
+    check("local" not in types.values(), f"Open WebUI marks no connection as local: {types}")
+
 
 def kavita_libraries(browser):
     return sorted(library["name"] for library in browser.json(f"{KAVITA}/api/Library/libraries"))
