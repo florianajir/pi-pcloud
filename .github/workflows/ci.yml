@@ -575,7 +575,7 @@ jobs:
       # The other half of the boot sequence. Blocking, unlike on a real boot: a
       # bootstrap that cannot finish is what this is here to catch, where on the
       # Pi it is a slow service that the next start picks up.
-      # Capped: between them these carry about twenty-seven minutes of retry
+      # Capped: between them these carry about half an hour of retry
       # budget, waiting on services that are healthy here — so one that cannot
       # reach its own would burn the job's timeout instead of failing, and the
       # log would say nothing about which.

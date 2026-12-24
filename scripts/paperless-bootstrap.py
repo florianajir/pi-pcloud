@@ -40,7 +40,6 @@ from pilib import (
     directory_lock,
     log,
     log_debug,
-    log_warn,
     service_enabled,
 )
 
@@ -50,6 +49,10 @@ CONTAINER = "pi-paperless"
 MANAGE = ["exec", "-w", "/usr/src/paperless/src", CONTAINER, "/command/with-contenv"]
 MANAGE += ["s6-setuidgid", "paperless", "python3", "manage.py"]
 TOKEN = re.compile(r"[0-9a-f]{40}")
+# Eight minutes, as long as Docker gives it before calling it unhealthy: a new
+# container first compiles its bytecode, which takes minutes on a busy Pi
+# (https://github.com/paperless-ngx/paperless-ngx/pull/13819).
+HEALTH_RETRIES = 240
 
 STATS_USER = "dashboards"
 # Refuses an account of that name that someone can sign in with, rather than
@@ -155,9 +158,8 @@ def main():
     if not pilib.container_is_running(CONTAINER):
         log_debug(f"{CONTAINER} is not running; no Paperless token to hand over")
         return
-    if not pilib.wait_for_health(CONTAINER):
-        log_warn(f"{CONTAINER} is not healthy; the next run hands over the Paperless tokens")
-        return
+    if not pilib.wait_for_health(CONTAINER, HEALTH_RETRIES):
+        die(f"{CONTAINER} is not healthy; no Paperless token was checked or handed over")
     ensure_stats_token()
     if not service_enabled("openclaw"):
         log_debug("the assistant is off; no Paperless token to hand over")

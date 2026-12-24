@@ -158,6 +158,9 @@ ok "and the instance is initialized afterwards" \
 
 # --- 2. Setting the owner password, unauthenticated and without CSRF ---
 
+ok "GET /bootstrap reports that no password is set" \
+   "$(probe "$BASE/bootstrap" | jq -r '.passwordSet | tostring')" false
+
 code="$(printf '{"password1":"%s","password2":"%s"}' "$PASSWORD" "$PASSWORD" \
     | probe -o /dev/null -w '%{http_code}' -X POST --data @- \
         -H 'Content-Type: application/json' "$BASE/set-password")"
@@ -169,6 +172,8 @@ case "$code" in
     2* | 3*) passed ;;
     *) failed "POST /set-password is reachable without auth or CSRF"; printf '  got  [%s]\n' "$code" ;;
 esac
+ok "GET /bootstrap no longer reports a missing password, to a visitor who is not signed in" \
+   "$(probe "$BASE/bootstrap" | jq -r '.passwordSet != false')" true
 
 # --- 3. Signing in, and the CSRF handshake ---
 
