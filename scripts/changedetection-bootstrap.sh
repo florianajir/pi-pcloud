@@ -88,8 +88,7 @@ main() {
     container_is_running "pi-changedetection" ||
         { log "changedetection.io is not running, skipping"; return 0; }
 
-    # Flask answers well before the first healthcheck probe says so.
-    wait_for_http_endpoint "$CHANGEDETECTION_URL/" "changedetection.io" || return 1
+    wait_for_health "pi-changedetection" || return 1
 
     seed_notification_url
 

@@ -21,8 +21,9 @@ GATEWAY = {"id": "agentgateway", "name": "Agentgateway"}
 
 # Trilium's options, the writes they got, how many requests the gateway still
 # refuses, whether Trilium lets its options be read, and what it answers about
-# its setup.
+# its setup and to a browser that opens it.
 state = SimpleNamespace(options={}, writes=[], unanswered=0, readable=True, setup=(200, {"isInitialized": True}))
+state.bootstrap = {"loggedIn": True, "csrfToken": "token"}
 
 
 class Stack(JsonStub):
@@ -33,7 +34,7 @@ class Stack(JsonStub):
         elif self.path == "/v1/models":
             self.answer(200, {"data": [{"id": "auto"}]})
         elif self.path == "/bootstrap":
-            self.answer(200, {"loggedIn": True, "csrfToken": "token"}, cookie="trilium-csrf=c; Path=/")
+            self.answer(200, state.bootstrap, cookie="trilium-csrf=c; Path=/")
         elif self.path == "/api/options":
             self.answer(200 if state.readable else 500, state.options if state.readable else {})
         else:
@@ -114,6 +115,11 @@ with tempfile.TemporaryDirectory() as work:
     state.readable = False
     status, ids = bootstrap("trilium", [GATEWAY])
     check(status != 0 and ids == ["agentgateway"], "a provider that cannot be read, so not removed, fails the hook")
+
+    state.bootstrap = {"loggedIn": False}
+    check(bootstrap("trilium", [])[0] == 0, "an owner password that is not PASSWORD is left alone")
+    state.bootstrap = {"passwordSet": False}
+    check(bootstrap("trilium", [])[0] == 1, "a Trilium left without an owner password fails the hook")
 
     state.setup = (200, {"isInitialized": False})
     check(bootstrap("trilium", [])[0] == 1, "a Trilium that refuses its first document fails the hook")
