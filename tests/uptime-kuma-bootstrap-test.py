@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """scripts/uptime-kuma-bootstrap.py: which compose service each container is
-filed under (a container it cannot place gets no monitor), and which login path
-it takes on the events Uptime Kuma announces."""
+filed under (a container it cannot place gets no monitor), which login path it
+takes on the events Uptime Kuma announces, and that it fails, once every other
+step has run, when Uptime Kuma refuses one."""
 
+import os
 import sys
 import tempfile
 import types
@@ -139,11 +141,149 @@ def check_login_paths():
         check(("reset-password" in logged) == hint, f"{why}: reset hint {not hint}: {logged}")
 
 
+class FakeKuma(bootstrap.UptimeKumaBootstrap):
+    """An Uptime Kuma with auth on, which takes every call but the one named `refuses`."""
+
+    def __init__(self, refuses, answer, monitors):
+        super().__init__("http://kuma.invalid")
+        self.refuses, self.answer, self.monitors_before = refuses, answer, monitors
+        self.calls = []
+
+    def connect(self):
+        self.sio.handlers["loginRequired"]()
+        self.sio.handlers["monitorList"]({str(m["id"]): m for m in self.monitors_before})
+
+    def public_status_page(self, slug):
+        return None
+
+    def _call(self, event, *args, timeout=None):
+        name = ""
+        if event == "setSettings":
+            name = next(key for key in SETTINGS if args[0].get(key) != GENERAL.get(key))
+        elif event in ("addNotification", "add", "editMonitor"):
+            name = args[0]["name"]
+        elif event in ("pauseMonitor", "resumeMonitor"):
+            name = args[0]
+        call = f"{event} {name}".strip()
+        self.calls.append(call)
+        if call == self.refuses:
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+        return {"ok": True, "id": 1, "monitorID": name, "data": dict(GENERAL)}
+
+
+SETTINGS = ("disableAuth", "keepDataPeriodDays")
+GENERAL = {"entryPage": "dashboard"}
+REFUSAL = {"ok": False, "msg": "refused by Kuma"}
+KUMA_COMPOSE = """\
+services:
+  traefik:
+    container_name: pi-traefik
+  kavita:
+    container_name: pi-kavita
+"""
+
+
+def run_main(refuses=None, answer=REFUSAL, monitors=(), compose=KUMA_COMPOSE, resolver="192.0.2.53", **variables):
+    """main() against a FakeKuma: (exit status, its log, the calls it made)."""
+    kuma = FakeKuma(refuses, answer, monitors)
+    bootstrap.UptimeKumaBootstrap = lambda _: kuma
+    bootstrap.resolve_container_ip = lambda _: resolver
+    with tempfile.TemporaryDirectory() as tmp:
+        project = Path(tmp)
+        (project / "compose").mkdir()
+        (project / "compose" / "compose-core.yaml").write_text(compose, encoding="utf-8")
+        (project / "config" / "ntfy").mkdir(parents=True)
+        (project / "config" / "ntfy" / "ntfy.env").write_text("UPTIME_KUMA_ADMIN_PASSWORD=pw\n", encoding="utf-8")
+        os.environ.update({
+            "PROJECT_DIR": tmp, "ADMIN_USER": "admin", "HOST_NAME": "test.local",
+            "ENABLED_SERVICES": "traefik,authelia,pihole,gluetun,system-tools,kavita", **variables,
+        })  # fmt: skip
+        status, logged = exit_and_stderr(bootstrap.main)
+    return status, logged, kuma.calls
+
+
+# (call refused, what the error names, calls that are then left out)
+REFUSALS = [
+    ("setSettings disableAuth", "Failed to set disableAuth", []),
+    ("setSettings keepDataPeriodDays", "Failed to set keepDataPeriodDays, checkUpdate", []),
+    ("addNotification ntfy-critical", "notification 'ntfy-critical'", []),
+    ("add traefik", "monitor for pi-traefik", []),
+    ("add route auth", "route monitor for auth", []),
+    ("add TLS certificate", "TLS certificate monitor", []),
+    ("add internet", "internet monitor", []),
+    ("add dns resolution", "DNS monitor", []),
+    ("add vpn public ip", "VPN monitor", []),
+    ("add backup freshness", "backup freshness monitor", []),
+    ("addStatusPage", "Homepage status page", ["saveStatusPage"]),
+    ("saveStatusPage", "Homepage status page", []),
+]
+
+
+def check_refusals():
+    status, logged, every_call = run_main()
+    check(status == 0 and "ERROR" not in logged, f"an Uptime Kuma that takes everything: exit {status}, {logged}")
+    for refuses, named, left_out in REFUSALS:
+        check(refuses in every_call, f"the hook makes the call {refuses}: {every_call}")
+        for answer in (REFUSAL, TimeoutError("no answer")):
+            status, logged, calls = run_main(refuses, answer)
+            errors = [line for line in logged.splitlines() if "ERROR: " in line]
+            check(status == 1, f"{refuses} answered {answer!r} fails the hook: exit {status}")
+            check(len(errors) == 1 and named in errors[0], f"  with one error, which names it: {errors}")
+            wanted = [call for call in every_call if call not in left_out]
+            check(calls == wanted, f"  once the other steps have run: {sorted(set(wanted) ^ set(calls))}")
+
+    for refuses, named in (
+        ("addDockerHost", "Failed to save the Docker host"),
+        ("add pi-pcloud", "Failed to ensure group 'pi-pcloud'"),
+        ("add Core", "Failed to ensure group 'Core'"),
+    ):
+        status, logged, calls = run_main(refuses)
+        check(status == 1 and named in logged, f"{refuses}, refused: exit {status}, {logged}")
+        check(calls[-1] == refuses, f"  and stops there, since the monitors need it: {calls[-1]}")
+
+    status, logged, calls = run_main("getSettings")
+    check(status == 1 and "Failed to set disableAuth" in logged, f"settings that cannot be read: {status}, {logged}")
+    written = [call for call in calls if call.startswith("setSettings")]
+    check(not written, f"  and none is written over them: {written}")
+
+    known = [{"id": 7, "name": "kavita", "active": True}]
+    for refuses, named, variables in (
+        ("editMonitor kavita", "monitor for pi-kavita", {}),
+        ("pauseMonitor 7", "Failed to pause monitor 'kavita'", {"ENABLED_SERVICES": "traefik"}),
+    ):
+        status, logged, calls = run_main(refuses, monitors=known, **variables)
+        check(refuses in calls and status == 1 and named in logged, f"{refuses}, refused: exit {status}, {logged}")
+        check(calls[-1] == "saveStatusPage", f"  once the other steps have run: {calls[-1]}")
+
+
+def check_what_is_missing():
+    for why, named, arguments in (
+        ("a Pi-hole that does not resolve", "pi-pihole did not resolve", {"resolver": ""}),
+        ("no HOST_NAME", "HOST_NAME is not set", {"HOST_NAME": ""}),
+        ("no container in the compose files", "No container names found", {"compose": "services:\n"}),
+    ):
+        status, logged, calls = run_main(**arguments)
+        check(status == 1 and named in logged, f"{why} leaves monitors out, and fails: exit {status}, {logged}")
+        check(calls[-1] == "saveStatusPage", f"  once the other steps have run: {calls[-1]}")
+
+    unmapped = KUMA_COMPOSE + "  novel:\n    container_name: pi-novel\n"
+    for why, arguments in (
+        ("a container mapped to no group", {"compose": unmapped}),
+        ("an unknown list of services", {"ENABLED_SERVICES": ""}),
+    ):
+        status, logged, _ = run_main(**arguments)
+        check(status == 0 and "WARNING" in logged, f"{why} has a fallback, and only warns: exit {status}, {logged}")
+
+
 def main():
     check_container_services()
     check_container_services_of_the_stack()
     check_login_wait()
     check_login_paths()
+    check_refusals()
+    check_what_is_missing()
     finish()
 
 

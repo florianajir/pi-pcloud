@@ -463,12 +463,28 @@ class UptimeKumaBootstrap:
         self.docker_hosts = []
         self.notifications = []
         self.monitors = {}
+        self.failed = False
 
         for event in ("autoLogin", "loginRequired"):
             self.sio.on(event, lambda *_, event=event: self._announced.add(event))
         self.sio.on("dockerHostList", self._on_docker_host_list)
         self.sio.on("notificationList", self._on_notification_list)
         self.sio.on("monitorList", self._on_monitor_list)
+
+    def refused(self, msg):
+        """Log what could not be set up, and have main() fail once the other steps have run."""
+        log_error(msg)
+        self.failed = True
+
+    @contextlib.contextmanager
+    def step(self, what, required=False):
+        """Refuse <what> when Kuma does. The steps after a required one cannot do without it."""
+        try:
+            yield
+        except Exception as e:
+            self.refused(f"Failed to {what}: {e}")
+            if required:
+                sys.exit(1)
 
     @property
     def login_mode(self):
@@ -611,10 +627,9 @@ class UptimeKumaBootstrap:
     def get_settings(self):
         """Return the general settings dict."""
         r = self._call("getSettings")
-        if isinstance(r, dict) and r.get("ok"):
-            return r.get("data", {}) or {}
-        log_warn(f"getSettings failed: {r}")
-        return {}
+        if not r.get("ok"):
+            raise Exception(r.get("msg", "Failed to read the settings"))
+        return r["data"]
 
     def apply_settings(self, patch, password):
         """Merge `patch` into the general settings and save them.
@@ -623,21 +638,18 @@ class UptimeKumaBootstrap:
         server assigns `server.entryPage = data.entryPage` unconditionally, and
         it logs every connected client out when `disableAuth` is missing while
         auth is currently disabled. Sending only the changed keys would silently
-        break the entry page and kick browser sessions.
+        break the entry page and kick browser sessions, so settings that cannot
+        be read are not written either.
         """
-        current = self.get_settings()
-        drift = {k: v for k, v in patch.items() if current.get(k) != v}
-        if not drift:
-            return False
-
-        data = dict(current)
-        data.update(patch)
-        r = self._call("setSettings", data, password)
-        if isinstance(r, dict) and r.get("ok"):
+        with self.step(f"set {', '.join(patch)}"):
+            current = self.get_settings()
+            drift = {k: v for k, v in patch.items() if current.get(k) != v}
+            if not drift:
+                return
+            r = self._call("setSettings", {**current, **patch}, password)
+            if not r.get("ok"):
+                raise Exception(r.get("msg", "Failed to save the settings"))
             log(f"Settings updated: {', '.join(f'{k}={v}' for k, v in drift.items())}")
-            return True
-        log_warn(f"setSettings failed: {r}")
-        return False
 
     def auth_already_disabled(self):
         """True when the server auto-logged us in, which only happens with auth off.
@@ -654,10 +666,6 @@ class UptimeKumaBootstrap:
             log_debug("Built-in auth already disabled")
             return
         self.apply_settings({"disableAuth": True}, password)
-
-    def set_retention(self, days, password):
-        """Cap heartbeat retention so the SQLite file stays small on the USB drive."""
-        self.apply_settings({"keepDataPeriodDays": days}, password)
 
     def save_docker_host(self, host_id=None):
         """Create the Docker host, or rewrite the one with that ID in place.
@@ -805,16 +813,13 @@ class UptimeKumaBootstrap:
         currently_active = bool(existing.get("active", True)) if existing else True
         if currently_active == should_be_active:
             return
-        try:
+        with self.step(f"{'resume' if should_be_active else 'pause'} monitor '{name}'"):
             if should_be_active:
                 self.resume_monitor(monitor_id)
                 log(f"Resumed monitor '{name}' (service enabled again)")
             else:
                 self.pause_monitor(monitor_id)
                 log(f"Paused monitor '{name}' (service disabled via COMPOSE_PROFILES)")
-        except Exception as e:
-            action = "resume" if should_be_active else "pause"
-            log_warn(f"Failed to {action} monitor '{name}': {e}")
 
     @staticmethod
     def _comparable(value):
@@ -1215,10 +1220,10 @@ def main():
         # Authelia handles authentication at the reverse proxy.
         api.disable_auth(password)
 
-        api.set_retention(KEEP_DATA_PERIOD_DAYS, password)
-        api.apply_settings({"checkUpdate": False}, password)
+        api.apply_settings({"keepDataPeriodDays": KEEP_DATA_PERIOD_DAYS, "checkUpdate": False}, password)
 
-        docker_host_id = api.ensure_docker_host()
+        with api.step("save the Docker host", required=True):
+            docker_host_id = api.ensure_docker_host()
 
         # Ensure one ntfy notification per alert tier. Without the password the
         # tiers cannot be created from scratch, but existing ones are reused.
@@ -1229,27 +1234,29 @@ def main():
                     tier, ntfy_url, ntfy_topic, ntfy_username, ntfy_password,
                 )
             except Exception as e:
-                log_warn(f"Failed to ensure notification '{tier['name']}': {e}")
+                api.refused(f"Failed to ensure notification '{tier['name']}': {e}")
                 existing = api.find_notification(tier["name"], ntfy_url)
                 tier_ids[key] = existing["id"] if existing else None
 
         # Root group. It carries no notification of its own: every child group
         # already alerts, and a nested group would otherwise fire a third,
         # redundant push for the same outage.
-        root_id = api.ensure_group_monitor(ROOT_GROUP, None, None)
+        with api.step(f"ensure group '{ROOT_GROUP}'", required=True):
+            root_id = api.ensure_group_monitor(ROOT_GROUP, None, None)
 
         group_ids = {}
         for group in GROUPS:
             notification_id = tier_ids.get(group["tier"]) if group["notify"] == "group" else None
-            group_ids[group["name"]] = api.ensure_group_monitor(
-                group["name"], root_id, notification_id, resend=group["resend"],
-            )
+            with api.step(f"ensure group '{group['name']}'", required=True):
+                group_ids[group["name"]] = api.ensure_group_monitor(
+                    group["name"], root_id, notification_id, resend=group["resend"],
+                )
 
         container_map = build_container_map()
         default_group = fallback_group()
         container_services = container_services_from_compose(project_dir)
         if not container_services:
-            log_warn("No container names found in compose/*.yaml")
+            api.refused("No container names found in compose/*.yaml; no container is monitored")
         else:
             log_debug(f"Found {len(container_services)} containers to monitor")
 
@@ -1273,7 +1280,7 @@ def main():
                 log_warn(f"{container_name} is not mapped to a group, "
                     f"falling back to '{group['name']}'")
             notification_id = tier_ids.get(group["tier"]) if group["notify"] == "children" else None
-            try:
+            with api.step(f"ensure monitor for {container_name}"):
                 monitor_id = api.ensure_container_monitor(
                     container_name, docker_host_id, group_ids[group["name"]], group, notification_id,
                 )
@@ -1281,8 +1288,6 @@ def main():
                     monitor_display_name(container_name), monitor_id,
                     monitor_should_be_active(service, enabled_services),
                 )
-            except Exception as e:
-                log_warn(f"Failed to ensure monitor for {container_name}: {e}")
 
         groups_by_name = {group["name"]: group for group in GROUPS}
 
@@ -1297,7 +1302,7 @@ def main():
         if host_name:
             for subdomain, group_name in ROUTES:
                 group = groups_by_name[group_name]
-                try:
+                with api.step(f"ensure route monitor for {subdomain}"):
                     monitor_id = api.ensure_route_monitor(
                         subdomain, host_name, group_ids[group_name], group, tier_for(group),
                     )
@@ -1305,11 +1310,9 @@ def main():
                         f"route {subdomain}", monitor_id,
                         monitor_should_be_active(route_service(subdomain), enabled_services),
                     )
-                except Exception as e:
-                    log_warn(f"Failed to ensure route monitor for {subdomain}: {e}")
 
             group = groups_by_name["External Chain"]
-            try:
+            with api.step("ensure TLS certificate monitor"):
                 monitor_id = api.ensure_tls_monitor(
                     host_name, group_ids["External Chain"], group, tier_for(group),
                 )
@@ -1319,16 +1322,12 @@ def main():
                         SPECIAL_MONITOR_SERVICES["TLS certificate"], enabled_services,
                     ),
                 )
-            except Exception as e:
-                log_warn(f"Failed to ensure TLS certificate monitor: {e}")
         else:
-            log_warn("HOST_NAME is not set; skipping route and TLS certificate monitors")
+            api.refused("HOST_NAME is not set; skipping route and TLS certificate monitors")
 
         group = groups_by_name["Internet"]
-        try:
+        with api.step("ensure internet monitor"):
             api.ensure_internet_monitor(group_ids["Internet"], group, tier_for(group))
-        except Exception as e:
-            log_warn(f"Failed to ensure internet monitor: {e}")
 
         # In Internet, not Core: past Pi-hole's one-hour stale-serving window
         # (dns.cache.optimizer) a WAN cut fails this check too, while Pi-hole
@@ -1336,7 +1335,7 @@ def main():
         # in Core.
         resolver_ip = resolve_container_ip("pi-pihole")
         if resolver_ip:
-            try:
+            with api.step("ensure DNS monitor"):
                 monitor_id = api.ensure_dns_monitor(resolver_ip, group_ids["Internet"], group, tier_for(group))
                 api.reconcile_monitor_active(
                     "dns resolution", monitor_id,
@@ -1344,12 +1343,10 @@ def main():
                         SPECIAL_MONITOR_SERVICES["dns resolution"], enabled_services,
                     ),
                 )
-            except Exception as e:
-                log_warn(f"Failed to ensure DNS monitor: {e}")
         else:
-            log_warn("pi-pihole did not resolve; skipping the DNS resolution monitor")
+            api.refused("pi-pihole did not resolve; skipping the DNS resolution monitor")
 
-        try:
+        with api.step("ensure VPN monitor"):
             monitor_id = api.ensure_vpn_monitor(group_ids["Internet"], group, tier_for(group))
             api.reconcile_monitor_active(
                 "vpn public ip", monitor_id,
@@ -1357,13 +1354,11 @@ def main():
                     SPECIAL_MONITOR_SERVICES["vpn public ip"], enabled_services,
                 ),
             )
-        except Exception as e:
-            log_warn(f"Failed to ensure VPN monitor: {e}")
 
         # Personal Data, where pi-backrest already sits, and it alerts per child:
         # a missed backup is worth its own message rather than a group aggregate.
         group = groups_by_name["Personal Data"]
-        try:
+        with api.step("ensure backup freshness monitor"):
             monitor_id = api.ensure_backup_freshness_monitor(
                 group_ids["Personal Data"], group, tier_for(group),
             )
@@ -1373,18 +1368,16 @@ def main():
                     SPECIAL_MONITOR_SERVICES["backup freshness"], enabled_services,
                 ),
             )
-        except Exception as e:
-            log_warn(f"Failed to ensure backup freshness monitor: {e}")
 
         # Public status page consumed by the Homepage 'uptimekuma' widget
-        try:
+        with api.step("ensure Homepage status page"):
             api.ensure_status_page(
                 "homepage", "Homepage Widget", "Services",
                 [group_ids[group["name"]] for group in GROUPS],
             )
-        except Exception as e:
-            log_warn(f"Failed to ensure Homepage status page: {e}")
 
+        if api.failed:
+            sys.exit(1)
         log_debug("Bootstrap completed successfully")
 
     finally:

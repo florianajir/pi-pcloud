@@ -32,11 +32,7 @@ main() {
     docker build --quiet --tag "$BOOTSTRAP_IMAGE" "$PROJECT_DIR/config/uptime-kuma" >/dev/null ||
         die "could not build $BOOTSTRAP_IMAGE from config/uptime-kuma"
 
-    # Passed explicitly: the script's fallback shells out to `docker inspect`, which
-    # cannot work inside this container (no docker CLI, no socket mounted), so
-    # without this the TLS certificate monitor is silently skipped.
     HOST_NAME="${HOST_NAME:-$(get_env_value HOST_NAME)}"
-    [ -n "$HOST_NAME" ] || log_warn "HOST_NAME not resolved; TLS certificate monitor will be skipped"
 
     # This one value rather than the .env bind-mounted, which would put every
     # secret in the stack inside the bootstrap container.
