@@ -32,6 +32,7 @@ from pilib import (
     log,
     log_debug,
     log_warn,
+    read_json,
     resolve_data_location_path,
 )
 
@@ -80,10 +81,7 @@ def ensure_morning_photos(people, key_dir):
     a failure are recorded all the same, so the next run does not add them
     twice."""
     state_file = resolve_data_location_path() / "openclaw" / STATE_FILE
-    try:
-        given = json.loads(state_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        given = {}
+    given = read_json(state_file, {})
     server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
     timezone = get_env_value("TIMEZONE") or "Europe/Paris"
     waiting = [p for p in people if p["agent"] not in given and has_secret_file(key_dir / p["agent"])]

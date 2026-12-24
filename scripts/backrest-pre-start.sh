@@ -99,7 +99,7 @@ NOTE
 # the script returns early whenever config.json already exists -- which is the
 # normal case on an established install, and the case that needs this most.
 ensure_local_env_repo() {
-  local tmp_local
+  local patched=""
 
   [ -f "${CONFIG_FILE}" ] || return 0
 
@@ -129,10 +129,9 @@ ensure_local_env_repo() {
   safe_chmod 600 "${LOCAL_README}"
   fix_ownership "${LOCAL_README}"
 
-  tmp_local="$(mktemp)" || return 0
   # Same reason as the render below: the password is a secret going into JSON
   # that also defines shell hook commands, so it must be escaped by jq.
-  if jq \
+  if patched="$(jq \
       --arg repo "${LOCAL_REPO_ID}" \
       --arg plan "${LOCAL_PLAN_ID}" \
       --arg uri "${LOCAL_REPO_URI}" \
@@ -190,17 +189,13 @@ ensure_local_env_repo() {
                ]
              }]
            end)' \
-      "${CONFIG_FILE}" > "${tmp_local}" && [ -s "${tmp_local}" ]; then
+      "${CONFIG_FILE}")" && [ -n "${patched}" ]; then
     # Compared by meaning: Backrest writes the file in its own layout.
-    if [ "$(jq -n --slurpfile a "${tmp_local}" --slurpfile b "${CONFIG_FILE}" '$a == $b')" = true ]; then
-      rm -f "${tmp_local}"
-    else
-      mv "${tmp_local}" "${CONFIG_FILE}"
-      safe_chmod 600 "${CONFIG_FILE}"
+    if [ "$(printf '%s' "${patched}" | jq --slurpfile current "${CONFIG_FILE}" '[.] == $current')" != true ]; then
+      printf '%s\n' "${patched}" | write_secret_file "${CONFIG_FILE}" || die "could not write ${CONFIG_FILE}"
     fi
     log_debug "local .env repo '${LOCAL_REPO_ID}' and plan '${LOCAL_PLAN_ID}' present in ${CONFIG_FILE}"
   else
-    rm -f "${tmp_local}"
     log_warn "failed to patch the local .env repo into ${CONFIG_FILE}; leaving it unchanged"
   fi
 }
@@ -302,12 +297,8 @@ if [ -f "${CONFIG_FILE}" ]; then
       exit 0
     fi
 
-    tmp_patch="$(mktemp)"
-    trap 'rm -f "${tmp_file:-}" "${tmp_patch:-}"' EXIT INT TERM
-    if ! jq --arg instance "${BACKREST_INSTANCE}" '.instance = $instance' "${CONFIG_FILE}" > "${tmp_patch}"; then
+    write_file_atomic "${CONFIG_FILE}" jq --arg instance "${BACKREST_INSTANCE}" '.instance = $instance' "${CONFIG_FILE}" ||
       die "failed to patch missing instance in existing config"
-    fi
-    mv "${tmp_patch}" "${CONFIG_FILE}"
     converge_config
     fix_ownership "${CONFIG_DIR}"
     log "patched existing config with instance=${BACKREST_INSTANCE}"
@@ -339,19 +330,20 @@ if [ -z "${BACKREST_S3_URI}" ] || [ -z "${BACKREST_S3_REPO_PASSWORD}" ] || \
   log "An existing config is left alone, so it will not appear by itself."
 fi
 
-tmp_file="$(mktemp)"
-trap 'rm -f "${tmp_file}" "${tmp_patch:-}"' EXIT INT TERM
-
 # jq --arg rather than sed: the values are user-supplied secrets going into
 # JSON that defines shell hook commands, so a " or \ in a password must become
 # a JSON escape, never a structure change.
-jq \
+#
+# Without the S3 repo its plan goes too: a plan whose repo is gone fails the
+# same validation.
+write_file_atomic "${CONFIG_FILE}" jq \
   --arg instance "${BACKREST_INSTANCE}" \
   --arg uri "${BACKREST_S3_URI}" \
   --arg password "${BACKREST_S3_REPO_PASSWORD}" \
   --arg access_key "${S3_ACCESS_KEY_ID}" \
   --arg secret_key "${S3_SECRET_ACCESS_KEY}" \
   --arg region "${S3_REGION}" \
+  --argjson s3_configured "${S3_CONFIGURED}" \
   'walk(if type == "string" then
       gsub("__BACKREST_INSTANCE__"; $instance)
     | gsub("__BACKREST_S3_URI__"; $uri)
@@ -359,23 +351,13 @@ jq \
     | gsub("__BACKREST_S3_ACCESS_KEY_ID__"; $access_key)
     | gsub("__BACKREST_S3_SECRET_ACCESS_KEY__"; $secret_key)
     | gsub("__BACKREST_S3_REGION__"; $region)
-    else . end)' \
-  "${TEMPLATE_FILE}" > "${tmp_file}" || die "failed to render config from template"
+    else . end)
+  | if $s3_configured == 1 then . else
+      .repos = ((.repos // []) | map(select(.id != "s3")))
+      | .plans = ((.plans // []) | map(select(.repo != "s3")))
+    end' \
+  "${TEMPLATE_FILE}" || die "failed to render config from template"
 
-# Repo and plan together: a plan whose repo is gone fails the same validation.
-if [ "${S3_CONFIGURED}" -eq 0 ]; then
-  tmp_patch="$(mktemp)"
-  if jq '.repos = ((.repos // []) | map(select(.id != "s3")))
-       | .plans = ((.plans // []) | map(select(.repo != "s3")))' \
-      "${tmp_file}" > "${tmp_patch}" && [ -s "${tmp_patch}" ]; then
-    mv "${tmp_patch}" "${tmp_file}"
-  else
-    rm -f "${tmp_patch}"
-    die "failed to drop the unconfigured S3 repo from the rendered config"
-  fi
-fi
-
-mv "${tmp_file}" "${CONFIG_FILE}"
 converge_config
 fix_ownership "${CONFIG_DIR}"
 log "Backrest config initialized at ${CONFIG_FILE}"

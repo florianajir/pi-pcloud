@@ -173,14 +173,9 @@ main() {
     # takes the whole blocking pre-start phase with it.
     fix_ownership "$CONFIG_DIR"
 
-    # An existing file we cannot read reads back as "no value at all", and every
-    # carry-forward above would then silently lose its value while admin_key()
-    # minted a fresh ADMIN_KEY - which is also IMAGE_PROXY_SIGNING_SECRET, so
-    # every artwork URL already handed out stops verifying. lib.sh's
-    # ensure_env_secrets refuses for the same reason.
-    if [ -e "$OUTPUT_FILE" ] && [ ! -r "$OUTPUT_FILE" ]; then
-        die "$OUTPUT_FILE exists but is not readable - refusing to overwrite it with new secrets"
-    fi
+    # ADMIN_KEY is also IMAGE_PROXY_SIGNING_SECRET: with a fresh one, every
+    # artwork URL already handed out stops verifying.
+    refuse_unreadable "$OUTPUT_FILE" || exit 1
 
     local before=""
     before="$(file_digest "$OUTPUT_FILE")"

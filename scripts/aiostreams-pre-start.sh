@@ -194,13 +194,8 @@ main() {
     # and takes the whole blocking pre-start phase with it.
     fix_ownership "$CONFIG_DIR"
 
-    # An unreadable file reads back as "no value at all", and secret_key() would
-    # mint a fresh SECRET_KEY over a good one - silently, since the running
-    # container froze the old value at creation. lib.sh's ensure_env_secrets
-    # refuses for the same reason.
-    if [ -e "$OUTPUT_FILE" ] && [ ! -r "$OUTPUT_FILE" ]; then
-        die "$OUTPUT_FILE exists but is not readable - refusing to mint a new SECRET_KEY over it"
-    fi
+    # secret_key() would otherwise mint a new SECRET_KEY.
+    refuse_unreadable "$OUTPUT_FILE" || exit 1
 
     local before=""
     before="$(file_digest "$OUTPUT_FILE")"

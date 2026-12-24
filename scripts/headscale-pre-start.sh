@@ -52,7 +52,9 @@ main() {
     if [ -f "$POLICY_FILE" ] && [ "$UPDATED_POLICY" = "$(cat "$POLICY_FILE")" ]; then
         log_debug "Policy already up to date"
     else
-        printf '%s\n' "$UPDATED_POLICY" > "$POLICY_FILE"
+        write_file_atomic "$POLICY_FILE" printf '%s\n' "$UPDATED_POLICY" ||
+            die "could not write $POLICY_FILE"
+        fix_ownership "$POLICY_FILE"
         log "Rendered policy to $POLICY_FILE"
     fi
 

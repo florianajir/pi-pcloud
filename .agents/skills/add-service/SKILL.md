@@ -317,6 +317,12 @@ See `scripts/n8n-pre-start.sh` for the whole shape. A secret mounted as a file o
 its own goes through `ensure_secret_file <file> <label> [mode [generator...]]`,
 which does the same for one file, bound with `<<: *generated-file` (step 1).
 
+A file the hook reads back before writing it again must not pass for missing when
+it cannot be read: its secrets would be minted again, its other settings dropped.
+Call `refuse_unreadable <file>` first in a shell hook, read it with pilib.py's
+`read_if_exists` or `read_json` in a Python one, and with `container_json` when it
+is a service's own JSON, inside its container.
+
 Anything the hook generates on the host has to end with lib.sh `fix_ownership`:
 the unit runs it as root, and a root-owned `0600` file is one the next non-root
 `make update` cannot read and `docker compose up` cannot load as an `env_file`.
