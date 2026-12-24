@@ -1,5 +1,5 @@
 #!/bin/sh
-# Render Headscale policy from template using EMAIL
+# Render Headscale's policy and config from their templates.
 
 set -eu
 
@@ -32,13 +32,8 @@ main() {
         die "config template not found at $CONFIG_TEMPLATE_FILE"
     fi
 
-    EMAIL="$(get_env_value EMAIL)"
     HOST_NAME="$(get_env_value HOST_NAME)"
     HOST_LAN_SUBNET="$(get_env_value HOST_LAN_SUBNET)"
-
-    if [ -z "$EMAIL" ]; then
-        die "EMAIL is not set in .env"
-    fi
 
     HOST_NAME="${HOST_NAME:-pi.lan}"
     HOST_LAN_SUBNET="${HOST_LAN_SUBNET:-192.168.1.0/24}"
@@ -52,10 +47,7 @@ main() {
         OIDC_HEADSCALE_SECRET=$(cat "$OIDC_SECRET_FILE")
     fi
 
-    UPDATED_POLICY=$(sed \
-        -e "s|__HEADSCALE_USER__|$(sed_escape "$EMAIL")|g" \
-        -e "s|__HOST_LAN_SUBNET__|$(sed_escape "$HOST_LAN_SUBNET")|g" \
-        "$POLICY_TEMPLATE_FILE")
+    UPDATED_POLICY=$(sed "s|__HOST_LAN_SUBNET__|$(sed_escape "$HOST_LAN_SUBNET")|g" "$POLICY_TEMPLATE_FILE")
 
     if [ -f "$POLICY_FILE" ] && [ "$UPDATED_POLICY" = "$(cat "$POLICY_FILE")" ]; then
         log_debug "Policy already up to date"

@@ -1,6 +1,8 @@
 {
   "tagOwners": {
-    "tag:router": ["__HEADSCALE_USER__"]
+    // Nobody: the key that enrols the Pi carries the tag. An address here stops
+    // headscale at its next start once two accounts share it.
+    "tag:router": []
   },
   "autoApprovers": {
     "routes": {

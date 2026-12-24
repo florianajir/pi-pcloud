@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The tailnet on the running stack, once its hooks have run: the Pi's node is
 online with its routes approved, the exit node's IPv6 rules match the IPv4 ones,
-and Headplane works with the config and the API key it was given.
+Headplane works with the config and the API key it was given, and the policy
+stays valid when two accounts share an address.
 
 CI runs it after each pass of the hooks: the second must add nothing. Then with
 --after-reset, once `make headscale-reset` has enrolled both nodes a second time.
@@ -78,6 +79,18 @@ def check_enrolled_once():
     check(len(enrolments) == 1, f"one key was minted to enrol the Pi, not {len(enrolments)}")
 
 
+def check_shared_address():
+    """Two accounts with EMAIL for address, whatever headscale-init.sh calls its own."""
+    cli = ("exec", "pi-headscale", "headscale")
+    names = ("same-address-1", "same-address-2")
+    for name in names:
+        docker(*cli, "users", "create", name, "--email", get_env_value("EMAIL"))
+    checked = docker(*cli, "policy", "check", "--file", "/etc/headscale/policy.hujson", check=False)
+    for name in names:
+        docker(*cli, "users", "destroy", "--name", name, "--force")
+    check(checked.returncode == 0, f"the policy is valid with two accounts on one address: {checked.stderr}")
+
+
 def check_nothing_twice():
     users = [user["name"] for user in headscale("users")]
     check(users == [get_env_value("EMAIL")], f"one user, the administrator: {users}")
@@ -100,6 +113,7 @@ def main():
     online_node("headplane-agent")
     if "--after-reset" not in sys.argv:
         check_enrolled_once()
+    check_shared_address()
     check_nothing_twice()
     check_no_reusable_key()
     finish()
