@@ -3,9 +3,9 @@
 # wizard: create the root account, point it at Authelia over OIDC, and add the
 # audiobook library.
 #
-# A post-start hook (scripts/stack-up.sh). Idempotent and best-effort: every step
-# checks the current state first, and a failure warns rather than failing the
-# stack start.
+# A post-start hook (scripts/run-hooks.sh). Idempotent: every step checks the
+# current state first. One that fails leaves the others to run, and fails the
+# hook at the end.
 #
 # Audiobookshelf keeps all of this in its own SQLite database and exposes no way
 # to seed it from the environment or a config file, so the API is the only door -
@@ -56,7 +56,7 @@ ensure_root_user() {
     local status="" user="" password=""
 
     status="$(docker_curl "$ABS_URL/status" 2>/dev/null)" || {
-        log_warn "could not read Audiobookshelf /status; skipping"
+        log_error "could not read Audiobookshelf /status"
         return 1
     }
 
@@ -67,13 +67,13 @@ ensure_root_user() {
     user="$(get_env_value ADMIN_USER)"
     password="$(get_env_value PASSWORD)"
     [ -n "$user" ] && [ -n "$password" ] || {
-        log_warn "ADMIN_USER/PASSWORD not set; cannot create the Audiobookshelf root account"
+        log_error "ADMIN_USER/PASSWORD not set; cannot create the Audiobookshelf root account"
         return 1
     }
 
     jq -cn --arg u "$user" --arg p "$password" '{newRoot: {username: $u, password: $p}}' \
         | docker_curl_stdin -X POST -H 'Content-Type: application/json' "$ABS_URL/init" >/dev/null 2>&1 || {
-        log_warn "Audiobookshelf /init failed"
+        log_error "Audiobookshelf /init failed"
         return 1
     }
 
@@ -90,15 +90,15 @@ ensure_root_email() {
     email="$(get_env_value EMAIL)"
     [ -n "$email" ] || return 0
 
-    me="$(abs_get "/api/me" 2>/dev/null)" || return 0
+    me="$(abs_get "/api/me" 2>/dev/null)" || me=""
     id="$(printf '%s' "$me" | jq -r '.id // empty')"
     current="$(printf '%s' "$me" | jq -r '.email // empty')"
-    [ -n "$id" ] || return 0
+    [ -n "$id" ] || { log_error "could not read the root account, to set its email"; return 1; }
 
     [ "$current" = "$email" ] && return 0
 
     jq -cn --arg e "$email" '{email: $e}' | abs_send PATCH "/api/users/$id" >/dev/null 2>&1 \
-        || { log_warn "could not set the root account's email"; return 0; }
+        || { log_error "could not set the root account's email"; return 1; }
     log "Set the Audiobookshelf root account's email to $email"
 }
 
@@ -118,7 +118,7 @@ ensure_api_key() {
     file="$(audiobookshelf_api_key_file)"
 
     keys="$(abs_get "/api/api-keys" 2>/dev/null)" || {
-        log_warn "could not list Audiobookshelf API keys; leaving local logins enabled"
+        log_error "could not list Audiobookshelf API keys; leaving local logins enabled"
         return 1
     }
     existing_id="$(printf '%s' "$keys" | jq -r --arg n "$API_KEY_NAME" \
@@ -137,7 +137,7 @@ ensure_api_key() {
 
     user_id="$(abs_get "/api/me" 2>/dev/null | jq -r '.id // empty')"
     [ -n "$user_id" ] || {
-        log_warn "could not read the Audiobookshelf user id; leaving local logins enabled"
+        log_error "could not read the Audiobookshelf user id; leaving local logins enabled"
         return 1
     }
 
@@ -149,14 +149,14 @@ ensure_api_key() {
             '{name: $n, userId: $u, isActive: true}' \
         | abs_send POST "/api/api-keys" 2>/dev/null | jq -r '.apiKey.apiKey // empty')"
     [ -n "$key" ] || {
-        log_warn "could not create an Audiobookshelf API key; leaving local logins enabled"
+        log_error "could not create an Audiobookshelf API key; leaving local logins enabled"
         return 1
     }
 
     # umask, not a chmod afterwards: the window between the two is enough for the
     # key to be world-readable on the data disk.
     (umask 077 && printf '%s' "$key" > "$file") || {
-        log_warn "could not write $file; leaving local logins enabled"
+        log_error "could not write $file; leaving local logins enabled"
         return 1
     }
     fix_ownership "$file"
@@ -177,7 +177,8 @@ authelia_endpoints() {
     discovery="$(docker exec "$AUTHELIA_CONTAINER" sh -c \
         "wget -qO- --header='X-Forwarded-Proto: https' --header='X-Forwarded-Host: auth.${host_name}' http://127.0.0.1:9091/.well-known/openid-configuration" 2>/dev/null)" || discovery=""
 
-    if printf '%s' "$discovery" | jq -e '.issuer and .authorization_endpoint and .token_endpoint and .userinfo_endpoint and .jwks_uri' >/dev/null 2>&1; then
+    # jq 1.6 calls an empty answer a success, even with -e.
+    if [ -n "$discovery" ] && printf '%s' "$discovery" | jq -e '.issuer and .authorization_endpoint and .token_endpoint and .userinfo_endpoint and .jwks_uri' >/dev/null 2>&1; then
         printf '%s' "$discovery"
         return 0
     fi
@@ -192,6 +193,11 @@ authelia_endpoints() {
     }'
 }
 
+# Usage: same_json <document> <document>
+same_json() {
+    printf '%s\n%s\n' "$1" "$2" | jq -es '.[0] == .[1]' >/dev/null 2>&1
+}
+
 configure_oidc() {
     local host_name="" secret="" endpoints="" current="" desired="" methods=""
 
@@ -199,22 +205,19 @@ configure_oidc() {
     host_name="${host_name:-pi.lan}"
 
     ensure_authelia_oidc_materials "audiobookshelf" "Audiobookshelf" "$MAX_RETRIES" "$RETRY_INTERVAL" || {
-        log_warn "Audiobookshelf OIDC prerequisites are missing in Authelia; skipping"
-        return 0
+        log_error "Could not set up sign-in through Authelia: its client files for Audiobookshelf are not ready"
+        return 1
     }
 
-    secret="$(get_oidc_secret "audiobookshelf")" || {
-        log_warn "could not read the Audiobookshelf OIDC client secret; skipping"
-        return 0
+    secret="$(get_oidc_secret "audiobookshelf")" || secret=""
+    [ -n "$secret" ] || {
+        log_error "Could not set up sign-in through Authelia: Audiobookshelf's client secret cannot be read"
+        return 1
     }
-    [ -n "$secret" ] || { log_warn "the Audiobookshelf OIDC client secret is empty; skipping"; return 0; }
 
     endpoints="$(authelia_endpoints "$host_name")"
 
-    current="$(abs_get "/api/auth-settings" 2>/dev/null)" || {
-        log_warn "could not read Audiobookshelf auth settings; skipping"
-        return 0
-    }
+    current="$(abs_get "/api/auth-settings" 2>/dev/null)" || current=""
 
     # OIDC only, so the shared PASSWORD is not a second way past Authelia into
     # a service holding everyone's listening history. Every client can do it:
@@ -276,18 +279,21 @@ configure_oidc() {
             authOpenIDSubfolderForRedirectURLs: "",
             authOpenIDGroupClaim: "",
             authOpenIDAdvancedPermsClaim: ""
-         }')"
+         }')" || desired=""
+    [ -n "$desired" ] || {
+        log_error "Could not set up sign-in through Authelia: Audiobookshelf's settings cannot be read"
+        return 1
+    }
 
-    if [ "$(printf '%s' "$current" | jq -S .)" = "$(printf '%s' "$desired" | jq -S .)" ]; then
+    if same_json "$current" "$desired"; then
         log_debug "Audiobookshelf OIDC already configured"
         return 0
     fi
 
     printf '%s' "$desired" | abs_send PATCH "/api/auth-settings" >/dev/null 2>&1 || {
-        log_warn "updating Audiobookshelf auth settings failed"
-        return 0
+        log_error "Could not set up sign-in through Authelia: Audiobookshelf refused the settings"
+        return 1
     }
-    log "Configured Audiobookshelf OIDC against https://auth.${host_name}"
 
     # Not redundant: OidcAuthStrategy.getClient() memoises its client for the
     # life of the process and captures the issuer metadata when it first builds
@@ -295,11 +301,22 @@ configure_oidc() {
     # started with. Only reached when the settings really changed.
     log "Restarting Audiobookshelf so it rebuilds its memoised OIDC client"
     docker restart "$ABS_CONTAINER" >/dev/null 2>&1 || {
-        log_warn "could not restart Audiobookshelf; its OIDC client keeps the previous settings"
-        return 0
+        log_error "Could not restart Audiobookshelf: sign-in through Authelia keeps the previous settings"
+        return 1
     }
-    wait_for_http_endpoint "$ABS_URL/healthcheck" "Audiobookshelf HTTP API" "$MAX_RETRIES" "$RETRY_INTERVAL" \
-        || log_warn "Audiobookshelf did not come back in time; the library step may be skipped this run"
+    wait_for_http_endpoint "$ABS_URL/healthcheck" "Audiobookshelf HTTP API" "$MAX_RETRIES" "$RETRY_INTERVAL" || {
+        log_error "Audiobookshelf did not come back from the restart that loads sign-in through Authelia"
+        return 1
+    }
+
+    # Audiobookshelf answers 200 to a setting it does not know or refuses, and
+    # drops `openid` as it starts when a setting is missing.
+    current="$(abs_get "/api/auth-settings" 2>/dev/null)" || current=""
+    same_json "$current" "$desired" || {
+        log_error "Audiobookshelf took the settings of sign-in through Authelia, but did not keep them"
+        return 1
+    }
+    log "Configured Audiobookshelf OIDC against https://auth.${host_name}"
 }
 
 # --- Library ----------------------------------------------------------------
@@ -342,8 +359,8 @@ ensure_library() {
     local libraries="" existing=""
 
     libraries="$(abs_get "/api/libraries" 2>/dev/null)" || {
-        log_warn "could not list Audiobookshelf libraries; skipping"
-        return 0
+        log_error "could not list Audiobookshelf libraries"
+        return 1
     }
 
     existing="$(printf '%s' "$libraries" | jq -r --arg p "$LIBRARY_PATH" \
@@ -356,21 +373,24 @@ ensure_library() {
     jq -cn --arg name "$LIBRARY_NAME" --arg path "$LIBRARY_PATH" --arg provider "$(audible_provider)" \
         '{name: $name, folders: [{fullPath: $path}], mediaType: "book", provider: $provider, icon: "audiobookshelf"}' \
         | abs_send POST "/api/libraries" >/dev/null 2>&1 || {
-        log_warn "creating the Audiobookshelf library failed"
-        return 0
+        log_error "creating the Audiobookshelf library failed"
+        return 1
     }
     log "Created the Audiobookshelf library '$LIBRARY_NAME' on $LIBRARY_PATH ($(audible_provider))"
 }
 
 main() {
+    local failed=0
+
     log_debug "=== Audiobookshelf Bootstrap ==="
 
     [ -f "$ENV_FILE" ] || die ".env missing at $ENV_FILE"
 
     container_is_running "$ABS_CONTAINER" || { log "Audiobookshelf is not running; skipping"; return 0; }
-    wait_for_http_endpoint "$ABS_URL/healthcheck" "Audiobookshelf HTTP API" "$MAX_RETRIES" "$RETRY_INTERVAL" || return 0
+    wait_for_http_endpoint "$ABS_URL/healthcheck" "Audiobookshelf HTTP API" "$MAX_RETRIES" "$RETRY_INTERVAL" ||
+        die "Could not set up sign-in through Authelia: Audiobookshelf's API does not answer"
 
-    ensure_root_user || return 0
+    ensure_root_user || die "Could not set up sign-in through Authelia without the root account of Audiobookshelf"
 
     # The stored key first: on every run after the first it is the only thing
     # that works, because configure_oidc has since turned local logins off.
@@ -379,18 +399,16 @@ main() {
         HAVE_API_KEY=1
     else
         TOKEN="$(audiobookshelf_password_token "$ABS_URL" || true)"
-        [ -n "${TOKEN:-}" ] || {
-            log_warn "could not authenticate to Audiobookshelf; skipping the rest"
-            log "         (no usable $(audiobookshelf_api_key_file), and the password login was refused)"
-            return 0
-        }
-        ensure_api_key || true
+        [ -n "${TOKEN:-}" ] ||
+            die "Could not set up sign-in through Authelia: Audiobookshelf accepts neither the key in $(audiobookshelf_api_key_file) nor PASSWORD"
+        ensure_api_key || failed=1
     fi
 
-    ensure_root_email
-    configure_oidc
-    ensure_library
+    ensure_root_email || failed=1
+    configure_oidc || failed=1
+    ensure_library || failed=1
 
+    [ "$failed" -eq 0 ] || return 1
     log_debug "Audiobookshelf bootstrap complete"
 }
 

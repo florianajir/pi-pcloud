@@ -92,34 +92,19 @@ main() {
         return 0
     fi
 
-    ensure_authelia_oidc_materials "forgejo" "Forgejo" "$MAX_RETRIES" "$RETRY_INTERVAL" || {
-        log_warn "Authelia OIDC materials for Forgejo are not ready; skipping"
-        return 0
-    }
+    ensure_authelia_oidc_materials "forgejo" "Forgejo" "$MAX_RETRIES" "$RETRY_INTERVAL" ||
+        die "Could not set up sign-in through Authelia: its client files for Forgejo are not ready"
 
     CLIENT_SECRET="$(get_oidc_secret forgejo)" || CLIENT_SECRET=""
-    if [ -z "$CLIENT_SECRET" ]; then
-        log_warn "could not read the Forgejo OIDC client secret; skipping"
-        return 0
-    fi
+    [ -n "$CLIENT_SECRET" ] ||
+        die "Could not set up sign-in through Authelia: Forgejo's client secret cannot be read"
 
     host_name="$(get_env_value HOST_NAME)"
     [ -n "$host_name" ] || host_name="pi.lan"
     discovery_url="https://auth.${host_name}/.well-known/openid-configuration"
 
-    # Forgejo fetches and parses the discovery document while *creating* the
-    # source and refuses the command outright on a non-200, so this wait is not
-    # a nicety: on a cold boot Traefik and Authelia are still coming up, and the
-    # hook would otherwise fail on the first start of every fresh install.
-    wait_for_health "$FORGEJO_CONTAINER" "$MAX_RETRIES" "$RETRY_INTERVAL" || {
-        log_warn "Forgejo did not become healthy; skipping OIDC bootstrap"
-        return 0
-    }
-    wait_until "Authelia's discovery document, as $FORGEJO_CONTAINER resolves it" \
-        "$MAX_RETRIES" "$RETRY_INTERVAL" forgejo_can_reach "$discovery_url" || {
-        log_warn "Authelia discovery document is not reachable; skipping OIDC bootstrap"
-        return 0
-    }
+    wait_for_health "$FORGEJO_CONTAINER" "$MAX_RETRIES" "$RETRY_INTERVAL" ||
+        die "Could not set up sign-in through Authelia: Forgejo is not healthy"
 
     data_root="$(resolve_data_location_path)"
     fingerprint_file="$data_root/forgejo/.oidc-source-fingerprint"
@@ -138,6 +123,14 @@ main() {
         return 0
     fi
 
+    # Forgejo fetches and parses the discovery document while *creating* the
+    # source and refuses the command outright on a non-200, so this wait is not
+    # a nicety: on a cold boot Traefik and Authelia are still coming up, and the
+    # hook would otherwise fail on the first start of every fresh install.
+    wait_until "Authelia's discovery document, as $FORGEJO_CONTAINER resolves it" \
+        "$MAX_RETRIES" "$RETRY_INTERVAL" forgejo_can_reach "$discovery_url" ||
+        die "Could not set up sign-in through Authelia: Forgejo cannot reach its discovery document"
+
     set -- --name "$SOURCE_NAME" \
         --provider openidConnect \
         --key forgejo \
@@ -148,29 +141,22 @@ main() {
 
     if [ -n "$existing_id" ]; then
         log "Updating Forgejo OIDC source '$SOURCE_NAME' (id $existing_id)"
-        forgejo_admin_with_secret auth update-oauth --id "$existing_id" "$@" || {
-            log_warn "failed to update the Forgejo OIDC source"
-            return 1
-        }
+        forgejo_admin_with_secret auth update-oauth --id "$existing_id" "$@" ||
+            die "Could not set up sign-in through Authelia: Forgejo refused to update the source"
     else
         log "Creating Forgejo OIDC source '$SOURCE_NAME'"
-        forgejo_admin_with_secret auth add-oauth "$@" || {
-            log_warn "failed to create the Forgejo OIDC source"
-            return 1
-        }
+        forgejo_admin_with_secret auth add-oauth "$@" ||
+            die "Could not set up sign-in through Authelia: Forgejo refused to create the source"
     fi
 
     log "Restarting Forgejo to load the OIDC source"
-    if ! compose restart forgejo >/dev/null; then
-        # No fingerprint: the row is in the database but the running instance
-        # has not built a provider from it, and writing the file here would make
-        # every later run short-circuit on "already up to date" and never retry
-        # the restart. Left unwritten, the next pass repeats the (idempotent)
-        # update and the restart with it.
-        log_warn "failed to restart Forgejo; the OIDC source is written but not loaded"
-        return 1
-    fi
-    wait_for_health "$FORGEJO_CONTAINER" "$MAX_RETRIES" "$RETRY_INTERVAL" || true
+    # No fingerprint on a failure: the row is in the database but the running
+    # instance has not built a provider from it, and writing the file here would
+    # make every later run short-circuit on "already up to date" and never retry
+    # the restart. Left unwritten, the next pass repeats the (idempotent) update
+    # and the restart with it.
+    compose restart forgejo >/dev/null ||
+        die "Could not restart Forgejo: sign-in through Authelia is written but not loaded"
 
     ensure_config_target_is_file "$fingerprint_file" || return 1
     printf '%s\n' "$fingerprint" > "$fingerprint_file"
@@ -178,6 +164,9 @@ main() {
     # Root-run from the systemd unit, and this lands inside the volume the
     # container (uid 1000) and backrest both read.
     fix_ownership "$fingerprint_file"
+
+    wait_for_health "$FORGEJO_CONTAINER" "$MAX_RETRIES" "$RETRY_INTERVAL" ||
+        die "Forgejo is not healthy since the restart that loads sign-in through Authelia"
 }
 
 main "$@"

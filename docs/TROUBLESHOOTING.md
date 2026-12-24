@@ -172,7 +172,7 @@ docker exec pi-qbittorrent curl -sS -H "Referer: http://127.0.0.1:8080" \
 
 **Audiobookshelf offers no password field, and `POST /login` answers 500.** Expected: local logins are off once the bootstrap holds an API key ([Architecture → Audiobookshelf](ARCHITECTURE.md#audiobookshelf)).
 
-**Neither SSO nor the scripts get into Audiobookshelf.** The start log says `could not authenticate to Audiobookshelf; skipping the rest`. The scripts use the key in `${DATA_LOCATION}/audiobookshelf/config/pi-web-api-key`, the only credential left once local logins are off. Recover in this order:
+**Neither SSO nor the scripts get into Audiobookshelf.** The start log says `Audiobookshelf accepts neither the key in … nor PASSWORD`. The scripts use the key in `${DATA_LOCATION}/audiobookshelf/config/pi-web-api-key`, the only credential left once local logins are off. Recover in this order:
 
 1. **The key file is gone, SSO works.** Sign in as the admin, create a key under **Settings → API Keys**, and write it to that path, mode `600`. A Backrest restore of `/userdata/audiobookshelf/` brings it back too.
 2. **The key works, SSO does not.** Re-enable the password login with it, then sign in with `ADMIN_USER` and `PASSWORD`. The next bootstrap turns it off again, so fix OIDC first.
