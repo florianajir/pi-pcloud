@@ -10,8 +10,8 @@
 # Authenticates through lib.sh's kavita_token, which means this can only run once a
 # Kavita admin exists; before that it warns and skips.
 #
-# A post-start hook (scripts/stack-up.sh). Idempotent, best-effort: warns, never
-# fails the start.
+# A post-start hook (scripts/stack-up.sh). Idempotent. A refused library or setting
+# does not stop the others, and fails the hook at the end.
 
 set -eu
 
@@ -19,6 +19,7 @@ set -eu
 
 KAVITA_CONTAINER="${KAVITA_CONTAINER:-pi-kavita}"
 API="http://$KAVITA_CONTAINER:5000/api"
+failed=0
 
 # name, LibraryType, folders (container paths), FileTypeGroup ids, MetadataProvider.
 # LibraryType: Manga=0, Comic=1, Book=2, Images=3, LightNovel=4, ComicVine=5.
@@ -96,16 +97,26 @@ library_payload() {
         }'
 }
 
+# Fails when the answer is not a list. The emptiness check is for jq 1.6, whose -e
+# passes on no input at all.
+list_libraries() {
+    local answer=""
+    answer="$(kv_get Library/libraries 2>/dev/null)" || return 1
+    [ -n "$answer" ] || return 1
+    printf '%s' "$answer" | jq -ce 'if type == "array" then . else empty end' 2>/dev/null
+}
+
 ensure_libraries() {
     local existing="" desired="" name="" current="" id="" code="" drift="" excludes=""
-    existing="$(kv_get Library/libraries 2>/dev/null)"
-    printf '%s' "$existing" | jq -e 'type == "array"' >/dev/null 2>&1 || {
-        log_warn "could not list Kavita libraries; skipping"
+    existing="$(list_libraries)" || {
+        log_error "could not list Kavita's libraries; none was created or updated"
+        failed=1
         return 0
     }
 
-    # One desired library per line, compact, so the loop can stay POSIX.
-    printf '%s' "$DESIRED_LIBRARIES" | jq -c '.[]' | while IFS= read -r desired; do
+    # One desired library per line, compact, so the loop can stay POSIX. Not piped
+    # into it: `failed` would be set in a subshell.
+    while IFS= read -r desired; do
         name="$(printf '%s' "$desired" | jq -r '.name')"
         current="$(printf '%s' "$existing" | jq -c --arg n "$name" '.[] | select(.name == $n)')"
 
@@ -113,7 +124,7 @@ ensure_libraries() {
             code="$(library_payload "$desired" 0 | kv_post "Library/create")"
             case "$code" in
                 20*) log "Created Kavita library '$name'" ;;
-                *)   log_warn "creating Kavita library '$name' returned HTTP $code" ;;
+                *)   log_error "creating Kavita library '$name' returned HTTP $code"; failed=1 ;;
             esac
             continue
         fi
@@ -137,9 +148,11 @@ ensure_libraries() {
         code="$(library_payload "$desired" "$id" "$excludes" | kv_post "Library/update")"
         case "$code" in
             20*) log "Updated Kavita library '$name' (type/folders/file types/metadata)" ;;
-            *)   log_warn "updating Kavita library '$name' returned HTTP $code" ;;
+            *)   log_error "updating Kavita library '$name' returned HTTP $code"; failed=1 ;;
         esac
-    done
+    done <<EOF
+$(printf '%s' "$DESIRED_LIBRARIES" | jq -c '.[]')
+EOF
 }
 
 # Auto-provisioned OIDC accounts only get the libraries listed here, and the list is
@@ -147,15 +160,15 @@ ensure_libraries() {
 # is invisible to them until it is added.
 ensure_oidc_default_libraries() {
     local settings="" ids="" updated="" code=""
-    settings="$(kv_get Settings 2>/dev/null)"
-    printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1 || {
-        log_warn "could not read Kavita settings; skipping OIDC default libraries"
+    settings="$(kv_get Settings 2>/dev/null)" || settings=""
+    ids="$(list_libraries)" || ids=""
+    if [ -z "$settings" ] || [ -z "$ids" ] ||
+        ! printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1; then
+        log_error "could not read Kavita's settings and libraries; the default libraries of new accounts are unchanged"
+        failed=1
         return 0
-    }
-
-    ids="$(kv_get Library/libraries 2>/dev/null \
-        | jq -c '[.[].id] | sort')"
-    [ -n "$ids" ] || return 0
+    fi
+    ids="$(printf '%s' "$ids" | jq -c '[.[].id] | sort')"
 
     if [ "$(printf '%s' "$settings" | jq -c --argjson i "$ids" '(.oidcConfig.defaultLibraries | sort) == $i')" = "true" ]; then
         log_debug "OIDC default libraries already cover every library"
@@ -166,7 +179,7 @@ ensure_oidc_default_libraries() {
     code="$(printf '%s' "$updated" | kv_post "Settings")"
     case "$code" in
         20*) log "OIDC default libraries set to $ids" ;;
-        *)   log_warn "updating Kavita settings returned HTTP $code" ;;
+        *)   log_error "setting the default libraries of new accounts returned HTTP $code"; failed=1 ;;
     esac
 }
 
@@ -174,8 +187,9 @@ main() {
     container_is_running "$KAVITA_CONTAINER" || { log "Kavita not running, skipping"; return 0; }
     wait_for_http_endpoint "$API/health" "Kavita HTTP API" 60 5 >/dev/null 2>&1 || true
 
-    TOKEN="$(kavita_token "$KAVITA_CONTAINER" || true)"
-    if [ -z "${TOKEN:-}" ]; then
+    TOKEN="$(kavita_token "$KAVITA_CONTAINER")" ||
+        die "Kavita gave no token for its admin's API key; its libraries are not configured"
+    if [ -z "$TOKEN" ]; then
         # Expected on a fresh install: no admin has registered yet, so no API key.
         log_warn "no Kavita admin API key yet; skipping library bootstrap"
         return 0
@@ -183,6 +197,7 @@ main() {
 
     ensure_libraries
     ensure_oidc_default_libraries
+    [ "$failed" -eq 0 ] || return 1
     log_debug "Kavita library bootstrap complete"
 }
 

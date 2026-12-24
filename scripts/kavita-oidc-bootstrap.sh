@@ -62,23 +62,24 @@ DESIRED_OIDC_POLICY='{
 # the kavita client's `scopes` in config/authelia/configuration.yml.template in step.
 CUSTOM_SCOPES='[]'
 
-# Reconciles the OIDC settings that live in Kavita's database. Best-effort: a fresh
-# install has no admin, so no API key, so no way to reach the API at all.
+# Reconciles the OIDC settings that live in Kavita's database. Skipped on a fresh
+# install, which has no admin, so no API key, so no way to reach the API at all.
 sync_oidc_policy() {
     local token="" settings="" desired="" code=""
 
-    token="$(kavita_token "$KAVITA_CONTAINER" || true)"
+    token="$(kavita_token "$KAVITA_CONTAINER")" ||
+        die "Kavita gave no token for its admin's API key; its provisioning and role settings are not applied"
     if [ -z "$token" ]; then
         log_warn "no Kavita admin API key yet; leaving provisioning and role settings alone"
         return 0
     fi
 
     settings="$(docker_curl_raw -sS -H "Authorization: Bearer $token" \
-        "$KAVITA_URL_DOCKER/api/Settings" 2>/dev/null)"
-    printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1 || {
-        log_warn "could not read Kavita settings; skipping OIDC policy"
-        return 0
-    }
+        "$KAVITA_URL_DOCKER/api/Settings" 2>/dev/null)" || settings=""
+    # jq 1.6's -e passes on no input at all.
+    if [ -z "$settings" ] || ! printf '%s' "$settings" | jq -e '.oidcConfig' >/dev/null 2>&1; then
+        die "Could not read Kavita's settings; its provisioning and role settings are not applied"
+    fi
 
     # The GET masks the secret as a run of asterisks and Kavita patches the real one
     # back in when it receives that same run - so the whole payload can be round-tripped
@@ -96,7 +97,7 @@ sync_oidc_policy() {
         "$KAVITA_URL_DOCKER/api/Settings")"
     case "$code" in
         20*) log "Applied Kavita settings (role sync off, no Admin in default roles, usage statistics off)" ;;
-        *)   log_warn "updating Kavita settings returned HTTP $code" ;;
+        *)   die "Updating Kavita's provisioning, role and usage statistics settings returned HTTP $code" ;;
     esac
 }
 

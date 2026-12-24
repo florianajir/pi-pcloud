@@ -811,8 +811,9 @@ kavita_admin_api_key() {
 
 # A short-lived admin JWT for Kavita's API. /api/Plugin/authenticate is the only
 # credential path left once our OIDC config sets DisablePasswordAuthentication, so
-# every script that has to talk to Kavita goes through here. Empty output means no
-# admin exists yet (fresh install) - callers warn and skip rather than fail a boot.
+# every script that has to talk to Kavita goes through here. Empty output with
+# status 0 means no admin exists yet (fresh install), which callers skip on; a
+# key Kavita gives no token for is a failure.
 # Usage: kavita_token [container]
 kavita_token() {
     _kt_container="${1:-pi-kavita}"
@@ -821,8 +822,11 @@ kavita_token() {
 
     # The URL holds the key, so it goes in on stdin: a container's processes are
     # in the host's process table too.
-    printf 'url = "http://localhost:5000/api/Plugin/authenticate?apiKey=%s&pluginName=pi-web-bootstrap"\n' "$_kt_key" \
-        | docker exec -i "$_kt_container" curl -sS -X POST --config - 2>/dev/null | jq -r '.token // empty'
+    _kt_token="$(printf 'url = "http://localhost:5000/api/Plugin/authenticate?apiKey=%s&pluginName=pi-web-bootstrap"\n' "$_kt_key" \
+        | docker exec -i "$_kt_container" curl -sS -X POST --config - 2>/dev/null \
+        | jq -r '.token // empty' 2>/dev/null)" || _kt_token=""
+    [ -n "$_kt_token" ] || return 1
+    printf '%s' "$_kt_token"
 }
 
 # Echo changedetection.io's API access token, or nothing. Minted into the
