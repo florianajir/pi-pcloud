@@ -20,7 +20,10 @@ unset PROJECT_DIR ENV_FILE
 # wrote the state and goes with it, a person filled the media libraries.
 STATE_DIRS='nextcloud-config nextcloud-themes n8n lldap authelia-config'
 MEDIA_DIRS='nextcloud immich comics manga download'
-GENERATED_CONFIGS='headplane/config.yaml headscale/config.yaml
+# The two API keys only open the Headscale whose volume goes: kept, they would
+# stop the next install from minting its own.
+GENERATED_CONFIGS='headplane/config.yaml headplane/headscale_api_key
+homepage/secrets/headscale_api_key headscale/config.yaml
 headscale/policy.hujson ntfy/ntfy.env beszel-agent/agent.env'
 
 # Refuses a root that resolves to nothing or to "/", rather than letting
