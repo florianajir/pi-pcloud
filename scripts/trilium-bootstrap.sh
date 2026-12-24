@@ -108,10 +108,10 @@ fetch_gateway_models() {
 # the others stay, and the assistant is turned off when there is none.
 # Usage: without_gateway <current> <desired>
 without_gateway() {
-    printf '%s' "$1" | DESIRED="$2" jq -c --arg id "$PROVIDER_ID" '
+    printf '%s\n' "$1" "$2" | jq -c --arg id "$PROVIDER_ID" '
         ((.llmProviders // "[]") | fromjson? // []) as $all
         | ($all | map(select(.id != $id))) as $others
-        | ($ENV.DESIRED | fromjson)
+        | input
         + if $others == $all then {}
           else {llmProviders: ($others | tostring)}
                + if $others == [] then {aiEnabled: "false"} else {} end
@@ -165,9 +165,7 @@ apply_options() {
 
     # Only write when something actually differs: every PUT is an entity change
     # Trilium syncs and shows in its options history.
-    if printf '%s' "$current" | DESIRED="$desired" jq -e \
-        '($ENV.DESIRED | fromjson) as $d
-         | to_entries | map(select(.key as $k | $d | has($k))) | from_entries == $d' >/dev/null 2>&1; then
+    if printf '%s\n' "$current" "$desired" | jq -e '. + input == .' >/dev/null 2>&1; then
         log_debug "Trilium options already match"
         return 0
     fi

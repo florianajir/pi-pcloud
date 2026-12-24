@@ -1438,16 +1438,12 @@ sed_escape() {
 # read a secret in it.
 # Usage: render_template <file> <pattern> <value> [<pattern> <value>...]
 render_template() {
-    local _file="$1" _script=""
+    local _file="$1"
     shift
     while [ "$#" -gt 1 ]; do
-        _script="${_script}s|$1|$(sed_escape "$2")|g
-"
+        printf 's|%s|%s|g\n' "$1" "$(sed_escape "$2")"
         shift 2
-    done
-    sed -f - "$_file" <<EOF
-$_script
-EOF
+    done | sed -f - "$_file"
 }
 
 is_truthy() {

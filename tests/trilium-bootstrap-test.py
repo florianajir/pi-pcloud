@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 from testlib import ROOT, JsonStub, check, finish, serve
 
-# What jq or a shell could mangle in a credential.
-AWKWARD = """p|a&s\\s"w'o$HOME`r`d%s\\n é€"""
+_READ = ["sh", "-c", '. "$0" && printf %s "$AWKWARD"', ROOT / "tests/testlib.sh"]
+AWKWARD = subprocess.run(_READ, capture_output=True, text=True, check=True).stdout
 OWN = {"id": "mine", "name": "Mine", "apiKey": AWKWARD}
 GATEWAY = {"id": "agentgateway", "name": "Agentgateway"}
 

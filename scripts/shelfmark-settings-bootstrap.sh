@@ -58,24 +58,19 @@ tab_path() {
     esac
 }
 
-# apply <tab> [--credential <value>] <jq filter> [jq args...] ; reads the tab,
-# applies the filter, and writes it back when the result differs. Sets CHANGED so
-# one restart covers every tab this run touched. The filter must merge rather than
-# replace: general and search_mode share one file, so a bare object would drop the
-# other tab's settings. It reads the credential as $ENV.CREDENTIAL, since any local
-# account can read jq's arguments.
+# apply <tab> <jq filter> [jq args...] ; reads the tab, applies the filter, and
+# writes it back when the result differs. Sets CHANGED so one restart covers
+# every tab this run touched. The filter must merge rather than replace:
+# general and search_mode share one file, so a bare object would drop the
+# other tab's settings.
 apply() {
-    local tab="$1" credential=""
+    local tab="$1"
     shift
-    if [ "$1" = --credential ]; then
-        credential="$2"
-        shift 2
-    fi
     local path="" current="" desired=""
     path="$(tab_path "$tab")"
 
     current="$(container_json "$SHELFMARK_CONTAINER" "$path")" || exit 1
-    desired="$(printf '%s' "$current" | CREDENTIAL="$credential" jq "$@")" || die "Failed to build $tab.json"
+    desired="$(printf '%s' "$current" | jq "$@")" || die "Failed to build $tab.json"
 
     if [ "$(printf '%s' "$current" | jq -S .)" = "$(printf '%s' "$desired" | jq -S .)" ]; then
         log_debug "$tab settings already current"
@@ -104,14 +99,14 @@ configure_oidc() {
 
     # Merged, not replaced: the tab also carries the proxy-auth and Calibre-Web
     # fields, and a user may have set unrelated ones.
-    apply security --credential "$secret" \
+    OIDC_SECRET="$secret" apply security \
         --arg discovery "https://auth.${host_name}/.well-known/openid-configuration" \
         --arg group "$OIDC_ADMIN_GROUP" \
         '. + {
             AUTH_METHOD: "oidc",
             OIDC_DISCOVERY_URL: $discovery,
             OIDC_CLIENT_ID: "shelfmark",
-            OIDC_CLIENT_SECRET: $ENV.CREDENTIAL,
+            OIDC_CLIENT_SECRET: $ENV.OIDC_SECRET,
             OIDC_GROUP_CLAIM: "groups",
             OIDC_ADMIN_GROUP: $group,
             OIDC_USE_ADMIN_GROUP: true,
@@ -192,8 +187,8 @@ configure_hardcover() {
         return 0
     fi
 
-    apply hardcover --credential "$key" \
-        '. + {HARDCOVER_ENABLED: true, HARDCOVER_API_KEY: $ENV.CREDENTIAL}'
+    API_KEY="$key" apply hardcover \
+        '. + {HARDCOVER_ENABLED: true, HARDCOVER_API_KEY: $ENV.API_KEY}'
 
     # Only the default, and only when unset: an account that picked another
     # audiobook provider keeps it, and so does an admin who changed this one.
@@ -221,8 +216,8 @@ configure_googlebooks() {
         return 0
     fi
 
-    apply googlebooks --credential "$key" \
-        '. + {GOOGLEBOOKS_ENABLED: true, GOOGLEBOOKS_API_KEY: $ENV.CREDENTIAL}'
+    API_KEY="$key" apply googlebooks \
+        '. + {GOOGLEBOOKS_ENABLED: true, GOOGLEBOOKS_API_KEY: $ENV.API_KEY}'
 
     apply search_mode \
         'if (.METADATA_PROVIDER // "openlibrary") == "openlibrary" then .METADATA_PROVIDER = "googlebooks" else . end'

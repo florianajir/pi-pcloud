@@ -262,27 +262,12 @@ backrest_repo_env_value() {
         sed "s/^$2=//"
 }
 
-# The new config.json on stdout, for backrest_config_patch. The credentials reach
-# jq through its environment: any local account can read its arguments.
-with_repo_password() {
-    # with_repo_password <repo_id> <password>
-    REPO_PASSWORD="$2" jq --arg r "$1" \
-        '(.repos[] | select(.id==$r) | .password) = $ENV.REPO_PASSWORD' "$BACKREST_CONFIG"
-}
-
-with_s3_keys() {
-    # with_s3_keys <access_key_id> <secret_access_key>
-    ACCESS_KEY="$1" SECRET_KEY="$2" jq '
-        (.repos[] | select(.id=="s3") | .env) |= map(
-            if startswith("AWS_ACCESS_KEY_ID=")     then "AWS_ACCESS_KEY_ID=" + $ENV.ACCESS_KEY
-          elif startswith("AWS_SECRET_ACCESS_KEY=") then "AWS_SECRET_ACCESS_KEY=" + $ENV.SECRET_KEY
-          else . end)' "$BACKREST_CONFIG"
-}
-
 backrest_config_patch() {
-    # backrest_config_patch <command...>; writes its output atomically, keeps 0600.
+    # backrest_config_patch <jq filter> <jq args...>; writes atomically, keeps 0600.
+    _filter="$1"
+    shift
     _tmp="$(mktemp "${BACKREST_CONFIG}.XXXXXX")" || fail "mktemp failed"
-    if ! "$@" > "$_tmp" ||
+    if ! jq "$@" "$_filter" "$BACKREST_CONFIG" > "$_tmp" ||
        [ ! -s "$_tmp" ] ||
        ! jq -e '(.repos|length) > 0' "$_tmp" >/dev/null; then
         rm -f "$_tmp"
@@ -464,7 +449,8 @@ rotate_restic() {
     # secret, and nothing should keep that around.
     ROLLBACK_ENABLED=0
 
-    backrest_config_patch with_repo_password "$_repo" "$_new"
+    REPO_PASSWORD="$_new" backrest_config_patch \
+        '(.repos[] | select(.id==$r) | .password) = $ENV.REPO_PASSWORD' --arg r "$_repo"
     # --force here and for s3-keys: Backrest reads config.json, in a mounted
     # directory, only when it starts.
     recreate_enabled --force backrest ||
@@ -528,7 +514,11 @@ INNEREOF
     log "the keys in .env can read and write the bucket"
 
     backup_path "$BACKREST_CONFIG"
-    backrest_config_patch with_s3_keys "$_ak" "$_sk"
+    ACCESS_KEY="$_ak" SECRET_KEY="$_sk" backrest_config_patch '
+        (.repos[] | select(.id=="s3") | .env) |= map(
+            if startswith("AWS_ACCESS_KEY_ID=")     then "AWS_ACCESS_KEY_ID=" + $ENV.ACCESS_KEY
+          elif startswith("AWS_SECRET_ACCESS_KEY=") then "AWS_SECRET_ACCESS_KEY=" + $ENV.SECRET_KEY
+          else . end)'
     recreate_enabled --force backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
 

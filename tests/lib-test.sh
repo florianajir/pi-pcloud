@@ -302,6 +302,16 @@ rc=0
 render_template "$WORK/template" __PASSWORD__ "$(printf 'two\nw %s' "$WORK/written")" >"$WORK/out" 2>&1 || rc=$?
 ok "a value on two lines fails, and runs no sed command" "$([ "$rc" -ne 0 ] && [ ! -e "$WORK/written" ] && echo yes)" yes
 
+# Its values come after a shift, where tests/argv-credentials-test.py loses them.
+ok "render_template gives sed no value as an argument" "$(
+    sed_escape() { printf '%s' "$1"; }
+    sed() {
+        cat >/dev/null
+        echo "$*"
+    }
+    render_template "$WORK/template" __PASSWORD__ made-up </dev/null
+)" "-f - $WORK/template"
+
 # --- confirm_or_abort ----------------------------------------------------------
 
 # Usage: answer <input or "EOF"> - prints the status, then the output.

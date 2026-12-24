@@ -10,6 +10,7 @@ a credential that no name on that way tells, one that goes through `shift` or
 "$@", and any other command (curl's headers are in tests/stack-up-test.sh).
 """
 
+import itertools
 import re
 import subprocess
 
@@ -17,8 +18,10 @@ from testlib import ROOT, check, finish
 
 CREDENTIAL = re.compile(r"pass(word|wd|phrase)|secret|token|credential|cookie|[a-z]_?key|(^|_)pw(_|$)", re.I)
 # The path of a credential's file is no secret, its content is.
-PATH = re.compile(r"_?(file|dir|path)$", re.I)
-COMMAND = re.compile(r"(?<![\w./$-])(?:jq|sed|env)(?=\s)")
+PATH = re.compile(r"(file|dir|path)$", re.I)
+# --arg, for a function that hands its arguments to jq.
+COMMAND = re.compile(r"(?<![\w./$-])(?:jq|sed|env|--arg(?:json)?)(?=\s)")
+CALL = re.compile(r"(?<![\w./$-])(\w+)(?=[ \t])")
 # What a function answers is not what it was given, unless it only rewrites it.
 REWRITES = re.compile(r"escape|quote|normali")
 BLANK = re.compile(r"(?:[ \t]|\\\n)*")
@@ -81,13 +84,16 @@ class Script:
 class Scripts:
     def __init__(self, scripts):
         self.scripts = scripts
-        names = {name for script in scripts for name, _, _ in script.functions}
-        self.call = re.compile(rf"(?<![\w./$-])({'|'.join(names) or '(?!)'})(?=[ \t])")
+        self.functions = {name for script in scripts for name, _, _ in script.functions}
         self.calls = {}
         for script in scripts:
-            for found in self.call.finditer(script.text):
-                given = words(script.text, found.end())
-                self.calls.setdefault(found[1], []).append((given, script, script.function(found.start())))
+            for name, given, at in self.called(script.text):
+                self.calls.setdefault(name, []).append((given, script, script.function(at)))
+
+    def called(self, text):
+        """The scripts' functions <text> calls: name, arguments and place."""
+        found = [call for call in CALL.finditer(text) if call[1] in self.functions]
+        return [(call[1], words(text, call.end()), call.start()) for call in found]
 
     def origins(self, name, script, function):
         """What <name> can hold in <function>: words, each with its script and function."""
@@ -106,10 +112,9 @@ class Scripts:
             end = command_end(word, start + 2)
             command = word[start + 2 : end - 1]
             word = word[:start] + word[end:]
-            for call in self.call.finditer(command):
-                if not REWRITES.search(call[1]):
-                    for given in words(command, call.end()):
-                        command = command.replace(given, "") if VARIABLE.search(given) else command
+            asked = [given for name, given, _ in self.called(command) if not REWRITES.search(name)]
+            for argument in filter(VARIABLE.search, itertools.chain(*asked)):
+                command = command.replace(argument, "")
             if CREDENTIAL.search(VARIABLE.sub("", command)):
                 return [f"$({' '.join(command.split())[:60]})"]
             if way := self.trace(command, script, function, True, seen):
@@ -121,7 +126,7 @@ class Scripts:
         for name in VARIABLE.findall(word):
             origins = self.origins(name, script, function)
             # Text written in a public repository is no credential.
-            if (origins and not any("$" in value for value, *_ in origins)) and not read:
+            if not read and origins and all("$" not in value for value, *_ in origins):
                 continue
             if CREDENTIAL.search(name) and (read or not PATH.search(name)):
                 return [name]
@@ -134,18 +139,16 @@ class Scripts:
     def exposed(self):
         """Each word of a jq, sed or env command that shows a credential."""
         for script in self.scripts:
-            found = [(at, word) for at in COMMAND.finditer(script.text) for word in words(script.text, at.end())]
-            # Also where a function hands its arguments to jq.
-            options = re.finditer(r"--arg(?:json)?(?=\s)", script.text)
-            found += [(at, word) for at in options for word in words(script.text, at.end())[1:2]]
-            for word, function in dict.fromkeys((word, script.function(at.start())) for at, word in found):
+            commands = COMMAND.finditer(script.text)
+            shown = [(word, script.function(at.start())) for at in commands for word in words(script.text, at.end())]
+            for word, function in dict.fromkeys(shown):
                 if way := self.trace(word, script, function):
                     yield f"{script.name}: {function or 'main'}: {' '.join(word.split())[:70]} <- {' <- '.join(way)}"
 
 
 def tracked_scripts():
     listed = subprocess.run(
-        ["git", "ls-files", "scripts/*.sh", "scripts/pi-pcloud", "config/*.sh", "install.sh"],
+        ["git", "ls-files", "*.sh", "scripts/pi-pcloud", ":!tests", ":!.claude"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     )  # fmt: skip
     return Scripts([Script(name, (ROOT / name).read_text(encoding="utf-8")) for name in listed.stdout.split()])
@@ -165,6 +168,7 @@ CREDENTIALS = {
     "one already in JSON": 'body="$(printf \'{"p":"%s"}\' "$password")"\njq -n --argjson body "$body" "$filter"',
     "one a function hands to jq": 'apply tab --arg k "$(get_env_value BOOKS_API_KEY)" "$filter"',
     "one a function is given": 'set_it() {\n    sed "s|x|$2|" f\n}\nset_it X "$(generate_secret)"',
+    "one another function fills in": 'send() {\n    local password=""\n    ask\n    jq -n --arg p "$password" .\n}',
     "one in sed's script": 'sed -e "s|__X__|$COOKIE_SECRET|g" "$template"',
     "one escaped for it": 'sed_escape() {\n    printf "%s" "$1"\n}\nsed "s|x|$(sed_escape "$COOKIE_SECRET")|" f',
     "one given to env": 'env P="$password" jq -n "$filter"',
@@ -190,6 +194,6 @@ for what, text in ORDINARY.items():
 tracked = tracked_scripts()
 check(len(tracked.scripts) > 50, f"the scripts are found: {len(tracked.scripts)}")
 exposed = list(tracked.exposed())
-check(not exposed, "a credential is on a command line; use `NAME=value jq ... $ENV.NAME`, or render_template:")
-print("".join(f"    {line}\n" for line in exposed), end="")
+remedy = "a credential is on a command line; use `NAME=value jq ... $ENV.NAME`, or render_template:"
+check(not exposed, "\n    ".join([remedy, *exposed]))
 finish()
