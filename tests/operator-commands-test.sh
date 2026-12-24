@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests for scripts/check-secrets.sh (`make check-secrets`, and the last block
-# of `make doctor`), scripts/doctor.sh and scripts/headscale-nodes.sh
-# (`make headscale-register`, `make headscale-reset`).
+# of `make doctor`), scripts/doctor.sh, scripts/headscale-nodes.sh
+# (`make headscale-register`, `make headscale-reset`) and
+# scripts/pg-major-upgrade.sh (`make pg-upgrade`).
 #
 # Each runs in a throwaway checkout: rotate-secret.sh is a stub answering a
 # fixed set of statuses, and docker and sudo are stubs on PATH that record
@@ -259,6 +260,129 @@ contains "a disabled system-tools skips the diagnostic" "$out" "skipped: system-
 lacks "  without calling into it" "$calls" "system-tools"
 contains "  and the memory ceilings still follow" "$calls" "ram-usage report"
 ok "  without failing doctor" "$rc" 0
+
+# --- pg-upgrade -------------------------------------------------------------------
+
+PGU="$WORK/pgu"
+mkdir -p "$PGU/scripts" "$PGU/config/postgres" "$PGU/compose" "$PGU/data/postgres1" "$WORK/pg-bin"
+cp "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/pg-major-upgrade.sh" "$PGU/scripts/"
+echo 'SERVICES="immich authelia"' >"$PGU/config/postgres/init-databases.sh"
+printf 'PASSWORD=pw\nDATA_LOCATION=%s\n' "$PGU/data" >"$PGU/.env"
+
+# A cluster on Postgres 1 that answers every query. STUB_FAIL is a pattern for
+# the calls that fail, STUB_SIGNAL a signal the script gets during a dump.
+cat >"$WORK/pg-bin/docker" <<'STUB'
+#!/bin/sh
+echo "docker $*" >>"$CALLS"
+case "$*" in ${STUB_FAIL:-none}) echo "stub: refused" >&2; exit 1 ;; esac
+case "$*" in
+    "ps --format {{.Names}}") printf '%s\n' ${STUB_RUNNING-} ;;
+    *"SHOW server_version;") echo 1.4 ;;
+    *pg_database_size*) echo 1 ;;
+    *pg_stat_user_tables*) echo "SELECT count" ;;
+    *"SELECT count") echo "db|users|3" ;;
+    "exec pi-postgres pg_dump "*)
+        [ -z "${STUB_SIGNAL:-}" ] || kill -s "$STUB_SIGNAL" "$PPID"
+        echo "a dump"
+        ;;
+    "exec pi-postgres pg_dumpall "*) echo "CREATE ROLE immich;" ;;
+esac
+STUB
+chmod +x "$WORK/pg-bin/docker"
+
+# Immich was stopped before the upgrade, and Vaultwarden has no database here.
+# The script names the live containers: DOCKER_HOST keeps them out of reach of a
+# docker that would not be the stub. Sets $moves as well: the calls that start,
+# stop, run or remove a container, and the wait for the old cluster.
+# Usage: pg_upgrade <VARIABLE>=<value> [option...]
+pg_upgrade() {
+    fault="$1"
+    shift
+    cp "$REPO_DIR/compose/compose-core.yaml" "$PGU/compose/"
+    rm -rf "$PGU/data/postgres99" "$PGU/data/postgres-upgrade-1-to-99"
+    run "$fault" DOCKER_HOST=unix:///nonexistent PATH="$WORK/pg-bin:$PATH" \
+        STUB_RUNNING="pi-vaultwarden pi-authelia pi-postgres pi-backrest" \
+        sh "$PGU/scripts/pg-major-upgrade.sh" --to ghcr.io/immich-app/postgres:99-test "$@"
+    moves="$(sed -n -e 's/^docker \(st[a-z]* .*\)/\1/p' -e 's/^docker \(rm\|run\) .*/\1/p' \
+        -e 's/^docker exec pi-postgres pg_isready.*/wait/p' "$CALLS")"
+}
+way_back="start pi-postgres
+wait
+start pi-authelia pi-backrest"
+
+pg_upgrade STUB_FAIL="exec pi-postgres pg_dump *" --apply
+ok "an upgrade whose dump fails exits 1" "$rc" 1
+ok "  after starting only what it stopped, Postgres first" "$moves" "stop pi-authelia pi-backrest
+rm
+$way_back"
+contains "  saying so" "$out" "are running again"
+contains "  and what compose has to name" "$out" "must name the Postgres 1 image"
+lacks "  with no new cluster to move aside" "$out" "sudo mv"
+
+for step in "whose new cluster is refused|run *" \
+    "whose restore fails|exec -i pg-upgrade-target psql * -d authelia *" \
+    "whose new cluster does not answer|exec pg-upgrade-target pg_isready *"; do
+    pg_upgrade STUB_FAIL="${step#*|}" --apply
+    ok "an upgrade ${step%%|*} exits 1" "$rc" 1
+    ok "  after going back to the old cluster" "$moves" "stop pi-authelia pi-backrest
+stop pi-postgres
+rm
+run
+rm
+$way_back"
+done
+contains "  with the log of the new one, which is removed" "$calls" "docker logs --tail 30 pg-upgrade-target"
+contains "  and the directory the next attempt refuses" "$out" \
+    "sudo mv $PGU/data/postgres99 $PGU/data/postgres99.failed"
+
+pg_upgrade STUB_SIGNAL=TERM --apply
+ok "an interrupted upgrade exits 1" "$rc" 1
+ok "  after going back too" "$moves" "stop pi-authelia pi-backrest
+rm
+$way_back"
+
+pg_upgrade STUB_FAIL="stop *" --apply
+ok "an upgrade that cannot stop a service exits 1" "$rc" 1
+lacks "  before a dump the service would still write behind" "$calls" "pg_dump"
+contains "  after starting them all again" "$moves" "$way_back"
+
+pg_upgrade STUB_FAIL="exec pi-postgres pg_*" --apply
+ok "an upgrade whose old cluster does not come back exits 1" "$rc" 1
+lacks "  with its clients left stopped" "$moves" "start pi-authelia"
+contains "  and the command that starts them" "$out" "docker start pi-postgres && until docker exec pi-postgres pg_isready -U postgres; do sleep 2; done && docker start pi-authelia pi-backrest"
+
+pg_upgrade STUB_FAIL= --rehearse
+ok "a rehearsal succeeds" "$rc" 0
+lacks "  without stopping or starting a service" "$moves" "pi-"
+pg_upgrade STUB_FAIL="exec -i pg-upgrade-target *" --rehearse
+ok "a rehearsal that fails exits 1" "$rc" 1
+lacks "  without stopping or starting one either" "$moves" "pi-"
+
+upgraded="stop pi-authelia pi-backrest
+stop pi-postgres
+rm
+run
+stop pg-upgrade-target
+rm"
+pg_upgrade STUB_FAIL=
+ok "an upgrade without --apply succeeds" "$rc" 0
+ok "  with nothing started on the old cluster" "$moves" "$upgraded"
+check "  and the compose file untouched" cmp "$REPO_DIR/compose/compose-core.yaml" "$PGU/compose/compose-core.yaml"
+pg_upgrade STUB_FAIL= --apply
+ok "an upgrade with --apply succeeds" "$rc" 0
+ok "  with nothing started on the old cluster" "$moves" "$upgraded"
+ok "  and the compose file on the new one" \
+    "$(grep -c -e '/postgres99:/var/lib/postgresql$' -e 'postgres:99-test$' "$PGU/compose/compose-core.yaml")" 2
+
+cat >"$WORK/pg-bin/sed" <<STUB
+#!/bin/sh
+[ "\$1" != -i ] || exit 1
+exec $(command -v sed) "\$@"
+STUB
+chmod +x "$WORK/pg-bin/sed"
+pg_upgrade STUB_FAIL= --apply
+ok "an upgrade that cannot edit the compose file exits 1" "$rc" 1
+contains "  after going back to the old cluster" "$moves" "$way_back"
 
 # --- rotate-secret ----------------------------------------------------------------
 

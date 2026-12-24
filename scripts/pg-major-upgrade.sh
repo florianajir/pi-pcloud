@@ -33,6 +33,9 @@
 # upstream image stores data under /var/lib/postgresql/<major>/docker instead
 # of /var/lib/postgresql/data and refuses to start with anything mounted at
 # the latter, so the mount point moves with the version.
+#
+# A run that fails or is interrupted once the services are stopped starts them
+# again on the old cluster.
 
 set -eu
 
@@ -113,6 +116,18 @@ DUMP_DIR="$DATA_LOCATION/postgres-upgrade-$CURRENT_MAJOR-to-$TARGET_MAJOR"
 
 [ ! -d "$NEW_DIR" ] || die "$NEW_DIR already exists; move it aside or finish the previous attempt"
 
+# Checked before the outage: an edit that matched nothing would leave compose on
+# the old cluster after a migration that succeeded.
+PG_COMPOSE_FILE="$PROJECT_DIR/compose/compose-core.yaml"
+[ -f "$PG_COMPOSE_FILE" ] || die "$PG_COMPOSE_FILE is missing; the postgres service has moved - find it under compose/ and re-run"
+
+grep -q 'image: ghcr.io/immich-app/postgres:' "$PG_COMPOSE_FILE" \
+    || die "could not find the postgres image line in $PG_COMPOSE_FILE"
+# Only the tail, to match whatever interpolation the host path starts with.
+PG_VOLUME_RE='/postgres[0-9]*:/var/lib/postgresql\(/data\)\{0,1\}$'
+[ "$APPLY" = "0" ] || grep -q "$PG_VOLUME_RE" "$PG_COMPOSE_FILE" \
+    || die "could not find the postgres data mount in $PG_COMPOSE_FILE; run without --apply and make both edits by hand"
+
 PASSWORD="$(get_env_value PASSWORD)"
 [ -n "$PASSWORD" ] || die "PASSWORD is not set in .env"
 
@@ -163,19 +178,65 @@ docker pull -q "$TARGET_IMAGE" >/dev/null || die "could not pull $TARGET_IMAGE"
 mkdir -p "$DUMP_DIR"
 safe_chmod 700 "$DUMP_DIR"
 
+# --- The way back ----------------------------------------------------------
+# GO_BACK is 1 from the first stopped service until the new cluster takes over:
+# compose names it, or the operator is told to make the edits. `docker start`
+# rather than compose, whose file may already name the new cluster.
+GO_BACK=0
+STOPPED=""
+
+# In a session of its own, out of reach of Ctrl-C, which the docker client obeys
+# even where it is ignored: the daemon still finishes a stop whose client is
+# gone, and a start sent meanwhile does nothing.
+docker_uninterrupted() {
+    setsid --wait docker "$@" >/dev/null
+}
+
+go_back() {
+    log_error "the migration did not complete: going back to the Postgres $CURRENT_MAJOR cluster"
+    # shellcheck disable=SC2086 # one name per word, split on purpose
+    if docker_uninterrupted start "$PG_CONTAINER" \
+        && wait_until "Postgres $CURRENT_MAJOR to answer" 60 2 \
+            docker exec "$PG_CONTAINER" pg_isready -U postgres \
+        && { [ -z "$STOPPED" ] || docker_uninterrupted start $STOPPED; }; then
+        log "Postgres $CURRENT_MAJOR and the services stopped for the migration are running again"
+    else
+        log_error "some services are still stopped. Start them with: docker start $PG_CONTAINER && until docker exec $PG_CONTAINER pg_isready -U postgres; do sleep 2; done${STOPPED:+ && docker start$STOPPED}"
+    fi
+    log_warn "before the next start, update or reboot, compose/compose-core.yaml must name the Postgres $CURRENT_MAJOR image and directory: git checkout main, or revert those two lines"
+    [ ! -d "$NEW_DIR" ] \
+        || log_warn "before another attempt, move the unfinished cluster aside: sudo mv $NEW_DIR $NEW_DIR.failed"
+}
+
+on_exit() {
+    local status=$?
+    # Neither a second Ctrl-C nor a terminal that went away may cut this short.
+    trap '' HUP INT PIPE TERM
+    set +e
+    docker rm -f pg-upgrade-target >/dev/null 2>&1
+    [ "$GO_BACK" = "0" ] || go_back
+    exit "$status"
+}
+trap on_exit EXIT
+trap 'exit 1' HUP INT PIPE TERM
+
 # --- Quiesce ---------------------------------------------------------------
-# Writers stop BEFORE the dump, not after: everything a service wrote between
-# the dump and the old `compose down` used to be silently absent from the new
-# cluster. With the writers stopped first, the dump is the complete final
-# state. `|| true` per container: a service the operator disabled is already
-# absent, and that must not abort the migration.
+# Writers stop BEFORE the dump, so that it is the complete final state. Only
+# those running are recorded: a service the operator had stopped must not start
+# on the way back.
 if [ "$REHEARSE" = "1" ]; then
     log "REHEARSAL: leaving every service running (writes during the dump stay in the live cluster only)"
 else
     log "stopping the services that write to Postgres (DNS/VPN keep running)"
-    for c in $WRITER_CONTAINERS; do
-        docker stop "$c" >/dev/null 2>&1 || true
+    running="$(docker ps --format '{{.Names}}')" || die "could not list the running containers"
+    for c in $running; do
+        case " $WRITER_CONTAINERS " in
+            *" $c "*) STOPPED="$STOPPED $c" ;;
+        esac
     done
+    GO_BACK=1
+    # shellcheck disable=SC2086 # one name per word, split on purpose
+    [ -z "$STOPPED" ] || docker_uninterrupted stop $STOPPED || die "could not stop every service"
 fi
 
 # --- Dump, from the live cluster -----------------------------------------
@@ -235,7 +296,7 @@ log "$(wc -l < "$DUMP_DIR/counts.before") tables counted"
 # way a dry run can cause a real outage.
 if [ "$REHEARSE" = "0" ]; then
     log "stopping $PG_CONTAINER"
-    docker stop "$PG_CONTAINER" >/dev/null 2>&1 || true
+    docker_uninterrupted stop "$PG_CONTAINER" || die "could not stop $PG_CONTAINER"
 fi
 
 log "starting Postgres $TARGET_MAJOR on $NEW_DIR"
@@ -248,11 +309,11 @@ POSTGRES_PASSWORD="$PASSWORD" docker run -d --name pg-upgrade-target \
     -v "$NEW_DIR:/var/lib/postgresql" \
     --shm-size 256mb "$TARGET_IMAGE" >/dev/null
 
-cleanup_target() { docker rm -f pg-upgrade-target >/dev/null 2>&1 || true; }
-trap cleanup_target EXIT INT TERM
-
-wait_for_cmd 60 2 docker exec pg-upgrade-target pg_isready -U postgres \
-    || die "Postgres $TARGET_MAJOR did not come up; see: docker logs pg-upgrade-target"
+# on_exit removes the container, so the end of its log is printed here.
+wait_for_cmd 60 2 docker exec pg-upgrade-target pg_isready -U postgres || {
+    docker logs --tail 30 pg-upgrade-target >&2 || true
+    die "Postgres $TARGET_MAJOR did not come up; the end of its log is above"
+}
 
 target_psql() { docker exec -i pg-upgrade-target psql -U postgres -q -v ON_ERROR_STOP=1 "$@"; }
 
@@ -302,13 +363,11 @@ sort -o "$DUMP_DIR/counts.after" "$DUMP_DIR/counts.after"
 if ! counts_diff="$(diff "$DUMP_DIR/counts.before" "$DUMP_DIR/counts.after")"; then
     log "row counts differ (< before, > after):"
     printf '%s\n' "$counts_diff" | head -n 40 >&2
-    die "$NEW_DIR is suspect. The old cluster at $OLD_DIR is untouched: point compose/compose-core.yaml back at it (git checkout main, or revert its image and volume lines) and 'make update-images' to bring the stopped services back."
+    die "$NEW_DIR is suspect; both lists are in $DUMP_DIR (counts.before, counts.after)"
 fi
 log "row counts match exactly: $(wc -l < "$DUMP_DIR/counts.after") tables across $(printf '%s' "$DATABASES" | wc -w) databases"
 
 docker stop pg-upgrade-target >/dev/null
-cleanup_target
-trap - EXIT INT TERM
 
 # --- Compose ------------------------------------------------------------
 if [ "$REHEARSE" = "1" ]; then
@@ -323,37 +382,19 @@ if [ "$REHEARSE" = "1" ]; then
     exit 0
 fi
 
-# The postgres service lives in compose/compose-core.yaml since compose.yaml became
-# `include:` plus the networks and volumes. Resolved once, and asserted, so a
-# service that moves domain files fails here instead of silently matching
-# nothing and leaving compose pointed at the old major's directory.
-PG_COMPOSE_FILE="$PROJECT_DIR/compose/compose-core.yaml"
-[ -f "$PG_COMPOSE_FILE" ] || die "$PG_COMPOSE_FILE is missing; the postgres service has moved - find it under compose/ and re-run"
-
-old_image_line="$(grep -n 'image: ghcr.io/immich-app/postgres:' "$PG_COMPOSE_FILE" | head -n1)"
-[ -n "$old_image_line" ] || die "could not find the postgres image line in $PG_COMPOSE_FILE"
-
-# Only the tail is matched, so the substitution survives whatever interpolation
-# prefixes the host path - today ${POSTGRES_DATA_LOCATION:-${DATA_LOCATION:-./data}},
-# which the older ${DATA_LOCATION:-./data} pattern silently no longer matched.
-# A silent miss here is the worst outcome available: compose would still point
-# at the old major's directory, and the next start would initialise an empty
-# cluster over the top of a migration that had just succeeded.
-PG_VOLUME_RE='/postgres[0-9]*:/var/lib/postgresql\(/data\)\{0,1\}$'
-
 if [ "$APPLY" = "1" ]; then
     log "rewriting $PG_COMPOSE_FILE"
-    grep -q "$PG_VOLUME_RE" "$PG_COMPOSE_FILE" \
-        || die "could not find the postgres data mount in $PG_COMPOSE_FILE; apply both edits by hand"
     sed -i \
         -e "s|image: ghcr.io/immich-app/postgres:.*|image: $(sed_escape "$TARGET_IMAGE")|" \
         -e "s|$PG_VOLUME_RE|/postgres$TARGET_MAJOR:/var/lib/postgresql|" \
         "$PG_COMPOSE_FILE"
     grep -q "/postgres$TARGET_MAJOR:/var/lib/postgresql\$" "$PG_COMPOSE_FILE" \
         || die "$PG_COMPOSE_FILE rewrite did not take; check the postgres volume line before starting"
+    GO_BACK=0
     git --no-pager diff --stat "$PG_COMPOSE_FILE" 2>/dev/null || true
     log "$PG_COMPOSE_FILE updated; run 'make update-images' to bring the stack up on Postgres $TARGET_MAJOR"
 else
+    GO_BACK=0
     cat <<EOF
 
 Data is migrated. Two edits remain in compose/compose-core.yaml (postgres service):
