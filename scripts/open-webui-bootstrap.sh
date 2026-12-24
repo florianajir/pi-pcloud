@@ -13,6 +13,9 @@
 #
 # Restarts open-webui only when something changed; the running process caches the
 # config it loaded at startup.
+#
+# A setting that is refused does not stop the others, and fails the hook at the
+# end: that exit status is what stops a bump that moves these tables in CI.
 set -eu
 
 . "$(dirname "$0")/lib.sh"
@@ -296,33 +299,36 @@ END
 SQL
 }
 
-# 0 changed, 1 nothing to do, 2 the config table could not be read. Idempotent
-# by URL, so a connection deleted on purpose comes back - as /v1 always has.
+# Logs what could not be set up and has main() fail once the other steps have run.
+refused() {
+    log_error "$@"
+    failed=1
+}
+
+# Idempotent by URL, so a connection deleted on purpose comes back - as /v1
+# always has.
 ensure_connection() {
     local url="$1" key="$2" prefix="$3"
 
     case "$(connection_state "$url" "$key")" in
-        absent | current) return 1 ;;
+        absent | current) ;;
         missing)
             log "Registering $url as an Open WebUI connection"
             if add_connection "$url" "$key" "$prefix"; then
-                return 0
+                changed=1
+            else
+                refused "failed to register $url"
             fi
-            log_warn "failed to register $url"
-            return 1
             ;;
         stale)
             log "Stored key for $url does not match the gateway's; correcting it"
             if update_connection_key "$url" "$key"; then
-                return 0
+                changed=1
+            else
+                refused "failed to correct the key for $url"
             fi
-            log_warn "failed to correct the key for $url"
-            return 1
             ;;
-        *)
-            log_warn "could not read Open WebUI config table; skipping"
-            return 2
-            ;;
+        *) refused "could not read Open WebUI's connection to $url" ;;
     esac
 }
 
@@ -330,7 +336,7 @@ ensure_connection() {
 # disabled above. Idempotent by URL, so anything changed afterwards in Admin
 # Settings > Tools survives.
 register_tool_server() {
-    psql_owui -q <<SQL
+    cat <<SQL
 DO \$\$
 DECLARE
     servers jsonb;
@@ -378,7 +384,7 @@ SQL
 
 # On the workspace entry, so the tool is offered without being ticked per chat.
 attach_tool_server() {
-    psql_owui -q <<SQL
+    cat <<SQL
 INSERT INTO model (id, user_id, base_model_id, name, meta, params, created_at, updated_at, is_active)
 SELECT
     '$LLAMA_MODEL',
@@ -406,6 +412,11 @@ WHERE NOT coalesce(model.meta::jsonb->'toolIds', '[]'::jsonb) ? 'server:$TOOLS_I
 SQL
 }
 
+seed_tool_server() {
+    register_tool_server
+    attach_tool_server
+}
+
 # On the model rather than in ui.prompt_suggestions: the frontend reads
 # model.info.meta.suggestion_prompts first and only falls back to the global
 # list, and these assume the tool is attached.
@@ -416,7 +427,7 @@ SQL
 # and negation ("depuis quand X n'est-il plus en ligne ?") makes it answer with
 # nothing at all; both work stated positively and in the plural.
 apply_prompt_suggestions() {
-    psql_owui -q <<SQL
+    cat <<SQL
 INSERT INTO model (id, user_id, base_model_id, name, meta, params, created_at, updated_at, is_active)
 SELECT
     '$LLAMA_MODEL',
@@ -443,18 +454,18 @@ ON CONFLICT (id) DO UPDATE SET
 SQL
 }
 
-# For the groups whose work does not fit in one statement; the others write their
-# marker as part of theirs, so a failure cannot record them as seeded.
 mark_seeded() {
-    psql_owui -q -c \
-        "INSERT INTO config (key, value, updated_at)
-             VALUES ('$1', '$2'::json, extract(epoch from now())::bigint)
-             ON CONFLICT (key) DO UPDATE
-             SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;"
+    cat <<SQL
+INSERT INTO config (key, value, updated_at)
+    VALUES ('$1', '$2'::json, extract(epoch from now())::bigint)
+    ON CONFLICT (key) DO UPDATE
+    SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
+SQL
 }
 
 # Every write to the model row is guarded by `WHERE EXISTS (... role = 'admin')`,
-# and on a fresh install nobody has signed in yet - see main().
+# and on a fresh install nobody has signed in yet. Prints t or f, or nothing when
+# it could not be asked.
 admin_present() {
     psql_owui -tAc "SELECT EXISTS (SELECT 1 FROM \"user\" WHERE role = 'admin');" 2>/dev/null \
         | tr -d '[:space:]'
@@ -469,24 +480,35 @@ SQL
 }
 
 # Whether <marker> does not hold <version>, from what read_markers returned.
-# False when that read failed (MARKERS unset), which seeds nothing.
 # Usage: marker_missing <marker> <version>
 marker_missing() {
-    [ -n "${MARKERS+x}" ] || return 1
     ! printf '%s\n' "$MARKERS" | grep -qxF "$1 $2"
+}
+
+# Run the SQL <command> prints, unless the group's marker says it was. In one
+# transaction with the marker: a group marked but not applied would be skipped
+# forever, and one applied but not marked would overwrite the admin's changes.
+# Usage: seed <marker> <version> <what it does> <what is refused> <command>
+seed() {
+    marker_missing "$1" "$2" || return 0
+    log "$3"
+    if { echo "BEGIN;"; "$5"; mark_seeded "$1" "$2"; echo "COMMIT;"; } | psql_owui -q; then
+        changed=1
+    else
+        refused "failed to seed $4"
+    fi
 }
 
 # Seeded, not enforced: an engine has to be named for the read-aloud button to
 # exist at all, but this runs once, so switching back to the browser voice in
 # Admin Settings sticks. Per-user choices in Settings > Audio override it anyway.
 apply_tts_defaults() {
-    psql_owui -q <<SQL
+    cat <<SQL
 INSERT INTO config (key, value, updated_at) VALUES
     ('audio.tts.engine',              '"openai"'::json,         extract(epoch from now())::bigint),
     ('audio.tts.openai.api_base_url', '"$TTS_BASE_URL"'::json,  extract(epoch from now())::bigint),
     ('audio.tts.model',               '"$TTS_VOICE"'::json,     extract(epoch from now())::bigint),
-    ('audio.tts.voice',               '"$TTS_VOICE"'::json,     extract(epoch from now())::bigint),
-    ('$TTS_MARKER',                   '$TTS_VERSION'::json,     extract(epoch from now())::bigint)
+    ('audio.tts.voice',               '"$TTS_VOICE"'::json,     extract(epoch from now())::bigint)
 ON CONFLICT (key) DO UPDATE
     SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
 SQL
@@ -497,10 +519,9 @@ SQL
 # empty default, which means "follow the browser". Seeded once, like the rest, so
 # an admin can set it back to blank.
 apply_locale_default() {
-    psql_owui -q <<SQL
+    cat <<SQL
 INSERT INTO config (key, value, updated_at) VALUES
-    ('ui.default_locale', '"$DEFAULT_LANGUAGE"'::json, extract(epoch from now())::bigint),
-    ('$LOCALE_MARKER',    '$LOCALE_VERSION'::json,     extract(epoch from now())::bigint)
+    ('ui.default_locale', '"$DEFAULT_LANGUAGE"'::json, extract(epoch from now())::bigint)
 ON CONFLICT (key) DO UPDATE
     SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
 SQL
@@ -515,12 +536,11 @@ SQL
 # container's mem_limit for anything better. See the parakeet service in
 # compose/compose-ai.yaml.
 apply_stt_defaults() {
-    psql_owui -q <<SQL
+    cat <<SQL
 INSERT INTO config (key, value, updated_at) VALUES
     ('audio.stt.engine',              '"openai"'::json,        extract(epoch from now())::bigint),
     ('audio.stt.openai.api_base_url', '"$STT_BASE_URL"'::json, extract(epoch from now())::bigint),
-    ('audio.stt.model',               '"$STT_MODEL"'::json,    extract(epoch from now())::bigint),
-    ('$STT_MARKER',                   '$STT_VERSION'::json,    extract(epoch from now())::bigint)
+    ('audio.stt.model',               '"$STT_MODEL"'::json,    extract(epoch from now())::bigint)
 ON CONFLICT (key) DO UPDATE
     SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
 SQL
@@ -535,15 +555,14 @@ SQL
 # is what fetches each result, and naming an engine here would only pick one
 # this stack does not run.
 apply_web_search_defaults() {
-    psql_owui -q <<SQL
+    cat <<SQL
 INSERT INTO config (key, value, updated_at) VALUES
     ('web.search.enable',              'true'::json,                  extract(epoch from now())::bigint),
     ('web.search.engine',              '"searxng"'::json,             extract(epoch from now())::bigint),
     ('web.search.searxng_query_url',   '"$WEB_SEARCH_URL"'::json,     extract(epoch from now())::bigint),
     ('web.search.searxng_language',    '"all"'::json,                 extract(epoch from now())::bigint),
     ('web.search.result_count',        '5'::json,                     extract(epoch from now())::bigint),
-    ('web.search.concurrent_requests', '2'::json,                     extract(epoch from now())::bigint),
-    ('$WEB_SEARCH_MARKER',             '$WEB_SEARCH_VERSION'::json,   extract(epoch from now())::bigint)
+    ('web.search.concurrent_requests', '2'::json,                     extract(epoch from now())::bigint)
 ON CONFLICT (key) DO UPDATE
     SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
 SQL
@@ -554,7 +573,7 @@ SQL
 # even if the id ever collided. Chats keep their own copy of the model id and
 # there is no foreign key here, so old conversations stay readable.
 drop_stale_ollama_model() {
-    psql_owui -q <<SQL
+    cat <<SQL
 DELETE FROM model WHERE id = '$STALE_MODEL_ID' AND base_model_id IS NULL;
 SQL
 }
@@ -571,14 +590,8 @@ SQL
 #     admin-only, so a normal user would get invented answers, not tool calls.
 # ('user', '*', 'read') is the public-read shape the code documents, and stays
 # revocable in the UI.
-#
-# One transaction, with the marker written last: psql autocommits statement by
-# statement, so committing the marker first would record the group as seeded
-# even when the grant below failed, and the grants would then be skipped forever.
 apply_open_access() {
-    psql_owui -q <<SQL
-BEGIN;
-
+    cat <<SQL
 INSERT INTO config (key, value, updated_at) VALUES
     ('ui.default_user_role', '"user"'::json, extract(epoch from now())::bigint)
 ON CONFLICT (key) DO UPDATE
@@ -616,13 +629,6 @@ WHERE key = 'tool_server.connections'
       WHERE server->>'url' = '$TOOLS_URL'
         AND coalesce(jsonb_array_length(server->'config'->'access_grants'), 0) = 0
   );
-
-INSERT INTO config (key, value, updated_at) VALUES
-    ('$ACCESS_MARKER', '$ACCESS_VERSION'::json, extract(epoch from now())::bigint)
-ON CONFLICT (key) DO UPDATE
-    SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
-
-COMMIT;
 SQL
 }
 
@@ -632,7 +638,7 @@ SQL
 # wait for the answer the user is actually looking at, several times over, all
 # competing for the same three CPU threads. Off by default here.
 apply_task_defaults() {
-    psql_owui -q <<SQL
+    cat <<SQL
 INSERT INTO config (key, value, updated_at) VALUES
     ('task.title.enable',                'false'::json,          extract(epoch from now())::bigint),
     ('task.tags.enable',                 'false'::json,          extract(epoch from now())::bigint),
@@ -641,8 +647,7 @@ INSERT INTO config (key, value, updated_at) VALUES
     ('task.query.retrieval.enable',      'false'::json,          extract(epoch from now())::bigint),
     ('task.autocomplete.enable',         'false'::json,          extract(epoch from now())::bigint),
     ('memories.background_review.enable','false'::json,          extract(epoch from now())::bigint),
-    ('task.model.default',               '"$LLAMA_MODEL"'::json, extract(epoch from now())::bigint),
-    ('$DEFAULTS_MARKER',                 '$DEFAULTS_VERSION'::json, extract(epoch from now())::bigint)
+    ('task.model.default',               '"$LLAMA_MODEL"'::json, extract(epoch from now())::bigint)
 ON CONFLICT (key) DO UPDATE
     SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
 SQL
@@ -670,7 +675,7 @@ SQL
 # changes. Open WebUI reads none of the capability metadata providers publish, so
 # a default for all of them is the only lever there is.
 apply_global_model_metadata() {
-    psql_owui -q <<SQL
+    cat <<SQL
 INSERT INTO config (key, value, updated_at)
 VALUES ('models.default_metadata',
         jsonb_build_object('capabilities', jsonb_build_object('builtin_tools', true),
@@ -697,33 +702,31 @@ SQL
 
 restart_open_webui() {
     log "Restarting open-webui to pick up the new configuration"
-    compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
+    compose restart open-webui >/dev/null 2>&1 || {
+        refused "could not restart open-webui; it has not loaded its new configuration"
+        return 0
+    }
     wait_for_health_warning pi-open-webui 90 2 || true
 }
 
 main() {
     changed=0
+    failed=0
 
-    if ! container_is_running "pi-postgres"; then
-        log "postgres is not running; skipping Open WebUI bootstrap"
+    if ! container_is_running "pi-postgres" || ! container_is_running "pi-open-webui"; then
+        log "postgres or open-webui is not running; skipping Open WebUI bootstrap"
         return 0
     fi
 
     wait_for_health_warning pi-open-webui 60 2 || true
 
+    MARKERS="$(read_markers)" || die "could not read Open WebUI's config table; none of its settings were checked"
+
     _key="$(read_api_key "$GATEWAY_KEY_FILE")" || _key=""
     if [ -z "$_key" ]; then
-        log_warn "no readable agentgateway LLM API key; leaving the connections alone"
+        refused "no readable agentgateway LLM API key; leaving the connections alone"
     else
-        ensure_connection "$GATEWAY_URL" "$_key" "" || _rc=$?
-        _rc="${_rc:-0}"
-        if [ "$_rc" -eq 2 ]; then
-            return 0
-        fi
-        if [ "$_rc" -eq 0 ]; then
-            changed=1
-        fi
-        unset _rc
+        ensure_connection "$GATEWAY_URL" "$_key" ""
 
         # The gateway key, not AGENT_API_KEY: Open WebUI runs inside the stack,
         # and the route accepts either. Storing the external-client key here
@@ -734,119 +737,53 @@ main() {
         # hardcoded list the route exists to avoid, so OpenRouter's catalogue
         # arrives whole. Filter in Admin Settings; this leaves what is set there
         # alone.
-        ensure_connection "$OPENROUTER_URL" "$_key" "openrouter" || _rc=$?
-        _rc="${_rc:-0}"
-        if [ "$_rc" -eq 0 ]; then
-            changed=1
-        fi
-        unset _rc
+        ensure_connection "$OPENROUTER_URL" "$_key" "openrouter"
     fi
 
-    MARKERS="$(read_markers 2>/dev/null)" || unset MARKERS
+    seed "$DEFAULTS_MARKER" "$DEFAULTS_VERSION" \
+        "Seeding low-latency defaults (title/tags/follow-up generation off)" \
+        "the low-latency defaults" apply_task_defaults
+    seed "$LOCALE_MARKER" "$LOCALE_VERSION" \
+        "Setting the default interface language to $DEFAULT_LANGUAGE" \
+        "the default language" apply_locale_default
+    seed "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION" \
+        "Removing the leftover Ollama-era model row ($STALE_MODEL_ID)" \
+        "the removal of the stale $STALE_MODEL_ID model row" drop_stale_ollama_model
+    seed "$TTS_MARKER" "$TTS_VERSION" \
+        "Pointing text-to-speech at Piper ($TTS_VOICE)" \
+        "the text-to-speech settings" apply_tts_defaults
+    seed "$STT_MARKER" "$STT_VERSION" \
+        "Pointing speech-to-text at Parakeet ($STT_MODEL)" \
+        "the speech-to-text settings" apply_stt_defaults
+    seed "$WEB_SEARCH_MARKER" "$WEB_SEARCH_VERSION" \
+        "Pointing web search at SearXNG ($WEB_SEARCH_URL)" \
+        "the web search settings" apply_web_search_defaults
+    seed "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION" \
+        "Built-in tools: web search only, on every model (the whole set is ~5000 prompt tokens a message)" \
+        "the global model metadata" apply_global_model_metadata
 
-    if marker_missing "$DEFAULTS_MARKER" "$DEFAULTS_VERSION"; then
-        log "Seeding low-latency defaults (title/tags/follow-up generation off)"
-        if apply_task_defaults; then
-            changed=1
-        else
-            log_warn "failed to seed Open WebUI defaults"
-        fi
-    fi
-
-    if marker_missing "$LOCALE_MARKER" "$LOCALE_VERSION"; then
-        log "Setting the default interface language to $DEFAULT_LANGUAGE"
-        if apply_locale_default; then
-            changed=1
-        else
-            log_warn "failed to seed the Open WebUI default language"
-        fi
-    fi
-
-    if marker_missing "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION"; then
-        log "Removing the leftover Ollama-era model row ($STALE_MODEL_ID)"
-        if drop_stale_ollama_model && mark_seeded "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION"; then
-            changed=1
-        else
-            log_warn "failed to remove the stale $STALE_MODEL_ID model row"
-        fi
-    fi
-
-    if marker_missing "$TTS_MARKER" "$TTS_VERSION"; then
-        log "Pointing text-to-speech at Piper ($TTS_VOICE)"
-        if apply_tts_defaults; then
-            changed=1
-        else
-            log_warn "failed to seed Open WebUI text-to-speech settings"
-        fi
-    fi
-
-    if marker_missing "$STT_MARKER" "$STT_VERSION"; then
-        log "Pointing speech-to-text at Parakeet ($STT_MODEL)"
-        if apply_stt_defaults; then
-            changed=1
-        else
-            log_warn "failed to seed Open WebUI speech-to-text settings"
-        fi
-    fi
-
-    if marker_missing "$WEB_SEARCH_MARKER" "$WEB_SEARCH_VERSION"; then
-        log "Pointing web search at SearXNG ($WEB_SEARCH_URL)"
-        if apply_web_search_defaults; then
-            changed=1
-        else
-            log_warn "failed to seed Open WebUI web search settings"
-        fi
-    fi
-
-    if marker_missing "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION"; then
-        log "Built-in tools: web search only, on every model (the whole set is ~5000 prompt tokens a message)"
-        if apply_global_model_metadata && mark_seeded "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION"; then
-            changed=1
-        else
-            log_warn "failed to seed the global model metadata"
-        fi
-    fi
-
-    # Everything below writes the model's workspace row or grants access to it,
-    # and every one of those statements is guarded by `WHERE EXISTS (... role =
+    # The groups under `t` write the model's workspace row or grant access to it,
+    # and every one of their statements is guarded by `WHERE EXISTS (... role =
     # 'admin')` - so before the first SSO login they would write nothing, exit 0,
     # and be marked as seeded forever.
-    if [ "$(admin_present)" != "t" ]; then
-        log "no Open WebUI account yet; leaving the rest to the next run"
-        [ "$changed" = "1" ] || return 0
-        restart_open_webui
-        return 0
-    fi
+    case "$(admin_present)" in
+        t)
+            seed "$TOOLS_MARKER" "$TOOLS_VERSION" \
+                "Registering the system-status tool server and attaching it to $LLAMA_MODEL" \
+                "the system-status tool server" seed_tool_server
+            seed "$ACCESS_MARKER" "$ACCESS_VERSION" \
+                "Granting Open WebUI access to every SSO user (no admin approval)" \
+                "the access of every SSO user" apply_open_access
+            seed "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION" \
+                "Seeding the new-chat suggestions that exercise the status tool" \
+                "the new-chat suggestions" apply_prompt_suggestions
+            ;;
+        f) log "no Open WebUI account yet; leaving the rest to the next run" ;;
+        *) refused "could not read Open WebUI's accounts; leaving the settings of its model alone" ;;
+    esac
 
-    if marker_missing "$TOOLS_MARKER" "$TOOLS_VERSION"; then
-        log "Registering the system-status tool server and attaching it to $LLAMA_MODEL"
-        if register_tool_server && attach_tool_server && mark_seeded "$TOOLS_MARKER" "$TOOLS_VERSION"; then
-            changed=1
-        else
-            log_warn "failed to register the system-status tool server"
-        fi
-    fi
-
-    if marker_missing "$ACCESS_MARKER" "$ACCESS_VERSION"; then
-        log "Granting Open WebUI access to every SSO user (no admin approval)"
-        if apply_open_access; then
-            changed=1
-        else
-            log_warn "failed to open Open WebUI access to every SSO user"
-        fi
-    fi
-
-    if marker_missing "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
-        log "Seeding the new-chat suggestions that exercise the status tool"
-        if apply_prompt_suggestions && mark_seeded "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
-            changed=1
-        else
-            log_warn "failed to seed the Open WebUI prompt suggestions"
-        fi
-    fi
-
-    [ "$changed" = "1" ] || return 0
-    restart_open_webui
+    [ "$changed" -eq 0 ] || restart_open_webui
+    return "$failed"
 }
 
 main "$@"
