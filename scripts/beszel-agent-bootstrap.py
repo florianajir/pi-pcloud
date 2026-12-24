@@ -549,11 +549,9 @@ def env_number(key: str, default: float) -> float:
     return default
 
 
-# Only the temperature alert is settable from .env. The other three are constants
-# on purpose, and config/system-tools/app.py deliberately reuses the same numbers:
-# anything the chat assistant calls abnormal is then something that has already
-# pushed to ntfy, rather than a second opinion that disagrees with your phone.
-# Keep the two in step, and keep docs/MONITORING.md's table in step with both.
+# Only the temperature alert is settable from .env. config/system-tools/app.py
+# repeats these thresholds, so that the chat assistant and the phone agree: keep
+# it and docs/MONITORING.md's table in step.
 def resource_alerts() -> dict[str, dict]:
     """The threshold and the minutes over it of each alert, by its name in Beszel."""
     return {

@@ -222,6 +222,9 @@ services:
       # may be relative.
       - BACKREST_OPLOG=/run/backrest/oplog.sqlite
       - HEADSCALE_URL=http://pi-headscale:8080
+      # Beszel's alert threshold, which `anomalies` judges by too. app.py holds
+      # the default.
+      - BESZEL_TEMP_ALERT_VALUE=${BESZEL_TEMP_ALERT_VALUE:-}
     read_only: true
     security_opt:
       - no-new-privileges:true

@@ -4,16 +4,19 @@ sign-in through Authelia, the S3 keys, the ntfy password or an alert has to show
 in its exit status, which rotate-secret.sh reads; and which alerts it writes.
 PocketBase's API is a stand-in."""
 
-import ast
+import contextlib
 import copy
+import io
+import os
 import re
+import runpy
 import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from testlib import ROOT, check, exit_and_stderr, finish, load_script
+from testlib import ROOT, check, exit_and_stderr, finish, load_script, rendered_compose
 
 bootstrap = load_script("beszel-agent-bootstrap.py")
 
@@ -111,27 +114,53 @@ def check_alerts():
         check(followed, f"the temperature follows .env, but its minutes not when {minutes}: {values}")
 
 
+def assistant(**env):
+    """What config/system-tools/app.py defines when it starts with this
+    environment. FastAPI, which only its image has, is a stand-in."""
+    fastapi = {"fastapi": mock.MagicMock(), "fastapi.responses": mock.MagicMock()}
+    with mock.patch.dict(sys.modules, fastapi), mock.patch.dict(os.environ, env, clear=True):
+        return runpy.run_path(str(ROOT / "config/system-tools/app.py"))
+
+
 def check_assistant_thresholds():
     """The assistant's `anomalies` topic calls abnormal what the default alerts
-    push to the phone. Its app.py is parsed: importing it takes FastAPI."""
+    push to the phone."""
     alerts = bootstrap.resource_alerts()
     wanted = {
         constant: alerts[name]["value"]
         for constant, name in (("DISK_PCT", "Disk"), ("MEMORY_PCT", "Memory"), ("TEMP_C", "Temperature"))
     }
-    app = ast.parse((ROOT / "config/system-tools/app.py").read_text(encoding="utf-8"))
-    judged = {
-        ast.unparse(node.targets[0]): node.value.value
-        for node in app.body
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
-    }
     table = (ROOT / "docs/AI.md").read_text(encoding="utf-8")
     rows = re.findall(r"^\| \w+ \| `(\w+)`: (\d+)(?:%| °C)", table, re.MULTILINE)
     documented = {constant: int(value) for constant, value in rows}
 
-    for source, values in (("app.py", judged), ("docs/AI.md", documented)):
+    for source, values in (("app.py", assistant()), ("docs/AI.md", documented)):
         ours = {constant: values.get(constant) for constant in wanted}
         check(ours == wanted, f"{source} gives the assistant Beszel's default thresholds, {wanted}: {ours}")
+
+
+def check_assistant_temperature():
+    """`anomalies` judges by the variable that moves Beszel's temperature alert,
+    read as the hook reads it."""
+    for value in ("", "0", "65.5", "ten", "nan", "inf", "-5"):
+        in_env = mock.patch.object(bootstrap, "get_env_value", {"BESZEL_TEMP_ALERT_VALUE": value}.get)
+        with in_env, contextlib.redirect_stderr(io.StringIO()):
+            wanted = bootstrap.resource_alerts()["Temperature"]["value"]
+        ours = assistant(BESZEL_TEMP_ALERT_VALUE=value)["TEMP_C"]
+        check(ours == wanted, f"'{value}' gives the assistant Beszel's threshold, {wanted}: {ours}")
+
+    with mock.patch.dict(os.environ, BESZEL_TEMP_ALERT_VALUE="65.5"):
+        environment = rendered_compose("system-tools")["services"]["system-tools"]["environment"]
+    with tempfile.TemporaryDirectory() as hostfs:
+        sensor = Path(hostfs, "sys/class/thermal/thermal_zone0/temp")
+        sensor.parent.mkdir(parents=True)
+        # Without DOCKER_SOCK, it would ask this machine's Docker.
+        app = assistant(**environment | {"HOSTFS": hostfs, "DOCKER_SOCK": f"{hostfs}/docker.sock"})
+        for reading, abnormal in ((65400, False), (65500, True)):
+            sensor.write_text(f"{reading}\n")
+            anomalies = app["topic_anomalies"]()
+            found = "(threshold 65.5C)" in anomalies
+            check(found == abnormal, f"compose hands on a threshold of 65.5, for {reading / 1000}C: {anomalies}")
 
 
 def main():
@@ -192,6 +221,7 @@ def main():
 
     check_alerts()
     check_assistant_thresholds()
+    check_assistant_temperature()
     finish()
 
 
