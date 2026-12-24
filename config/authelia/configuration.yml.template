@@ -175,6 +175,23 @@ __OIDC_PRIVATE_KEY__
         rules:
           - policy: 'two_factor'
             subject: 'group:admin'
+      # The services offered one by one outside the household. No client uses
+      # these; scripts/lldap-bootstrap.py creates the groups they name.
+      immich:
+        default_policy: 'deny'
+        rules:
+          - policy: 'one_factor'
+            subject: ['group:household', 'group:app-immich']
+      nextcloud:
+        default_policy: 'deny'
+        rules:
+          - policy: 'one_factor'
+            subject: ['group:household', 'group:app-nextcloud']
+      chat:
+        default_policy: 'deny'
+        rules:
+          - policy: 'one_factor'
+            subject: ['group:household', 'group:app-chat']
     claims_policies:
       # digarr names an account after these and never calls UserInfo, where
       # Authelia puts them by default.
@@ -522,10 +539,9 @@ __OIDC_PRIVATE_KEY__
           - 'https://audiobooks.__HOST_NAME__/auth/openid/mobile-redirect'
         require_pkce: true
         pkce_challenge_method: 'S256'
-        # No `groups`: Audiobookshelf reads the group claim as a role and denies
-        # any login whose groups contain none of admin/user/guest. Only `admin`
-        # exists in this stack (see docs/SECURITY.md), so asking for the claim
-        # would lock out every regular user. Roles are set in the app instead.
+        # No `groups`: Audiobookshelf denies a login whose groups contain none of
+        # admin/user/guest, which is everyone outside `admin`. Roles are set in
+        # the app.
         scopes:
           - openid
           - profile

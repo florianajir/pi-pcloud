@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Who scripts/lldap-bootstrap.py puts in LLDAP's `admin` group: its `admin`
-account while the group is empty, and nobody once it has a member. LLDAP is a
+"""The groups scripts/lldap-bootstrap.py creates in LLDAP, and who it puts in
+them: LLDAP's `admin` account in `admin` and `household` while they are empty,
+nobody once they have a member, and never anyone in an `app-` group. LLDAP is a
 stand-in on loopback, which refuses a call as the real one does: with a 200."""
 
 import json
@@ -34,11 +35,11 @@ class Lldap(JsonStub):
         if self.refused and self.refused in query:
             return {"data": None, "errors": [{"message": f"{self.refused} refused"}]}
         if "createGroup" in query:
-            self.writes.append("create")
+            self.writes.append(f"create {variables['name']}")
             self.groups[variables["name"]] = []
             return {"data": {"createGroup": {"id": len(names), "users": []}}}
         if "addUserToGroup" in query:
-            self.writes.append("add")
+            self.writes.append(f"add {variables['user']} to {names[variables['group']]}")
             self.groups[names[variables["group"]]].append(variables["user"])
             return {"data": {"addUserToGroup": {"ok": True}}}
         return {
@@ -65,26 +66,30 @@ def main():
     pilib.LLDAP = serve(Lldap)
     bootstrap.wait_for_health = lambda _container: True
 
+    named = bootstrap.authelia_groups()
+    apps = [name for name in named if name.startswith("app-")]
+    check({"admin", "household", "app-chat", "app-immich", "app-nextcloud"} <= set(named), f"Authelia names: {named}")
+    empty_apps = {name: [] for name in apps}
+
     status, _, writes, left = run({"lldap_admin": ["admin"]})
+    created = {"admin": ["admin"], "household": ["admin"], **empty_apps}
     check(
-        (status, writes, left) == (0, ["create", "add"], {"lldap_admin": ["admin"], "admin": ["admin"]}),
-        f"a missing group is created, with LLDAP's admin in it: {status} {writes} {left}",
+        (status, left) == (0, {"lldap_admin": ["admin"], **created}),
+        f"every missing group is created, with LLDAP's admin in admin and household alone: {status} {writes} {left}",
     )
 
     status, messages, writes, left = run(left)
     check((status, messages, writes) == (0, "", []), f"a second start does nothing: {status} {messages} {writes}")
 
-    status, _, writes, left = run({"admin": [], "family": ["alice"]})
+    status, _, writes, _ = run({"admin": [], "household": [], "family": ["alice"], **empty_apps})
     check(
-        (status, writes, left) == (0, ["add"], {"admin": ["admin"], "family": ["alice"]}),
-        f"an empty group gets LLDAP's admin, and no other group changes: {status} {writes} {left}",
+        (status, writes) == (0, ["add admin to admin", "add admin to household"]),
+        f"an empty group gets LLDAP's admin, and no other group changes: {status} {writes}",
     )
 
-    status, _, writes, left = run({"admin": ["alice"]})
-    check(
-        (status, writes, left) == (0, [], {"admin": ["alice"]}),
-        f"a group with a member stays as it is: {status} {writes} {left}",
-    )
+    # LLDAP's admin taken out of both by hand, and an app- group with a member.
+    status, _, writes, _ = run({"admin": ["alice"], "household": ["bob"], **empty_apps, apps[0]: ["carol"]})
+    check((status, writes) == (0, []), f"a group with a member stays as it is: {status} {writes}")
 
     for refused in ("createGroup", "addUserToGroup"):
         status, messages, _, _ = run({}, refused)

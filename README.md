@@ -24,7 +24,7 @@ curl -fsSL https://github.com/florianajir/pi-pcloud/releases/latest/download/ins
 
 The installer checks prerequisites, clones the repo, asks for the eight required settings (domain, email, Cloudflare token and zone ID among them; timezone, LAN address, admin user and a generated password are offered as defaults), lets you pick which services to run, and deploys. Expect 5–10 minutes on a Pi 5.
 
-Then open `https://lldap.<HOST_NAME>` as `admin` to create your users, and `https://auth.<HOST_NAME>` to log in. LLDAP's page asks for a second factor, which Authelia enrols by email; [without SMTP](docs/INSTALLATION.md#1-create-your-users-in-lldap), one command on the Pi does it.
+Then open `https://lldap.<HOST_NAME>` as `admin` to create your users and add the people who live with you to the `household` group, and `https://auth.<HOST_NAME>` to log in. LLDAP's page asks for a second factor, which Authelia enrols by email; [without SMTP](docs/INSTALLATION.md#1-create-your-users-in-lldap), one command on the Pi does it.
 
 Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 

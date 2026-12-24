@@ -102,6 +102,9 @@ end_session_endpoint_uri() {
     printf 'https://auth.%s/logout?rd=%s&ignored=' "$HOST_NAME" "$return_to"
 }
 
+# Only `admin` follows LLDAP. Without the filter, Nextcloud creates a group for
+# each name in the claim, which everyone in `app-nextcloud` would share, and
+# takes people out of the groups an admin put them in by hand.
 configure_provider() {
     local client_secret="$1"
     local discovery_uri="https://auth.${HOST_NAME}/.well-known/openid-configuration"
@@ -123,6 +126,7 @@ configure_provider() {
         --mapping-email="email" \
         --mapping-groups="groups" \
         --group-provisioning=1 \
+        --group-whitelist-regex='/^admin$/' \
         --group-restrict-login-to-whitelist=0 \
         --unique-uid=0 \
         --resolve-nested-claims=1 \

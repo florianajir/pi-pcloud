@@ -87,7 +87,8 @@ docker exec pi-authelia authelia storage user totp generate admin
 Then, in LLDAP:
 
 - Create users under **Admin → Users**.
-- Add your admin accounts to the **`admin` group**, which exists from the first start with LLDAP's `admin` account in it. It opens the admin tools, with 2FA ([Security](SECURITY.md#access-control-policies)), and makes an account a Nextcloud, Immich and Paperless-ngx administrator. Regular users need no group.
+- Add everyone who lives in the household to the **`household` group**, administrators included. Like `admin`, it exists from the first start, with LLDAP's `admin` account in it.
+- Add your admin accounts to the **`admin` group**, too. It opens the admin tools, with 2FA ([Security](SECURITY.md#access-control-policies)), and makes an account a Nextcloud, Immich and Paperless-ngx administrator.
 - Leave the built-in `lldap_*` groups to the accounts that administer the directory. They are filtered out of the `groups` claim, and `lldap_strict_readonly` grants read access to every user record.
 
 ### 2. Log in through the SSO portal

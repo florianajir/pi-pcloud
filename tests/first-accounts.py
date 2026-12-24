@@ -8,6 +8,9 @@ Usage: first-accounts.py create   before the hooks: those two accounts
                                   Authelia signs people in to both services,
                                   asks LLDAP's admin for a second factor, and
                                   refuses Beszel to who is no admin
+       first-accounts.py check-nextcloud   after them too: which LLDAP groups
+                                  Nextcloud follows. Apart, since a pull request
+                                  boots it without the services above
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
@@ -32,6 +35,7 @@ AUTHELIA = f"https://auth.{HOST_NAME}"
 BESZEL = f"https://beszel.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
 LLDAP = f"https://lldap.{HOST_NAME}"
+NEXTCLOUD = f"https://nextcloud.{HOST_NAME}"
 OPEN_WEBUI = f"https://ai.{HOST_NAME}"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
 TIMEOUT_S = 60
@@ -203,10 +207,24 @@ def check_beszel():
     check(denied, f"Authelia refuses Beszel to an account outside `admin`: {refusal or 'let in'}")
 
 
+def check_nextcloud():
+    # Mounted by compose.test.yaml. Nextcloud trusts the authorities of its own list only.
+    docker("exec", "pi-nextcloud", "php", "occ", "security:certificates:import", "/ci-tls/ca-cert.pem")
+
+    # LLDAP's admin, in `household` too. The hook's provider is the only one, so the first.
+    Browser().sign_in(f"{NEXTCLOUD}/index.php/apps/user_oidc/login/1")
+    account = json.loads(docker("exec", "pi-nextcloud", "php", "occ", "user:info", EMAIL, "--output=json").stdout)
+    check(account["groups"] == ["admin"], f"Nextcloud follows LLDAP's `admin` group alone: {account['groups']}")
+
+
 def main():
-    commands = {"create": (create,), "check": (check_open_webui, check_kavita, check_lldap, check_beszel)}
+    commands = {
+        "create": (create,),
+        "check": (check_open_webui, check_kavita, check_lldap, check_beszel),
+        "check-nextcloud": (check_nextcloud,),
+    }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
-        sys.exit(f"usage: {SUITE}.py <create|check>")
+        sys.exit(f"usage: {SUITE}.py <{'|'.join(commands)}>")
     if not CI_AUTHORITY.exists():
         sys.exit(f"{SUITE}: no {CI_AUTHORITY}: this is not CI's stack")
 

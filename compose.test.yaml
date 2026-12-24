@@ -8,7 +8,7 @@ x-trust-ci-ca: &trust-ci-ca
   environment: &trust-ci-ca-environment
     SSL_CERT_FILE: /ci-tls/ca-cert.pem
     NODE_EXTRA_CA_CERTS: /ci-tls/ca-cert.pem
-  volumes:
+  volumes: &trust-ci-ca-volumes
     - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
 
 services:
@@ -135,6 +135,9 @@ services:
   # The workflow pre-creates the three directories owned by uid 33 instead, and
   # the mounts are production's, which is the arrangement worth testing anyway.
   nextcloud:
+    # The mount alone: it downloads its apps from the internet, and
+    # tests/first-accounts.py adds the root to the list Nextcloud keeps.
+    volumes: *trust-ci-ca-volumes
     healthcheck:
       # installed:true, not a status code: 503 is what a Nextcloud that cannot
       # write its own config answers, and accepting it is what hid this.
