@@ -55,12 +55,28 @@ def words(text, at):
     """The words that follow <at> in the same command."""
     found = []
     while (start := BLANK.match(text, at).end()) < (at := word_end(text, start)):
-        word = text[start:at]
-        # A message that names jq, whose closing quote was taken for an opening one.
-        if "\n" in word and word[0] not in "\"'$":
-            break
-        found.append(word)
+        found.append(text[start:at])
     return found
+
+
+def in_message(text, at):
+    """Whether <at> is in a double-quoted text, as in `log "jq is missing"`. Read from
+    the start of its line, where a quote opened on another line is not known."""
+    place = text.rfind("\n", 0, at) + 1
+    quoted = [False]
+    while place < at:
+        if text[place] == "\\":
+            place += 1
+        elif text.startswith("$(", place):
+            quoted.append(False)
+        elif text[place] == ")" and quoted[1:] and not quoted[-1]:
+            quoted.pop()
+        elif text[place] == '"':
+            quoted[-1] = not quoted[-1]
+        elif text[place] == "'" and not quoted[-1]:
+            place = max(text.find("'", place + 1, at), place)
+        place += 1
+    return quoted[-1]
 
 
 class Script:
@@ -139,7 +155,7 @@ class Scripts:
     def exposed(self):
         """Each word of those commands that shows a credential."""
         for script in self.scripts:
-            commands = COMMAND.finditer(script.text)
+            commands = [at for at in COMMAND.finditer(script.text) if not in_message(script.text, at.start())]
             shown = [(word, script.function(at.start())) for at in commands for word in words(script.text, at.end())]
             for word, function in dict.fromkeys(shown):
                 if way := self.trace(word, script, function):
@@ -169,6 +185,7 @@ CREDENTIALS = {
     "one a function hands to jq": 'apply tab --arg k "$(get_env_value BOOKS_API_KEY)" "$filter"',
     "one a function is given": 'set_it() {\n    sed "s|x|$2|" f\n}\nset_it X "$(generate_secret)"',
     "one another function fills in": 'send() {\n    local password=""\n    ask\n    jq -n --arg p "$password" .\n}',
+    "one after quotes": 'tr -d \'"\' <"$f" | grep "\\"x$" | jq --arg p "$password" . | tr "a" "b"',
     "one in sed's script": 'sed -e "s|__X__|$COOKIE_SECRET|g" "$template"',
     "one escaped for it": 'sed_escape() {\n    printf "%s" "$1"\n}\nsed "s|x|$(sed_escape "$COOKIE_SECRET")|" f',
     "one to hash": 'hash="$(htpasswd -nbBC 10 "" "$password" | cut -d: -f2)"',
@@ -188,6 +205,7 @@ ORDINARY = {
     "what an API answers": 'ask() {\n    curl "$1"\n}\nid="$(ask "$url?token=$token")"\njq -n --arg id "$id" .',
     "a comment": '# jq -n --arg p "$password"',
     "a message that names jq": 'log "install jq first"\nsign_in "$password" "$url"',
+    "one that names a file": 'log "Rendered the env to $file"\n[ -n "$(read_value "$file" API_TOKEN)" ]',
 }
 for what, text in ORDINARY.items():
     check(not shown(text), f"{what} is not reported: {shown(text)}")
