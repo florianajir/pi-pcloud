@@ -19,7 +19,6 @@ import contextlib
 import fcntl
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -573,6 +572,39 @@ def ntfy_publish(user: str, password: str, topic: str, title: str, priority: str
     return False
 
 
+# --- LLDAP ---
+
+LLDAP = "http://lldap:17170"
+# Its administrator, whatever ADMIN_USER says.
+LLDAP_ADMIN = "admin"
+# The stack's administrators, as Authelia's rules and the OIDC clients name them.
+ADMIN_GROUP = "admin"
+
+
+def lldap_sign_in() -> str:
+    """An access token for LLDAP's administrator, with the password Authelia
+    binds with: `make rotate-password` changes it and leaves .env's PASSWORD."""
+    password = authelia_secret("ldap_password") or die(
+        "no ldap_password among Authelia's secrets; authelia-pre-start.sh writes it"
+    )
+    return docker_curl_json(
+        "-H", "Content-Type: application/json", f"{LLDAP}/auth/simple/login",
+        body=json.dumps({"username": LLDAP_ADMIN, "password": password}),
+    )["token"]  # fmt: skip
+
+
+def lldap_graphql(token: str, query: str, **variables) -> dict:
+    """The data one GraphQL call returns. LLDAP answers 200 even to a call it
+    refuses, with the reason in `errors`: that ends the script."""
+    answer = docker_curl_json(
+        "-H", "Content-Type: application/json", "-H", f"Authorization: Bearer {token}", f"{LLDAP}/api/graphql",
+        body=json.dumps({"query": query, "variables": variables}),
+    )  # fmt: skip
+    if answer.get("errors"):
+        die("LLDAP refused a call: " + "; ".join(error["message"] for error in answer["errors"]))
+    return answer["data"]
+
+
 # --- Keys other services' hooks generate ---
 
 LIDARR = "http://pi-lidarr:8686"
@@ -758,30 +790,23 @@ def ensure_assistant_rooms(server_name: str, people: list) -> dict:
         matrix_logout(token)
 
 
-# --- OIDC ---
+# --- Authelia's secrets ---
+
+
+def authelia_secret(file_name: str) -> str:
+    """A secret authelia-pre-start.sh wrote, "" when out of reach. Read through
+    the container when this run cannot open the file: Authelia's entrypoint
+    gives the whole directory to root."""
+    path = resolve_data_location_path() / "authelia-config" / "secrets" / file_name
+    return read_stripped(path) or _docker_stdout(["exec", "pi-authelia", "cat", f"/config/secrets/{file_name}"]).strip()
 
 
 def get_oidc_secret(client_name: str, env_var_name: str = "") -> str:
-    """The client secret for an Authelia OIDC client.
-
-    Falls back from the environment to the rendered secret file to a `docker
-    exec` into Authelia, so it resolves both before the file exists on a fresh
-    install and after the stack is up. Returns "" when none of the three works.
-    """
+    """The client secret for an Authelia OIDC client: from the environment,
+    else as authelia_secret finds it. Returns "" when neither has it."""
     if env_var_name:
         value = os.environ.get(env_var_name) or get_env_value(env_var_name)
         if value:
             return value
 
-    secret_file = resolve_data_location_path() / "authelia-config" / "secrets" / f"oidc_{client_name}_secret.txt"
-    try:
-        return secret_file.read_text(encoding="utf-8").strip("\r\n")
-    except OSError:
-        pass
-
-    if shutil.which("docker"):
-        proc = compose("exec", "-T", "authelia", "sh", "-ec", f"cat /config/secrets/oidc_{client_name}_secret.txt")
-        if proc.returncode == 0:
-            return proc.stdout.strip("\r\n")
-
-    return ""
+    return authelia_secret(f"oidc_{client_name}_secret.txt")

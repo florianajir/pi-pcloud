@@ -218,14 +218,14 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 
 **Nothing may follow the `admin` row for those seven domains.** Rules are first-match, and a `subject` the user does not satisfy is not a match, so a bare `two_factor` rule for `lldap.*` below it would let every account into the directory UI. Users change their own password through LLDAP's reset mail (`LLDAP_SMTP_OPTIONS__ENABLE_PASSWORD_RESET`).
 
-**`admin` is the only group that means anything.** Create it in LLDAP and add the admin accounts; regular users need no group. Two consequences:
+**`admin` is the only group that means anything.** `scripts/lldap-bootstrap.py` creates it, and puts LLDAP's `admin` account in it whenever it is empty, since only its members can open LLDAP's page; it changes no other membership. Add your admin accounts to it; regular users need no group. Two consequences:
 
 - **LLDAP's own `lldap_*` groups never reach a client.** They are the directory's permission model, not application roles, so `groups_filter` is `(&(member={dn})(!(cn=lldap_*)))`. Keep regular accounts out of `lldap_strict_readonly`, which grants read access to the whole directory.
 - **`admin` is Nextcloud's superuser group.** Group provisioning maps it onto Nextcloud's built-in `admin`, so making someone admin anywhere makes them a Nextcloud server administrator, with write access to the library tree. A per-service admin would need its own group.
 
 ## Two-factor authentication
 
-Required for the `admin` group on every admin surface: through forward-auth on Traefik, Pi-hole, Backrest, LLDAP, Grafana, Maigret, the OpenClaw Control UI, Headplane and Vaultwarden's `/admin`, and through the `admin_only` OIDC policy on Beszel, Dockhand, Headplane, Agentgateway and Grafana. Beszel's PocketBase console is the exception ([Per-service protection](#per-service-protection)). Users enrol TOTP or WebAuthn at the portal; passkey sign-in is enabled (`webauthn.enable_passkey_login`).
+Required for the `admin` group on every admin surface: through forward-auth on Traefik, Pi-hole, Backrest, LLDAP, Grafana, Maigret, the OpenClaw Control UI, Headplane and Vaultwarden's `/admin`, and through the `admin_only` OIDC policy on Beszel, Dockhand, Headplane, Agentgateway and Grafana. Beszel's PocketBase console is the exception ([Per-service protection](#per-service-protection)). Users enrol TOTP or WebAuthn at the portal, which first emails them a code ([without SMTP](INSTALLATION.md#1-create-your-users-in-lldap)). Passkey sign-in is enabled (`webauthn.enable_passkey_login`).
 
 ## Vaultwarden
 

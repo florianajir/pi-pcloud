@@ -6,7 +6,8 @@ their work.
 Usage: first-accounts.py create   before the hooks: those two accounts
        first-accounts.py check    after them: what they then set up, and that
                                   Authelia signs people in to both services,
-                                  and refuses Beszel to who is no admin
+                                  asks LLDAP's admin for a second factor, and
+                                  refuses Beszel to who is no admin
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
@@ -21,7 +22,7 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
-from testlib import ROOT, SUITE, check, finish, load_script, shell_value
+from testlib import ROOT, SUITE, check, docker, finish, load_script, shell_value
 
 pilib = load_script("pilib.py")
 
@@ -30,6 +31,7 @@ EMAIL, PASSWORD = pilib.get_env_value("EMAIL"), pilib.get_env_value("PASSWORD")
 AUTHELIA = f"https://auth.{HOST_NAME}"
 BESZEL = f"https://beszel.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
+LLDAP = f"https://lldap.{HOST_NAME}"
 OPEN_WEBUI = f"https://ai.{HOST_NAME}"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
 TIMEOUT_S = 60
@@ -70,7 +72,8 @@ class Redirects(urllib.request.HTTPRedirectHandler):
 class Browser:
     """What signing in needs of one: cookies, redirects and that form."""
 
-    def __init__(self):
+    def __init__(self, username=EMAIL):
+        self.username = username
         https = urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(CI_AUTHORITY)))
         self.redirects = Redirects()
         self.opener = urllib.request.build_opener(https, urllib.request.HTTPCookieProcessor(), self.redirects)
@@ -89,6 +92,9 @@ class Browser:
         data = None if body is None else json.dumps(body).encode()
         return json.loads(self.open(urllib.request.Request(url, data, {"Content-Type": "application/json"}))[1])
 
+    def first_factor(self, **flow):
+        return self.json(f"{AUTHELIA}/api/firstfactor", {"username": self.username, "password": PASSWORD, **flow})
+
     def sign_in(self, login_url):
         refusal = self.try_to_sign_in(login_url)
         if refusal:
@@ -101,8 +107,7 @@ class Browser:
         flow = query_of(url)
         if not url.startswith(AUTHELIA) or "flow_id" not in flow:
             sys.exit(f"{SUITE}: {login_url} led to {url}, not to Authelia's portal")
-        credentials = {"username": EMAIL, "password": PASSWORD, "flow": flow["flow"], "flowID": flow["flow_id"]}
-        answer = self.json(f"{AUTHELIA}/api/firstfactor", credentials)
+        answer = self.first_factor(flow=flow["flow"], flowID=flow["flow_id"])
         url, page = self.open(answer["data"]["redirect"])
 
         # Whatever the client's consent_mode, for one that asks for offline_access.
@@ -170,9 +175,28 @@ def check_kavita():
     check(seen == wanted, f"and shows it every library: {seen}")
 
 
+def check_lldap():
+    browser = Browser(pilib.LLDAP_ADMIN)
+    browser.first_factor()
+    # Outside `admin`, the page would answer 403; and 401 to who takes no HTML.
+    url, _ = browser.open(urllib.request.Request(LLDAP, headers={"Accept": "text/html"}))
+    check(url.startswith(AUTHELIA), f"LLDAP's page asks its admin for a second factor: {url}")
+
+
+def create_account(name):
+    """An LLDAP account in no group, which signs in with PASSWORD."""
+    token = pilib.lldap_sign_in()
+    account = {"id": name, "email": f"{name}@example.com"}
+    pilib.lldap_graphql(token, "mutation($user: CreateUserInput!) { createUser(user: $user) { id } }", user=account)
+    docker(
+        "exec", "-e", f"LLDAP_USER_PASSWORD={PASSWORD}", "pi-lldap", "/app/lldap_set_password",
+        "--base-url", "http://localhost:17170", "--token", token, "--username", name,
+    )  # fmt: skip
+
+
 def check_beszel():
-    # LLDAP comes without an `admin` group, so this account is not in it.
-    browser = Browser()
+    create_account("outsider")
+    browser = Browser("outsider")
     [provider] = browser.json(f"{BESZEL}/api/collections/users/auth-methods")["oauth2"]["providers"]
     refusal = browser.try_to_sign_in(provider["authURL"] + quote(f"{BESZEL}/api/oauth2-redirect", safe=""))
     denied = query_of(refusal).get("error") == "access_denied"
@@ -180,7 +204,7 @@ def check_beszel():
 
 
 def main():
-    commands = {"create": (create,), "check": (check_open_webui, check_kavita, check_beszel)}
+    commands = {"create": (create,), "check": (check_open_webui, check_kavita, check_lldap, check_beszel)}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(f"usage: {SUITE}.py <create|check>")
     if not CI_AUTHORITY.exists():

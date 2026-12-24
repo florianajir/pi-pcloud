@@ -51,6 +51,7 @@ from xml.sax.saxutils import escape
 
 import pilib
 from pilib import (
+    ADMIN_GROUP,
     ASSISTANT_BOT_LOCALPART,
     FAMILY_AGENT,
     FAMILY_NEXTCLOUD_ACCOUNT,
@@ -71,6 +72,8 @@ from pilib import (
     get_env_value,
     hand_to_gateway,
     has_secret_file,
+    lldap_graphql,
+    lldap_sign_in,
     log,
     log_debug,
     log_warn,
@@ -85,12 +88,9 @@ from pilib import (
 CONTAINER = "pi-openclaw"
 MATRIX_PLUGIN = "@openclaw/matrix"
 SEARXNG_PLUGIN = "@openclaw/searxng-plugin"
-LLDAP = "http://lldap:17170"
 # LLDAP's own groups for bind and password-manager accounts: a service, not a
 # person, and nobody the assistant should answer.
 SERVICE_GROUPS = {"lldap_strict_readonly", "lldap_password_manager"}
-# The stack's administrators, as Authelia and the OIDC clients read them.
-ADMIN_GROUP = "admin"
 # LLDAP's admin group, the Control UI's allowUsers (openclaw-pre-start.py).
 ADMINS_FILE = "admins.json"
 # The shared-secret registration MAC covers the account's admin flag, spelled
@@ -329,19 +329,8 @@ def agent_id(uid):
 
 
 def lldap_users():
-    admin = get_env_value("ADMIN_USER")
-    password = get_env_value("PASSWORD")
-    if not admin or not password:
-        die("ADMIN_USER and PASSWORD must be set to read the people list from LLDAP")
-    token = pilib.docker_curl_json(
-        "-H", "Content-Type: application/json", f"{LLDAP}/auth/simple/login",
-        body=json.dumps({"username": admin, "password": password}),
-    )["token"]  # fmt: skip
-    query = {"query": "{ users { id email displayName groups { displayName } } }"}
-    return pilib.docker_curl_json(
-        "-H", "Content-Type: application/json", "-H", f"Authorization: Bearer {token}",
-        f"{LLDAP}/api/graphql", body=json.dumps(query),
-    )["data"]["users"]  # fmt: skip
+    query = "{ users { id email displayName groups { displayName } } }"
+    return lldap_graphql(lldap_sign_in(), query)["users"]
 
 
 def group_names(user):

@@ -76,15 +76,23 @@ The variables are in [Configuration](CONFIGURATION.md#required-variables). Befor
 
 ### 1. Create your users in LLDAP
 
-Visit `https://lldap.<HOST_NAME>` and log in as `admin` with your `PASSWORD`.
+Visit `https://lldap.<HOST_NAME>`. The page asks for two sign-ins, both as `admin` with your `PASSWORD`: Authelia's, which also wants a second factor, then LLDAP's own.
+
+Authelia emails a code to `EMAIL` before it lets you enrol that factor. Without [SMTP](EMAIL.md), generate it on the Pi instead, and add the `otpauth://` address it prints to your authenticator app:
+
+```bash
+docker exec pi-authelia authelia storage user totp generate admin
+```
+
+Then, in LLDAP:
 
 - Create users under **Admin → Users**.
-- Create an **`admin` group** and add your admin accounts to it. It puts the admin tools behind 2FA ([Security](SECURITY.md#access-control-policies)) and makes an account a Nextcloud, Immich and Paperless-ngx administrator. Regular users need no group.
+- Add your admin accounts to the **`admin` group**, which exists from the first start with LLDAP's `admin` account in it. It opens the admin tools, with 2FA ([Security](SECURITY.md#access-control-policies)), and makes an account a Nextcloud, Immich and Paperless-ngx administrator. Regular users need no group.
 - Leave the built-in `lldap_*` groups to the accounts that administer the directory. They are filtered out of the `groups` claim, and `lldap_strict_readonly` grants read access to every user record.
 
 ### 2. Log in through the SSO portal
 
-Visit `https://auth.<HOST_NAME>` and sign in with an LLDAP account. Admins are asked to enrol TOTP or a WebAuthn key the first time they open an admin tool.
+Visit `https://auth.<HOST_NAME>` and sign in with an LLDAP account. Admins are asked to enrol TOTP or a WebAuthn key the first time they open an admin tool; without SMTP, run the command above with their username.
 
 ### 3. Open your services
 
