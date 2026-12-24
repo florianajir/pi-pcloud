@@ -5,8 +5,6 @@ stand-in on loopback, which refuses a call as the real one does: with a 200."""
 
 import json
 import sys
-import tempfile
-from pathlib import Path
 
 from testlib import JsonStub, check, exit_and_stderr, finish, load_script, serve
 
@@ -63,11 +61,7 @@ def run(groups, refused=""):
 
 
 def main():
-    work = tempfile.TemporaryDirectory()
-    secret = Path(work.name) / "authelia-config" / "secrets" / "ldap_password"
-    secret.parent.mkdir(parents=True)
-    secret.write_text(PASSWORD)
-    pilib.resolve_data_location_path = lambda: Path(work.name)
+    pilib.authelia_secret = {"ldap_password": PASSWORD}.get
     pilib.LLDAP = serve(Lldap)
     bootstrap.wait_for_health = lambda _container: True
 
@@ -99,7 +93,7 @@ def main():
             f"the hook fails when LLDAP refuses {refused}, and says why: {status} {messages}",
         )
 
-    secret.write_text("outdated")
+    pilib.authelia_secret = {"ldap_password": "outdated"}.get
     status, messages, writes, _ = run({})
     check(
         status == 1 and "401" in messages and writes == [],
