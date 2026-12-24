@@ -13,6 +13,7 @@ literal, and pipes straight into this script so the raw render never lands in
 a shell variable.
 """
 
+import difflib
 import fnmatch
 import importlib.util
 import json
@@ -264,9 +265,9 @@ def project(service):
     field carrying a credential is safe here by default. healthcheck collapses
     to whether it names a test, the one thing ever asked about: a block that
     only sets timers runs the image's probe, if the image has one. Labels keep
-    the traefik keys only - homepage's carry widget API keys. `deploy` keeps its
-    key names and not their values, so a finding can say which subsection is
-    there without echoing anything from it.
+    the traefik keys and a homepage tile's text only - homepage's other labels
+    carry widget API keys. `deploy` keeps its key names and not their values, so
+    a finding can say which subsection is there without echoing anything from it.
     """
     healthcheck = service.get("healthcheck") or {}
     probed = bool(healthcheck) and not healthcheck.get("disable")
@@ -297,6 +298,10 @@ def project(service):
             if key.startswith("traefik.")
         },
         "homepage_label_keys": sorted(key for key in labels_of(service) if key.startswith("homepage.")),
+        # The text a tile shows, none of its widget's settings.
+        "homepage_tile": {
+            key: labels_of(service).get(f"homepage.{key}") for key in ("group", "name", "icon", "description")
+        },
         "reconfigure_on": (labels_of(service).get("pi-pcloud.reconfigure-on") or "").split(),
         # Names, never values: what the systemd gates are checked against.
         "profiles": sorted(service.get("profiles") or []),
@@ -777,6 +782,41 @@ def homepage_secret_vars(service):
         if match:
             names.add(match.group(1))
     return names
+
+
+def disabled_tile_gaps(repo_dir, services):
+    """config/homepage/services.yaml against what the labels and the layout make it.
+
+    Homepage nests and orders the groups by that file before settings.yaml, so a
+    misplaced one moves the enabled services too.
+    """
+    tiles = {}
+    for service in services.values():
+        tile = service["homepage_tile"]
+        if service["profiles"] and tile["name"]:
+            tiles.setdefault(tile["group"], []).append(
+                f"- {tile['name']} (disabled): {{icon: {tile['icon']}, "
+                f"description: {json.dumps(tile['description'], ensure_ascii=False)}, "
+                f"server: my-docker, container: {service['container_name']}}}")
+
+    layout = Path(repo_dir, "config/homepage/settings.yaml").read_text().partition("\nlayout:\n")[2]
+    groups = [(len(indent) // 2 - 1, name) for indent, name in re.findall(r"^( +)([^:#\n]+):$", layout, re.M)]
+    expected = []
+    for (depth, name), (next_depth, _) in zip(groups, [*groups[1:], (0, "")], strict=True):
+        # A top-level group with none inside holds bookmarks, not services.
+        if depth == next_depth == 0:
+            continue
+        entries = sorted(tiles.pop(name, []), key=str.casefold)
+        expected.append(f"{'    ' * depth}- {name}:{'' if entries or next_depth > depth else ' []'}")
+        expected += [f"{'    ' * (depth + 1)}{entry}" for entry in entries]
+    for name in sorted(tiles):
+        yield f"settings.yaml's layout has no group {name}"
+
+    source = Path(repo_dir, "config/homepage/services.yaml").read_text().splitlines()
+    actual = [line for line in source if not line.startswith(("#", "---"))]
+    for line in difflib.ndiff(actual, expected):
+        if line[0] in "+-":
+            yield f"services.yaml: {line}"
 
 
 def recreate_exceptions(repo_dir):
@@ -1463,6 +1503,8 @@ def main():
     placeholders = widget_secret_files(repo_dir)
     homepage = services.get("homepage")
     if homepage is not None:
+        for message in disabled_tile_gaps(repo_dir, services):
+            report("TILE", message)
         referenced = homepage_secret_vars(config["services"]["homepage"])
         if placeholders is None:
             report("WIDGET", "could not read WIDGET_SECRET_FILES from scripts/homepage-pre-start.sh")

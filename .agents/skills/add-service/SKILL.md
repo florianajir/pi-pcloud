@@ -249,6 +249,11 @@ Add `homepage.group` / `name` / `icon` / `href` / `description` labels, plus a
 `homepage.widget.*` block when a widget exists for the service — API keys are wired
 by `scripts/homepage-widgets-bootstrap.sh`.
 
+An optional service also needs its greyed "(disabled)" tile in
+`config/homepage/services.yaml`: `tests/compose-test.sh` fails without it and
+prints the line to add. A new group goes in that file as well as in
+`settings.yaml`'s layout, at the same place.
+
 `homepage.group` doubles as the section the service is listed under in
 `make config`, and `homepage.description` is the line shown beside it there. If
 the service is pointless on its own (an addon, a worker, a sidecar), also add

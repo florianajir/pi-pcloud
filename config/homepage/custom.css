@@ -1,0 +1,13 @@
+/* The "(disabled)" tiles of services.yaml. A failing service still has a container, so it is never "not found".
+   That class is Homepage's label, translated: a `language:` in settings.yaml changes it. */
+.service[data-name$="(disabled)"] {
+  display: none;
+}
+.service[data-name$="(disabled)"]:has(.docker-status-not-found) {
+  display: list-item;
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+.service[data-name$="(disabled)"] .service-tags {
+  display: none;
+}
