@@ -237,7 +237,7 @@ main() {
 
     container_is_running "pi-trilium" || { log "Trilium is not running, skipping"; return 0; }
 
-    wait_for_http_endpoint "$TRILIUM_URL/api/setup/status" "Trilium" || return 1
+    wait_for_health "pi-trilium" || return 1
 
     claim_instance || return 1
 
@@ -279,10 +279,8 @@ main() {
         esac
     fi
 
-    # Only when the instance was ours and configuring it still failed, which
-    # means the endpoints moved. CI runs post-start hooks blocking, so that is a
-    # red boot. An instance we do not own must stay 0 - otherwise every later
-    # `make update` fails on a working setup.
+    # Only for an instance that is ours: failing on one we do not own would
+    # report every later start of a working setup as failed.
     if [ "$failed" -eq 1 ]; then
         log_error "Trilium is owned by this stack but could not be configured;"
         log "  run tests/trilium-api-contract.sh - the API this hook drives may have moved."

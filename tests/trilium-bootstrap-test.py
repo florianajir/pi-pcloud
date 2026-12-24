@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The AI provider scripts/trilium-bootstrap.sh keeps in Trilium's options, as
 agentgateway is enabled, disabled or slow to start, and what the hook does of a
-Trilium that is stopped, does not answer or cannot be claimed.
+Trilium that is stopped, does not get healthy or cannot be claimed.
 
 One local server plays Trilium and the gateway; the private endpoints it copies
 are checked against the real image by tests/trilium-api-contract.sh.
@@ -50,7 +50,7 @@ class Stack(JsonStub):
         self.answer(200, {})
 
 
-def bootstrap(selected, providers, unanswered=0, running="pi-trilium"):
+def bootstrap(selected, providers, unanswered=0, running="pi-trilium", health="healthy"):
     """Run the hook on options holding <providers>: its status, and the ids of
     the providers it leaves."""
     state.options = {"aiEnabled": "true" if providers else "false", "llmProviders": json.dumps(providers)}
@@ -58,7 +58,7 @@ def bootstrap(selected, providers, unanswered=0, running="pi-trilium"):
     state.unanswered = unanswered
     run = subprocess.run(
         ["sh", str(ROOT / "scripts/trilium-bootstrap.sh")],
-        env={**environment, "SELECTED_SERVICES": selected, "RUNNING": running},
+        env={**environment, "SELECTED_SERVICES": selected, "RUNNING": running, "HEALTH": health},
         capture_output=True,
     )
     return run.returncode, [provider["id"] for provider in json.loads(state.options["llmProviders"])]
@@ -68,7 +68,10 @@ with tempfile.TemporaryDirectory() as work:
     # No container to reach, and no reason to wait for real between two tries.
     stubs = Path(work, "bin")
     stubs.mkdir()
-    for name, line in (("docker", '[ "$1" = ps ] && echo "$RUNNING"'), ("sleep", "")):
+    for name, line in (
+        ("docker", 'case "$1" in ps) echo "$RUNNING" ;; inspect) echo "$HEALTH" ;; esac'),
+        ("sleep", ""),
+    ):
         (stubs / name).write_text(f"#!/bin/sh\n{line}\n")
         (stubs / name).chmod(0o755)
     keys = Path(work, "data/agentgateway/secrets")
@@ -114,8 +117,7 @@ with tempfile.TemporaryDirectory() as work:
 
     state.setup = (200, {"isInitialized": False})
     check(bootstrap("trilium", [])[0] == 1, "a Trilium that refuses its first document fails the hook")
-    state.setup = (503, {})
-    check(bootstrap("trilium", [])[0] == 1, "so does one that never answers")
+    check(bootstrap("trilium", [], health="starting")[0] == 1, "so does one that does not get healthy")
     check(bootstrap("trilium", [], running="")[0] == 0, "a stopped one has nothing to configure")
 
 finish()

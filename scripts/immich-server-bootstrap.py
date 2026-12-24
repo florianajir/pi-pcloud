@@ -114,18 +114,21 @@ def main():
     if not pilib.container_is_running(CONTAINER):
         log_debug(f"{CONTAINER} is not running; no Immich key to mint")
         return
+    if all(has_secret_file(key_dir / person["agent"]) for person in people):
+        log_debug("everyone has their Immich key")
+        return
+    if not pilib.wait_for_health(CONTAINER):
+        die(f"{CONTAINER} is not healthy; no Immich key was minted for the assistant")
+    left_out = []
     # Also taken by openclaw-bootstrap.py's morning photos: a timer's run that
     # lands on a start's would otherwise mint a second key for the same person.
     with directory_lock(key_dir):
-        waiting = [person for person in people if not has_secret_file(key_dir / person["agent"])]
-        if not waiting:
-            log_debug("everyone has their Immich key")
-            return
-        if not pilib.wait_for_health(CONTAINER):
-            die(f"{CONTAINER} is not healthy; no Immich key was minted for the assistant")
-        refused = [person["agent"] for person in waiting if not mint_key(person, key_dir / person["agent"])]
-    if refused:
-        die(f"could not give the assistant an Immich key for {', '.join(refused)}")
+        for person in people:
+            key_file = key_dir / person["agent"]
+            if not has_secret_file(key_file) and not mint_key(person, key_file):
+                left_out.append(person["agent"])
+    if left_out:
+        die(f"could not give the assistant an Immich key for {', '.join(left_out)}")
 
 
 if __name__ == "__main__":
