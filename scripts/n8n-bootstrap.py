@@ -17,7 +17,7 @@ import subprocess
 import time
 
 import pilib
-from pilib import die, log, log_debug, log_warn
+from pilib import die, log, log_debug
 
 CONTAINER = "pi-n8n"
 CREDENTIAL = {"id": "agentgateway", "name": "agentgateway", "type": "openAiApi", "data": {}}
@@ -77,8 +77,7 @@ def main():
         log_debug(f"{CONTAINER} has no credential overwrite: agentgateway has not minted its key")
         return
     if not pilib.wait_for_health(CONTAINER):
-        log_warn(f"{CONTAINER} is not healthy; the next start imports its AI credential")
-        return
+        die(f"{CONTAINER} is not healthy; its AI credential was not checked or imported")
     if credential_exists():
         log_debug("n8n's agentgateway credential is in place")
         return

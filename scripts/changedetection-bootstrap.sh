@@ -41,8 +41,8 @@ seed_notification_url() {
     local key="" url="" existing="" wanted=""
 
     url="$(ntfy_notification_url)" || {
-        log_warn "no changedetection ntfy token/topic in $NTFY_ENV_FILE; leaving notifications unset"
-        return 0
+        log_error "no changedetection ntfy token or topic in $NTFY_ENV_FILE; its watches will notify nobody"
+        return 1
     }
 
     wait_until "changedetection.io's API token" 15 2 changedetection_has_api_key || return 1
@@ -85,10 +85,8 @@ seed_notification_url() {
 main() {
     log_debug "=== changedetection.io Bootstrap ==="
 
-    wait_for_container "pi-changedetection" 60 2 || {
-        log_warn "pi-changedetection did not appear in time; skipping"
-        return 0
-    }
+    container_is_running "pi-changedetection" ||
+        { log "changedetection.io is not running, skipping"; return 0; }
 
     # Flask answers well before the first healthcheck probe says so.
     wait_for_http_endpoint "$CHANGEDETECTION_URL/" "changedetection.io" 30 2 || return 1

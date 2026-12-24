@@ -40,7 +40,7 @@ claim_instance() {
     local status="" password=""
 
     status="$(setup_status)" || {
-        log_warn "Trilium did not answer /api/setup/status; skipping"
+        log_error "Trilium did not answer /api/setup/status"
         return 1
     }
 
@@ -58,14 +58,14 @@ claim_instance() {
         log "Creating Trilium's initial document (without the demo notes)"
         printf '{}' \
             | api_send_json_stdin POST "$TRILIUM_URL" "/api/setup/new-document?skipDemoDb=true" >/dev/null 2>&1 || {
-            log_warn "Trilium refused to create the initial document"
+            log_error "Trilium refused to create the initial document"
             return 1
         }
     fi
 
     password="$(get_env_value PASSWORD)"
     [ -n "$password" ] || {
-        log_warn "PASSWORD is empty; cannot claim Trilium"
+        log_error "PASSWORD is empty; cannot claim Trilium"
         return 1
     }
 
@@ -235,9 +235,11 @@ refresh_agentgateway() {
 main() {
     local session="" material="" csrf_cookie="" csrf_token="" owned=0 failed=0
 
-    wait_for_http_endpoint "$TRILIUM_URL/api/setup/status" "Trilium" 60 2 || return 0
+    container_is_running "pi-trilium" || { log "Trilium is not running, skipping"; return 0; }
 
-    claim_instance || return 0
+    wait_for_http_endpoint "$TRILIUM_URL/api/setup/status" "Trilium" || return 1
+
+    claim_instance || return 1
 
     # Two independent halves: the options need a session, which exists only
     # before SSO is enrolled, while the token needs only the password. So an
@@ -277,10 +279,10 @@ main() {
         esac
     fi
 
-    # Non-zero only when the instance was ours and configuring it still failed,
-    # which means the endpoints moved. CI runs post-start hooks blocking, so
-    # that is a red boot. An instance we do not own must stay 0 - otherwise
-    # every later `make update` fails on a working setup.
+    # Only when the instance was ours and configuring it still failed, which
+    # means the endpoints moved. CI runs post-start hooks blocking, so that is a
+    # red boot. An instance we do not own must stay 0 - otherwise every later
+    # `make update` fails on a working setup.
     if [ "$failed" -eq 1 ]; then
         log_error "Trilium is owned by this stack but could not be configured;"
         log "  run tests/trilium-api-contract.sh - the API this hook drives may have moved."

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The AI provider scripts/trilium-bootstrap.sh keeps in Trilium's options, as
-agentgateway is enabled, disabled or slow to start.
+agentgateway is enabled, disabled or slow to start, and what the hook does of a
+Trilium that is stopped, does not answer or cannot be claimed.
 
 One local server plays Trilium and the gateway; the private endpoints it copies
 are checked against the real image by tests/trilium-api-contract.sh.
@@ -19,8 +20,9 @@ OWN = {"id": "mine", "name": "Mine"}
 GATEWAY = {"id": "agentgateway", "name": "Agentgateway"}
 
 # Trilium's options, the writes they got, how many requests the gateway still
-# refuses, and whether Trilium lets its options be read.
-state = SimpleNamespace(options={}, writes=[], unanswered=0, readable=True)
+# refuses, whether Trilium lets its options be read, and what it answers about
+# its setup.
+state = SimpleNamespace(options={}, writes=[], unanswered=0, readable=True, setup=(200, {"isInitialized": True}))
 
 
 class Stack(JsonStub):
@@ -35,11 +37,12 @@ class Stack(JsonStub):
         elif self.path == "/api/options":
             self.answer(200 if state.readable else 500, state.options if state.readable else {})
         else:
-            self.answer(200, {"isInitialized": True})
+            self.answer(*state.setup)
 
     def do_POST(self):
         self.body()
-        self.answer(200, {}, cookie="trilium.sid=s; Path=/")
+        refused = self.path.startswith("/api/setup/new-document")
+        self.answer(500 if refused else 200, {}, cookie="trilium.sid=s; Path=/")
 
     def do_PUT(self):
         state.writes.append(json.loads(self.body()))
@@ -47,7 +50,7 @@ class Stack(JsonStub):
         self.answer(200, {})
 
 
-def bootstrap(selected, providers, unanswered=0):
+def bootstrap(selected, providers, unanswered=0, running="pi-trilium"):
     """Run the hook on options holding <providers>: its status, and the ids of
     the providers it leaves."""
     state.options = {"aiEnabled": "true" if providers else "false", "llmProviders": json.dumps(providers)}
@@ -55,7 +58,7 @@ def bootstrap(selected, providers, unanswered=0):
     state.unanswered = unanswered
     run = subprocess.run(
         ["sh", str(ROOT / "scripts/trilium-bootstrap.sh")],
-        env={**environment, "SELECTED_SERVICES": selected},
+        env={**environment, "SELECTED_SERVICES": selected, "RUNNING": running},
         capture_output=True,
     )
     return run.returncode, [provider["id"] for provider in json.loads(state.options["llmProviders"])]
@@ -65,8 +68,8 @@ with tempfile.TemporaryDirectory() as work:
     # No container to reach, and no reason to wait for real between two tries.
     stubs = Path(work, "bin")
     stubs.mkdir()
-    for name, status in (("docker", 1), ("sleep", 0)):
-        (stubs / name).write_text(f"#!/bin/sh\nexit {status}\n")
+    for name, line in (("docker", '[ "$1" = ps ] && echo "$RUNNING"'), ("sleep", "")):
+        (stubs / name).write_text(f"#!/bin/sh\n{line}\n")
         (stubs / name).chmod(0o755)
     keys = Path(work, "data/agentgateway/secrets")
     keys.mkdir(parents=True)
@@ -108,5 +111,11 @@ with tempfile.TemporaryDirectory() as work:
     state.readable = False
     status, ids = bootstrap("trilium", [GATEWAY])
     check(status != 0 and ids == ["agentgateway"], "a provider that cannot be read, so not removed, fails the hook")
+
+    state.setup = (200, {"isInitialized": False})
+    check(bootstrap("trilium", [])[0] == 1, "a Trilium that refuses its first document fails the hook")
+    state.setup = (503, {})
+    check(bootstrap("trilium", [])[0] == 1, "so does one that never answers")
+    check(bootstrap("trilium", [], running="")[0] == 0, "a stopped one has nothing to configure")
 
 finish()

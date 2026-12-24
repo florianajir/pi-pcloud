@@ -31,7 +31,7 @@ from pilib import (
     has_secret_file,
     log,
     log_debug,
-    log_warn,
+    log_error,
     service_enabled,
 )
 
@@ -63,9 +63,7 @@ def key_answer(secret):
 
 
 def mint_key(person, key_file):
-    """False when Immich refused a key it was given: the bump that changed how
-    keys are stored. Immich not answering is not that: the key is dropped and
-    the next run tries again."""
+    """False when the person has an Immich account and got no key for it."""
     secret = secrets.token_urlsafe(32)
     proc = pilib.postgres_sql(
         "immich",
@@ -76,7 +74,7 @@ def mint_key(person, key_file):
         email=person["email"],
     )
     if proc.returncode != 0:
-        log_warn(f"could not mint {person['agent']}'s Immich key: psql failed")
+        log_error(f"could not mint {person['agent']}'s Immich key: psql failed")
         return False
     key_id = proc.stdout.strip()
     if not key_id:
@@ -87,22 +85,21 @@ def mint_key(person, key_file):
         try:
             pilib.write_file_atomic(key_file, secret)
         except OSError as exc:
-            log_warn(f"could not write {person['agent']}'s Immich key: {exc.strerror}")
+            log_error(f"could not write {person['agent']}'s Immich key: {exc.strerror}")
         else:
             # Already 0600: write_file_atomic writes through mkstemp.
             pilib.hand_to_gateway(key_file, f"{person['agent']}'s Immich key")
             log(f"Minted {person['agent']}'s Immich key for the assistant")
             return True
+    elif answer in (401, 403):
+        log_error(f"Immich refused the key minted for {person['agent']}: has it changed how it stores keys?")
+    else:
+        log_error(f"Immich did not answer the key minted for {person['agent']}")
     # A key that is not kept is dropped: the next run mints another, and they
     # would pile up in the person's Immich settings.
     if pilib.postgres_sql("immich", DROP_SQL, key_id=key_id).returncode != 0:
-        log_warn(f"could not drop the untried key {key_id}; {person['agent']} can delete it in Immich")
-    if answer in (401, 403):
-        log_warn(f"Immich refused the key minted for {person['agent']}: has it changed how it stores keys?")
-        return False
-    if answer != 200:
-        log_warn(f"Immich did not answer the key minted for {person['agent']}; the next run retries")
-    return True
+        log_error(f"could not drop the unused key {key_id}; {person['agent']} can delete it in Immich")
+    return False
 
 
 def main():
@@ -117,16 +114,18 @@ def main():
     if not pilib.container_is_running(CONTAINER):
         log_debug(f"{CONTAINER} is not running; no Immich key to mint")
         return
-    if not pilib.wait_for_health(CONTAINER):
-        log_warn(f"{CONTAINER} is not healthy; the next run mints the assistant's keys")
-        return
     # Also taken by openclaw-bootstrap.py's morning photos: a timer's run that
     # lands on a start's would otherwise mint a second key for the same person.
     with directory_lock(key_dir):
-        for person in people:
-            key_file = key_dir / person["agent"]
-            if not has_secret_file(key_file) and not mint_key(person, key_file):
-                die(f"could not give the assistant an Immich key for {person['agent']}")
+        waiting = [person for person in people if not has_secret_file(key_dir / person["agent"])]
+        if not waiting:
+            log_debug("everyone has their Immich key")
+            return
+        if not pilib.wait_for_health(CONTAINER):
+            die(f"{CONTAINER} is not healthy; no Immich key was minted for the assistant")
+        refused = [person["agent"] for person in waiting if not mint_key(person, key_dir / person["agent"])]
+    if refused:
+        die(f"could not give the assistant an Immich key for {', '.join(refused)}")
 
 
 if __name__ == "__main__":

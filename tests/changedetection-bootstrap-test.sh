@@ -18,12 +18,13 @@ mkdir -p "$WORK/scripts" "$WORK/config/ntfy" "$WORK/bin"
 cp "$REPO_DIR/scripts/changedetection-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 printf 'NTFY_CHANGEDETECTION_TOKEN=rotated\nNTFY_CHANGEDETECTION_TOPIC=changes\n' >"$WORK/config/ntfy/ntfy.env"
 
-# API_TOKEN: the one in its datastore; DOWN: the request it fails, "GET /" for
-# the service as a whole; STORED: the notification URLs it holds.
+# RUNNING: the containers docker lists; API_TOKEN: the one in its datastore;
+# DOWN: the request it fails, "GET /" for the service as a whole; STORED: the
+# notification URLs it holds.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 case "$1" in
-    ps) echo pi-changedetection ;;
+    ps) echo "$RUNNING" ;;
     exec) printf '%s' "$API_TOKEN" ;;
 esac
 STUB
@@ -54,7 +55,7 @@ NEW='ntfy://rotated@ntfy/changes?mode=private&auth=token'
 bootstrap() {
     : >"$WORK/body"
     rc=0
-    DOWN="${1:-}" API_TOKEN="${2-key}" STORED="${3-{\"notification_urls\":[\"$OLD\",\"mailto://me\"]\}}" \
+    RUNNING="${RUNNING-pi-changedetection}" DOWN="${1:-}" API_TOKEN="${2-key}" STORED="${3-{\"notification_urls\":[\"$OLD\",\"mailto://me\"]\}}" \
         CHANGEDETECTION_URL=http://localhost:5000 \
         /bin/sh "$WORK/scripts/changedetection-bootstrap.sh" 2>"$WORK/log" || rc=$?
     body="$(cat "$WORK/body")"
@@ -83,5 +84,13 @@ ok "and an answer that is no list" "$rc $body" "1 "
 
 bootstrap "PUT /api/v1/notifications"
 ok "and one that refuses the update" "$rc" 1
+
+RUNNING="" bootstrap "GET /"
+ok "a stopped one has nothing to configure" "$rc" 0
+
+printf 'NTFY_CHANGEDETECTION_TOPIC=changes\n' >"$WORK/config/ntfy/ntfy.env"
+bootstrap
+ok "a missing ntfy token fails the hook" "$rc $body" "1 "
+contains "  which the log names" "$log" "ERROR: no changedetection ntfy token"
 
 finish
