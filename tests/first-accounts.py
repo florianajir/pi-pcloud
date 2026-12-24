@@ -27,7 +27,7 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
-from testlib import ROOT, SUITE, check, docker, finish, load_script, rendered_compose, shell_value, wait_until
+from testlib import ROOT, SUITE, check, docker, finish, load_script, rendered_compose, shell_value
 
 pilib = load_script("pilib.py")
 
@@ -42,7 +42,6 @@ NEXTCLOUD = f"https://nextcloud.{HOST_NAME}"
 OPEN_WEBUI = f"https://ai.{HOST_NAME}"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
 TIMEOUT_S = 60
-TILE_TIMEOUT_S = 30
 
 
 def query_of(url):
@@ -132,7 +131,11 @@ class Browser:
             if not form.action:
                 sys.exit(f"{SUITE}: signing in to {login_url} stopped at {url}")
             url, _ = self.open(form.action, urlencode(form.fields).encode())
-        # Not the last alone: a service may move on to a page that drops the error.
+        return self.refusal(url)
+
+    def refusal(self, url=""):
+        """The address that carried one, if any, <url> being where it ended. Not
+        the last alone: a service may move on to a page that drops the error."""
         return next((address for address in (*self.redirects.seen, url) if "error" in query_of(address)), "")
 
 
@@ -153,20 +156,20 @@ def sign_in_to_homepage():
     form = {"csrfToken": browser.json(f"{HOMEPAGE}/api/auth/csrf")["csrfToken"], "callbackUrl": HOMEPAGE}
     browser.open(f"{HOMEPAGE}/api/auth/signin/homepage-oidc", urlencode(form).encode())
     if not browser.json(f"{HOMEPAGE}/api/auth/session"):
-        errors = [query_of(address)["error"] for address in browser.redirects.seen if "error" in query_of(address)]
-        sys.exit(f"{SUITE}: Homepage opened no session after the sign-in through Authelia: {errors}")
+        error = query_of(browser.refusal()).get("error")
+        sys.exit(f"{SUITE}: Homepage opened no session after the sign-in through Authelia: {error}")
     return browser
 
 
 def headscale_tile(browser):
-    """(the HTTP status, the node's name) Homepage's page gets for its Headscale
-    tile. Not the rest of the answer: the node's keys are in it."""
+    """The name of the node Homepage's page gets for its Headscale tile, or the
+    HTTP status refusing it. Not the rest of the answer: the node's keys are in it."""
     tile = urlencode({"group": "Network", "service": "Headscale", "index": -1, "endpoint": "node"})
     try:
         with browser.opener.open(f"{HOMEPAGE}/api/services/proxy?{tile}", timeout=TIMEOUT_S) as response:
-            return response.status, json.load(response).get("node", {}).get("name")
+            return json.load(response)["node"]["name"]
     except urllib.error.HTTPError as error:
-        return error.code, None
+        return error.code
 
 
 def create():
@@ -177,7 +180,7 @@ def create():
     # So that Homepage has read the key files before the hooks fill them, which
     # do not restart it. 401 is Headscale's: Homepage found the tile and asked.
     seen = headscale_tile(sign_in_to_homepage())
-    check(seen == (401, None), f"Headscale refuses Homepage's tile until the hooks have run: {seen}")
+    check(seen == 401, f"Headscale refuses Homepage's tile until the hooks have run: {seen}")
 
 
 def check_open_webui():
@@ -257,9 +260,8 @@ def check_beszel():
 
 
 def check_homepage():
-    browser, wanted = sign_in_to_homepage(), (200, "tailscale")
-    shown = wait_until(lambda: headscale_tile(browser) == wanted, TILE_TIMEOUT_S)
-    check(shown, f"Homepage's Headscale tile shows the Pi's node: {headscale_tile(browser)}")
+    seen = headscale_tile(sign_in_to_homepage())
+    check(seen == "tailscale", f"Homepage's Headscale tile shows the Pi's node: {seen}")
 
 
 def check_nextcloud():

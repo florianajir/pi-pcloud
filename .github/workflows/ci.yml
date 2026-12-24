@@ -646,7 +646,7 @@ jobs:
         timeout-minutes: 3
         run: python3 tests/beszel-hub.py
 
-      - name: Check who can sign in to Open WebUI, Kavita, LLDAP, Beszel and Homepage, and what the hooks set up
+      - name: Check who can sign in through Authelia, and what the hooks set up
         if: matrix.group != 'assistant'
         timeout-minutes: 3
         run: python3 tests/first-accounts.py check
