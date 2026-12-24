@@ -185,7 +185,7 @@ done
 
 fresh
 bootstrap oidc exec
-fails "a file on disk that cannot be read" "Refusing to rewrite $WORK/kavita/appsettings.json"
+fails "a file on disk that cannot be read" "$WORK/kavita/appsettings.json in pi-kavita cannot be read"
 ok "  and it stays as it was" "$(cat "$WORK/kavita/appsettings.json")" '{"TokenKey":"kept"}'
 
 fresh

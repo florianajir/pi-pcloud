@@ -316,10 +316,10 @@ mkdir -p "${CONFIG_DIR}"
 # 's3-backup' is the only plan whose paths include /userdata and the only
 # caller of db-backup.sh and sqlite-backup.sh. Still better than the crash
 # loop it replaces, which backed up nothing and said so nowhere.
-S3_CONFIGURED=1
+S3_CONFIGURED=true
 if [ -z "${BACKREST_S3_URI}" ] || [ -z "${BACKREST_S3_REPO_PASSWORD}" ] || \
    [ -z "${S3_ACCESS_KEY_ID}" ] || [ -z "${S3_SECRET_ACCESS_KEY}" ]; then
-  S3_CONFIGURED=0
+  S3_CONFIGURED=false
   log_warn "S3 credentials incomplete; leaving out the 's3' repo and the 's3-backup' plan"
   log "Set: BACKREST_S3_URI, BACKREST_S3_REPO_PASSWORD, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY"
   log "Until you do, NOTHING under /userdata is backed up and no database dump runs:"
@@ -333,9 +333,6 @@ fi
 # jq --arg rather than sed: the values are user-supplied secrets going into
 # JSON that defines shell hook commands, so a " or \ in a password must become
 # a JSON escape, never a structure change.
-#
-# Without the S3 repo its plan goes too: a plan whose repo is gone fails the
-# same validation.
 write_file_atomic "${CONFIG_FILE}" jq \
   --arg instance "${BACKREST_INSTANCE}" \
   --arg uri "${BACKREST_S3_URI}" \
@@ -352,9 +349,9 @@ write_file_atomic "${CONFIG_FILE}" jq \
     | gsub("__BACKREST_S3_SECRET_ACCESS_KEY__"; $secret_key)
     | gsub("__BACKREST_S3_REGION__"; $region)
     else . end)
-  | if $s3_configured == 1 then . else
-      .repos = ((.repos // []) | map(select(.id != "s3")))
-      | .plans = ((.plans // []) | map(select(.repo != "s3")))
+  | if $s3_configured then . else
+      # The plan too: Backrest refuses one whose repo is gone.
+      del((.repos[] | select(.id == "s3")), (.plans[] | select(.repo == "s3")))
     end' \
   "${TEMPLATE_FILE}" || die "failed to render config from template"
 

@@ -229,21 +229,9 @@ OWNED="$WORK/secrets/owned"
 ok "a new secret goes back to the project owner" "$(handed_back ensure_secret_file "$OWNED" "a test secret")" "$OWNED"
 ok "  and so does a kept one"                    "$(handed_back ensure_secret_file "$OWNED" "a test secret")" "$OWNED"
 
-# Root reads any file, so only an unprivileged run can see the refusal.
-if [ "$(id -u)" != 0 ]; then
-    LOCKED="$WORK/secrets/locked"
-    printf 'keep' > "$LOCKED"
-    chmod 000 "$LOCKED"
-    rc=0
-    ensure_secret_file "$LOCKED" "a test secret" >/dev/null 2>&1 || rc=$?
-    chmod 600 "$LOCKED"
-    ok "an unreadable secret is refused" "$rc" 1
-    ok "  and left as it was"            "$(cat "$LOCKED")" keep
-fi
-
 # --- refuse_unreadable ---------------------------------------------------------
 #
-# What the hooks that render their own env file call before they read it.
+# What stands before every secret a hook generates once.
 
 # Usage: refused <file> - the status, then whether an error named the file.
 refused() {
@@ -260,6 +248,9 @@ ok "one whose read fails is"        "$(refused "$WORK/failing-disk")" "1 1"
 rc=0
 ensure_env_secrets "$WORK/failing-disk" A_TOKEN >/dev/null 2>&1 || rc=$?
 ok "ensure_env_secrets stops there" "$rc $(readlink "$WORK/failing-disk")" "1 /proc/self/mem"
+rc=0
+ensure_secret_file "$WORK/failing-disk" "a test secret" >/dev/null 2>&1 || rc=$?
+ok "and so does ensure_secret_file" "$rc $(readlink "$WORK/failing-disk")" "1 /proc/self/mem"
 
 # --- set_env_value ---------------------------------------------------------------
 

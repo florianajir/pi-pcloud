@@ -69,8 +69,7 @@ apply() {
     local path="" current="" desired=""
     path="$(tab_path "$tab")"
 
-    current="$(container_json "$SHELFMARK_CONTAINER" "$path")" ||
-        die "Refusing to rewrite $path: its current contents could not be read"
+    current="$(container_json "$SHELFMARK_CONTAINER" "$path")" || exit 1
     desired="$(printf '%s' "$current" | jq "$@")" || die "Failed to build $tab.json"
 
     if [ "$(printf '%s' "$current" | jq -S .)" = "$(printf '%s' "$desired" | jq -S .)" ]; then

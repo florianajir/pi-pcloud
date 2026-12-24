@@ -148,7 +148,6 @@ ok "no temporary copy is left behind" "$(find "$WORK/config/backrest" -name 'con
 
 # --- Without the off-site repo there is no plan to add them to ---
 rm -rf "$CONFIG" "$WORK/data"
-cp "$REPO_DIR/config/postgres/init-databases.sh" "$WORK/config/postgres/"
 BACKREST_S3_URI="" run_hook
 ok "no s3-backup plan, no dump hook" "$(jq '[.plans[].id]' "$CONFIG" | jq -c .)" '["usb-env"]'
 

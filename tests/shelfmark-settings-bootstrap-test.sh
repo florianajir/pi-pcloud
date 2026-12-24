@@ -87,7 +87,7 @@ ok "a host an admin added to No Proxy stays" "$rc $(setting plugins/network.json
 echo '{"AUTH_METHOD":"none","OIDC_SCOPES":"kept"}' >"$WORK/config/plugins/security.json"
 bootstrap "$WORK/config/plugins/security.json"
 ok "a settings file that cannot be read fails the hook" "$rc [$calls]" "1 []"
-contains "  with an error that names it" "$log" "ERROR: Refusing to rewrite $WORK/config/plugins/security.json"
+contains "  with an error that names it" "$log" "ERROR: $WORK/config/plugins/security.json in pi-shelfmark cannot be read"
 ok "  and it stays as it was" "$(cat "$WORK/config/plugins/security.json")" '{"AUTH_METHOD":"none","OIDC_SCOPES":"kept"}'
 bootstrap
 ok "the next run keeps the settings it does not manage" \

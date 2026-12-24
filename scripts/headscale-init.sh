@@ -54,12 +54,8 @@ ensure_headplane_api_key() {
     mkdir -p "$(dirname "$key_file")"
 
     if [ -f "$key_file" ]; then
-        # An unreadable file (root-owned 600, non-root run) is not a missing
-        # key: minting a replacement would orphan it in headscale's key list.
-        if [ ! -r "$key_file" ]; then
-            log_error "Cannot read $key_file (not running as root?)"
-            return 1
-        fi
+        # A replacement would orphan the key in headscale's list.
+        refuse_unreadable "$key_file" || return 1
         current_key=$(tr -d '\r\n' < "$key_file")
     fi
 

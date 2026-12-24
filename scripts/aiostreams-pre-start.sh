@@ -194,7 +194,6 @@ main() {
     # and takes the whole blocking pre-start phase with it.
     fix_ownership "$CONFIG_DIR"
 
-    # secret_key() would otherwise mint a new SECRET_KEY.
     refuse_unreadable "$OUTPUT_FILE" || exit 1
 
     local before=""

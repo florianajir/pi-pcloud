@@ -97,8 +97,7 @@ sync_appsettings() {
     local authority="$1" secret="$2" current="" desired=""
 
     # Kavita keeps TokenKey there too: a file rewritten without it ends every session.
-    current="$(container_json "$KAVITA_CONTAINER" "$APPSETTINGS_PATH")" ||
-        die "Refusing to rewrite $APPSETTINGS_PATH: its current contents could not be read"
+    current="$(container_json "$KAVITA_CONTAINER" "$APPSETTINGS_PATH")" || exit 1
 
     desired="$(printf '%s' "$current" | jq \
         --arg authority "$authority" \

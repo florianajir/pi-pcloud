@@ -205,7 +205,6 @@ main() {
     NTFY_ADMIN_PASSWORD="$(get_env_value PASSWORD)"
     [ -n "$NTFY_ADMIN_PASSWORD" ] || die "PASSWORD is not set in .env"
 
-    # Every password and token below would otherwise be minted again.
     refuse_unreadable "$OUTPUT_FILE" || exit 1
 
     read_publishers

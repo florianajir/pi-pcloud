@@ -733,24 +733,18 @@ wait_for_health_warning() {
 }
 
 # The JSON object in <path> inside a container, {} when there is no such file
-# yet, to merge settings into. Fails on anything else, or the write back would
-# drop the rest of the file. One exec, because docker answers a stopped
-# container with 1, like a failed test: only 3 means missing.
+# yet, to merge settings into. Fails on anything else, a container that stopped
+# included, or the write back would drop the rest of the file.
 # Usage: container_json <container> <path>
 container_json() {
-    local _json="" _status=0
-    _json="$(docker exec "$1" sh -c '[ -e "$1" ] || exit 3; cat "$1"' _ "$2")" || _status=$?
-    case "$_status" in
-        0) ;;
-        3) _json='{}' ;;
-        *)
-            log_error "could not read $2 in $1"
-            return 1
-            ;;
-    esac
+    local _json=""
+    _json="$(docker exec "$1" sh -c 'if [ -e "$1" ]; then cat "$1"; else echo "{}"; fi' _ "$2")" || {
+        log_error "$2 in $1 cannot be read - refusing to replace it"
+        return 1
+    }
     # Slurped, so that an empty file is an answer to refuse, not one jq skips.
-    printf '%s' "$_json" | jq -sce 'select(length == 1) | .[0] | select(type == "object")' 2>/dev/null || {
-        log_error "$2 in $1 is not a JSON object"
+    printf '%s' "$_json" | jq -sce 'select(map(type) == ["object"]) | .[0]' 2>/dev/null || {
+        log_error "$2 in $1 is not a JSON object - refusing to replace it"
         return 1
     }
 }
