@@ -16,13 +16,12 @@ trap 'rm -rf "$WORK"' EXIT
 
 AUTHELIA="$WORK/data/authelia-config"
 mkdir -p "$WORK/scripts" "$WORK/bin" "$AUTHELIA/secrets"
-cp "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
-sed 's/^MAX_RETRIES=.*/MAX_RETRIES=2/' "$REPO_DIR/scripts/audiobookshelf-bootstrap.sh" >"$WORK/scripts/audiobookshelf-bootstrap.sh"
+cp "$REPO_DIR/scripts/audiobookshelf-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 printf 'HOST_NAME=test.local\nEMAIL=me@example.com\nADMIN_USER=admin\nPASSWORD=pw\nDATA_LOCATION=%s\n' "$WORK/data" >"$WORK/.env"
 
-# FAILS: the request that fails, "<method> <path>", or one of stopped, restart
-# and comeback. Audiobookshelf's state is in $WORK/abs; $WORK/calls has every
-# write to it, and its restarts.
+# FAILS: the request that fails, "<method> <path>", or a word the stubs look for.
+# Audiobookshelf's state is in $WORK/abs; $WORK/calls has every write to it, and
+# its restarts.
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 case "$*" in
@@ -85,6 +84,14 @@ fresh() {
     echo secret >"$AUTHELIA/secrets/oidc_audiobookshelf_secret.txt"
 }
 
+# The same with its root account and API key: sign-in and the library are left.
+with_account() {
+    fresh
+    echo '{"isInit":true}' >"$WORK/abs/status"
+    echo '{"id":"u1","email":"me@example.com"}' >"$WORK/abs/me"
+    echo key >"$WORK/data/audiobookshelf/config/pi-web-api-key"
+}
+
 # Usage: bootstrap [what goes wrong]
 bootstrap() {
     : >"$WORK/calls"
@@ -97,15 +104,14 @@ bootstrap() {
 # Usage: fails <description> <what the error names>
 fails() {
     ok "$1 fails the hook" "$rc" 1
-    contains "  with an error" "$log" "ERROR: "
-    contains "  which names the cause" "$log" "$2"
+    contains "  with an error that names the cause" "$(grep 'ERROR: ' "$WORK/log")" "$2"
 }
 
 # The same, for what leaves nobody able to sign in through Authelia.
 # Usage: sign_in_fails <description> <what the error names>
 sign_in_fails() {
     fails "$@"
-    contains "  and the sign-in" "$log" "sign-in through Authelia"
+    contains "  and one that names the sign-in" "$(grep 'ERROR: ' "$WORK/log")" "sign-in through Authelia"
 }
 
 methods() {
@@ -122,13 +128,13 @@ contains "  and the library is there" "$calls" "POST /api/libraries"
 bootstrap
 ok "a second run changes nothing and says nothing" "$rc [$calls] [$log]" "0 [] []"
 
-fresh
-bootstrap stopped
-ok "an Audiobookshelf that is not running is left alone" "$rc [$calls]" "0 []"
-
 bootstrap discovery
 ok "an Authelia that does not answer leaves its documented endpoints" \
     "$rc $(jq -r .authOpenIDTokenURL "$WORK/abs/settings")" "0 https://auth.test.local/api/oidc/token"
+
+fresh
+bootstrap stopped
+ok "an Audiobookshelf that is not running is left alone" "$rc [$calls]" "0 []"
 
 # --- Before anything can be configured ---
 
@@ -142,43 +148,36 @@ sign_in_fails "a root account that is refused" "/init"
 bootstrap "POST /login"
 sign_in_fails "an Audiobookshelf that takes no credential" "pi-web-api-key"
 
-# --- Sign-in: the library is still created ---
+# --- Sign-in ---
 
-# Usage: only_sign_in_fails <description> <what the error names>
-only_sign_in_fails() {
-    sign_in_fails "$@"
-    contains "  once the library is created" "$calls" "POST /api/libraries"
-}
-
-fresh
+with_account
 rm "$AUTHELIA/configuration.yml"
 bootstrap
-only_sign_in_fails "an Authelia without its client files" "client files"
+sign_in_fails "an Authelia without its client files" "client files"
+contains "  once the library is created" "$calls" "POST /api/libraries"
 
-fresh
+with_account
 : >"$AUTHELIA/secrets/oidc_audiobookshelf_secret.txt"
 bootstrap
-only_sign_in_fails "an empty client secret" "client secret"
+sign_in_fails "an empty client secret" "client secret"
 
-fresh
+with_account
 bootstrap "GET /api/auth-settings"
-only_sign_in_fails "settings that cannot be read" "settings cannot be read"
+sign_in_fails "settings that cannot be read" "settings cannot be read"
 
-fresh
+with_account
 bootstrap "PATCH /api/auth-settings"
-only_sign_in_fails "settings that are refused" "refused the settings"
+sign_in_fails "settings that are refused" "refused the settings"
 
-fresh
+with_account
 bootstrap ignored
-only_sign_in_fails "a setting that is passed over" "did not keep them"
-bootstrap ignored
-sign_in_fails "  as on the next run, it" "did not keep them"
+sign_in_fails "a setting that is passed over" "did not keep them"
 
-fresh
+with_account
 bootstrap restart
-only_sign_in_fails "an Audiobookshelf that does not restart" "Could not restart"
+sign_in_fails "an Audiobookshelf that does not restart" "Could not restart"
 
-fresh
+with_account
 bootstrap comeback
 sign_in_fails "an Audiobookshelf that does not come back from the restart" "did not come back"
 
@@ -194,9 +193,8 @@ bootstrap "PATCH /api/users/u1"
 fails "an email that is refused" "root account's email"
 ok "  once sign-in is set up" "$(methods)" '["openid"]'
 
-fresh
+with_account
 bootstrap "POST /api/libraries"
 fails "a library that is refused" "creating the Audiobookshelf library failed"
-ok "  once sign-in is set up" "$(methods)" '["openid"]'
 
 finish

@@ -16,8 +16,7 @@ trap 'rm -rf "$WORK"' EXIT
 AUTHELIA="$WORK/data/authelia-config"
 FINGERPRINT="$WORK/data/forgejo/.oidc-source-fingerprint"
 mkdir -p "$WORK/scripts" "$WORK/bin" "$AUTHELIA/secrets"
-cp "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
-sed 's/^MAX_RETRIES=.*/MAX_RETRIES=2/' "$REPO_DIR/scripts/forgejo-oidc-bootstrap.sh" >"$WORK/scripts/forgejo-oidc-bootstrap.sh"
+cp "$REPO_DIR/scripts/forgejo-oidc-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 printf 'HOST_NAME=test.local\nDATA_LOCATION=%s\n' "$WORK/data" >"$WORK/.env"
 
 # FAILS: what goes wrong, one of the words below. $WORK/source: the source
@@ -72,9 +71,8 @@ bootstrap() {
 # Usage: fails <description> <what the error names>
 fails() {
     ok "$1 fails the hook" "$rc" 1
-    contains "  with an error" "$log" "ERROR: "
-    contains "  which names the sign-in" "$log" "sign-in through Authelia"
-    contains "  and the cause" "$log" "$2"
+    contains "  with an error that names the sign-in and the cause" \
+        "$(grep 'ERROR: .*sign-in through Authelia' "$WORK/log")" "$2"
 }
 
 fresh
@@ -82,6 +80,8 @@ bootstrap
 ok "a fresh Forgejo gets the source and a restart" "$rc $calls" "0 add restart"
 bootstrap
 ok "a second run changes nothing and says nothing" "$rc $calls [$log]" "0  []"
+bootstrap discovery
+ok "  nor needs Authelia for that" "$rc $calls [$log]" "0  []"
 
 echo rotated >"$AUTHELIA/secrets/oidc_forgejo_secret.txt"
 bootstrap write
