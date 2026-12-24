@@ -42,8 +42,8 @@ ntfy_route_json() {
     token="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_SHELFMARK_TOKEN)"
     [ -n "$token" ] || return 0
     topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_SHELFMARK_TOPIC)"
-    jq -cn --arg url "ntfy://${token}@ntfy/${topic}?mode=private&auth=token" \
-        '[{event: ["all"], url: $url}]'
+    ROUTE_URL="ntfy://${token}@ntfy/${topic}?mode=private&auth=token" \
+        jq -cn '[{event: ["all"], url: $ENV.ROUTE_URL}]'
 }
 
 write_prowlarr() {

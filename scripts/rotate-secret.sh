@@ -449,7 +449,8 @@ rotate_restic() {
     # secret, and nothing should keep that around.
     ROLLBACK_ENABLED=0
 
-    backrest_config_patch '(.repos[] | select(.id==$r) | .password) = $p' --arg r "$_repo" --arg p "$_new"
+    REPO_PASSWORD="$_new" backrest_config_patch \
+        '(.repos[] | select(.id==$r) | .password) = $ENV.REPO_PASSWORD' --arg r "$_repo"
     # --force here and for s3-keys: Backrest reads config.json, in a mounted
     # directory, only when it starts.
     recreate_enabled --force backrest ||
@@ -513,11 +514,11 @@ INNEREOF
     log "the keys in .env can read and write the bucket"
 
     backup_path "$BACKREST_CONFIG"
-    backrest_config_patch '
+    ACCESS_KEY="$_ak" SECRET_KEY="$_sk" backrest_config_patch '
         (.repos[] | select(.id=="s3") | .env) |= map(
-            if startswith("AWS_ACCESS_KEY_ID=")     then "AWS_ACCESS_KEY_ID=" + $ak
-          elif startswith("AWS_SECRET_ACCESS_KEY=") then "AWS_SECRET_ACCESS_KEY=" + $sk
-          else . end)' --arg ak "$_ak" --arg sk "$_sk"
+            if startswith("AWS_ACCESS_KEY_ID=")     then "AWS_ACCESS_KEY_ID=" + $ENV.ACCESS_KEY
+          elif startswith("AWS_SECRET_ACCESS_KEY=") then "AWS_SECRET_ACCESS_KEY=" + $ENV.SECRET_KEY
+          else . end)'
     recreate_enabled --force backrest || fail "could not recreate backrest"
     wait_for_health "$BACKREST_CONTAINER" 60 2 || log_warn "backrest is slow to report healthy"
 

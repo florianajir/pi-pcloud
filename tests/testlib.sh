@@ -11,6 +11,11 @@
 # the script under test at another install, or at services the suite did not select.
 unset PROJECT_DIR ENV_FILE LOG_LEVEL COMPOSE_PROFILES
 
+# A made-up credential with everything a shell, sed, jq or a printf format could
+# mangle. Its consumers must get these exact bytes.
+# shellcheck disable=SC2016,SC2034 # literal; read by the suites sourcing this
+AWKWARD='p|a&s\s"w'"'"'o$HOME`r`d%s\n é€'
+
 pass=0
 fail=0
 

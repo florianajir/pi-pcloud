@@ -39,12 +39,12 @@ run_hook() {
     sh "$WORK/scripts/immich-server-pre-start.sh" >"$WORK/log" 2>&1
 }
 
-printf 'a&b|c' >"$SECRET"
+printf '%s' "$AWKWARD" >"$SECRET"
 
 if run_hook; then status=0; else status=$?; fi
 ok "a fresh install renders" "$status" 0
 contains "  the issuer from HOST_NAME" "$(cat "$RENDER")" "issuerUrl: 'https://auth.pi.example'"
-contains "  the client secret, sed metacharacters included" "$(cat "$RENDER")" "clientSecret: 'a&b|c'"
+contains "  the client secret, sed metacharacters included" "$(cat "$RENDER")" "clientSecret: '$AWKWARD'"
 ok "  then config.yaml after a blank line" \
     "$(sed -n "$(($(wc -l <"$WORK/config/immich-server/oauth-config.yaml.template") + 1)),\$p" "$RENDER")" \
     "$(printf '\n'; cat "$WORK/config/immich-server/config.yaml")"

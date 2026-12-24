@@ -330,7 +330,7 @@ The rendered Headscale config (its OIDC client secret), Headplane's (the secret 
 
 **A file that carries a secret is `0600` from creation.** lib.sh's `write_secret_file` renders into a `mktemp` file and moves it into place, so no secret ever sits in a world-readable file between a write and a `chmod`.
 
-**An API key or a token sent in a request is not on a command line**, which any local account can read in the process table: the hooks hand curl its credential headers, and a URL that holds a key, on stdin or through a file descriptor.
+**A credential the scripts hand to curl, jq, sed or htpasswd is not on a command line**, which any local account can read in the process table. curl gets its credential headers, and a URL that holds a key, on stdin or through a file descriptor; jq gets a value in its environment, which only its own account and root can read; sed gets its script, and htpasswd the password, on stdin.
 
 **A few secrets are `0644`, each inside a `0700` directory**, because a non-root uid in the container reads them while the hook runs as root under systemd and as the project owner under `make update`, and no single owner suits both: `oidc_grafana_secret.txt` (Grafana, uid 472), the two files under `${DATA_LOCATION}/redis` (Valkey, uid 999; Nextcloud's `www-data` re-reads the password), the Homepage widget keys (also read by Grafana's [API panels](MONITORING.md#panels-that-read-a-services-api)) and the Postgres role passwords (uid 999). The authoritative copy of the Redis password stays `0600`.
 

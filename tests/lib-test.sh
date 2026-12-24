@@ -263,7 +263,6 @@ set_value() {
 
 printf '# a comment\nFIRST=1\nTARGET=old\nTARGET_LONGER=kept\nLAST=a|b&c\\d\n' >"$ENV_FILE"
 chmod 640 "$ENV_FILE"
-AWKWARD='x|y&z\w=v,1'
 ok "set_env_value succeeds"               "$(set_value TARGET "$AWKWARD")" 0
 ok "  writes the value as given"          "$(value_of "$ENV_FILE" TARGET)" "$AWKWARD"
 ok "  touches no other line"              "$(grep -v '^TARGET=' "$ENV_FILE")" \
@@ -275,6 +274,8 @@ ok "  keeping its line"                   "$(grep -c '^TARGET=$' "$ENV_FILE")" 1
 cp "$ENV_FILE" "$WORK/before"
 ok "a key with no line is refused"        "$(set_value ABSENT x)" 1
 contains "  naming the fix"               "$(cat "$WORK/said")" "ABSENT is missing from $ENV_FILE; add its line"
+ok "so is a value on two lines"           "$(set_value TARGET "$(printf 'two\nlines')")" 1
+ok "  leaving the file as it was"         "$(cat "$ENV_FILE")" "$(cat "$WORK/before")"
 
 # Another writer landing between the copy and the rename.
 ok "a file changed meanwhile is refused"  "$(
@@ -288,6 +289,37 @@ ok "the caller's own EXIT trap survives"  "$(
     set_env_value TARGET new
 )" cleaned
 rm -f "$ENV_FILE"
+
+# --- render_template -------------------------------------------------------------
+
+printf 'user: __USER__\npassword: "__PASSWORD__" # __PASSWORD__\nkept: a|b&c\\d\n' >"$WORK/template"
+ok "render_template puts each value in as it is" \
+    "$(render_template "$WORK/template" __USER__ '__PASSWORD_' __PASSWORD__ "$AWKWARD")" \
+    "$(printf 'user: __PASSWORD_\npassword: "%s" # %s\nkept: a|b&c\\d' "$AWKWARD" "$AWKWARD")"
+ok "  an empty one too" "$(render_template "$WORK/template" __PASSWORD__ "" | sed -n 2p)" 'password: "" # '
+ok "  and leaves the template alone" "$(grep -c __PASSWORD__ "$WORK/template")" 1
+rc=0
+render_template "$WORK/template" __PASSWORD__ "$(printf 'two\nw %s' "$WORK/written")" >"$WORK/out" 2>&1 || rc=$?
+ok "a value on two lines fails, and runs no sed command" "$([ "$rc" -ne 0 ] && [ ! -e "$WORK/written" ] && echo yes)" yes
+
+# Its values come after a shift, where tests/argv-credentials-test.py loses them.
+ok "render_template gives sed no value as an argument" "$(
+    sed_escape() { printf '%s' "$1"; }
+    sed() {
+        cat >/dev/null
+        echo "$*"
+    }
+    render_template "$WORK/template" __PASSWORD__ made-up </dev/null
+)" "-f - $WORK/template"
+
+# --- A credential in front of a function ---------------------------------------
+
+# POSIX leaves the export unspecified; dash(1) promises it. Shelfmark's settings,
+# rotate-secret.sh and Backrest's config give jq their credentials this way.
+unset REPO_PASSWORD
+REPO_PASSWORD="$AWKWARD" write_file_atomic "$WORK/out" sh -c 'printf %s "$REPO_PASSWORD"'
+ok "a variable assigned in front of a function reaches what it runs" "$(cat "$WORK/out")" "$AWKWARD"
+ok "  and is gone after the call" "${REPO_PASSWORD-gone}$(sh -c 'echo "${REPO_PASSWORD-gone}"')" gonegone
 
 # --- confirm_or_abort ----------------------------------------------------------
 

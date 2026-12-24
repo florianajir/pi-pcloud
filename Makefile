@@ -114,6 +114,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/check-env-test.sh
 	@sh tests/lib-test.sh
 	@python3 tests/docker-curl-test.py
+	@python3 tests/argv-credentials-test.py
 	@sh tests/cli-test.sh
 	@sh tests/services-test.sh
 	@sh tests/ram-usage-test.sh

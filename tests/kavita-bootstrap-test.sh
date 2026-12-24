@@ -22,7 +22,7 @@ sed "s|\"/config/|\"$WORK/kavita/|" "$REPO_DIR/scripts/kavita-oidc-bootstrap.sh"
     >"$WORK/scripts/kavita-oidc-bootstrap.sh"
 printf 'HOST_NAME=test.local\nDATA_LOCATION=%s\n' "$WORK/data" >"$WORK/.env"
 echo 'client_id: kavita' >"$AUTHELIA/configuration.yml"
-echo secret >"$AUTHELIA/secrets/oidc_kavita_secret.txt"
+printf '%s\n' "$AWKWARD" >"$AUTHELIA/secrets/oidc_kavita_secret.txt"
 # Stands in for the script that reads the key out of Kavita's database.
 cat >"$WORK/scripts/kavita-admin-api-key.py" <<'STUB'
 import os
@@ -171,6 +171,7 @@ fresh
 bootstrap oidc
 ok "a new Kavita takes the settings" "$rc $calls" "0 POST Settings"
 ok "  usage statistics off" "$(jq .allowStatCollection "$WORK/kavita/settings")" false
+ok "  the client secret Authelia has" "$(jq -r .OpenIdConnectSettings.Secret "$WORK/kavita/appsettings.json")" "$AWKWARD"
 ok "  and its own keys kept on disk" "$(jq -r .TokenKey "$WORK/kavita/appsettings.json")" kept
 bootstrap oidc
 ok "a second run changes nothing and says nothing" "$rc [$calls] [$log]" "0 [] []"

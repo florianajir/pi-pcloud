@@ -71,10 +71,8 @@ main() {
 
     mkdir -p "$config_dir"
 
-    render_config() {
-        sed -e "s|__API_KEY__|$(sed_escape "$api_key")|g" "$PROWLARR_CONFIG_TEMPLATE"
-    }
-    write_file_atomic "$config_file" render_config || die "Failed to render $config_file"
+    write_file_atomic "$config_file" render_template "$PROWLARR_CONFIG_TEMPLATE" __API_KEY__ "$api_key" ||
+        die "Failed to render $config_file"
 
     # linuxserver's s6 init chowns /config to PUID:PGID on start, but make the file
     # readable by the project owner too (root-run systemd start otherwise leaves root:root).

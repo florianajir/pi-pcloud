@@ -142,12 +142,11 @@ ensure_dockhand_local_admin_user() {
     fi
 
     admin_email="$(get_env_value EMAIL)"
-    payload="$(jq -nc \
+    payload="$(DH_PASSWORD="$admin_password" jq -nc \
         --arg username "$admin_username" \
-        --arg password "$admin_password" \
         --arg email "$admin_email" \
         --arg display_name "$admin_username" \
-        '{username:$username,password:$password,displayName:$display_name}
+        '{username:$username,password:$ENV.DH_PASSWORD,displayName:$display_name}
          + (if $email != "" then {email:$email} else {} end)')"
 
     if ! dockhand_api_post_json "/api/users" "$payload" "$cookie" >/dev/null 2>&1; then
@@ -234,11 +233,10 @@ build_dockhand_oidc_payload() {
 
     oidc_defaults "$HOST_NAME"
 
-    jq -nc \
+    DH_OIDC_SECRET="$oidc_secret" jq -nc \
         --arg name "$OIDC_PROVIDER_NAME" \
         --arg issuer_url "$OIDC_ISSUER_URL" \
         --arg client_id "$OIDC_CLIENT_ID_VAL" \
-        --arg client_secret "$oidc_secret" \
         --arg redirect_uri "$OIDC_REDIRECT_URI" \
         --arg scopes "$OIDC_SCOPES" \
         --arg username_claim "$OIDC_USERNAME_CLAIM" \
@@ -251,7 +249,7 @@ build_dockhand_oidc_payload() {
             enabled: true,
             issuerUrl: $issuer_url,
             clientId: $client_id,
-            clientSecret: $client_secret,
+            clientSecret: $ENV.DH_OIDC_SECRET,
             redirectUri: $redirect_uri,
             scopes: $scopes,
             usernameClaim: $username_claim,
@@ -497,15 +495,15 @@ dockhand_notification_defaults() {
 }
 
 build_dockhand_notification_payload() {
-    jq -nc \
-        --arg name "$DOCKHAND_NOTIFICATION_NAME" \
-        --arg url "$DOCKHAND_NTFY_URL" '
+    # The URL holds the ntfy password.
+    DH_NTFY_URL="$DOCKHAND_NTFY_URL" jq -nc \
+        --arg name "$DOCKHAND_NOTIFICATION_NAME" '
         {
             type: "apprise",
             name: $name,
             enabled: true,
             config: {
-                urls: [$url]
+                urls: [$ENV.DH_NTFY_URL]
             }
         }
     '
@@ -633,7 +631,7 @@ upsert_dockhand_notifications_db() {
     fi
 
     notification_id="$(find_dockhand_notification_id_db || true)"
-    config_json="$(jq -nc --arg url "$DOCKHAND_NTFY_URL" '{urls:[$url]}')"
+    config_json="$(DH_NTFY_URL="$DOCKHAND_NTFY_URL" jq -nc '{urls:[$ENV.DH_NTFY_URL]}')"
     config_sql="$(sql_escape "$config_json")"
     name_sql="$(sql_escape "$DOCKHAND_NOTIFICATION_NAME")"
     url_sql="$(sql_escape "$DOCKHAND_NTFY_URL")"

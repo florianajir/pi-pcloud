@@ -99,15 +99,14 @@ configure_oidc() {
 
     # Merged, not replaced: the tab also carries the proxy-auth and Calibre-Web
     # fields, and a user may have set unrelated ones.
-    apply security \
+    OIDC_SECRET="$secret" apply security \
         --arg discovery "https://auth.${host_name}/.well-known/openid-configuration" \
-        --arg secret "$secret" \
         --arg group "$OIDC_ADMIN_GROUP" \
         '. + {
             AUTH_METHOD: "oidc",
             OIDC_DISCOVERY_URL: $discovery,
             OIDC_CLIENT_ID: "shelfmark",
-            OIDC_CLIENT_SECRET: $secret,
+            OIDC_CLIENT_SECRET: $ENV.OIDC_SECRET,
             OIDC_GROUP_CLAIM: "groups",
             OIDC_ADMIN_GROUP: $group,
             OIDC_USE_ADMIN_GROUP: true,
@@ -188,8 +187,8 @@ configure_hardcover() {
         return 0
     fi
 
-    apply hardcover --arg key "$key" \
-        '. + {HARDCOVER_ENABLED: true, HARDCOVER_API_KEY: $key}'
+    API_KEY="$key" apply hardcover \
+        '. + {HARDCOVER_ENABLED: true, HARDCOVER_API_KEY: $ENV.API_KEY}'
 
     # Only the default, and only when unset: an account that picked another
     # audiobook provider keeps it, and so does an admin who changed this one.
@@ -217,8 +216,8 @@ configure_googlebooks() {
         return 0
     fi
 
-    apply googlebooks --arg key "$key" \
-        '. + {GOOGLEBOOKS_ENABLED: true, GOOGLEBOOKS_API_KEY: $key}'
+    API_KEY="$key" apply googlebooks \
+        '. + {GOOGLEBOOKS_ENABLED: true, GOOGLEBOOKS_API_KEY: $ENV.API_KEY}'
 
     apply search_mode \
         'if (.METADATA_PROVIDER // "openlibrary") == "openlibrary" then .METADATA_PROVIDER = "googlebooks" else . end'

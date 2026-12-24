@@ -108,10 +108,9 @@ init_headplane_config() {
     COOKIE_SECRET=$(openssl rand -hex 16)
     HEADSCALE_URL="https://headscale.${HOST_NAME}"
 
-    sed \
-        -e "s|__COOKIE_SECRET__|$(sed_escape "${COOKIE_SECRET}")|g" \
-        -e "s|__HEADSCALE_URL__|$(sed_escape "${HEADSCALE_URL}")|g" \
-        "$template" | write_secret_file "$config" || {
+    write_file_atomic "$config" render_template "$template" \
+        __COOKIE_SECRET__ "$COOKIE_SECRET" \
+        __HEADSCALE_URL__ "$HEADSCALE_URL" || {
         log_error "could not write $config"
         return 1
     }
