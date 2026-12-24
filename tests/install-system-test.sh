@@ -184,6 +184,10 @@ removed_outside() {
     grep -v -E -e "^$APP/(\./)?data/" -e '^/(etc|usr)/' "$REMOVED" || true
 }
 
+# The selected services, which the docker stub cannot tell.
+SELECTED_SERVICES=kavita
+export SELECTED_SERVICES
+
 uninstall() {
     reset_records
     rc=0
@@ -201,6 +205,11 @@ media_removed() {
         [ "$(removed "$1/$dir")" = no ] || list="$list $dir"
     done
     printf '%s' "${list# }"
+}
+
+# What goes from the assistant's directory.
+assistant_removed() {
+    sed -n "s|^$APP/\./data/openclaw/||p" "$REMOVED" | sort | tr '\n' ' '
 }
 
 uninstall no
@@ -236,6 +245,8 @@ ok "the stack stops before its volumes go" "$([ "${first_stop:-0}" -gt 0 ] && [ 
 ok "the state directories go" "$(removed "$APP/./data/lldap")" yes
 ok "  Nextcloud's config.php with them" "$(removed "$APP/./data/nextcloud-config")" yes
 contains "  the versioned Postgres cluster too" "$(cat "$REMOVED")" "$APP/./data/postgres18"
+ok "  and the assistant's accounts, but not those in the volume of a disabled chat" \
+    "$(assistant_removed)" "forgejo-provisioned secrets "
 ok "the media libraries stay" "$(media_removed "$APP/./data")" ""
 contains "  and the end of the run lists them by path" "$out" "   - $APP/./data/immich"
 contains "  with the database dumps left" "$out" "   - $APP/./data/vaultwarden/backups"
@@ -249,6 +260,34 @@ ok ".env stays" "$([ -f "$APP/.env" ] && echo kept)" kept
 mkdir -p "$WORK/elsewhere/data/nextcloud"
 uninstall yes "$WORK/elsewhere"
 lacks "an exported PROJECT_DIR is ignored" "$(cat "$REMOVED")" "$WORK/elsewhere"
+
+# --- uninstall: the assistant's accounts ---------------------------------------------------
+
+SELECTED_SERVICES="openclaw tuwunel"
+uninstall yes
+ok "with the chat selected, the assistant's accounts there go too" \
+    "$(assistant_removed)" "family-room.json forgejo-provisioned matrix-account secrets "
+
+# Kept: who the assistant answers, what they chose, and what the hooks render or
+# compare again.
+kept="admins.json memory-index-scope morning-photos.json openclaw.json people.json room-key-backup-checked"
+
+# The files its hooks keep there, named in their source by a literal or a constant.
+assistant_files() {
+    local ref=""
+    set -- "$REPO_DIR"/scripts/openclaw-*.py "$REPO_DIR/scripts/pilib.py"
+    grep -ohE '(data_dir(\(\))?|data_location_path\(\) / "openclaw") / ("[^"]+"|[A-Z0-9_]+)|cache\(("[^"]+"|[A-Z0-9_]+)' "$@" |
+        sed 's/.*[ (]//' | sort -u |
+        while read -r ref; do
+            case "$ref" in
+                \"*) echo "$ref" | tr -d '"' ;;
+                *) sed -n "s/^$ref = \"\(.*\)\"\$/\1/p" "$@" | grep . || echo "$ref" ;;
+            esac
+        done | sort -u
+}
+# shellcheck disable=SC2046,SC2086 # one name per word, split on purpose
+ok "  every file its hooks keep there is deleted, or kept on purpose" "$(assistant_files)" \
+    "$(printf '%s\n' $(assistant_removed) $kept | sort -u)"
 
 # --- uninstall: a data root outside the checkout ------------------------------------------
 

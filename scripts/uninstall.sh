@@ -19,7 +19,14 @@ unset PROJECT_DIR ENV_FILE
 
 # What the services keep under DATA_LOCATION, split by who filled it: the stack
 # wrote the state and goes with it, a person filled the media libraries.
-STATE_DIRS='nextcloud-config nextcloud-themes n8n lldap authelia-config'
+STATE_PATHS='nextcloud-config nextcloud-themes n8n lldap authelia-config
+openclaw/secrets openclaw/forgejo-provisioned'
+# A marker that outlives its account stops the assistant's hooks from creating
+# it again. These two describe Tuwunel's volume, which `down -v` leaves while no
+# selected service uses it.
+if service_selected tuwunel; then
+    STATE_PATHS="$STATE_PATHS openclaw/matrix-account openclaw/family-room.json"
+fi
 MEDIA_DIRS='nextcloud immich comics manga download'
 # The two API keys only open the Headscale whose volume goes: kept, they would
 # stop the next install from minting its own.
@@ -60,7 +67,7 @@ confirm() {
     echo "     volume Backrest backs up, even one whose service is disabled"
     echo "   - The Postgres cluster, $cluster, with every database:"
     echo "     $databases"
-    echo "   - In $root, with any database dump in them:" $STATE_DIRS
+    echo "   - In $root, with any database dump in them:" $STATE_PATHS
     echo "   - In ./config:" $GENERATED_CONFIGS
     echo "   - On the host: the systemd units, sysctl and journald drop-ins, swap and kernel"
     echo "     settings, /etc/hosts record and pi-pcloud command"
@@ -95,18 +102,18 @@ remove_postgres_cluster() {
 # every service fails to authenticate against roles still holding the old
 # PASSWORD. The glob also takes any leftover pg-major-upgrade.sh dump directory.
 remove_state() {
-    local dir="" file=""
+    local path="" file=""
     echo "🐳 Removing containers and volumes..."
     docker compose down -v --remove-orphans 2>/dev/null ||
         echo "  ⚠ docker compose down failed; check \`docker volume ls\` for what is left"
-    echo "🧹 Removing state directories..."
+    echo "🧹 Removing the services' state..."
     if [ -n "$DATA_ROOT" ]; then
-        for dir in $STATE_DIRS; do
-            $SUDO rm -rf "$DATA_ROOT/$dir"
+        for path in $STATE_PATHS; do
+            $SUDO rm -rf "$DATA_ROOT/$path"
         done
         $SUDO rm -rf "$DATA_ROOT"/postgres*
     else
-        echo "  ⚠ could not resolve the data root; remove the state directories by hand"
+        echo "  ⚠ could not resolve the data root; remove the services' state by hand"
     fi
     remove_postgres_cluster
     echo "🧹 Removing generated config files..."
