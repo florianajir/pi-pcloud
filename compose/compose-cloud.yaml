@@ -430,7 +430,7 @@ services:
     <<: *service-defaults
     # Forgejo's own mirror of codeberg.org/forgejo/forgejo, same digests: the
     # Codeberg registry sheds load with a 403, which fails every pull.
-    image: data.forgejo.org/forgejo/forgejo:17.0.4@sha256:e48e91547a2d7dcfc32e667d27a5b168e3e38d08e8d242dcfdc3d945d725ea66
+    image: data.forgejo.org/forgejo/forgejo:17.0.5@sha256:cc87192575a363d76959d00d45a59d6412e965b48f06d43dca326fbbfaa0a8c5
     container_name: pi-forgejo
     profiles: ["forgejo", "all"]
     networks:
