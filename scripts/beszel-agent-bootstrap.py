@@ -505,14 +505,10 @@ def ensure_admin_settings(hub: Hub) -> tuple[list[dict], bool]:
 def configure_ntfy_webhook(hub: Hub) -> bool:
     """False when an admin is left without it. Beszel delivers to an internal
     address, as ntfy's is, for its admins alone."""
-    if not NTFY_ENV_FILE.exists():
-        log_warn(f"{NTFY_ENV_FILE} not found; skipping Beszel notifications bootstrap")
-        return True
-
     ntfy_password = pilib.read_env_value_from_file(NTFY_ENV_FILE, "NTFY_BESZEL_PASSWORD")
     if not ntfy_password:
-        log_warn("NTFY_BESZEL_PASSWORD missing; skipping Beszel notifications bootstrap")
-        return True
+        log_error(f"NTFY_BESZEL_PASSWORD not found in {NTFY_ENV_FILE}; cannot set Beszel's webhook")
+        return False
     topic = pilib.read_env_value_from_file(NTFY_ENV_FILE, "NTFY_BESZEL_TOPIC") or DEFAULT_NTFY_TOPIC
 
     webhook_url = f"ntfy://beszel:{quote(ntfy_password, safe='')}@ntfy/{quote(topic, safe='')}?scheme={NTFY_SCHEME}"

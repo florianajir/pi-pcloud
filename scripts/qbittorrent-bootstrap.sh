@@ -106,11 +106,12 @@ ensure_credentials() {
 # torrent name to ntfy. qBittorrent tokenises the command itself and substitutes %N as a
 # single argument (spaces-safe), running curl directly — no shell, no quoting hazard.
 # Idempotent: only writes a header file or a program that differs. Returns 1 when
-# either is refused, so `rotate-secret.sh ntfy` can report the token it left behind.
+# either is refused or there is no token, so `rotate-secret.sh ntfy` can report it.
 configure_autorun() {
     local token topic header program current prefs http_code
     token="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_QBITTORRENT_TOKEN)"
-    [ -n "$token" ] || { log_warn "NTFY_QBITTORRENT_TOKEN not found in $NTFY_ENV_FILE; skipping autorun"; return 0; }
+    [ -n "$token" ] ||
+        { log_error "NTFY_QBITTORRENT_TOKEN not found in $NTFY_ENV_FILE; cannot set its notification"; return 1; }
     topic="$(read_env_value_from_file "$NTFY_ENV_FILE" NTFY_QBITTORRENT_TOPIC)"
 
     header="Authorization: Bearer $token"

@@ -45,6 +45,10 @@ def write_project(project):
     # Only qBittorrent's own hook skips the login: Kapowarr has to sign in.
     settings = f"ADMIN_USER={USERNAME}\nDATA_LOCATION={project}/data\nALLOW_IP_RANGES=127.0.0.1/32\n"
     (project / ".env").write_text(settings)
+    # qBittorrent's hook fails without it.
+    ntfy_env = project / "config/ntfy/ntfy.env"
+    ntfy_env.parent.mkdir()
+    ntfy_env.write_text("NTFY_QBITTORRENT_TOKEN=contract\nNTFY_QBITTORRENT_TOPIC=downloads\n")
 
 
 def generated_password(project):

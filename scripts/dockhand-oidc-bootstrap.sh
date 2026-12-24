@@ -1022,6 +1022,11 @@ main() {
         die "Dockhand auth provider verification failed (expected OIDC-only login)"
     fi
 
+    # Last: both ways above skip the notifications without it, and set the rest.
+    dockhand_notification_defaults
+    [ -n "$DOCKHAND_NTFY_URL" ] ||
+        die "NTFY_DOCKHAND_PASSWORD not found in $NTFY_ENV_FILE; cannot set Dockhand's channel"
+
     log_debug "Dockhand bootstrap configured successfully"
 }
 
