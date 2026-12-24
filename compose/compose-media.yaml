@@ -690,8 +690,7 @@ services:
 
   shelfmark:
     <<: *service-defaults
-    # -lite: no Chromium, which only Direct Download needs, and no unrar.
-    # docs/TROUBLESHOOTING.md.
+    # -lite: no Chromium and no unrar. docs/ARCHITECTURE.md.
     image: ghcr.io/calibrain/shelfmark-lite:v1.9.0@sha256:ca79511f02d4fa2764e929b52e90a26c37e3e6faa38e52ba156b93422ae70ad9
     container_name: pi-shelfmark
     profiles: ["shelfmark", "all"]

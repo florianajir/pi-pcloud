@@ -111,7 +111,7 @@ Visit `https://auth.<HOST_NAME>` and sign in with an LLDAP account. Admins are a
 
 Sign-in, Prowlarr, qBittorrent, ntfy and SMTP are configured for you, and every Authelia user is provisioned on first sign-in, as an admin if they are in `admin`. Optionally:
 
-- **Direct Download**, which fetches from websites instead of your indexers, is off and has no mirror: which sites to use is your choice. Turn it on under **Settings → Download Sources**, then add a mirror that can be searched under **Settings → Mirrors** ([which ones can](https://github.com/calibrain/shelfmark/blob/main/docs/troubleshooting.md)). The stack ships nothing that solves the challenge pages such sites put up: run a resolver of your own, FlareSolverr or compatible, and enter its address under **Settings → Cloudflare Bypass**. It fetches those pages from its own address, not through the VPN.
+- **Direct Download**, which fetches from websites instead of your indexers, is off and has no mirror: which sites to use is your choice. Turn it on under **Settings → Download Sources**, then add a mirror that can be searched under **Settings → Mirrors** ([which ones can](https://github.com/calibrain/shelfmark/blob/main/docs/troubleshooting.md)). A site behind a challenge page also needs a solver of your own, FlareSolverr or compatible, entered under **Settings → Cloudflare Bypass**: it fetches those pages from its own address, not through the VPN, and does not clear every kind of challenge.
 - **Metadata keys**: [`HARDCOVER_API_KEY`](CONFIGURATION.md#third-party-api-keys) for audiobooks, `GOOGLE_API_KEY` for book summaries and editions.
 
 The default search language is seeded once from `DEFAULT_LANGUAGE`; each user changes theirs under **Settings → Search Mode**.

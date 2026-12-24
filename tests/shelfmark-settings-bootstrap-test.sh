@@ -76,10 +76,9 @@ ok "  and no direct-download mirror is set" "$(setting plugins/mirrors.json .AA_
 bootstrap
 ok "a second run changes nothing" "$rc [$calls]" "0 []"
 
-jq '.NO_PROXY += ",*.example.org"' "$WORK/config/plugins/network.json" >"$WORK/network.json"
-cp "$WORK/network.json" "$WORK/config/plugins/network.json"
+echo '{"NO_PROXY":"*.example.org,ntfy"}' >"$WORK/config/plugins/network.json"
 bootstrap
-ok "a host an admin adds to No Proxy stays" "$rc [$calls] $(setting plugins/network.json .NO_PROXY)" \
-    '0 [] "gluetun,prowlarr,ntfy,*.test.local,*.example.org"'
+ok "a host an admin added to No Proxy stays" "$rc $(setting plugins/network.json .NO_PROXY)" \
+    '0 "*.example.org,ntfy,gluetun,prowlarr,*.test.local"'
 
 finish

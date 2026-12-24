@@ -149,11 +149,9 @@ configure_oidc() {
          }'
 }
 
-# Shelfmark's outbound calls are plain HTTPS from this container, so unlike the
-# torrents they would leave on the residential IP. Routing them through
-# gluetun's proxy puts them back on the tunnel. Shelfmark applies this proxy to
-# everything it sends, the OIDC calls included. Docker service names and the
-# No Proxy list are the exceptions.
+# Shelfmark's outbound calls are plain HTTPS from this container, so without
+# gluetun's proxy they would leave on the residential IP, unlike the torrents.
+# Docker service names and the No Proxy list go direct.
 configure_proxy() {
     local host_name="" no_proxy=""
 
@@ -171,17 +169,16 @@ configure_proxy() {
 
     host_name="$(get_env_value HOST_NAME)"
     host_name="${host_name:-pi.lan}"
-    # Shelfmark matches the list with fnmatch, so the glob covers auth, and the
-    # OIDC login does not go through the tunnel. The entries are compared rather
-    # than the whole string: an admin may have added others.
+    # Matched with fnmatch: the glob keeps the OIDC calls to auth off the tunnel.
+    # Merged, so the hosts an admin added stay.
     no_proxy="gluetun,prowlarr,ntfy,*.${host_name}"
 
     apply network \
         --arg proxy "$GLUETUN_HTTP_PROXY" \
         --arg noproxy "$no_proxy" \
-        '. + {PROXY_MODE: "http", HTTP_PROXY: $proxy}
-         | if (($noproxy | split(",")) - (.NO_PROXY // "" | split(","))) == [] then .
-           else .NO_PROXY = $noproxy end'
+        '(.NO_PROXY // "" | split(",")) as $set
+         | . + {PROXY_MODE: "http", HTTP_PROXY: $proxy,
+                NO_PROXY: ($set + (($noproxy | split(",")) - $set) | join(","))}'
 }
 
 # Hardcover is the only metadata provider wired here that carries audiobook

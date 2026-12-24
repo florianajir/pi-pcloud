@@ -132,7 +132,7 @@ If no server ever answers, check the credentials in `config/gluetun/gluetun.env`
 
 ## Books and audiobooks
 
-**Shelfmark finds nothing on Direct Download.** It is off and has no mirror until an admin [sets it up](INSTALLATION.md#5-shelfmark--optional-sources). Most mirrors only download what another one found, so one of them alone still finds nothing. A search that stays empty while the log says `External bypasser request failed` met a challenge page, which takes a resolver of your own.
+**Shelfmark finds nothing on Direct Download.** It is off and has no mirror until an admin [sets it up](INSTALLATION.md#5-shelfmark--optional-sources). Most mirrors only download what another one found, so one of them alone still finds nothing. In the log, `External bypasser request failed` means the site served a challenge page and no solver answered, and `External bypasser reported success but returned a challenge page` that yours could not clear it.
 
 **Book search and direct downloads fail together.** Shelfmark sends both through gluetun's HTTP proxy ([Architecture → Shelfmark](ARCHITECTURE.md#shelfmark)): check `docker compose ps gluetun`. Changing `PROXY_MODE` under **Settings → Network** does not stick: the bootstrap restores gluetun's proxy on every start while gluetun is part of the stack, which it is whenever qBittorrent or Kapowarr is enabled.
 

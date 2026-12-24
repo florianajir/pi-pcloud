@@ -1322,8 +1322,7 @@ api_get_with_cookie() {
 # --- qBittorrent ---
 
 # The WebUI password qbittorrent-pre-start.sh generates, which every download
-# client stores instead of PASSWORD: a client that leaks its copy, such as
-# Shelfmark, which handles third-party files, gives away nothing else.
+# client stores instead of PASSWORD, so a leaked copy opens nothing else.
 # shellcheck disable=SC2034 # read by the scripts sourcing lib.sh
 QBITTORRENT_ENV_FILE="$PROJECT_DIR/config/qbittorrent/qbittorrent.env"
 
