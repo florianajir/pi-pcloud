@@ -49,20 +49,19 @@ confirm() {
     echo
     echo "⚠️  WARNING: This deletes for good what people entered in the services:"
     echo "   - Every database: $databases"
-    echo "     (the password vault, accounts, calendars, contacts, photo albums, the"
-    echo "     documents' index and tags, feeds, issues, AI conversations)"
+    echo "     (among them the password vault, accounts, calendars, contacts, photo"
+    echo "     albums, the documents' index and tags, feeds, issues, AI conversations)"
     echo "   - The Docker volumes of the enabled services"
-    echo "     (the chat's history and media, the assistant's memory, n8n's workflows,"
-    echo "     Kavita's accounts and reading progress, Pi-hole's and Headscale's settings)"
+    echo "     (among them the chat's history and media, the assistant's memory, n8n's"
+    echo "     workflows, Kavita's reading progress, Pi-hole's and Headscale's settings)"
     echo
     echo "   To keep any of it, export it or run a backup first (docs/BACKUP.md)."
     echo
     echo "   This also removes:"
     for dir in $STATE_DIRS; do
-        echo "   - State dir: $root/$dir"
+        echo "   - State dir, with any database dump in it: $root/$dir"
     done
-    echo "   - State dirs: $root/postgres*"
-    echo "   - The Postgres cluster, wherever POSTGRES_DATA_LOCATION puts it"
+    echo "   - The Postgres cluster: $root/postgres*, and wherever POSTGRES_DATA_LOCATION puts it"
     for file in $GENERATED_CONFIGS; do
         echo "   - Generated config: ./config/$file"
     done
@@ -114,16 +113,13 @@ remove_state() {
     done
 }
 
-# The directories left with a dump in them. Each one exists even when nothing
-# was ever dumped there, and root owns it.
+# Found by the files db-backup.sh and sqlite-backup.sh write: the directories
+# exist even when nothing was ever dumped, and root owns them.
 kept_dump_dirs() {
-    local service=""
     [ -n "$DATA_ROOT" ] || return 0
-    set -- "$DATA_ROOT/backrest/sqlite"
-    for service in $(postgres_backed_services); do
-        set -- "$@" "$DATA_ROOT/$service/backups"
-    done
-    $SUDO find "$@" -maxdepth 1 -type f -printf '%h\n' 2>/dev/null | sort -u
+    $SUDO find -H "$DATA_ROOT" -mindepth 3 -maxdepth 3 -type f \
+        \( -path '*/backups/*-sqlbkp_*.bak' -o -path '*/backrest/sqlite/*' \) \
+        -printf '%h\n' 2>/dev/null | sort -u
 }
 
 report_kept() {

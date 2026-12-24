@@ -61,7 +61,7 @@ case "$1" in
         done
         ;;
     tee) cat >>"$HOSTS_OUT" ;;
-    find) "$@" || exit ;;
+    find) "$@" ;;
 esac
 exit 0
 STUB
