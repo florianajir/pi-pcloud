@@ -29,14 +29,8 @@ KAVITA_CONTAINER="${KAVITA_CONTAINER:-pi-kavita}"
 KAVITA_URL_DOCKER="${KAVITA_URL_DOCKER:-http://pi-kavita:5000}"
 APPSETTINGS_PATH="/config/appsettings.json"
 
-# Role sync is deliberately off, and this is the one setting worth spelling out.
-# With it on, Kavita derives every permission from the groups claim on each login and
-# refresh: CreateNewAccount refuses any account whose claim carries neither `Login` nor
-# `Admin`, and SyncRoles then replaces the user's roles with whatever the claim matched
-# (removing the rest). `admin` is the only group anybody has in this stack, so the two
-# admins worked and every other family account was refused outright - with password
-# login disabled there was no second way in, so Kavita was admin-only without looking
-# broken.
+# Role sync is deliberately off: with it on, Kavita refuses any account whose groups
+# claim has neither `Login` nor `Admin`, and `admin` is the only LLDAP group that matches.
 #
 # Off, Kavita applies DefaultRoles at account creation instead. DefaultRoles must never
 # contain `Admin`: it is handed to every auto-provisioned SSO account. Admin stays a

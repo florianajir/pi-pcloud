@@ -737,6 +737,12 @@ jobs:
           sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/paperless
           docker compose exec -T openclaw node --input-type=module < tests/openclaw-paperless-contract.mjs
 
+      # After the checks above, which act as the account it signs in to.
+      - name: Check which LLDAP groups Nextcloud follows
+        if: matrix.group != 'others'
+        timeout-minutes: 3
+        run: python3 tests/first-accounts.py check-nextcloud
+
       # The n8n template that imports Google Drive folders, against this Paperless
       # and a stand-in for Drive. On pi-n8n's volume, since only a started n8n
       # creates the key that encrypts credentials.

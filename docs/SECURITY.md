@@ -74,8 +74,8 @@ Signing out of any other client leaves the portal session standing, so the next 
 
 | Client | Scopes | Auth method | PKCE | Policy | Notes |
 |--------|--------|-------------|:----:|--------|-------|
-| `nextcloud` | openid profile email groups offline_access | client_secret_post | — | one_factor | Group provisioning: LLDAP groups become Nextcloud groups ([`admin`](#access-control-policies)) |
-| `immich` | openid profile email groups | client_secret_post | — | one_factor | `roleClaim: groups`: `admin` promotes *and* demotes at every login. Also the mobile-app callback |
+| `nextcloud` | openid profile email groups offline_access | client_secret_post | — | one_factor | Group provisioning, for [`admin`](#access-control-policies) alone (`--group-whitelist-regex`) |
+| `immich` | openid profile email groups | client_secret_post | — | one_factor | `roleClaim: groups` ([roles](#access-control-policies)). Also the mobile-app callback |
 | `beszel` | openid profile email | client_secret_basic | S256 | **admin_only** | |
 | `dockhand` | openid profile email groups | client_secret_post | — | **admin_only** | |
 | `headplane` | openid profile email offline_access | client_secret_basic | — | **admin_only** | |
@@ -218,10 +218,19 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 
 **Nothing may follow the `admin` row for those seven domains.** Rules are first-match, and a `subject` the user does not satisfy is not a match, so a bare `two_factor` rule for `lldap.*` below it would let every account into the directory UI. Users change their own password through LLDAP's reset mail (`LLDAP_SMTP_OPTIONS__ENABLE_PASSWORD_RESET`).
 
-**`admin` is the only group that means anything.** `scripts/lldap-bootstrap.py` creates it, and puts LLDAP's `admin` account in it whenever it is empty, since only its members can open LLDAP's page; it changes no other membership. Add your admin accounts to it; regular users need no group. Two consequences:
+**Groups come from LLDAP**, and add up. `scripts/lldap-bootstrap.py` creates them, and puts LLDAP's `admin` account in `admin` and `household` whenever they are empty; it changes no other membership.
+
+| Group | For |
+|-------|-----|
+| `admin` | Your administrators: the `admin` rows above and the `admin_only` clients |
+| `household` | Everyone who lives in the household, administrators included |
+| `app-immich`, `app-nextcloud`, `app-chat` | Someone outside it who gets one service, named after its host |
+
+No client uses the OIDC policies that name the last two rows, so those groups open and close nothing. Three consequences of the groups:
 
 - **LLDAP's own `lldap_*` groups never reach a client.** They are the directory's permission model, not application roles, so `groups_filter` is `(&(member={dn})(!(cn=lldap_*)))`. Keep regular accounts out of `lldap_strict_readonly`, which grants read access to the whole directory.
-- **`admin` is Nextcloud's superuser group.** Group provisioning maps it onto Nextcloud's built-in `admin`, so making someone admin anywhere makes them a Nextcloud server administrator, with write access to the library tree. A per-service admin would need its own group.
+- **`admin` is Nextcloud's superuser group.** Group provisioning maps it onto Nextcloud's built-in `admin`, so making someone admin anywhere makes them a Nextcloud server administrator, with write access to the library tree. No other LLDAP group reaches Nextcloud, whose own groups are managed there by hand.
+- **In Immich, any group but `admin` makes a regular user.** An Immich administrator has to be in `admin`: in `household` alone, the next sign-in demotes them.
 
 ## Two-factor authentication
 
