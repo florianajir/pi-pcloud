@@ -103,9 +103,11 @@ def check_alerts():
     sent = alerts_sent(edited, **overwrite)
     check(sent == [("PATCH", f"{ALERTS}/s1-CPU", {"value": 90, "min": 5})], f"  unless told to overwrite it: {sent}")
 
-    sent = alerts_sent(in_place, BESZEL_TEMP_ALERT_VALUE="65.5", BESZEL_TEMP_ALERT_MIN="ten", **overwrite)
-    values = [payload for _, _, payload in sent]
-    check(values == [{"value": 65.5, "min": 5}] * 2, f"the temperature follows .env, where it is a number: {values}")
+    for minutes in ("ten", "nan", "inf", "-5"):
+        sent = alerts_sent(in_place, BESZEL_TEMP_ALERT_VALUE="65.5", BESZEL_TEMP_ALERT_MIN=minutes, **overwrite)
+        values = [payload for _, _, payload in sent]
+        followed = values == [{"value": 65.5, "min": 5}] * 2
+        check(followed, f"the temperature follows .env, but its minutes not when {minutes}: {values}")
 
 
 def main():

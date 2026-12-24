@@ -12,6 +12,7 @@ alerts.
 
 import itertools
 import json
+import math
 import uuid
 from urllib.parse import quote, urlparse
 
@@ -536,12 +537,16 @@ def configure_ntfy_webhook(hub: Hub) -> bool:
 
 
 def env_number(key: str, default: float) -> float:
-    value = get_env_value(key)
     try:
-        return float(value or default)
+        value = float(get_env_value(key) or default)
     except ValueError:
-        log_warn(f"{key} is not a number, using {default}")
-        return default
+        value = math.nan
+    # Beszel stores the minutes unsigned: -5 would be 251, longer than it keeps
+    # the readings, and the alert would never fire.
+    if 0 <= value < math.inf:
+        return value
+    log_warn(f"{key} is not a number, or is negative: using {default}")
+    return default
 
 
 # Only the temperature alert is settable from .env. The other three are constants
