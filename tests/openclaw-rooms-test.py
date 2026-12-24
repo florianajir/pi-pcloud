@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Which room pilib.assistant_rooms takes for each person's conversation
+"""Which room openclaw_lib.assistant_rooms takes for each person's conversation
 with the assistant - where the morning photos go, and what
 openclaw-bootstrap.py lists first in the bot's m.direct - against a stand-in
 Matrix server."""
 
 from testlib import check, finish, load_script
 
-pilib = load_script("pilib.py")
+openclaw_lib = load_script("openclaw_lib.py")
 
 SERVER = "chat.test.local"
 BOT = f"@assistant:{SERVER}"
@@ -41,9 +41,9 @@ def fake_matrix_api(_token, method, path, _body=None):
 
 
 def main():
-    pilib.matrix_api = fake_matrix_api
+    openclaw_lib.matrix_api = fake_matrix_api
     mapped = {ALICE: ["!alice-weekly"], BOB: ["!bob-weekly-gone", "!bob-dm"]}
-    rooms = pilib.assistant_rooms("token", BOT, PEOPLE, SERVER, mapped)
+    rooms = openclaw_lib.assistant_rooms("token", BOT, PEOPLE, SERVER, mapped)
     cases = {
         "the encrypted two-person room, never the weekly check's or a plain one": rooms.get(ALICE) == "!alice-dm",
         "of two, the one m.direct already lists": rooms.get(BOB) == "!bob-dm",

@@ -46,8 +46,8 @@ def main():
     # Whatever is not stubbed must not reach a stack running on this host.
     pilib.docker = None
     pilib.container_is_running = pilib.wait_for_health = lambda _name: True
-    pilib.hand_to_gateway = lambda *_args: True
     pilib.postgres_sql = immich.postgres_sql
+    bootstrap.hand_to_gateway = lambda *_args: True
     bootstrap.docker_curl_status = immich.request
     bootstrap.service_enabled = lambda _service: True
     with tempfile.TemporaryDirectory() as work:

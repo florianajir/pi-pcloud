@@ -76,7 +76,7 @@ and `secrets/`, and the guard refuses it):
   runtime moves it.
 - **`config/<service>/`**: templates, mounted config files, a Dockerfile built
   on the image.
-- **`scripts/<service>-*`**: every endpoint, table, CLI command and internal
+- **`scripts/<service>-*`, `scripts/<service>_*`**: every endpoint, table, CLI command and internal
   path a bootstrap touches. Database writes, private endpoints and image paths
   are the last-resort surfaces AGENTS.md describes, and the first to break.
 - **Consumers elsewhere**:

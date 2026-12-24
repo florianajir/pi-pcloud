@@ -287,9 +287,9 @@ rotation re-runs it, then recreates the services loading an env file that change
 `tests/compose-invariants.py` reports a missing mark; for a credential new to
 rotation, add how a hook names it to `CREDENTIAL_READS` there.
 
-The `<service>-` prefix is not cosmetic: `scripts/changed-services.sh` reads it
-to decide which containers `make update` has to recreate when a pull rewrites
-the script. Same for the config tree — call it `config/<service>/`. Another
+The `<service>-` prefix (`<service>_` for a Python module) is not cosmetic:
+`scripts/changed-services.sh` reads it to decide which containers `make update`
+has to recreate when a pull rewrites the script. Same for the config tree — call it `config/<service>/`. Another
 service tied to it by a bind mount or `network_mode: service:` is recreated with
 it, read off the compose render; one that loads its `env_file` is recreated by
 `up -d` when a value changes; a coupling compose cannot show goes in

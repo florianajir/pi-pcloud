@@ -51,7 +51,7 @@ def check_read_json(work):
 def check_assistant_env(work):
     path = work / "openclaw.env"
     with mock.patch.multiple(
-        pre_start, ENV_FILE=path, gateway_key=lambda _consumer: "sk-stub", fix_ownership=lambda _path: None
+        pre_start, OPENCLAW_ENV_FILE=path, gateway_key=lambda _consumer: "sk-stub", fix_ownership=lambda _path: None
     ):
         pre_start.ensure_env_file()
         first = path.read_text(encoding="utf-8")
@@ -66,7 +66,7 @@ def check_assistant_config(work):
     rendered = []
     with mock.patch.multiple(
         pre_start,
-        resolve_data_location_path=lambda: work,
+        assistant_data_dir=lambda: work / "openclaw",
         get_env_value=lambda _key: "",
         ensure_env_file=lambda: None,
         assistant_people=lambda: [ALICE],
@@ -91,7 +91,7 @@ def check_family_room(work):
 
     with mock.patch.multiple(
         bootstrap,
-        data_dir=lambda: work,
+        assistant_data_dir=lambda: work,
         fix_ownership=lambda _path: None,
         matrix_account_exists=lambda _user: True,
         matrix_login=lambda *_args: "token",
@@ -113,7 +113,7 @@ def check_morning_photos(work):
 
     with mock.patch.multiple(
         morning_photos,
-        resolve_data_location_path=lambda: work,
+        assistant_data_dir=lambda: work / "openclaw",
         get_env_value=lambda _key: "test.local",
         has_secret_file=lambda _path: True,
         ensure_assistant_rooms=lambda _server, _people: {"@alice:chat.test.local": "!alice"},

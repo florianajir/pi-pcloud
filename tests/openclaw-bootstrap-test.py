@@ -32,7 +32,7 @@ def run_main(reindex_status, calendar_ready=True, nextcloud=True):
 
     with tempfile.TemporaryDirectory() as work:
         stubs = {
-            "data_dir": lambda: Path(work),
+            "assistant_data_dir": lambda: Path(work),
             "docker": docker,
             "stop_gateway": step("stop", True),
             "run_reindex": step("reindex", subprocess.CompletedProcess([], reindex_status, "", "refused")),
@@ -112,7 +112,7 @@ def check_family_calendar():
             (secrets / agent).write_text("app-password", encoding="utf-8")
         (Path(work) / "family-room.json").write_text(json.dumps({"room_id": "!family"}), encoding="utf-8")
         nextcloud = FakeNextcloud()
-        bootstrap.data_dir = lambda: Path(work)
+        bootstrap.assistant_data_dir = lambda: Path(work)
         bootstrap.assistant_secret_dir = lambda _plugin: secrets
         bootstrap.family_calendar = nextcloud
         occ_calls = []

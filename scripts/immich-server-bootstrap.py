@@ -22,9 +22,8 @@ import json
 import secrets
 
 import pilib
+from openclaw_lib import assistant_people, assistant_secret_dir, hand_to_gateway
 from pilib import (
-    assistant_people,
-    assistant_secret_dir,
     die,
     directory_lock,
     docker_curl_status,
@@ -88,7 +87,7 @@ def mint_key(person, key_file):
             log_error(f"could not write {person['agent']}'s Immich key: {exc.strerror}")
         else:
             # Already 0600: write_file_atomic writes through mkstemp.
-            pilib.hand_to_gateway(key_file, f"{person['agent']}'s Immich key")
+            hand_to_gateway(key_file, f"{person['agent']}'s Immich key")
             log(f"Minted {person['agent']}'s Immich key for the assistant")
             return True
     elif answer in (401, 403):

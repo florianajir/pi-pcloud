@@ -42,20 +42,24 @@ import sys
 from datetime import UTC, datetime
 
 import pilib
-from pilib import (
+from openclaw_lib import (
     FAMILY_AGENT,
+    FAMILY_ROOM_FILE,
     OPENCLAW_UID,
+    PEOPLE_FILE,
+    assistant_data_dir,
+    gateway_image_and_volume,
+    hand_to_gateway,
+)
+from pilib import (
     die,
     docker,
     fix_ownership,
-    gateway_image_and_volume,
     get_env_value,
-    hand_to_gateway,
     has_secret_file,
     log,
     log_warn,
     read_stripped,
-    resolve_data_location_path,
     safe_chmod,
 )
 
@@ -80,7 +84,6 @@ MEMORY_EXCLUDES = "/.household/\n/media/\n"
 # The family room's agent (scripts/openclaw-bootstrap.py), synced like a person
 # once its room exists: its own branch, its own proposals.
 FAMILY = {"agent": FAMILY_AGENT, "name": "Family"}
-FAMILY_ROOM_FILE = "family-room.json"
 STAGED_MEDIA_DAYS = 7
 # Never copied into a proposal: repository machinery, not knowledge.
 PROPOSAL_EXCLUDES = (".git", ".forgejo", ".gitea", ".github")
@@ -543,7 +546,7 @@ def prune_staged_media(image, volume):
 
 
 def main():
-    data_dir = resolve_data_location_path() / "openclaw"
+    data_dir = assistant_data_dir()
     token_file = data_dir / "secrets" / "forgejo_token"
     if not pilib.container_is_running(CONTAINER):
         log("OpenClaw is not running; nothing to sync")
@@ -564,7 +567,7 @@ def main():
     if not owner:
         return
     try:
-        people = json.loads((data_dir / "people.json").read_text(encoding="utf-8"))
+        people = json.loads((data_dir / PEOPLE_FILE).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         people = []
     if (data_dir / FAMILY_ROOM_FILE).is_file():

@@ -150,7 +150,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! git diff --quiet "${BASE_SHA}...HEAD" -- \
-              compose/compose-ai.yaml config/openclaw/ scripts/openclaw-pre-start.py \
+              compose/compose-ai.yaml config/openclaw/ scripts/openclaw-pre-start.py scripts/openclaw_lib.py \
               scripts/pilib.py tests/openclaw-config-contract.py tests/openclaw-fake-upstream.mjs tests/testlib.py \
               config/system-tools/app.py; then
             echo "changed=true" >> "$GITHUB_OUTPUT"

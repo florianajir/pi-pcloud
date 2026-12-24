@@ -20,12 +20,10 @@ import json
 import subprocess
 
 import pilib
+from openclaw_lib import assistant_data_dir, assistant_people, assistant_secret_dir, ensure_assistant_rooms
 from pilib import (
-    assistant_people,
-    assistant_secret_dir,
     die,
     directory_lock,
-    ensure_assistant_rooms,
     fix_ownership,
     get_env_value,
     has_secret_file,
@@ -33,7 +31,6 @@ from pilib import (
     log_debug,
     log_warn,
     read_json,
-    resolve_data_location_path,
 )
 
 CONTAINER = "pi-openclaw"
@@ -80,7 +77,7 @@ def ensure_morning_photos(people, key_dir):
     """False when someone's job could not be created. The jobs created before
     a failure are recorded all the same, so the next run does not add them
     twice."""
-    state_file = resolve_data_location_path() / "openclaw" / STATE_FILE
+    state_file = assistant_data_dir() / STATE_FILE
     given = read_json(state_file, {})
     server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
     timezone = get_env_value("TIMEZONE") or "Europe/Paris"

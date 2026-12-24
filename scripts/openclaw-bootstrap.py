@@ -50,37 +50,44 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 import pilib
-from pilib import (
-    ADMIN_GROUP,
+from openclaw_lib import (
+    ADMINS_FILE,
     ASSISTANT_BOT_LOCALPART,
+    CONFIG_FILE,
     FAMILY_AGENT,
     FAMILY_NEXTCLOUD_ACCOUNT,
+    FAMILY_ROOM_FILE,
     OPENCLAW_STATE_DIR,
     OPENCLAW_UID,
+    PEOPLE_FILE,
     TUWUNEL,
-    CurlError,
+    assistant_data_dir,
     assistant_matrix_password,
     assistant_people,
     assistant_secret_dir,
+    ensure_assistant_rooms,
+    gateway_image_and_volume,
+    hand_to_gateway,
+    matrix_account_exists,
+    matrix_api,
+    matrix_login,
+    matrix_logout,
+)
+from pilib import (
+    ADMIN_GROUP,
+    CurlError,
     die,
     docker,
     docker_curl_status,
     docker_inspect,
-    ensure_assistant_rooms,
     fix_ownership,
-    gateway_image_and_volume,
     get_env_value,
-    hand_to_gateway,
     has_secret_file,
     lldap_graphql,
     lldap_sign_in,
     log,
     log_debug,
     log_warn,
-    matrix_account_exists,
-    matrix_api,
-    matrix_login,
-    matrix_logout,
     read_json,
     read_stripped,
     resolve_data_location_path,
@@ -92,8 +99,6 @@ SEARXNG_PLUGIN = "@openclaw/searxng-plugin"
 # LLDAP's own groups for bind and password-manager accounts: a service, not a
 # person, and nobody the assistant should answer.
 SERVICE_GROUPS = {"lldap_strict_readonly", "lldap_password_manager"}
-# LLDAP's admin group, the Control UI's allowUsers (openclaw-pre-start.py).
-ADMINS_FILE = "admins.json"
 # The shared-secret registration MAC covers the account's admin flag, spelled
 # as one of two fixed words (Synapse's protocol, which Tuwunel implements).
 REGISTER_AS_USER = b"notadmin"
@@ -170,10 +175,6 @@ def retry_while_state_locked(run):
         time.sleep(STATE_LOCK_RETRY_INTERVAL)
 
 
-def data_dir():
-    return resolve_data_location_path() / "openclaw"
-
-
 # --- 1. The plugins ---
 
 
@@ -243,7 +244,7 @@ def matrix_login_works(user_id, password):
 
 
 def ensure_bot_account(server_name, password):
-    marker = data_dir() / "matrix-account"
+    marker = assistant_data_dir() / "matrix-account"
     user_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
     if read_stripped(marker) == user_id:
         return False
@@ -303,7 +304,7 @@ def ensure_room_key_backup():
     Checked once per gateway start: the CLI takes over 30 s to start on a Pi,
     and only this step creates the backup, which lives on the homeserver."""
     started = docker_inspect(CONTAINER, "{{.State.StartedAt}}")
-    marker = data_dir() / ROOM_KEY_BACKUP_FILE
+    marker = assistant_data_dir() / ROOM_KEY_BACKUP_FILE
     if started and read_stripped(marker) == started:
         log_debug("The room-key backup was already confirmed for this gateway start")
         return
@@ -376,7 +377,7 @@ def admins_from(users):
 
 def cache(name, value):
     """Whether a list cached for openclaw-pre-start.py changed; written only then."""
-    path = data_dir() / name
+    path = assistant_data_dir() / name
     try:
         if json.loads(path.read_text(encoding="utf-8")) == value:
             return False
@@ -395,7 +396,7 @@ def sync_from_lldap():
         return False
     people = people_from(users)
     admins = admins_from(users)
-    people_changed = cache("people.json", people)
+    people_changed = cache(PEOPLE_FILE, people)
     admins_changed = cache(ADMINS_FILE, admins)
     if not (people_changed or admins_changed):
         return False
@@ -413,9 +414,9 @@ def runs_stale_config():
     a new inode, which a single-file bind mount never follows: the gateway keeps
     reading what it started with, and its config hot reload never sees the new
     render. Enabling or disabling maigret re-renders it without any restart."""
-    proc = docker("exec", CONTAINER, "sha256sum", f"{OPENCLAW_STATE_DIR}/openclaw.json")
+    proc = docker("exec", CONTAINER, "sha256sum", f"{OPENCLAW_STATE_DIR}/{CONFIG_FILE}")
     running = proc.stdout.split()[0] if proc.returncode == 0 and proc.stdout else ""
-    rendered = hashlib.sha256((data_dir() / "openclaw.json").read_bytes()).hexdigest()
+    rendered = hashlib.sha256((assistant_data_dir() / CONFIG_FILE).read_bytes()).hexdigest()
     return running != rendered
 
 
@@ -432,7 +433,6 @@ def render_config():
 # The one room the assistant answers in, as an agent of its own whose workspace
 # is the family's shared memory; openclaw-pre-start.py binds it to the room ID
 # recorded here, and openclaw-sync.py pushes it like a person's.
-FAMILY_ROOM_FILE = "family-room.json"
 FAMILY_ROOM_NAME = "Family"
 FAMILY_ROOM_TOPIC = (
     "The family's room. Mention @Assistant to ask it something; what it learns here, it remembers for everyone."
@@ -440,11 +440,11 @@ FAMILY_ROOM_TOPIC = (
 
 
 def family_room_state():
-    return read_json(data_dir() / FAMILY_ROOM_FILE, {})
+    return read_json(assistant_data_dir() / FAMILY_ROOM_FILE, {})
 
 
 def save_family_room_state(state):
-    path = data_dir() / FAMILY_ROOM_FILE
+    path = assistant_data_dir() / FAMILY_ROOM_FILE
     pilib.write_file_atomic(path, json.dumps(state, indent=2) + "\n")
     fix_ownership(path)
 
@@ -605,7 +605,7 @@ def memory_scope():
     """What the memory indexes are built from: each agent's workspace and the
     paths it also searches, the search settings, and the image that indexes
     them. A digest, recorded once the indexes are rebuilt for it."""
-    config = json.loads((data_dir() / "openclaw.json").read_text(encoding="utf-8"))
+    config = json.loads((assistant_data_dir() / CONFIG_FILE).read_text(encoding="utf-8"))
     entries = config.get("agents", {}).get("entries", {})
     scope = {
         "image": docker_inspect(CONTAINER, "{{.Config.Image}}"),
@@ -617,7 +617,7 @@ def memory_scope():
 
 def memory_scope_changed(scope):
     try:
-        return (data_dir() / MEMORY_SCOPE_FILE).read_text(encoding="utf-8").strip() != scope
+        return (assistant_data_dir() / MEMORY_SCOPE_FILE).read_text(encoding="utf-8").strip() != scope
     except OSError:
         return True
 
@@ -649,7 +649,7 @@ def rebuild_memory_indexes(scope):
     if proc.returncode != 0:
         log_warn(f"could not rebuild the memory indexes: {proc.stderr.strip()[-400:]}")
         return False
-    scope_file = data_dir() / MEMORY_SCOPE_FILE
+    scope_file = assistant_data_dir() / MEMORY_SCOPE_FILE
     pilib.write_file_atomic(scope_file, scope + "\n")
     fix_ownership(scope_file)
     log("Rebuilt the memory indexes for their new scope")
@@ -709,7 +709,7 @@ def store_app_password(agent, account):
     if not secret:
         log_warn(f"could not mint {agent}'s Nextcloud app password")
         return
-    token_file = data_dir() / "secrets" / "nextcloud" / agent
+    token_file = assistant_data_dir() / "secrets" / "nextcloud" / agent
     pilib.write_file_atomic(token_file, secret)
     hand_to_gateway(token_file, f"{agent}'s Nextcloud app password")
     log(f"Minted {agent}'s Nextcloud app password")
@@ -721,7 +721,7 @@ def ensure_nextcloud_app_passwords(people):
     Nextcloud account does not exist yet - it is created at their first sign-in
     - gets one at the first start after that. A lost file means a new password;
     the old one stays listed in their settings until they revoke it."""
-    token_dir = data_dir() / "secrets" / "nextcloud"
+    token_dir = assistant_data_dir() / "secrets" / "nextcloud"
     for person in people:
         account = person.get("email")
         if not account or has_secret_file(token_dir / person["agent"]):
