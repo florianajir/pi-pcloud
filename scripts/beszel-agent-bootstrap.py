@@ -135,11 +135,8 @@ class Hub:
 
 
 def login(email: str, password: str) -> str:
-    """Sign in as PocketBase's superuser; "" on failure.
-
-    `users`, the accounts people have, is a separate collection, which takes no
-    password: compose/compose-monitoring.yaml sets DISABLE_PASSWORD_AUTH=true.
-    """
+    """Sign in as PocketBase's superuser; "" on failure. The accounts people have
+    take no password: compose/compose-monitoring.yaml sets DISABLE_PASSWORD_AUTH."""
     data = pilib.docker_curl_json(
         "-X",
         "POST",
@@ -156,15 +153,8 @@ def get_hub_public_key(hub: Hub) -> str:
 
 
 def lookup_user_id_by_email(hub: Hub, email: str) -> str:
-    """Empty when the account cannot be resolved, including when the call itself
-    fails."""
     target = email.strip().lower()
-    try:
-        records = hub.records("users", fields="id,email")
-    except CurlError as exc:
-        log_warn(f"Could not look up users.id for {email}: {exc}")
-        return ""
-    for item in records:
+    for item in hub.records("users", fields="id,email"):
         if (item.get("email") or "").strip().lower() == target:
             return item.get("id") or ""
     return ""
@@ -173,7 +163,7 @@ def lookup_user_id_by_email(hub: Hub, email: str) -> str:
 # --- Universal token ---
 
 
-def get_or_create_db_universal_token_for_user(hub: Hub, user_id: str) -> str:
+def get_or_create_universal_token(hub: Hub, user_id: str) -> str:
     """The token the agent authenticates with, written straight to the
     universal_tokens collection.
 
@@ -674,10 +664,10 @@ def bootstrap_agent(agent_env: AgentEnv, email: str, password: str) -> int:
     if not user_id:
         die(f"Could not resolve users.id for EMAIL={email}")
 
-    universal_token = get_or_create_db_universal_token_for_user(hub, user_id)
+    universal_token = get_or_create_universal_token(hub, user_id)
     hub_public_key = get_hub_public_key(hub)
-    if not universal_token or not hub_public_key:
-        die("Beszel's hub did not give the agent's TOKEN/KEY")
+    if not hub_public_key:
+        die("Beszel's hub did not give its public key")
 
     universal_token = keep_existing_token_if_active(hub, agent_env, universal_token)
     persist_agent_config(agent_env, universal_token, hub_public_key)

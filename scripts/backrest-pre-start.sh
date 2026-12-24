@@ -278,7 +278,7 @@ converge_config() {
 # snapshot. Generated per-service here instead, like the Vaultwarden admin token,
 # and rotate-password.sh leaves it alone.
 #
-# Deliberately above every early return below: an install whose config.json already
+# Deliberately above the early return below: an install whose config.json already
 # exists must still get the file, and config/backrest/auth-entrypoint.sh re-hashes
 # whatever it finds here on each start, so a rotation is picked up by itself.
 ensure_env_secrets "${CONFIG_DIR}/backrest.env" BACKREST_AUTH_PASSWORD

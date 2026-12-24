@@ -575,23 +575,16 @@ done
 # What the authelia container's own copy holds.
 compose() { printf '%s' "$IN_CONTAINER"; }
 
-# Usage: oidc_secret_of <client> - prints the status, then the answer.
-oidc_secret_of() {
-    local rc=0 out=""
-    out="$(get_oidc_secret "$1" 2>/dev/null)" || rc=$?
-    printf '%s %s' "$rc" "$out"
-}
-
 resolve_data_location_path() { printf '%s' "$WORK/oidc"; }
 mkdir -p "$WORK/oidc/authelia-config/secrets"
 printf '%s\n' "$AWKWARD" >"$WORK/oidc/authelia-config/secrets/oidc_written_secret.txt"
 : >"$WORK/oidc/authelia-config/secrets/oidc_empty_secret.txt"
 IN_CONTAINER=""
-ok "a client's secret is the file's content" "$(oidc_secret_of written)" "0 $AWKWARD"
-ok "  an empty file fails"                   "$(oidc_secret_of empty)" "1 "
-ok "  and so does a missing one"             "$(oidc_secret_of missing)" "1 "
+ok "a client's secret is the file's content" "$(get_oidc_secret written || echo failed)" "$AWKWARD"
+ok "  an empty file fails"                   "$(get_oidc_secret empty || echo failed)" failed
+ok "  and so does a missing one"             "$(get_oidc_secret missing || echo failed)" failed
 IN_CONTAINER="$AWKWARD"
-ok "  unless the container can read it"      "$(oidc_secret_of missing)" "0 $AWKWARD"
+ok "  unless the container can read it"      "$(get_oidc_secret missing || echo failed)" "$AWKWARD"
 
 # --- arr_api_key_from_xml ------------------------------------------------------
 
