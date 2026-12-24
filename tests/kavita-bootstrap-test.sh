@@ -109,7 +109,7 @@ fresh() {
 bootstrap() {
     : >"$WORK/calls"
     rc=0
-    FAILS="${2:-}" env -u PROJECT_DIR -u ENV_FILE -u LOG_LEVEL -u KAVITA_CONTAINER -u KAVITA_URL_DOCKER \
+    FAILS="${2:-}" env -u KAVITA_CONTAINER -u KAVITA_URL_DOCKER \
         sh "$WORK/scripts/kavita-$1-bootstrap.sh" >"$WORK/log" 2>&1 || rc=$?
     log="$(cat "$WORK/log")"
     calls="$(paste -sd, "$WORK/calls")"
