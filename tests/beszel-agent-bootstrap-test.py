@@ -5,11 +5,14 @@ in its exit status, which rotate-secret.sh reads; and which alerts it writes.
 PocketBase's API is a stand-in."""
 
 import copy
+import re
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from testlib import check, exit_and_stderr, finish, load_script
+from testlib import ROOT, check, exit_and_stderr, finish, load_script
 
 bootstrap = load_script("beszel-agent-bootstrap.py")
 
@@ -20,8 +23,6 @@ WEBHOOK = f"{USER_SETTINGS}/u1"
 SYSTEM = "/api/collections/systems/records/s1"
 ALERTS = "/api/collections/alerts/records"
 ADMIN = {"user1": "admin"}
-CREDENTIALS = "EMAIL=me@example.com\nPASSWORD=pw\n"
-OVERWRITE = "BESZEL_TEMP_ALERT_OVERWRITE=true\n"
 RECORDS = {
     "systems": [{"id": "s1", "name": "pi", "status": "up", "users": []}],
     "user_settings": [
@@ -63,61 +64,46 @@ def run(refused=(), unreadable=(), empty=(), users=ADMIN, offers_sign_in=True, o
     return rc, written, log
 
 
-class AlertsHub:
-    """A hub with two systems, one admin and one other account."""
-
-    def __init__(self, alerts):
-        self.alerts = alerts
-        self.sent = []
-
-    def records(self, collection, **_):
-        return {
-            "systems": [{"id": "s1"}, {"id": "s2"}],
-            "users": [{"id": "user1", "role": "admin"}, {"id": "user2", "role": "user"}],
-            "alerts": self.alerts,
-        }[collection]
-
-    def send(self, method, path, payload):
-        self.sent.append((method, path, payload))
-
-
-def alerts_sent(alerts, env=""):
-    """What the hook writes to a hub that has these alerts, with these lines in .env."""
-    bootstrap.pilib.ENV_FILE.write_text(CREDENTIALS + env)
-    hub = AlertsHub(alerts)
-    exit_and_stderr(lambda: bootstrap.configure_resource_alerts(hub))
-    bootstrap.pilib.ENV_FILE.write_text(CREDENTIALS)
-    return hub.sent
+def alerts_sent(alerts, **env):
+    """What the hook writes to a hub of two systems that has these alerts, with
+    these values in .env."""
+    collections = {
+        "systems": [{"id": "s1"}, {"id": "s2"}],
+        "users": [{"id": "user1", "role": "admin"}, {"id": "user2", "role": "user"}],
+        "alerts": alerts,
+    }
+    sent = []
+    hub = SimpleNamespace(records=lambda name, **_: collections[name], send=lambda *call: sent.append(call))
+    with mock.patch.object(bootstrap, "get_env_value", lambda key: env.get(key, "")):
+        taken, log = exit_and_stderr(lambda: sys.exit(not bootstrap.configure_resource_alerts(hub)))
+    check(not taken, f"a hub that takes its alerts succeeds: {log}")
+    return sent
 
 
 def check_alerts():
-    # docs/MONITORING.md's table.
-    documented = {"Temperature": (70, 5), "CPU": (90, 5), "Memory": (90, 5), "Disk": (85, 5)}
+    table = (ROOT / "docs/MONITORING.md").read_text(encoding="utf-8")
+    documented = re.findall(r"^\| (\w+) \| .*?(\d+)(?:%| °C) \| .*?(\d+) min \|$", table, re.MULTILINE)
+    check(len(documented) == 4, f"docs/MONITORING.md gives the four thresholds: {documented}")
     wanted = [
-        {"user": "user1", "system": system, "name": name, "value": value, "min": minutes}
+        {"user": "user1", "system": system, "name": name, "value": int(value), "min": int(minutes)}
         for system in ("s1", "s2")
-        for name, (value, minutes) in documented.items()
+        for name, value, minutes in documented
     ]
 
-    def order(alert):
-        return alert["system"], alert["name"]
-
     sent = alerts_sent([])
-    created = [payload for method, path, payload in sent if (method, path) == ("POST", ALERTS)]
-    check(len(created) == len(sent), f"missing alerts are created: {sent}")
-    check(sorted(created, key=order) == sorted(wanted, key=order), f"  for the admin, on every system: {created}")
+    created = len(sent) == len(wanted) and all(("POST", ALERTS, alert) in sent for alert in wanted)
+    check(created, f"the admin gets the documented alerts, on every system: {sent}")
 
-    in_place = [{"id": f"a{number}", **alert} for number, alert in enumerate(wanted)]
-    for env in ("", OVERWRITE):
-        check(alerts_sent(in_place, env) == [], f"alerts already in place are not written again {env}")
+    overwrite = {"BESZEL_TEMP_ALERT_OVERWRITE": "true"}
+    in_place = [{"id": f"{alert['system']}-{alert['name']}", **alert} for alert in wanted]
+    check(alerts_sent(in_place, **overwrite) == [], "alerts already in place are not written again")
 
-    edited = copy.deepcopy(in_place)
-    edited[1]["value"] = 95
+    edited = [alert | {"value": 95} if alert["id"] == "s1-CPU" else alert for alert in in_place]
     check(alerts_sent(edited) == [], "a value edited in the UI is kept")
-    sent = alerts_sent(edited, OVERWRITE)
-    check(sent == [("PATCH", f"{ALERTS}/a1", {"value": 90, "min": 5})], f"  unless told to overwrite it: {sent}")
+    sent = alerts_sent(edited, **overwrite)
+    check(sent == [("PATCH", f"{ALERTS}/s1-CPU", {"value": 90, "min": 5})], f"  unless told to overwrite it: {sent}")
 
-    sent = alerts_sent(in_place, f"{OVERWRITE}BESZEL_TEMP_ALERT_VALUE=65.5\nBESZEL_TEMP_ALERT_MIN=ten\n")
+    sent = alerts_sent(in_place, BESZEL_TEMP_ALERT_VALUE="65.5", BESZEL_TEMP_ALERT_MIN="ten", **overwrite)
     values = [payload for _, _, payload in sent]
     check(values == [{"value": 65.5, "min": 5}] * 2, f"the temperature follows .env, where it is a number: {values}")
 
@@ -185,7 +171,7 @@ def main():
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         bootstrap.pilib.ENV_FILE = Path(tmp) / ".env"
-        bootstrap.pilib.ENV_FILE.write_text(CREDENTIALS)
+        bootstrap.pilib.ENV_FILE.write_text("EMAIL=me@example.com\nPASSWORD=pw\n")
         bootstrap.NTFY_ENV_FILE = Path(tmp) / "ntfy.env"
         bootstrap.NTFY_ENV_FILE.write_text("NTFY_BESZEL_PASSWORD=rotated\nNTFY_BESZEL_TOPIC=monitoring\n")
         bootstrap.AGENT_ENV_FILE = Path(tmp) / "agent.env"

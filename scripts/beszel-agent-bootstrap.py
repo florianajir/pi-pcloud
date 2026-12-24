@@ -41,17 +41,6 @@ OIDC_SCOPE = "openid profile email"
 DEFAULT_NTFY_TOPIC = "monitoring"
 NTFY_SCHEME = "http"
 
-# Only the temperature alert is settable from .env (BESZEL_TEMP_ALERT_VALUE /
-# _MIN / _OVERWRITE). The other three are constants on purpose, and
-# config/system-tools/app.py deliberately reuses the same numbers: anything the
-# chat assistant calls abnormal is then something that has already pushed to
-# ntfy, rather than a second opinion that disagrees with your phone. Keep the
-# two in step, and keep docs/MONITORING.md's table in step with both.
-DEFAULT_TEMP_ALERT_VALUE = 70.0
-DEFAULT_TEMP_ALERT_MIN = 5
-RESOURCE_ALERT_MIN = 5
-RESOURCE_ALERTS = {"CPU": 90.0, "Memory": 90.0, "Disk": 85.0}
-
 # PocketBase's list endpoints paginate; the stack has a handful of users and
 # systems, so one large page is the whole collection.
 PAGE_SIZE = 500
@@ -547,20 +536,30 @@ def configure_ntfy_webhook(hub: Hub) -> bool:
 
 
 def env_number(key: str, default: float) -> float:
+    value = get_env_value(key)
     try:
-        return float(get_env_value(key) or default)
+        return float(value or default)
     except ValueError:
+        log_warn(f"{key} is not a number, using {default}")
         return default
 
 
+# Only the temperature alert is settable from .env. The other three are constants
+# on purpose, and config/system-tools/app.py deliberately reuses the same numbers:
+# anything the chat assistant calls abnormal is then something that has already
+# pushed to ntfy, rather than a second opinion that disagrees with your phone.
+# Keep the two in step, and keep docs/MONITORING.md's table in step with both.
 def resource_alerts() -> dict[str, dict]:
     """The threshold and the minutes over it of each alert, by its name in Beszel."""
-    alerts = {name: {"value": value, "min": RESOURCE_ALERT_MIN} for name, value in RESOURCE_ALERTS.items()}
-    alerts["Temperature"] = {
-        "value": env_number("BESZEL_TEMP_ALERT_VALUE", DEFAULT_TEMP_ALERT_VALUE),
-        "min": int(env_number("BESZEL_TEMP_ALERT_MIN", DEFAULT_TEMP_ALERT_MIN)),
+    return {
+        "Temperature": {
+            "value": env_number("BESZEL_TEMP_ALERT_VALUE", 70),
+            "min": int(env_number("BESZEL_TEMP_ALERT_MIN", 5)),
+        },
+        "CPU": {"value": 90, "min": 5},
+        "Memory": {"value": 90, "min": 5},
+        "Disk": {"value": 85, "min": 5},
     }
-    return alerts
 
 
 def configure_resource_alerts(hub: Hub) -> bool:
@@ -585,16 +584,16 @@ def configure_resource_alerts(hub: Hub) -> bool:
 
     alerts_set = True
     wanted = resource_alerts().items()
-    for user_id, system, (name, threshold) in itertools.product(sorted(admins), systems, wanted):
-        key = {"user": user_id, "system": system["id"], "name": name}
-        alert = existing.get(tuple(key.values()))
+    for user_id, system, (name, threshold) in itertools.product(admins, systems, wanted):
+        alert = existing.get((user_id, system["id"], name))
         if alert and (not overwrite or threshold.items() <= alert.items()):
             continue
         try:
             if alert:
                 hub.send("PATCH", f"/api/collections/alerts/records/{alert['id']}", threshold)
             else:
-                hub.send("POST", "/api/collections/alerts/records", key | threshold)
+                payload = {"user": user_id, "system": system["id"], "name": name, **threshold}
+                hub.send("POST", "/api/collections/alerts/records", payload)
         except CurlError as exc:
             log_error(f"Failed to set the {name} alert of user id={user_id}: {exc}")
             alerts_set = False

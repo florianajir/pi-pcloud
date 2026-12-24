@@ -32,13 +32,11 @@ def main():
     ]
     check(notified and all(notified), f"the hub notifies its admin through ntfy: {notified}")
 
-    wanted = bootstrap.resource_alerts()
-    for user_id in bootstrap.admin_ids(hub):
-        alerts = {
-            alert["name"]: {"value": alert["value"], "min": alert["min"]}
-            for alert in hub.records("alerts", filter=f"user='{user_id}'")
-        }
-        check(alerts == wanted, f"an admin has the threshold alerts: {alerts}, not {wanted}")
+    alerts = {}
+    for alert in hub.records("alerts"):
+        alerts.setdefault(alert["user"], {})[alert["name"]] = {"value": alert["value"], "min": alert["min"]}
+    wanted = dict.fromkeys(bootstrap.admin_ids(hub), bootstrap.resource_alerts())
+    check(alerts and alerts == wanted, f"its admin has the threshold alerts: {alerts}, not {wanted}")
 
     finish()
 
