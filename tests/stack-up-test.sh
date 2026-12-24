@@ -97,7 +97,7 @@ done
 # again. The signal is one variable both read and written.
 for path in "$REPO_DIR"/scripts/*.sh; do
     [ "$(basename "$path")" != lib.sh ] || continue
-    for file in $(grep -oE 'read_env_value_from_file "\$\{?[A-Za-z_]+' "$path" | grep -oE '[A-Za-z_]+$' | sort -u); do
+    for file in $(grep -oE 'read_env_value_from_file "\$\{?[A-Za-z0-9_]+' "$path" | grep -oE '[A-Za-z0-9_]+$' | sort -u); do
         grep -qE "write_(file_atomic|secret_file) \"\\$\{?$file\}?\"" "$path" || continue
         check "$(basename "$path") carries values over from \$$file without refuse_unreadable" \
             grep -qE "refuse_unreadable \"\\$\{?$file\}?\"" "$path"

@@ -392,7 +392,7 @@ write_secret_file() {
 refuse_unreadable() {
     [ -e "$1" ] || return 0
     cat "$1" >/dev/null || {
-        log_error "$1 exists but cannot be read - refusing to replace it"
+        log_error "$1 exists but cannot be read - refusing to replace it: run this as root, or restore the file"
         return 1
     }
 }
