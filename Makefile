@@ -130,6 +130,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/pihole-bootstrap-test.sh
 	@sh tests/prowlarr-bootstrap-test.sh
 	@sh tests/qbittorrent-bootstrap-test.sh
+	@sh tests/open-webui-bootstrap-test.sh
 	@sh tests/changedetection-bootstrap-test.sh
 	@sh tests/forgejo-oidc-bootstrap-test.sh
 	@sh tests/audiobookshelf-bootstrap-test.sh

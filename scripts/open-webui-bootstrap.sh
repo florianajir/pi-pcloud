@@ -13,6 +13,9 @@
 #
 # Restarts open-webui only when something changed; the running process caches the
 # config it loaded at startup.
+#
+# A setting that is refused does not stop the others, and fails the hook at the
+# end: that exit status is what stops a bump that moves these tables in CI.
 set -eu
 
 . "$(dirname "$0")/lib.sh"
@@ -296,33 +299,36 @@ END
 SQL
 }
 
-# 0 changed, 1 nothing to do, 2 the config table could not be read. Idempotent
-# by URL, so a connection deleted on purpose comes back - as /v1 always has.
+# Logs what could not be set up and has main() fail once the other steps have run.
+refused() {
+    log_error "$@"
+    failed=1
+}
+
+# Idempotent by URL, so a connection deleted on purpose comes back - as /v1
+# always has.
 ensure_connection() {
     local url="$1" key="$2" prefix="$3"
 
     case "$(connection_state "$url" "$key")" in
-        absent | current) return 1 ;;
+        absent | current) ;;
         missing)
             log "Registering $url as an Open WebUI connection"
             if add_connection "$url" "$key" "$prefix"; then
-                return 0
+                changed=1
+            else
+                refused "failed to register $url"
             fi
-            log_warn "failed to register $url"
-            return 1
             ;;
         stale)
             log "Stored key for $url does not match the gateway's; correcting it"
             if update_connection_key "$url" "$key"; then
-                return 0
+                changed=1
+            else
+                refused "failed to correct the key for $url"
             fi
-            log_warn "failed to correct the key for $url"
-            return 1
             ;;
-        *)
-            log_warn "could not read Open WebUI config table; skipping"
-            return 2
-            ;;
+        *) refused "could not read Open WebUI's connection to $url" ;;
     esac
 }
 
@@ -454,7 +460,8 @@ mark_seeded() {
 }
 
 # Every write to the model row is guarded by `WHERE EXISTS (... role = 'admin')`,
-# and on a fresh install nobody has signed in yet - see main().
+# and on a fresh install nobody has signed in yet - see main(). Prints t or f, or
+# nothing when it could not be asked.
 admin_present() {
     psql_owui -tAc "SELECT EXISTS (SELECT 1 FROM \"user\" WHERE role = 'admin');" 2>/dev/null \
         | tr -d '[:space:]'
@@ -469,10 +476,8 @@ SQL
 }
 
 # Whether <marker> does not hold <version>, from what read_markers returned.
-# False when that read failed (MARKERS unset), which seeds nothing.
 # Usage: marker_missing <marker> <version>
 marker_missing() {
-    [ -n "${MARKERS+x}" ] || return 1
     ! printf '%s\n' "$MARKERS" | grep -qxF "$1 $2"
 }
 
@@ -697,33 +702,59 @@ SQL
 
 restart_open_webui() {
     log "Restarting open-webui to pick up the new configuration"
-    compose restart open-webui >/dev/null 2>&1 || log_warn "could not restart open-webui"
+    compose restart open-webui >/dev/null 2>&1 ||
+        refused "could not restart open-webui; it has not loaded its new configuration"
     wait_for_health_warning pi-open-webui 90 2 || true
+}
+
+# The settings that need an admin account to exist - see main().
+seed_model_settings() {
+    if marker_missing "$TOOLS_MARKER" "$TOOLS_VERSION"; then
+        log "Registering the system-status tool server and attaching it to $LLAMA_MODEL"
+        if register_tool_server && attach_tool_server && mark_seeded "$TOOLS_MARKER" "$TOOLS_VERSION"; then
+            changed=1
+        else
+            refused "failed to register the system-status tool server"
+        fi
+    fi
+
+    if marker_missing "$ACCESS_MARKER" "$ACCESS_VERSION"; then
+        log "Granting Open WebUI access to every SSO user (no admin approval)"
+        if apply_open_access; then
+            changed=1
+        else
+            refused "failed to open Open WebUI access to every SSO user"
+        fi
+    fi
+
+    if marker_missing "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
+        log "Seeding the new-chat suggestions that exercise the status tool"
+        if apply_prompt_suggestions && mark_seeded "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
+            changed=1
+        else
+            refused "failed to seed the Open WebUI prompt suggestions"
+        fi
+    fi
 }
 
 main() {
     changed=0
+    failed=0
 
-    if ! container_is_running "pi-postgres"; then
-        log "postgres is not running; skipping Open WebUI bootstrap"
+    if ! container_is_running "pi-postgres" || ! container_is_running "pi-open-webui"; then
+        log "postgres or open-webui is not running; skipping Open WebUI bootstrap"
         return 0
     fi
 
     wait_for_health_warning pi-open-webui 60 2 || true
 
+    MARKERS="$(read_markers)" || die "could not read Open WebUI's config table; none of its settings were checked"
+
     _key="$(read_api_key "$GATEWAY_KEY_FILE")" || _key=""
     if [ -z "$_key" ]; then
-        log_warn "no readable agentgateway LLM API key; leaving the connections alone"
+        refused "no readable agentgateway LLM API key; leaving the connections alone"
     else
-        ensure_connection "$GATEWAY_URL" "$_key" "" || _rc=$?
-        _rc="${_rc:-0}"
-        if [ "$_rc" -eq 2 ]; then
-            return 0
-        fi
-        if [ "$_rc" -eq 0 ]; then
-            changed=1
-        fi
-        unset _rc
+        ensure_connection "$GATEWAY_URL" "$_key" ""
 
         # The gateway key, not AGENT_API_KEY: Open WebUI runs inside the stack,
         # and the route accepts either. Storing the external-client key here
@@ -734,22 +765,15 @@ main() {
         # hardcoded list the route exists to avoid, so OpenRouter's catalogue
         # arrives whole. Filter in Admin Settings; this leaves what is set there
         # alone.
-        ensure_connection "$OPENROUTER_URL" "$_key" "openrouter" || _rc=$?
-        _rc="${_rc:-0}"
-        if [ "$_rc" -eq 0 ]; then
-            changed=1
-        fi
-        unset _rc
+        ensure_connection "$OPENROUTER_URL" "$_key" "openrouter"
     fi
-
-    MARKERS="$(read_markers 2>/dev/null)" || unset MARKERS
 
     if marker_missing "$DEFAULTS_MARKER" "$DEFAULTS_VERSION"; then
         log "Seeding low-latency defaults (title/tags/follow-up generation off)"
         if apply_task_defaults; then
             changed=1
         else
-            log_warn "failed to seed Open WebUI defaults"
+            refused "failed to seed Open WebUI defaults"
         fi
     fi
 
@@ -758,7 +782,7 @@ main() {
         if apply_locale_default; then
             changed=1
         else
-            log_warn "failed to seed the Open WebUI default language"
+            refused "failed to seed the Open WebUI default language"
         fi
     fi
 
@@ -767,7 +791,7 @@ main() {
         if drop_stale_ollama_model && mark_seeded "$STALE_MODEL_MARKER" "$STALE_MODEL_VERSION"; then
             changed=1
         else
-            log_warn "failed to remove the stale $STALE_MODEL_ID model row"
+            refused "failed to remove the stale $STALE_MODEL_ID model row"
         fi
     fi
 
@@ -776,7 +800,7 @@ main() {
         if apply_tts_defaults; then
             changed=1
         else
-            log_warn "failed to seed Open WebUI text-to-speech settings"
+            refused "failed to seed Open WebUI text-to-speech settings"
         fi
     fi
 
@@ -785,7 +809,7 @@ main() {
         if apply_stt_defaults; then
             changed=1
         else
-            log_warn "failed to seed Open WebUI speech-to-text settings"
+            refused "failed to seed Open WebUI speech-to-text settings"
         fi
     fi
 
@@ -794,7 +818,7 @@ main() {
         if apply_web_search_defaults; then
             changed=1
         else
-            log_warn "failed to seed Open WebUI web search settings"
+            refused "failed to seed Open WebUI web search settings"
         fi
     fi
 
@@ -803,50 +827,22 @@ main() {
         if apply_global_model_metadata && mark_seeded "$GLOBAL_META_MARKER" "$GLOBAL_META_VERSION"; then
             changed=1
         else
-            log_warn "failed to seed the global model metadata"
+            refused "failed to seed the global model metadata"
         fi
     fi
 
-    # Everything below writes the model's workspace row or grants access to it,
+    # seed_model_settings writes the model's workspace row or grants access to it,
     # and every one of those statements is guarded by `WHERE EXISTS (... role =
     # 'admin')` - so before the first SSO login they would write nothing, exit 0,
     # and be marked as seeded forever.
-    if [ "$(admin_present)" != "t" ]; then
-        log "no Open WebUI account yet; leaving the rest to the next run"
-        [ "$changed" = "1" ] || return 0
-        restart_open_webui
-        return 0
-    fi
+    case "$(admin_present)" in
+        t) seed_model_settings ;;
+        f) log "no Open WebUI account yet; leaving the rest to the next run" ;;
+        *) refused "could not read Open WebUI's accounts; leaving the settings of its model alone" ;;
+    esac
 
-    if marker_missing "$TOOLS_MARKER" "$TOOLS_VERSION"; then
-        log "Registering the system-status tool server and attaching it to $LLAMA_MODEL"
-        if register_tool_server && attach_tool_server && mark_seeded "$TOOLS_MARKER" "$TOOLS_VERSION"; then
-            changed=1
-        else
-            log_warn "failed to register the system-status tool server"
-        fi
-    fi
-
-    if marker_missing "$ACCESS_MARKER" "$ACCESS_VERSION"; then
-        log "Granting Open WebUI access to every SSO user (no admin approval)"
-        if apply_open_access; then
-            changed=1
-        else
-            log_warn "failed to open Open WebUI access to every SSO user"
-        fi
-    fi
-
-    if marker_missing "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
-        log "Seeding the new-chat suggestions that exercise the status tool"
-        if apply_prompt_suggestions && mark_seeded "$SUGGESTIONS_MARKER" "$SUGGESTIONS_VERSION"; then
-            changed=1
-        else
-            log_warn "failed to seed the Open WebUI prompt suggestions"
-        fi
-    fi
-
-    [ "$changed" = "1" ] || return 0
-    restart_open_webui
+    [ "$changed" -eq 0 ] || restart_open_webui
+    return "$failed"
 }
 
 main "$@"
