@@ -18,7 +18,7 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `make update` updates
 |---------|--------------|
 | `make preflight` | Validate `.env`, then check that Docker answers, which cgroup version runs, that memory limits are enforced and that the kernel has IPv6 |
 | `make install` | `check-env`, `install-system`, then start the stack under systemd; `SKIP_START=1` skips the start |
-| `make install-system` | `check-env`, then re-apply only the host files: sysctl and journald drop-ins, swap size, kernel command line, `/etc/hosts`, systemd units and timers, the `pi-pcloud` command and its completions |
+| `make install-system` | `check-env`, then re-apply only the host files: sysctl, kernel module and journald drop-ins, swap size, kernel command line, `/etc/hosts`, systemd units and timers, the `pi-pcloud` command and its completions |
 | `make start` / `make stop` / `make restart` | Start the systemd unit / `docker compose down` and stop the unit / both, a full restart |
 | `make update [ref=main]` | Move to the latest release, or to `main`'s tip with `ref=main`; pull the images, rebuild, re-apply the host files, apply in place — [below](#what-make-update-does) |
 | `make update-images` | The same on the current commit, without the host files or the watcher restart: pull, rebuild, recreate the containers whose image moved |

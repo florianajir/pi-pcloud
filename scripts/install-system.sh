@@ -1,10 +1,10 @@
 #!/bin/sh
-# Everything this repository installs outside itself: sysctl, journald, swap,
-# the kernel command line, the /etc/hosts record, the systemd units (rendered
-# with this checkout's path) and the pi-pcloud command. `make install` runs it, and
-# `make update` again after every pull: these are copies, so a unit or a
-# completion changed upstream would otherwise sit stale on the host until the
-# next install. Every step is idempotent.
+# Everything this repository installs outside itself: sysctl, kernel modules,
+# journald, swap, the kernel command line, the /etc/hosts record, the systemd
+# units (rendered with this checkout's path) and the pi-pcloud command.
+# `make install` runs it, and `make update` again after every pull: these are
+# copies, so a unit or a completion changed upstream would otherwise sit stale
+# on the host until the next install. Every step is idempotent.
 #
 # `install-system.sh --remove` takes all of it back out, for `make uninstall`,
 # from the same lists - so nothing installed here can be forgotten there.
@@ -32,34 +32,51 @@ BIN_LINK=/usr/local/bin/pi-pcloud
 BASH_COMPLETION=/usr/share/bash-completion/completions/pi-pcloud
 ZSH_COMPLETION=/usr/share/zsh/vendor-completions/_pi-pcloud
 SYSCTL_DROP_IN=/etc/sysctl.d/99-pi-pcloud.conf
+MODULES_DROP_IN=/etc/modules-load.d/pi-pcloud.conf
 JOURNALD_DROP_IN=/etc/systemd/journald.conf.d/pi-pcloud.conf
 HOSTS_BEGIN='# pi-pcloud local overrides'
 HOSTS_END='# end pi-pcloud local overrides'
 
-# By path, not by name: sysctl lives in /usr/sbin, which a root shell entered
-# with `su` (no dash) does not have on its PATH - and $SUDO is empty there, so
-# sudo's secure_path does not cover it either.
-sysctl_command() {
+# By path, not by name: sysctl and modprobe live in /usr/sbin, which a root shell
+# entered with `su` (no dash) does not have on its PATH - and $SUDO is empty
+# there, so sudo's secure_path does not cover it either.
+sbin_command() {
     local candidate=""
-    for candidate in /usr/sbin/sysctl /sbin/sysctl; do
+    for candidate in "/usr/sbin/$1" "/sbin/$1"; do
         if [ -x "$candidate" ]; then
             printf '%s' "$candidate"
             return 0
         fi
     done
-    printf 'sysctl'
+    printf '%s' "$1"
 }
 
 apply_sysctl() {
     echo "🧰 Applying host sysctl settings..."
     $SUDO cp "$PROJECT_DIR/config/sysctl.d/pi-pcloud.conf" "$SYSCTL_DROP_IN"
-    $SUDO "$(sysctl_command)" --system >/dev/null
+    $SUDO "$(sbin_command sysctl)" --system >/dev/null
 }
 
 remove_sysctl() {
     echo "🧰 Removing host sysctl settings..."
     $SUDO rm -f "$SYSCTL_DROP_IN"
-    $SUDO "$(sysctl_command)" --system >/dev/null
+    $SUDO "$(sbin_command sysctl)" --system >/dev/null
+}
+
+# Loaded here too, so that no reboot is needed. A module this kernel lacks, or
+# whose files a kernel upgrade has just replaced, is not a failed install.
+apply_kernel_modules() {
+    local source="$PROJECT_DIR/config/modules-load.d/pi-pcloud.conf"
+    echo "🧩 Loading host kernel modules..."
+    $SUDO install -D -m 644 -o root -g root "$source" "$MODULES_DROP_IN"
+    # shellcheck disable=SC2046 # deliberate word splitting, one module per word
+    $SUDO "$(sbin_command modprobe)" -a $(grep -v '^#' "$source") ||
+        echo "  ⚠ not all loaded: reboot if the kernel was just upgraded"
+}
+
+remove_kernel_modules() {
+    echo "🧩 Removing the host kernel module list..."
+    $SUDO rm -f "$MODULES_DROP_IN"
 }
 
 # journald reads its configuration only when it starts, so it is restarted -
@@ -192,6 +209,7 @@ remove_command() {
 install_all() {
     echo "📦 Installing system files..."
     apply_sysctl
+    apply_kernel_modules
     apply_journald
     apply_boot_settings
     add_hosts_override
@@ -207,6 +225,7 @@ remove_all() {
     remove_command
     remove_hosts_override
     remove_sysctl
+    remove_kernel_modules
     remove_journald
     restore_boot_settings
 }

@@ -69,8 +69,8 @@ confirm() {
     echo "     $databases"
     echo "   - In $root, with any database dump in them:" $STATE_PATHS
     echo "   - In ./config:" $GENERATED_CONFIGS
-    echo "   - On the host: the systemd units, sysctl and journald drop-ins, swap and kernel"
-    echo "     settings, /etc/hosts record and pi-pcloud command"
+    echo "   - On the host: the systemd units, sysctl, kernel module and journald drop-ins,"
+    echo "     swap and kernel settings, /etc/hosts record and pi-pcloud command"
     echo "Kept: .env, the media libraries ($MEDIA_DIRS) and the rest of $root."
     echo
     echo "⚠️  WARNING: the password vault, the chat and other data people entered go for"

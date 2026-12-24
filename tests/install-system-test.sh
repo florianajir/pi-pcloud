@@ -82,7 +82,7 @@ mkdir -p "$APP/scripts" "$APP/config/postgres"
 cp "$REPO_DIR/scripts/install-system.sh" "$REPO_DIR/scripts/uninstall.sh" \
     "$REPO_DIR/scripts/lib.sh" "$APP/scripts/"
 cp -R "$REPO_DIR/config/systemd" "$REPO_DIR/config/sysctl.d" "$REPO_DIR/config/journald" \
-    "$REPO_DIR/config/completion" "$APP/config/"
+    "$REPO_DIR/config/completion" "$REPO_DIR/config/modules-load.d" "$APP/config/"
 sed 's/^SERVICES="/&newservice /' "$REPO_DIR/config/postgres/init-databases.sh" \
     >"$APP/config/postgres/init-databases.sh"
 for stub in configure-swap.sh configure-kernel-params.sh; do
@@ -140,7 +140,16 @@ contains "the command links into the checkout" "$(cat "$CALLS")" \
 contains "swap is sized" "$(cat "$CALLS")" "configure-swap.sh "
 contains "the journald drop-in is installed" "$(cat "$INSTALLED")" \
     "/etc/systemd/journald.conf.d/pi-pcloud.conf"
+contains "the kernel modules are listed for the next boot" "$(cat "$INSTALLED")" \
+    "/etc/modules-load.d/pi-pcloud.conf"
+contains "  and loaded now" "$(cat "$CALLS")" \
+    "modprobe -a iptable_filter iptable_nat ip6table_filter ip6table_nat"
 contains "the timers start now, not at the next boot" "$(cat "$CALLS")" "systemctl enable --now nextcloud-cron.timer"
+
+reset_records
+run FAIL_SUDO=modprobe sh "$APP/scripts/install-system.sh"
+ok "a kernel without one of the modules does not stop the install" "$rc" 0
+contains "  which says so" "$out" "not all loaded"
 
 # --- remove -----------------------------------------------------------------------
 

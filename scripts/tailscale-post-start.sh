@@ -1,13 +1,12 @@
 #!/bin/sh
-# Mirror the IPv6 half of Tailscale's exit-node firewall, which tailscaled never
-# installed here: it advertises ::/0 and carries ts-input/ts-forward/
-# ts-postrouting in iptables, but ip6tables holds none of them, so a client's
-# IPv6 leaves the uplink with its fd7a:115c:a1e0::/48 source and dies upstream.
-# Background and how to check it: docs/TAILSCALE.md.
+# Add what tailscaled leaves out of the IPv6 half of its firewall: the DROPs of a
+# tailnet source that did not come from tailscale0, in ts-input and ts-forward
+# (the TODOs of addBase6 in its util/linuxfw/iptables_runner.go), and the three
+# chains whole when it found no IPv6 table as it started. Background and how to
+# check it: docs/TAILSCALE.md.
 #
-# The mirror is a hardcoded copy of the v4 rules, so a tailscaled that starts
-# managing v6 itself gets overwritten rather than left alone. tests/tailnet.py
-# compares the two in CI, so a bump that changes the v4 rules fails there.
+# The rules are a hardcoded copy of the v4 ones and replace tailscaled's own v6
+# chains; tests/tailnet.py compares the two families in CI.
 #
 # Host-only, never mounted into a container, so sourcing lib.sh is fine here.
 
