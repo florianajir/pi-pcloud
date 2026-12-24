@@ -80,7 +80,7 @@ export PATH
 APP="$WORK/app"
 mkdir -p "$APP/scripts" "$APP/config/postgres"
 cp "$REPO_DIR/scripts/install-system.sh" "$REPO_DIR/scripts/uninstall.sh" \
-    "$REPO_DIR/scripts/lib.sh" "$APP/scripts/"
+    "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/run-if-enabled.sh" "$APP/scripts/"
 cp -R "$REPO_DIR/config/systemd" "$REPO_DIR/config/sysctl.d" "$REPO_DIR/config/journald" \
     "$REPO_DIR/config/completion" "$APP/config/"
 sed 's/^SERVICES="/&newservice /' "$REPO_DIR/config/postgres/init-databases.sh" \
@@ -249,6 +249,27 @@ ok ".env stays" "$([ -f "$APP/.env" ] && echo kept)" kept
 mkdir -p "$WORK/elsewhere/data/nextcloud"
 uninstall yes "$WORK/elsewhere"
 lacks "an exported PROJECT_DIR is ignored" "$(cat "$REMOVED")" "$WORK/elsewhere"
+
+# --- uninstall: the assistant's accounts ---------------------------------------------------
+
+# What goes from the assistant's directory; a leading space if all of it does.
+assistant_removed() {
+    sed -n "s|^$APP/\./data/openclaw/*||p" "$REMOVED" | sort | tr '\n' ' '
+}
+
+uninstall yes
+ok "with the chat disabled, what describes its volume stays" \
+    "$(assistant_removed)" "forgejo-provisioned secrets "
+
+printf 'COMPOSE_PROFILES=kavita,openclaw\n' >>"$APP/.env"
+uninstall yes
+ok "the credentials and markers of the assistant's accounts go, and nothing else of its own" \
+    "$(assistant_removed)" "family-room.json forgejo-provisioned matrix-account secrets "
+unknown=""
+for marker in family-room.json forgejo-provisioned matrix-account; do
+    grep -qF "\"$marker\"" "$REPO_DIR"/scripts/openclaw-*.py || unknown="$unknown $marker"
+done
+ok "  under the names its hooks give them" "$unknown" ""
 
 # --- uninstall: a data root outside the checkout ------------------------------------------
 
