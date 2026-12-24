@@ -92,7 +92,7 @@ docker exec pi-postgres psql -U postgres -Atc \
   "SELECT rolsuper FROM pg_roles WHERE rolname = 'immich';"   # must be f
 ```
 
-`t` means the hook did not run (check `make logs`). The fix is `ALTER ROLE immich WITH NOSUPERUSER;` as `postgres`.
+`t` means the hook did not run or was refused: `journalctl -u pi-pcloud.service` shows an error naming what it could not repair. The fix is `ALTER ROLE immich WITH NOSUPERUSER;` as `postgres`.
 
 The new cluster also gives the superuser `POSTGRES_PASSWORD` as a password, which the same hook removes ([why](SECURITY.md#the-shared-postgresql)). This must read `t`, and the fix is `ALTER ROLE postgres WITH PASSWORD NULL;`:
 
