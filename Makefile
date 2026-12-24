@@ -153,6 +153,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/kept-files-test.py
 	@python3 tests/kapowarr-bootstrap-test.py
 	@python3 tests/lidarr-bootstrap-test.py
+	@python3 tests/trackhop-bootstrap-test.py
 	@python3 tests/lldap-bootstrap-test.py
 	@python3 tests/beszel-agent-bootstrap-test.py
 	@python3 tests/trilium-bootstrap-test.py
