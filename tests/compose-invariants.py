@@ -13,6 +13,7 @@ literal, and pipes straight into this script so the raw render never lands in
 a shell variable.
 """
 
+import difflib
 import fnmatch
 import importlib.util
 import json
@@ -264,9 +265,9 @@ def project(service):
     field carrying a credential is safe here by default. healthcheck collapses
     to whether it names a test, the one thing ever asked about: a block that
     only sets timers runs the image's probe, if the image has one. Labels keep
-    the traefik keys only - homepage's carry widget API keys. `deploy` keeps its
-    key names and not their values, so a finding can say which subsection is
-    there without echoing anything from it.
+    the traefik keys and a homepage tile's text only - homepage's other labels
+    carry widget API keys. `deploy` keeps its key names and not their values, so
+    a finding can say which subsection is there without echoing anything from it.
     """
     healthcheck = service.get("healthcheck") or {}
     probed = bool(healthcheck) and not healthcheck.get("disable")
@@ -783,55 +784,39 @@ def homepage_secret_vars(service):
     return names
 
 
-def nested_groups(text):
-    """The keys of an indented YAML block that hold other keys or list entries,
-    each as its path from the top, in file order: `layout:` in Homepage's
-    settings.yaml and the whole of its services.yaml, whose nesting must agree."""
-    paths, stack = [], []
-    for line in text.splitlines():
-        match = re.fullmatch(r"( *)(?:- )?([^:#]+):(?: \[\])?", line)
-        if not match:
-            continue
-        indent = len(match.group(1))
-        while stack and stack[-1][0] >= indent:
-            stack.pop()
-        stack.append((indent, match.group(2)))
-        paths.append(tuple(name for _, name in stack))
-    return paths
-
-
 def disabled_tile_gaps(repo_dir, services):
-    """config/homepage/services.yaml against the labels and the layout it repeats.
+    """config/homepage/services.yaml against what the labels and the layout make it.
 
-    Homepage nests and orders the groups by that file before settings.yaml, so
-    one that is missing or misplaced there moves on the dashboard, for the
-    enabled services too.
+    Homepage nests and orders the groups by that file before settings.yaml, so a
+    misplaced one moves the enabled services too.
     """
-    source = Path(repo_dir, "config/homepage/services.yaml").read_text()
-    layout = nested_groups(Path(repo_dir, "config/homepage/settings.yaml").read_text().partition("\nlayout:\n")[2])
-    # A top-level group with none inside holds bookmarks, not services.
-    parents = {path[0] for path in layout if len(path) > 1}
-    layout = [path for path in layout if path[0] in parents]
-    if nested_groups(source) != layout:
-        yield "services.yaml does not list the groups of settings.yaml's layout, in its order"
-
-    expected = set()
+    tiles = {}
     for service in services.values():
         tile = service["homepage_tile"]
         if service["profiles"] and tile["name"]:
-            expected.add((tile["group"], f"- {tile['name']} (disabled): {{icon: {tile['icon']}, "
-                          f"description: {json.dumps(tile['description'], ensure_ascii=False)}, "
-                          f"server: my-docker, container: {service['container_name']}}}"))
-    found, group = set(), None
-    for line in source.splitlines():
-        if match := re.fullmatch(r" *- ([^:#]+):(?: \[\])?", line):
-            group = match.group(1)
-        elif line.lstrip().startswith("- "):
-            found.add((group, line.strip()))
-    for name, line in sorted(expected - found):
-        yield f"services.yaml lacks, under {name}: {line}"
-    for name, line in sorted(found - expected):
-        yield f"services.yaml has, under {name}, a tile that matches no optional service: {line}"
+            tiles.setdefault(tile["group"], []).append(
+                f"- {tile['name']} (disabled): {{icon: {tile['icon']}, "
+                f"description: {json.dumps(tile['description'], ensure_ascii=False)}, "
+                f"server: my-docker, container: {service['container_name']}}}")
+
+    layout = Path(repo_dir, "config/homepage/settings.yaml").read_text().partition("\nlayout:\n")[2]
+    groups = [(len(indent) // 2 - 1, name) for indent, name in re.findall(r"^( +)([^:#\n]+):$", layout, re.M)]
+    expected = []
+    for (depth, name), (next_depth, _) in zip(groups, [*groups[1:], (0, "")], strict=True):
+        # A top-level group with none inside holds bookmarks, not services.
+        if depth == next_depth == 0:
+            continue
+        entries = sorted(tiles.pop(name, []), key=str.casefold)
+        expected.append(f"{'    ' * depth}- {name}:{'' if entries or next_depth > depth else ' []'}")
+        expected += [f"{'    ' * (depth + 1)}{entry}" for entry in entries]
+    for name in sorted(tiles):
+        yield f"settings.yaml's layout has no group {name}"
+
+    source = Path(repo_dir, "config/homepage/services.yaml").read_text().splitlines()
+    actual = [line for line in source if not line.startswith(("#", "---"))]
+    for line in difflib.ndiff(actual, expected):
+        if line[0] in "+-":
+            yield f"services.yaml: {line}"
 
 
 def recreate_exceptions(repo_dir):
@@ -1512,16 +1497,14 @@ def main():
         if keys and missing:
             report("DASHBOARD", f"{name} has homepage.* labels but no {' or '.join(missing)}")
 
-    if "homepage" in services:
-        for message in disabled_tile_gaps(repo_dir, services):
-            report("TILE", message)
-
     # Homepage reads each of these files on every render, so one that no run
     # creates is an ENOENT thrown out of the dashboard page - which is what an
     # optional service that has never started leaves behind.
     placeholders = widget_secret_files(repo_dir)
     homepage = services.get("homepage")
     if homepage is not None:
+        for message in disabled_tile_gaps(repo_dir, services):
+            report("TILE", message)
         referenced = homepage_secret_vars(config["services"]["homepage"])
         if placeholders is None:
             report("WIDGET", "could not read WIDGET_SECRET_FILES from scripts/homepage-pre-start.sh")

@@ -1,5 +1,5 @@
-/* The "(disabled)" tiles of services.yaml. Homepage calls a container it cannot find "not found";
-   a service that fails still has one, and keeps its own tile. */
+/* The "(disabled)" tiles of services.yaml. A failing service still has a container, so it is never "not found".
+   That class is Homepage's label, translated: a `language:` in settings.yaml changes it. */
 .service[data-name$="(disabled)"] {
   display: none;
 }

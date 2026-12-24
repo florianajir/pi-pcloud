@@ -455,7 +455,9 @@ GATE digarr-bootstrap.py asks whether lidarr is enabled: digarr's pi-pcloud.reco
 GATE trilium-bootstrap.sh asks whether immich-server's container runs without asking whether immich-server is enabled
 GATE openclaw-bootstrap.py asks whether immich-server's container runs without asking whether immich-server is enabled"
 
-# TILE compares three files, so it takes a tree with a small dashboard.
+# TILE compares three files, so it takes a tree with a small dashboard: groups in
+# another order than the layout's, a tile that differs from the labels, one that
+# is missing, and a service whose group the layout does not have.
 dashboard="$(fixture_tree)"
 mkdir -p "$dashboard/config/homepage"
 cat >"$dashboard/config/homepage/settings.yaml" <<'EOF'
@@ -469,35 +471,29 @@ layout:
   Bookmarks:
     tab: Bookmarks
 EOF
-# Reads the tree's services.yaml on stdin.
-tile_findings() {
-    cat >"$dashboard/config/homepage/services.yaml"
-    printf '%s' '{"services": {
-      "homepage": {"image": "x:1", "labels": {"homepage.group": "Files", "homepage.name": "Core"}},
-      "cloud": {"image": "x:1", "container_name": "pi-cloud", "profiles": ["cloud"], "labels": {
-        "homepage.group": "Files", "homepage.name": "Cloud", "homepage.icon": "c.png", "homepage.description": "New"}},
-      "reader": {"image": "x:1", "container_name": "pi-reader", "profiles": ["reader"], "labels": {
-        "homepage.group": "Books", "homepage.name": "Reader", "homepage.icon": "r.png", "homepage.description": "A, b"}}}}' \
-        | python3 "$TESTS_DIR/compose-invariants.py" "$dashboard" | grep '^TILE ' || true
-}
-ok "a disabled tile that is missing, or differs from the labels, is reported with the line to write" "$(tile_findings <<'EOF'
+cat >"$dashboard/config/homepage/services.yaml" <<'EOF'
 - Apps:
+    - Books: []
     - Files:
         - Cloud (disabled): {icon: c.png, description: "Old", server: my-docker, container: pi-cloud}
-    - Books: []
 EOF
-)" 'TILE services.yaml lacks, under Books: - Reader (disabled): {icon: r.png, description: "A, b", server: my-docker, container: pi-reader}
-TILE services.yaml lacks, under Files: - Cloud (disabled): {icon: c.png, description: "New", server: my-docker, container: pi-cloud}
-TILE services.yaml has, under Files, a tile that matches no optional service: - Cloud (disabled): {icon: c.png, description: "Old", server: my-docker, container: pi-cloud}'
-ok "groups in another order than the layout's are reported" "$(tile_findings <<'EOF'
-- Apps:
-    - Books:
-        - Reader (disabled): {icon: r.png, description: "A, b", server: my-docker, container: pi-reader}
-    - Files:
-        - Cloud (disabled): {icon: c.png, description: "New", server: my-docker, container: pi-cloud}
-EOF
-)" "TILE services.yaml does not list the groups of settings.yaml's layout, in its order"
+tile_out="$(printf '%s' '{"services": {
+  "homepage": {"image": "x:1", "labels": {"homepage.group": "Files", "homepage.name": "Core"}},
+  "cloud": {"image": "x:1", "container_name": "pi-cloud", "profiles": ["cloud"], "labels": {
+    "homepage.group": "Files", "homepage.name": "Cloud", "homepage.icon": "c.png", "homepage.description": "New"}},
+  "lost": {"image": "x:1", "container_name": "pi-lost", "profiles": ["lost"], "labels": {
+    "homepage.group": "Nowhere", "homepage.name": "Lost", "homepage.icon": "l.png", "homepage.description": "x"}},
+  "reader": {"image": "x:1", "container_name": "pi-reader", "profiles": ["reader"], "labels": {
+    "homepage.group": "Books", "homepage.name": "Reader", "homepage.icon": "r.png", "homepage.description": "A, b"}}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$dashboard" | grep '^TILE ' || true)"
 rm -rf "$dashboard"
+ok "a disabled tile or group that differs from the labels or the layout is reported, with the line to write" \
+    "$tile_out" "TILE settings.yaml's layout has no group Nowhere
+TILE services.yaml: -     - Books: []
+TILE services.yaml: -         - Cloud (disabled): {icon: c.png, description: \"Old\", server: my-docker, container: pi-cloud}
+TILE services.yaml: +         - Cloud (disabled): {icon: c.png, description: \"New\", server: my-docker, container: pi-cloud}
+TILE services.yaml: +     - Books:
+TILE services.yaml: +         - Reader (disabled): {icon: r.png, description: \"A, b\", server: my-docker, container: pi-reader}"
 
 # PIN reads scripts/, so it takes a tree holding one hook with a copied pin and
 # a usage comment naming the same image, which must not count.

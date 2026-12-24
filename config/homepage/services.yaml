@@ -1,16 +1,7 @@
 ---
-# What Homepage shows of a disabled service: an optional service's own tile comes
-# from its container's labels, and goes with it. custom.css shows these only while
-# the container does not exist.
-#
-# - The groups are those of settings.yaml's layout, empty ones included: Homepage
-#   takes their nesting and order from here first.
-# - The names end in "(disabled)" because Homepage looks a widget up here, by group
-#   and name, before it reads the labels: a tile named as the real one breaks its
-#   widget.
-#
-# tests/compose-invariants.py (TILE) compares both with the labels and the layout, and
-# prints the line to add.
+# The greyed tiles of the optional services: custom.css shows one only while its container does not exist.
+# Homepage takes the groups' nesting and order from here before settings.yaml, hence the empty ones. It also
+# looks a widget up here by name before the labels, hence the "(disabled)": the same name would break it.
 # yamllint disable rule:line-length
 - Services:
     - AI & Automation:
