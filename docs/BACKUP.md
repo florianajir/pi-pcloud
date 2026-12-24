@@ -205,6 +205,20 @@ with neither that credential nor a login in `config.json`, it refuses to start. 
 Whoever holds the S3 key can delete every snapshot unless the key is restricted or the
 bucket versioned — see [Configuration](CONFIGURATION.md#backrest-restic-backups).
 
+## Before an uninstall
+
+`make uninstall` deletes the databases, most named volumes and a few directories. With the
+S3 credentials set, take a last snapshot of what they hold:
+
+1. Run `sudo systemctl start tuwunel-backup.service`. The snapshot takes the chat from the
+   last backup Tuwunel made, which otherwise dates from 03:45.
+2. Run the `s3-backup` plan from Backrest's UI, and check that it succeeded.
+3. Copy `<DATA_LOCATION>/n8n`, the directory n8n's workflows see as `/files`, if it holds
+   anything: no plan takes it.
+
+To put it back on the same host, follow the restore below from step 4, and copy only the
+directories the uninstall deleted.
+
 ## Restoring on new hardware
 
 Rehearse this on spare hardware before you need it: a backup you have never restored is

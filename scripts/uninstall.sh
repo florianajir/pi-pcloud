@@ -1,7 +1,8 @@
 #!/bin/sh
 # `make uninstall`: remove the stack, its state and everything it installed on
-# the host, after an explicit "yes". The media libraries and .env are kept:
-# nothing a person put into the stack is deleted by it.
+# the host, after an explicit "yes". What people entered in the services goes
+# with the databases and the volumes; .env, the media libraries and the rest of
+# DATA_LOCATION are kept.
 #
 # Host-only, never mounted into a container, so sourcing lib.sh is fine here.
 
@@ -40,23 +41,37 @@ removable_root() {
 # root while the Postgres cluster, which follows it too, is gone.
 DATA_ROOT="$(removable_root "$(resolve_data_location_path)")" || DATA_ROOT=""
 
+# Another disk when POSTGRES_DATA_LOCATION names one. Resolved through lib.sh so
+# this cannot drift from what compose/compose-core.yaml mounts.
+POSTGRES_ROOT="$(removable_root "$(resolve_postgres_data_location_path)")" || POSTGRES_ROOT=""
+
+# The warning comes last, against the question: a terminal scrolls the rest away.
 confirm() {
-    local dir="" file="" root="${DATA_ROOT:-<DATA_LOCATION>}"
+    local databases="" root="${DATA_ROOT:-<DATA_LOCATION>}" cluster=""
+    databases="$(postgres_backed_services)"
+    [ -n "$databases" ] || die "could not read SERVICES from config/postgres/init-databases.sh"
+    cluster="$root/postgres*"
+    [ "$POSTGRES_ROOT" = "$DATA_ROOT" ] ||
+        cluster="$cluster and ${POSTGRES_ROOT:-<POSTGRES_DATA_LOCATION>}/postgres*"
     echo "🗑️  Uninstalling pi-pcloud..."
     echo
-    echo "⚠️  WARNING: This will remove:"
-    echo "   - Docker volumes (pi-hole, headscale, etc.)"
-    for dir in $STATE_DIRS; do
-        echo "   - State dir: $root/$dir"
-    done
-    echo "   - State dirs: $root/postgres*"
-    echo "   - The Postgres cluster, wherever POSTGRES_DATA_LOCATION puts it"
-    for file in $GENERATED_CONFIGS; do
-        echo "   - Generated config: ./config/$file"
-    done
-    echo "   - The systemd units, sysctl and journald drop-ins, /etc/hosts record and pi-pcloud command"
+    echo "This removes:"
+    echo "   - The containers, the Docker volumes of the enabled services, and every"
+    echo "     volume Backrest backs up, even one whose service is disabled"
+    echo "   - The Postgres cluster, $cluster, with every database:"
+    echo "     $databases"
+    echo "   - In $root, with any database dump in them:" $STATE_DIRS
+    echo "   - In ./config:" $GENERATED_CONFIGS
+    echo "   - On the host: the systemd units, sysctl and journald drop-ins, swap and kernel"
+    echo "     settings, /etc/hosts record and pi-pcloud command"
+    echo "Kept: .env, the media libraries ($MEDIA_DIRS) and the rest of $root."
     echo
-    echo "   Kept: .env and the media libraries ($MEDIA_DIRS under $root)."
+    echo "⚠️  WARNING: the password vault, the chat and other data people entered go for"
+    echo "   good: accounts, calendars, contacts, photo albums, the documents' index and"
+    echo "   tags, feeds, issues, AI conversations, the assistant's memory, n8n's"
+    echo "   workflows and files, Kavita's reading progress."
+    echo "   To keep any of it, export it or back it up first: docs/BACKUP.md, \"Before an"
+    echo "   uninstall\". Without S3 credentials, the nightly backup holds .env alone."
     echo
     confirm_or_abort "Are you sure?"
     echo
@@ -64,16 +79,14 @@ confirm() {
 
 # POSTGRES_DATA_LOCATION can put the cluster on another disk entirely, which
 # the data root glob misses - and a surviving PGDATA is exactly the failure
-# remove_state describes. Resolved through lib.sh so this cannot drift from
-# what compose/compose-core.yaml mounts.
+# remove_state describes.
 remove_postgres_cluster() {
-    local root=""
-    if ! root="$(removable_root "$(resolve_postgres_data_location_path)")"; then
+    if [ -z "$POSTGRES_ROOT" ]; then
         echo "  ⚠ could not resolve the Postgres data root; remove the cluster by hand"
         return 0
     fi
-    echo "  · Postgres cluster at $root"
-    $SUDO rm -rf "$root"/postgres*
+    echo "  · Postgres cluster at $POSTGRES_ROOT"
+    $SUDO rm -rf "$POSTGRES_ROOT"/postgres*
 }
 
 # postgres* and not postgres: from 18 the cluster directory carries the major
@@ -102,12 +115,25 @@ remove_state() {
     done
 }
 
-report_kept_media() {
-    local dir=""
+# Found by the files db-backup.sh and sqlite-backup.sh write: the directories
+# exist even when nothing was ever dumped, and root owns them.
+kept_dump_dirs() {
+    [ -n "$DATA_ROOT" ] || return 0
+    $SUDO find -H "$DATA_ROOT" -mindepth 3 -maxdepth 3 -type f \
+        \( -path '*/backups/*-sqlbkp_*.bak' -o -path '*/backrest/sqlite/*' \) \
+        -printf '%h\n' 2>/dev/null | sort -u
+}
+
+report_kept() {
+    local dir="" dumps=""
     echo "ℹ️  Media libraries kept - delete them by hand if you no longer want them:"
     for dir in $MEDIA_DIRS; do
         echo "   - ${DATA_ROOT:-<DATA_LOCATION>}/$dir"
     done
+    dumps="$(kept_dump_dirs)"
+    [ -n "$dumps" ] || return 0
+    echo "ℹ️  Database dumps kept, as old as the last backup:"
+    printf '%s\n' "$dumps" | sed 's/^/   - /'
 }
 
 confirm
@@ -120,5 +146,5 @@ run_script install-system.sh --remove
 remove_state
 echo "✅ Uninstall complete"
 echo
-report_kept_media
+report_kept
 echo "ℹ️  Note: .env file preserved. Remove manually if needed."
