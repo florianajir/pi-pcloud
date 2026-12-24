@@ -23,7 +23,7 @@ AUTHELIA_TEMPLATE = "config/authelia/configuration.yml.template"
 SUITE = Path(sys.argv[0]).stem
 
 # As testlib.sh does. pilib reads them at import, so it comes after this module.
-for _name in ("PROJECT_DIR", "ENV_FILE", "LOG_LEVEL"):
+for _name in ("PROJECT_DIR", "ENV_FILE", "LOG_LEVEL", "COMPOSE_PROFILES"):
     os.environ.pop(_name, None)
 
 _passed = 0

@@ -288,7 +288,7 @@ expect_die "unsafe exported COMPOSE_PROFILES dies" "COMPOSE_PROFILES" \
 # No terminal or no python3 (status 2): the .env.dist default stands.
 stage_env
 pick_services() { return 2; }
-out="$( (unset COMPOSE_PROFILES; select_services) 2>&1 )"
+out="$(select_services 2>&1)"
 ok "no picker keeps every service" \
     "$(env_line COMPOSE_PROFILES)" "COMPOSE_PROFILES=all"
 case "$out" in
@@ -299,7 +299,7 @@ esac
 # Cancelled (status 1): likewise untouched, with a different reason.
 stage_env
 pick_services() { return 1; }
-out="$( (unset COMPOSE_PROFILES; select_services) 2>&1 )"
+out="$(select_services 2>&1)"
 ok "cancelled picker keeps every service" \
     "$(env_line COMPOSE_PROFILES)" "COMPOSE_PROFILES=all"
 case "$out" in
@@ -310,19 +310,19 @@ esac
 # A value comes back: written verbatim, the picker owns the "all" collapse.
 stage_env
 pick_services() { echo "nextcloud,aiostreams"; }
-(unset COMPOSE_PROFILES; select_services) >/dev/null 2>&1
+(select_services) >/dev/null 2>&1
 ok "picked selection is written" \
     "$(env_line COMPOSE_PROFILES)" "COMPOSE_PROFILES=nextcloud,aiostreams"
 
 stage_env
 pick_services() { echo all; }
-(unset COMPOSE_PROFILES; select_services) >/dev/null 2>&1
+(select_services) >/dev/null 2>&1
 ok "everything picked stays all" \
     "$(env_line COMPOSE_PROFILES)" "COMPOSE_PROFILES=all"
 
 stage_env
 pick_services() { echo ""; }
-out="$( (unset COMPOSE_PROFILES; select_services) 2>&1 )"
+out="$(select_services 2>&1)"
 ok "nothing picked writes core-only" \
     "$(env_line COMPOSE_PROFILES)" "COMPOSE_PROFILES="
 case "$out" in
@@ -333,7 +333,6 @@ esac
 # The rule that guards every other value guards this one too.
 stage_env
 pick_services() { printf 'bad$value\n'; }
-expect_die "an unsafe picked value dies" "COMPOSE_PROFILES" \
-    '(unset COMPOSE_PROFILES; select_services)'
+expect_die "an unsafe picked value dies" "COMPOSE_PROFILES" select_services
 
 finish

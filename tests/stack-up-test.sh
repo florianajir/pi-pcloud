@@ -167,7 +167,7 @@ export PATH
 # run_rc <compose-profiles-line> [args...] : write the .env line ("none" for no
 # COMPOSE_PROFILES at all), run the script once — the stub's failure mode is
 # one-shot, so a second run would not see it — and leave the output in $out and
-# the status in $rc. COMPOSE_PROFILES is unset, the way make leaves it.
+# the status in $rc.
 run_rc() {
     if [ "$1" = none ]; then
         : >"$WORK/.env"
@@ -175,7 +175,7 @@ run_rc() {
         printf 'COMPOSE_PROFILES=%s\n' "$1" >"$WORK/.env"
     fi
     shift
-    out="$(env -u COMPOSE_PROFILES sh "$WORK/scripts/stack-up.sh" "$@" 2>&1)" && rc=0 || rc=$?
+    out="$(sh "$WORK/scripts/stack-up.sh" "$@" 2>&1)" && rc=0 || rc=$?
 }
 
 # Same, for the cases that only care about the output.
@@ -388,7 +388,7 @@ write_stubs
 run_hooks() {
     printf 'COMPOSE_PROFILES=%s\n' "$1" >"$WORK/.env"
     shift
-    out="$(env -u COMPOSE_PROFILES sh "$WORK/scripts/run-hooks.sh" "$@" 2>&1)" && rc=0 || rc=$?
+    out="$(sh "$WORK/scripts/run-hooks.sh" "$@" 2>&1)" && rc=0 || rc=$?
 }
 
 run_hooks all pre-start
