@@ -396,6 +396,58 @@ contains "enable parakeet with the assistant on re-renders its config" "$out" "o
 run_rc openclaw enable piper
 contains "enable piper with the assistant on re-renders its config" "$out" "openclaw-pre-start.py"
 
+# --- prune: what a hand-edited COMPOSE_PROFILES leaves behind -----------------
+#
+# stack-up.sh ends every start on it. The containers are what `docker ps` lists,
+# the start's selection what SELECTED_SERVICES holds, unset for a run by hand.
+
+# prune <selection> <service...> : with a container for each service.
+prune() {
+    _selection="$1"
+    shift
+    RAM_STUB_PS="$(printf '%s\n' "$@")"
+    export RAM_STUB_PS
+    run_rc "$_selection" prune
+    unset RAM_STUB_PS
+}
+
+prune openclaw traefik forgejo kavita openclaw
+ok       "prune succeeds"                      "$rc" 0
+contains "  naming what it removes"            "$out" "Removing forgejo kavita:"
+ok "  the assistant's memory synced first, no hook run again" \
+    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
+    "openclaw-sync.py,docker compose stop forgejo kavita,docker compose rm -f forgejo kavita"
+
+prune kapowarr gluetun kapowarr qbittorrent
+contains "a dependency an enabled service still starts stays" "$out" "docker compose stop qbittorrent"
+prune kavita gluetun kavita qbittorrent
+contains "  and goes with the last one"        "$out" "docker compose stop gluetun qbittorrent"
+
+prune kavita traefik kavita "" unknown
+ok       "nothing left over is silent"         "$rc:$out" "0:"
+
+# Everything below would stop services people use if it removed anything.
+for selection in "" "kavitta,openclaw" "openclaw,kavita # a selection"; do
+    prune "$selection" kavita openclaw
+    ok       "COMPOSE_PROFILES=[$selection] is no failure" "$rc" 0
+    contains "  names what stays"              "$out" "leaves them out: kavita"
+    lacks    "  and removes nothing"           "$out" "docker compose"
+done
+
+prune refused kavita
+ok       "a selection compose refuses fails"   "$rc" 1
+lacks    "  removing nothing"                  "$out" "docker compose stop"
+
+run_rc openclaw prune
+ok       "so does a daemon that lists nothing" "$rc" 1
+lacks    "  removing nothing"                  "$out" "docker compose stop"
+
+# `make enable kavita` while a start that did not select it yet still runs.
+export SELECTED_SERVICES="traefik openclaw"
+prune openclaw,kavita kavita openclaw
+ok       "a service enabled during the start stays" "$rc:$out" "0:"
+unset SELECTED_SERVICES
+
 # --- list ------------------------------------------------------------------
 
 run_rc all list

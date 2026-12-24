@@ -44,12 +44,8 @@ resolve_compose_profiles
 # The services this selection actually runs. `docker ps -a` below lists the
 # containers of *disabled* ones too: compose leaves them behind when a profile
 # stops selecting them - a profile-disabled service is not an orphan, so
-# --remove-orphans does not touch it - and they sit `exited` forever. A service
-# that is off is not a service that is unhealthy.
-#
-# Measured on the first deploy of the health report, 2026-09-15: kapowarr had
-# been disabled for months and its stopped container was named in the warning
-# on every single start.
+# --remove-orphans does not touch it - until remove_deselected ends the start. A
+# service that is off is not a service that is unhealthy.
 #
 # Empty means "could not ask", not "nothing runs", so the filter is skipped
 # rather than applied - reporting a container that turns out to be disabled is
@@ -174,6 +170,14 @@ await_healthy() {
     return 1
 }
 
+# Never fatal, for the reason above, nor unbounded: the unit has no start
+# timeout, and a stop waits for the service's stop_grace_period, up to 30 minutes
+# (Tuwunel). The daemon finishes a stop whose client is gone.
+remove_deselected() {
+    timeout 300 /bin/sh "$SCRIPT_DIR/services.sh" prune ||
+        log_warn "could not remove what COMPOSE_PROFILES no longer selects; the next start tries again"
+}
+
 # --- Run ---
 
 STARTED="$(date +%s)"
@@ -190,5 +194,8 @@ await_healthy || true
 
 log "Running bootstraps..."
 run_script run-hooks.sh post-start
+
+# After the bootstraps, so what used a service has dropped it before it goes.
+remove_deselected
 
 log "Stack is up ($(($(date +%s) - STARTED))s)"

@@ -420,7 +420,7 @@ When Forgejo runs, `scripts/openclaw-sync.py` creates a local, restricted user `
 
 The sync runs on the host every quarter hour (`openclaw-sync.timer`), and at once when Forgejo is enabled or disabled. The Forgejo token is mounted only into the throwaway container it starts, its git directories live outside the workspaces, and its git runs with hooks disabled, so nothing an agent writes is ever executed.
 
-**The memory follows Forgejo.** It always lives in the `openclaw_state` volume, the only place the agents read it from and the copy Backrest snapshots; Forgejo holds a copy while it runs. `make enable forgejo` provisions the bot and repositories if missing and pushes what was written meanwhile; `make disable forgejo` syncs first, so the owner's edits are in the volume before Forgejo stops. Forgejo's data is kept while it is disabled.
+**The memory follows Forgejo.** It always lives in the `openclaw_state` volume, the only place the agents read it from and the copy Backrest snapshots; Forgejo holds a copy while it runs. `make enable forgejo` provisions the bot and repositories if missing and pushes what was written meanwhile; `make disable forgejo` syncs first, as does the start that removes Forgejo once it is out of `COMPOSE_PROFILES`, so the owner's edits are in the volume before it stops. Forgejo's data is kept while it is disabled.
 
 ### The Control UI
 

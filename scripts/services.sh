@@ -12,6 +12,8 @@
 #   list               List optional services and whether each is enabled
 #   enable <service>   Add to COMPOSE_PROFILES, start it, run its init hooks
 #   disable <service>  Remove from COMPOSE_PROFILES, stop and remove it
+#   prune              Stop and remove what COMPOSE_PROFILES no longer selects;
+#                      every start ends with it (scripts/stack-up.sh)
 #   config             Interactive picker (scripts/services-picker.py)
 #   pick               Same picker, printing the chosen COMPOSE_PROFILES value
 #                      instead of applying it (used by install.sh)
@@ -121,6 +123,15 @@ run_compose_quiet() {
         printf '%s\n' "$_out" >&2
         return 1
     }
+}
+
+# Containers only: `rm` without -v keeps every volume.
+# Usage: remove_containers <services>
+remove_containers() {
+    # shellcheck disable=SC2086 # service names, split on purpose
+    run_compose_quiet stop $1
+    # shellcheck disable=SC2086 # service names, split on purpose
+    run_compose_quiet rm -f $1
 }
 
 # `docker compose up` with the selection passed explicitly, so the started
@@ -295,10 +306,7 @@ apply_selection() {
 
     if [ -n "$newly_off" ]; then
         echo "🛑 Stopping and removing$newly_off..."
-        # shellcheck disable=SC2086 # service names, split on purpose
-        run_compose_quiet stop $newly_off
-        # shellcheck disable=SC2086 # service names, split on purpose
-        run_compose_quiet rm -f $newly_off
+        remove_containers "$newly_off"
     fi
 }
 
@@ -794,6 +802,47 @@ cmd_disable() {
     report_selection "$svc disabled"
 }
 
+# Compose leaves the containers of a service taken out of COMPOSE_PROFILES by
+# hand: its profile is off, which --remove-orphans does not count as an orphan.
+# The start that calls this has just run every hook for the new selection, so
+# only the end of a disable is left to do.
+#
+# A wrong removal stops a service people use, so both the start's selection and
+# the one .env holds by now have to leave it out, and a line that is empty
+# (perhaps lost) or names no known service (a typo) removes nothing.
+cmd_prune() {
+    present="$(docker ps -a \
+        --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
+        --filter label=com.docker.compose.oneoff=False \
+        --format '{{.Label "com.docker.compose.service"}}')" ||
+        die "docker did not list the containers; nothing was removed"
+    selected="$(selected_services)" && [ -n "$selected" ] ||
+        die "docker compose did not list the selected services; nothing was removed"
+    # The usual case, answered without rendering the project again.
+    printf '%s\n' "$present" | grep . | grep -qvxF "$selected" || return 0
+
+    known="$(known_profiles)"
+    new_profiles="$(get_env_value_clean COMPOSE_PROFILES)"
+    new_enabled="$(services_for_profiles "$new_profiles")" ||
+        die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was removed"
+    newly_off="$(optional_only_in "$present" "$selected$ENV_LF$new_enabled")"
+    [ -n "$newly_off" ] || return 0
+
+    doubt=""
+    unknown="$(printf '%s\n' "$new_profiles" | grep -oE '[^,[:space:]]+' |
+        grep -vxF -e all -e "$known" | paste -sd' ' -)"
+    [ -n "$new_profiles" ] || doubt="is empty"
+    [ -z "$unknown" ] || doubt="names unknown services ($unknown)"
+    if [ -n "$doubt" ]; then
+        log_warn "COMPOSE_PROFILES $doubt, so these stay although it leaves them out:$newly_off (make disable <name> removes one)"
+        return 0
+    fi
+
+    log "Removing$newly_off: no longer in COMPOSE_PROFILES (the data stays)"
+    sync_assistant_memory "$newly_off"
+    remove_containers "$newly_off"
+}
+
 # Print the COMPOSE_PROFILES value the user picks, and nothing else, so
 # install.sh can offer the same screen while owning its own .env writing.
 cmd_pick() {
@@ -836,7 +885,7 @@ cmd_config() {
 # --- Main ---
 
 usage() {
-    echo "Usage: services.sh {list|enable <service>|disable <service>|config|pick|names}" >&2
+    echo "Usage: services.sh {list|enable <service>|disable <service>|prune|config|pick|names}" >&2
 }
 
 cmd="${1:-}"
@@ -845,6 +894,7 @@ case "$cmd" in
     list) cmd_list ;;
     enable) cmd_enable "${1:-}" ;;
     disable) cmd_disable "${1:-}" ;;
+    prune) cmd_prune ;;
     config) cmd_config ;;
     pick) cmd_pick ;;
     names) cmd_names ;;
