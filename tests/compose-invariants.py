@@ -303,6 +303,10 @@ def project(service):
         },
         # The render spells every entry `name=address`.
         "extra_hosts": [entry.split("=", 1) for entry in service.get("extra_hosts") or []],
+        # Host names, never the values naming them.
+        "issuer_hosts": set(
+            re.findall(r"https://(auth\.[A-Za-z0-9.-]+)", json.dumps(service.get("environment") or {}))
+        ),
         # What scripts/bind-sources.py reads, in the render's shape: bind paths
         # and modes, and the uid:gid a service declares - no other variable.
         "bind_spec": {
@@ -1128,6 +1132,17 @@ def misdirected_hosts(services, host_name, host_lan_ip):
     return messages
 
 
+def unpinned_authelia(services, host_name):
+    """The services whose environment names Authelia's URL and whose extra_hosts does not pin it."""
+    host = f"auth.{host_name}"
+    return [
+        f"{name} names https://{host} in its environment: pin {host} in its extra_hosts, or Docker's resolver "
+        "may answer with the WAN address"
+        for name, service in sorted(services.items())
+        if host in service["issuer_hosts"] and host not in dict(service["extra_hosts"])
+    ]
+
+
 def looks_like_a_file(bind):
     return bind.target.startswith("/run/secrets/") or bool(bind.source.suffix)
 
@@ -1213,7 +1228,11 @@ def main():
     for message in bind_gaps(repo_dir, services):
         report("BIND", message)
 
-    for message in misdirected_hosts(services, os.environ["HOST_NAME"], os.environ["HOST_LAN_IP"]):
+    host_name = os.environ["HOST_NAME"]
+    for message in [
+        *misdirected_hosts(services, host_name, os.environ["HOST_LAN_IP"]),
+        *unpinned_authelia(services, host_name),
+    ]:
         report("HOSTS", message)
 
     if len(services) < MIN_SERVICES:
