@@ -132,7 +132,7 @@ If no server ever answers, check the credentials in `config/gluetun/gluetun.env`
 
 ## Books and audiobooks
 
-**Shelfmark finds nothing on Direct Download.** Check **Settings → Mirrors**. The stack seeds one mirror (`AA_MIRROR_URL` in `scripts/shelfmark-settings-bootstrap.sh`), into an empty list only, so replace it in the UI when it stops working. A search that stays empty while the log shows it running is usually the challenge solve, which takes a couple of minutes cold.
+**Shelfmark finds nothing on Direct Download.** It is off and has no mirror until an admin [sets it up](INSTALLATION.md#5-shelfmark--optional-sources). Most mirrors only download what another one found, so one of them alone still finds nothing. A search that stays empty while the log shows it running is usually the challenge solve, which takes a couple of minutes cold.
 
 **Book search and direct downloads fail together.** Shelfmark sends both through gluetun's HTTP proxy ([Architecture → Shelfmark](ARCHITECTURE.md#shelfmark)): check `docker compose ps gluetun`. Changing `PROXY_MODE` under **Settings → Network** does not stick: the bootstrap restores gluetun's proxy on every start while gluetun is part of the stack, which it is whenever qBittorrent or Kapowarr is enabled.
 

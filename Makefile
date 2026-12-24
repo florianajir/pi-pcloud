@@ -133,6 +133,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/changedetection-bootstrap-test.sh
 	@sh tests/forgejo-oidc-bootstrap-test.sh
 	@sh tests/audiobookshelf-bootstrap-test.sh
+	@sh tests/shelfmark-settings-bootstrap-test.sh
 	@sh tests/authelia-pre-start-test.sh
 	@sh tests/immich-server-pre-start-test.sh
 	@sh tests/compose-test.sh
