@@ -20,8 +20,8 @@ mkdir -p "$WORK/scripts" "$WORK/bin" "$(dirname "$KEY")"
 cp "$REPO_DIR/scripts/open-webui-bootstrap.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
 printf 'DATA_LOCATION=%s\n' "$WORK/data" >"$WORK/.env"
 
-# FAILS: a string of the statement Postgres refuses, or a word the stub looks
-# for. The database's state is in $WORK/db: the connections with their key, how
+# FAILS: strings of the statements Postgres refuses, one per line, or a word the
+# stub looks for. The database's state is in $WORK/db: the connections with their key, how
 # the others stand (missing or stale), the markers, and whether there is an
 # admin. $WORK/calls has every write, by its marker or its URL, and the restarts.
 cat >"$WORK/bin/docker" <<'STUB'
@@ -41,19 +41,29 @@ case "$*" in
     *" -c "* | *" -tAc "*) for sql in "$@"; do :; done ;;
     *) sql="$(cat)" ;;
 esac
-if [ -n "$FAILS" ]; then
-    case "$sql" in *"$FAILS"*) echo "ERROR:  refused" >&2; exit 3 ;; esac
+if [ -n "$FAILS" ] && printf '%s' "$sql" | grep -qF "$FAILS"; then
+    echo "ERROR:  refused" >&2
+    exit 3
 fi
 db="$WORK/db"
-url="$(printf '%s' "$sql" | grep -o "http://agentgateway:4000/[a-z0-9/]*" | head -n1)"
+# Only read for a statement about a connection.
+url="http://agentgateway:4000/${sql#*http://agentgateway:4000/}"
+url="${url%%\'*}"
 case "$sql" in
     *"THEN 'absent'"*) if grep -qxF "$url" "$db/connections"; then echo current; else cat "$db/others"; fi ;;
     *"key LIKE 'pi-pcloud.%'"*) cat "$db/markers" ;;
     *"SELECT EXISTS"*) cat "$db/admin" ;;
     *"target text := "*) echo "$url" | tee -a "$db/connections" >>"$WORK/calls" ;;
     *)
-        printf '%s' "$sql" | tr '\n' ' ' | grep -oE "'pi-pcloud\.[a-z_]+', *'[^']*'::json" \
-            | sed "s/^'\([^']*\)', *'\([^']*\)'::json/\1 \2/" | tee -a "$db/markers" | cut -d' ' -f1 >>"$WORK/calls"
+        marker="$(printf '%s\n' "$sql" | sed -n "s/.*VALUES ('\(pi-pcloud\.[a-z_]*\)', *'\([^']*\)'::json.*/\1 \2/p")"
+        [ -n "$marker" ] || exit 0
+        # Never apart from the settings it marks.
+        case "$sql" in
+            "BEGIN;"*"COMMIT;") ;;
+            *) echo "a marker outside its group's transaction" >&2; exit 1 ;;
+        esac
+        echo "$marker" >>"$db/markers"
+        echo "${marker%% *}" >>"$WORK/calls"
         ;;
 esac
 STUB
@@ -99,27 +109,48 @@ ok "  two connections, ten seeds and a restart" "$(printf '%s\n' "$every_write" 
 bootstrap
 ok "a second run changes nothing and says nothing" "$rc [$calls] [$log]" "0 [] []"
 
-# Usage: refusal <what Postgres refuses> <the write left out> <what the error names>
-refusal() {
+# Each of the steps, in two halves so that every one is refused once and made once:
+# <what Postgres refuses>|<the write left out>|<what the error names>.
+# Usage: refusals <<list
+refusals() {
+    list="$(cat)"
+    left_out="$(printf '%s\n' "$list" | cut -d'|' -f2)"
     fresh
-    bootstrap "$1"
-    fails "a refused $2" "$3"
-    ok "  once every other write is made, and loaded" "$calls" "$(printf '%s\n' "$every_write" | grep -vxF "$2")"
+    bootstrap "$(printf '%s\n' "$list" | cut -d'|' -f1)"
+    ok "refused steps fail the hook" "$rc" 1
+    errors="$(grep '\] .* ERROR: ' "$WORK/log" || true)"
+    ok "  with an error each" "$(printf '%s\n' "$errors" | wc -l)" "$(printf '%s\n' "$list" | wc -l)"
+    while IFS='|' read -r _ write named; do
+        contains "  which names $write" "$errors" "failed to $named"
+    done <<EOF
+$list
+EOF
+    ok "  once every other write is made, and loaded" "$calls" "$(printf '%s\n' "$every_write" | grep -vxF "$left_out")"
     bootstrap
-    ok "  and the next run makes it" "$rc $(printf '%s' "$calls" | paste -sd' ')" "0 $2 restart"
+    ok "  and the next run makes them" "$rc $calls" "0 $left_out
+restart"
 }
 
-refusal "'task.title.enable'" pi-pcloud.local_ai_defaults "Open WebUI defaults"
-refusal "'ui.default_locale'" pi-pcloud.default_locale "default language"
-refusal "DELETE FROM model" pi-pcloud.ollama_model_cleanup "stale gemma4:e2b model row"
-refusal "'audio.tts.engine'" pi-pcloud.local_tts_defaults "text-to-speech"
-refusal "'audio.stt.engine'" pi-pcloud.local_stt_defaults "speech-to-text"
-refusal "'web.search.engine'" pi-pcloud.web_search "web search"
-refusal "'models.default_metadata'" pi-pcloud.global_model_metadata "global model metadata"
-refusal "'{toolIds}'" pi-pcloud.system_tools "system-status tool server"
-refusal "'ui.default_user_role'" pi-pcloud.open_access "access to every SSO user"
-refusal "'{suggestion_prompts}'" pi-pcloud.prompt_suggestions "prompt suggestions"
-refusal "target text := 'http://agentgateway:4000/v1'" http://agentgateway:4000/v1 "failed to register http://agentgateway:4000/v1"
+refusals <<'LIST'
+target text := 'http://agentgateway:4000/v1'|http://agentgateway:4000/v1|register http://agentgateway:4000/v1
+'task.title.enable'|pi-pcloud.local_ai_defaults|seed the low-latency defaults
+DELETE FROM model|pi-pcloud.ollama_model_cleanup|seed the removal of the stale gemma4:e2b model row
+'audio.stt.engine'|pi-pcloud.local_stt_defaults|seed the speech-to-text settings
+'models.default_metadata'|pi-pcloud.global_model_metadata|seed the global model metadata
+'ui.default_user_role'|pi-pcloud.open_access|seed the access of every SSO user
+LIST
+refusals <<'LIST'
+target text := 'http://agentgateway:4000/openrouter/v1'|http://agentgateway:4000/openrouter/v1|register http://agentgateway:4000/openrouter/v1
+'ui.default_locale'|pi-pcloud.default_locale|seed the default language
+'audio.tts.engine'|pi-pcloud.local_tts_defaults|seed the text-to-speech settings
+'web.search.engine'|pi-pcloud.web_search|seed the web search settings
+'{toolIds}'|pi-pcloud.system_tools|seed the system-status tool server
+'{suggestion_prompts}'|pi-pcloud.prompt_suggestions|seed the new-chat suggestions
+LIST
+
+fresh
+bootstrap "VALUES ('pi-pcloud.web_search'"
+fails "a marker that cannot be written" "failed to seed the web search settings"
 
 fresh
 echo stale >"$WORK/db/others"
