@@ -9,9 +9,28 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 
 PYTHON_SCRIPT="$SCRIPT_DIR/uptime-kuma-bootstrap.py"
+BUILD_CONTEXT="$PROJECT_DIR/config/uptime-kuma"
 BOOTSTRAP_IMAGE="pi-uptime-kuma-bootstrap:local"
+CONTEXT_LABEL="pi-pcloud.build-context"
 MAX_RETRIES=90
 RETRY_INTERVAL=2
+
+# `docker build` asks the registry for the base image even when every layer is
+# cached, and fails when it cannot, so it runs only for a context that changed.
+# The hash is a label, not the tag: the image a build replaces is then untagged,
+# which `make update` prunes.
+ensure_bootstrap_image() {
+    local wanted="" built=""
+    wanted="$(cd "$BUILD_CONTEXT" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -d' ' -f1)"
+    built="$(docker image inspect -f "{{index .Config.Labels \"$CONTEXT_LABEL\"}}" "$BOOTSTRAP_IMAGE" 2>/dev/null || true)"
+    if [ "$built" = "$wanted" ]; then
+        log_debug "$BOOTSTRAP_IMAGE is already built from this config/uptime-kuma"
+        return 0
+    fi
+    docker build --quiet --label "$CONTEXT_LABEL=$wanted" --tag "$BOOTSTRAP_IMAGE" "$BUILD_CONTEXT" >/dev/null ||
+        die "could not build $BOOTSTRAP_IMAGE from config/uptime-kuma"
+    log "Built $BOOTSTRAP_IMAGE"
+}
 
 main() {
     log_debug "=== Uptime Kuma Bootstrap ==="
@@ -28,9 +47,7 @@ main() {
     started="$(docker inspect -f '{{.State.StartedAt}}' pi-uptime-kuma)"
     [ "$(($(date +%s) - $(date -d "$started" +%s 2>/dev/null || echo 0)))" -gt 60 ] || sleep 5
 
-    # From the layer cache once built: a fraction of a second, and no network.
-    docker build --quiet --tag "$BOOTSTRAP_IMAGE" "$PROJECT_DIR/config/uptime-kuma" >/dev/null ||
-        die "could not build $BOOTSTRAP_IMAGE from config/uptime-kuma"
+    ensure_bootstrap_image
 
     HOST_NAME="${HOST_NAME:-$(get_env_value HOST_NAME)}"
 
