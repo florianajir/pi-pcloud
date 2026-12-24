@@ -10,6 +10,7 @@ changed, then syncs system visibility, the ntfy webhook and the resource
 alerts.
 """
 
+import itertools
 import json
 import uuid
 from urllib.parse import quote, urlparse
@@ -488,29 +489,15 @@ def _is_own_ntfy_webhook(parsed, target) -> bool:
     )
 
 
-def build_alert_payload(name: str, value, minutes, systems: list[dict], overwrite: bool) -> dict:
-    try:
-        value = float(value)
-    except (TypeError, ValueError):
-        value = DEFAULT_TEMP_ALERT_VALUE
-    try:
-        minutes = int(float(minutes))
-    except (TypeError, ValueError):
-        minutes = DEFAULT_TEMP_ALERT_MIN
-    return {
-        "name": name,
-        "value": value,
-        "min": minutes,
-        "systems": [item["id"] for item in systems if item.get("id")],
-        "overwrite": overwrite,
-    }
+def admin_ids(hub: Hub) -> set[str]:
+    return {user["id"] for user in hub.records("users", fields="id,role") if user.get("role") == "admin"}
 
 
 def ensure_admin_settings(hub: Hub) -> tuple[list[dict], bool]:
     """Every admin's settings, created where missing, and whether the hub took
     them all. Beszel leaves that to the first visit of its page, and until then
     drops that user's alerts."""
-    admins = {user["id"] for user in hub.records("users", fields="id,role") if user.get("role") == "admin"}
+    admins = admin_ids(hub)
     if not admins:
         log_error("Beszel has no admin to notify through ntfy")
         return [], False
@@ -559,32 +546,61 @@ def configure_ntfy_webhook(hub: Hub) -> bool:
     return webhooks_set
 
 
-def configure_resource_alerts(hub: Hub) -> None:
-    log_debug("Ensuring default resource alerts are configured")
+def env_number(key: str, default: float) -> float:
+    try:
+        return float(get_env_value(key) or default)
+    except ValueError:
+        return default
+
+
+def resource_alerts() -> dict[str, dict]:
+    """The threshold and the minutes over it of each alert, by its name in Beszel."""
+    alerts = {name: {"value": value, "min": RESOURCE_ALERT_MIN} for name, value in RESOURCE_ALERTS.items()}
+    alerts["Temperature"] = {
+        "value": env_number("BESZEL_TEMP_ALERT_VALUE", DEFAULT_TEMP_ALERT_VALUE),
+        "min": int(env_number("BESZEL_TEMP_ALERT_MIN", DEFAULT_TEMP_ALERT_MIN)),
+    }
+    return alerts
+
+
+def configure_resource_alerts(hub: Hub) -> bool:
+    """False when an admin is left without one of them.
+
+    Written straight to the alerts collection: /api/beszel/user-alerts files
+    them under its caller, and answers success without creating any for a
+    superuser, who has no system."""
     systems = hub.records("systems", fields="id")
     if not systems:
         log_debug("No systems found yet; skipping resource alert bootstrap")
-        return
+        return True
+    admins = admin_ids(hub)
+    if not admins:
+        log_error("Beszel has no admin to set the resource alerts for")
+        return False
 
-    # Off by default: the thresholds below are a floor, and a value edited in the
-    # UI is a deliberate choice this hook must not undo on the next start.
+    # Off by default: a value edited in the UI is a deliberate choice this hook
+    # must not undo on the next start.
     overwrite = pilib.is_truthy(get_env_value("BESZEL_TEMP_ALERT_OVERWRITE") or "false")
+    existing = {(alert["user"], alert["system"], alert["name"]): alert for alert in hub.records("alerts")}
 
-    alerts = [
-        (
-            "Temperature",
-            get_env_value("BESZEL_TEMP_ALERT_VALUE") or DEFAULT_TEMP_ALERT_VALUE,
-            get_env_value("BESZEL_TEMP_ALERT_MIN") or DEFAULT_TEMP_ALERT_MIN,
-        )
-    ]
-    alerts += [(name, value, RESOURCE_ALERT_MIN) for name, value in RESOURCE_ALERTS.items()]
-
-    for name, value, minutes in alerts:
-        payload = build_alert_payload(name, value, minutes, systems, overwrite)
+    alerts_set = True
+    wanted = resource_alerts().items()
+    for user_id, system, (name, threshold) in itertools.product(sorted(admins), systems, wanted):
+        key = {"user": user_id, "system": system["id"], "name": name}
+        alert = existing.get(tuple(key.values()))
+        if alert and (not overwrite or threshold.items() <= alert.items()):
+            continue
         try:
-            hub.send("POST", "/api/beszel/user-alerts", payload)
+            if alert:
+                hub.send("PATCH", f"/api/collections/alerts/records/{alert['id']}", threshold)
+            else:
+                hub.send("POST", "/api/collections/alerts/records", key | threshold)
         except CurlError as exc:
-            log_warn(f"Failed to configure the {name} alert: {exc}")
+            log_error(f"Failed to set the {name} alert of user id={user_id}: {exc}")
+            alerts_set = False
+            continue
+        log(f"Set the {name} alert of user id={user_id}")
+    return alerts_set
 
 
 # --- Agent ---
@@ -645,8 +661,8 @@ def restart_agent_if_needed(agent_env: AgentEnv) -> None:
 def reconcile_hub(email: str, password: str, hub: Hub) -> bool:
     """Everything that is not the agent's credentials, on every start: a rotated
     S3 key or ntfy password has to reach a hub that is already set up. False when
-    one did not, which rotate-secret.sh reads from the exit status; system access
-    and alerts only warn."""
+    one did not, which rotate-secret.sh reads from the exit status, or when an
+    alert is missing; system access only warns."""
     applied = True
     try:
         configure_pocketbase_settings(email, password)
@@ -663,9 +679,10 @@ def reconcile_hub(email: str, password: str, hub: Hub) -> bool:
         log_error(f"Could not configure the ntfy webhook: {exc}")
         applied = False
     try:
-        configure_resource_alerts(hub)
+        applied = configure_resource_alerts(hub) and applied
     except CurlError as exc:
-        log_warn(f"Could not configure the resource alerts: {exc}")
+        log_error(f"Could not configure the resource alerts: {exc}")
+        applied = False
     return applied
 
 
