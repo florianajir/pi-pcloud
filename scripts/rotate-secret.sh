@@ -811,8 +811,8 @@ rotate_qbittorrent() {
     _qp="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
     [ -n "$_qp" ] || fail "qbittorrent-pre-start.sh did not generate a password"
     run_pre_start_consumers
-    # The bootstrap also fails when only its ntfy notification was refused, so
-    # the login decides. It can fail after qBittorrent accepted the new login but
+    # The bootstrap also fails when qBittorrent refused another setting, so the
+    # login decides. It can fail after qBittorrent accepted the new login but
     # before it was saved, so the restored file is set back as well.
     if ! run_script qbittorrent-bootstrap.sh >/dev/null; then
         _qu="$(get_env_value ADMIN_USER)"

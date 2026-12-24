@@ -439,8 +439,8 @@ run env STUB_RUNNING=pi-qbittorrent FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh"
 unfinished "a qbittorrent rotation that cannot recreate a client" "could not recreate the services"
 contains "  still goes on to the post-start hooks" "$calls" "run-hooks post-start keep-going --only @qbittorrent"
 
-# Its hook also fails on the ntfy notification: only a login qBittorrent does not
-# hold is a reason to put the old password back.
+# Its hook also fails on any other setting: only a login qBittorrent does not hold
+# is a reason to put the old password back.
 printf '#!/bin/sh\nexit 1\n' >"$ROT/scripts/qbittorrent-bootstrap.sh"
 qb_conf="$(python3 -c '
 import base64, hashlib

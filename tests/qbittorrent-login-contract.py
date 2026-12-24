@@ -4,9 +4,9 @@ renders is the one it loads, and qbittorrent-bootstrap.sh configures it.
 
 The bootstrap signs in nowhere: the AuthSubnetWhitelist lets 127.0.0.1 in, so it
 checks the login by reading the PBKDF2 hash back from qBittorrent.conf. And
-the relocation and category steps only warn when they fail. qBittorrent is not part of the CI boot (it
-needs gluetun), so a bump that renamed a setting, moved a section of the file or
-changed the hash would surface on the host, after an automatic merge.
+qBittorrent is not part of the CI boot (it needs gluetun), so a bump that renamed
+a setting, moved a section of the file or changed the hash would surface on the
+host, after an automatic merge.
 
 Runs both hooks against the pinned image, in a throwaway project and a container
 with no network. Touches nothing of the running stack. Run with

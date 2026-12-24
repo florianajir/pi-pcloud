@@ -155,7 +155,8 @@ configure_autorun() {
 # Path changed" are separate switches (save_path_changed_tmm_enabled and
 # torrent_changed_tmm_enabled), and the latter is why ensure_library_categories must
 # not rewrite the save path of a category holding torrents that are seeding.
-# Idempotent: reads the preference first. Best-effort (warns, no die).
+# Idempotent: reads the preference first. Returns 1 when it is refused: a corrected
+# category would then leave the files where they are.
 configure_category_relocation() {
     local current prefs http_code
     current="$(qb_curl "$QB_API/app/preferences" 2>/dev/null \
@@ -173,16 +174,18 @@ configure_category_relocation() {
     if [ "$http_code" = "200" ]; then
         log "Enabled qBittorrent relocate-on-category-change"
     else
-        log_warn "qBittorrent category relocation setPreferences returned HTTP $http_code"
+        log_error "qBittorrent category_changed_tmm_enabled: setPreferences returned HTTP $http_code"
+        return 1
     fi
 }
 
 # Create the categories whose save paths Kavita indexes, so a Books or Comics grab
 # lands in a folder Kavita scans while everything else stays in the download root and
 # out of its sight. Prowlarr maps releases to them (scripts/prowlarr-bootstrap.sh).
-# Idempotent: creates when missing, corrects a drifted save path. Best-effort.
+# Idempotent: creates when missing, corrects a drifted save path. Returns 1 when one
+# is refused, once it has tried the others.
 ensure_library_categories() {
-    local categories entry name path exists current http_code endpoint
+    local categories entry name path exists current http_code endpoint refused=0
     categories="$(qb_curl "$QB_API/torrents/categories" 2>/dev/null || true)"
 
     # Word splitting on the list is the parse; no entry contains whitespace.
@@ -219,9 +222,11 @@ ensure_library_categories() {
         if [ "$http_code" = "200" ]; then
             log "Set qBittorrent '$name' category save path to $path"
         else
-            log_warn "qBittorrent torrents/$endpoint for '$name' returned HTTP $http_code"
+            log_error "qBittorrent '$name' category: torrents/$endpoint returned HTTP $http_code"
+            refused=1
         fi
     done
+    return "$refused"
 }
 
 main() {
@@ -229,8 +234,8 @@ main() {
     wait_until "the qBittorrent WebUI" "$MAX_RETRIES" "$RETRY_INTERVAL" qb_curl -f "$QB_API/app/webapiVersion"
 
     configure_autorun || failed=1
-    configure_category_relocation
-    ensure_library_categories
+    configure_category_relocation || failed=1
+    ensure_library_categories || failed=1
     # Last, as it can end the script.
     ensure_credentials
     [ "$failed" -eq 0 ] || return 1
