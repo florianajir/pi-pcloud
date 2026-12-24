@@ -46,9 +46,11 @@ matches() {
 }
 
 # Hashing gigabytes at every start would cost more than the request it spares, so
-# a file that passed is remembered, with its size: one cut short since fails.
+# a file that passed is remembered, with its size: one cut short since fails. A
+# full disk takes no record, which must not block the start.
 remember() {
-    stat -c "$2 %s" "$1" >"$1.checked"
+    stat -c "$2 %s" "$1" >"$1.checked" ||
+        log "could not record that $1 was checked; the next start hashes it again"
 }
 
 is_remembered() {
@@ -56,10 +58,14 @@ is_remembered() {
 }
 
 fetch() {
-    local dest="$MODELS_DIR/$1" sha256="$2" url="$3" failed=0 status=""
+    local dest="$MODELS_DIR/$1" sha256="$2" url="$3" failed=0 status="" other=""
     # Named after its checksum, so that a partial of another revision is never
     # resumed into this one.
     local part="$dest.$sha256.part"
+    # Gigabytes that the download below may need.
+    for other in "$dest".*.part; do
+        [ "$other" = "$part" ] || rm -f "$other"
+    done
 
     ! is_remembered "$dest" "$sha256" || return 0
     # -s: a power cut or a full disk can leave the record empty.
@@ -79,7 +85,6 @@ fetch() {
         rm -f "$dest.checked"
         mv "$part" "$dest"
         remember "$dest" "$sha256"
-        rm -f "$dest".*.part
         log "$1 ready"
         return 0
     fi

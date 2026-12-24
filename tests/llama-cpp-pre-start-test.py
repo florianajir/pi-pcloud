@@ -140,6 +140,13 @@ def check_starts(install):
     status, _, requests, _ = install.start()
     check(status == 0 and requests == [], f"nor is one whose record was left empty: {requests}")
 
+    record = install.volume / "weights.gguf.checked"
+    record.unlink()
+    record.symlink_to("/nonexistent/record")
+    status, log, requests, _ = install.start()
+    check(status == 0 and requests == [], f"a record that cannot be written does not stop the start: {status} {log}")
+    record.unlink()
+
     (install.volume / "weights.gguf").write_bytes(weights[:-1])
     status, _, requests, _ = install.start()
     check(status == 0 and len(requests) == 1, f"a model cut short is downloaded again: {status} {requests}")
@@ -203,8 +210,19 @@ def check_upgrade(install):
     newer = b"revision-3" * 1000
     ModelHost.cut[path] = 4000
     install.start()
+    install.pin(weights=old)
+    status, _, requests, _ = install.start()
+    check(status == 0 and requests == [], f"  and a pin put back to the old model asks for nothing: {requests}")
+    check(install.leftovers() == [], f"  nor leaves the partial of the other: {install.leftovers()}")
+
+    install.pin(weights=new)
+    install.start()
     del ModelHost.cut[path]
-    install.pin(weights=newer)
+    [newer_path] = install.pin(weights=newer)
+    ModelHost.refused[newer_path] = 403
+    install.start()
+    check(install.leftovers() == [], f"a partial of another revision takes this one no room: {install.leftovers()}")
+    del ModelHost.refused[newer_path]
     status, _, requests, _ = install.start()
     check([wanted for _, wanted in requests] == [None], f"a partial of another revision is not resumed: {requests}")
     check(
