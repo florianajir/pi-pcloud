@@ -7,6 +7,10 @@
 # then end the suite with `finish`, whose status is the suite's: a run that
 # counted a single failure exits non-zero, so `make test` and CI stop on it.
 
+# lib.sh prefers these to its own paths: exported by the caller, they would have
+# the script under test read and write the install they name.
+unset PROJECT_DIR ENV_FILE LOG_LEVEL
+
 pass=0
 fail=0
 

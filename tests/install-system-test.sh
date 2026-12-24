@@ -101,7 +101,7 @@ reset_records() {
 # Sets $out and $rc.
 run() {
     rc=0
-    out="$(env -u PROJECT_DIR -u ENV_FILE "$@" 2>&1)" || rc=$?
+    out="$(env "$@" 2>&1)" || rc=$?
 }
 
 # --- install ---------------------------------------------------------------------
@@ -180,8 +180,7 @@ removed_outside() {
 uninstall() {
     reset_records
     rc=0
-    out="$(printf '%s\n' "$1" | env -u PROJECT_DIR -u ENV_FILE ${2:+PROJECT_DIR="$2"} \
-        sh "$APP/scripts/uninstall.sh" 2>&1)" || rc=$?
+    out="$(printf '%s\n' "$1" | env ${2:+PROJECT_DIR="$2"} sh "$APP/scripts/uninstall.sh" 2>&1)" || rc=$?
 }
 
 # Whole-line match: data/nextcloud-config contains data/nextcloud.
@@ -209,7 +208,7 @@ contains "the confirmation is exact" "$out" "Aborted"
 
 reset_records
 rc=0
-out="$(env -u PROJECT_DIR -u ENV_FILE sh "$APP/scripts/uninstall.sh" </dev/null 2>&1)" || rc=$?
+out="$(sh "$APP/scripts/uninstall.sh" </dev/null 2>&1)" || rc=$?
 contains "no answer at all aborts" "$out" "Aborted"
 
 # --- uninstall: what goes -------------------------------------------------------------
@@ -260,7 +259,7 @@ ok "  rather than expanded into /postgres*" \
 write_env
 reset_records
 rc=0
-out="$(printf 'yes\n' | env -u PROJECT_DIR -u ENV_FILE sh "$APP/scripts/uninstall.sh" --purge 2>&1)" || rc=$?
+out="$(printf 'yes\n' | sh "$APP/scripts/uninstall.sh" --purge 2>&1)" || rc=$?
 [ "$rc" -ne 0 ] && failed=yes || failed=no
 ok "an argument, --purge included, is refused" "$failed" yes
 ok "  before anything runs" "$(cat "$CALLS")" ""
