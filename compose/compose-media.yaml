@@ -60,12 +60,8 @@ services:
     devices:
       - /dev/net/tun:/dev/net/tun
     networks:
-      frontend: {}
-      shelfmark:
-        # Shelfmark's bypasser hands this to SeleniumBase, whose proxy
-        # validation rejects a dotless host and then fails to start the browser.
-        aliases:
-          - gluetun.docker
+      - frontend
+      - shelfmark
     expose:
       - 8080
       - 5656

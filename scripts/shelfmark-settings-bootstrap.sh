@@ -32,8 +32,7 @@ PLUGINS_DIR="/config/plugins"
 # accepted by every write, and is read by nothing.
 SETTINGS_FILE="/config/settings.json"
 OIDC_ADMIN_GROUP="admin"
-# The alias, not "gluetun": SeleniumBase rejects a proxy host with no dot in it.
-GLUETUN_HTTP_PROXY="http://gluetun.docker:8888"
+GLUETUN_HTTP_PROXY="http://gluetun:8888"
 # The one mirror seeded into an empty list: other domains of the same site resolve
 # but do not work as a source, per upstream's readme.
 AA_MIRROR_URL="https://annas-archive.gl"
@@ -184,7 +183,7 @@ configure_proxy() {
     # through the tunnel. The entries are compared rather than the whole string,
     # because rewriting the value would only restart Shelfmark, which would
     # convert it again on every run.
-    no_proxy="localhost,127.0.0.1,gluetun,gluetun.docker,prowlarr,ntfy,auth.${host_name},*.${host_name}"
+    no_proxy="gluetun,prowlarr,ntfy,auth.${host_name},*.${host_name}"
 
     apply network \
         --arg proxy "$GLUETUN_HTTP_PROXY" \

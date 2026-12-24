@@ -167,7 +167,7 @@ smoke: ## Probe the running stack through Traefik: every router loaded, LAN admi
 maigret-check: ## [image=<ref>] | Check the private scan API the assistant's maigret plugin drives, against the pinned image: session, CSRF token, scan, event stream
 	@MAIGRET_CONTRACT_IMAGE="$(image)" python3 tests/maigret-api-contract.py
 
-shelfmark-check: ## [image=<ref>] | Run Shelfmark's bypasser with Chrome's sandbox on, as compose starts it: non-root, no capabilities, the browser seccomp profile
+shelfmark-check: ## [image=<ref>] | Run Shelfmark's bypasser with Chrome's sandbox on, as compose starts it: non-root, no capabilities, the browser seccomp profile, behind a proxy
 	@SHELFMARK_CONTRACT_IMAGE="$(image)" python3 tests/shelfmark-browser-contract.py
 
 qbittorrent-check: ## [image=<ref>] | Run qBittorrent's two hooks against the pinned image: the rendered config loaded, the login, categories and notification set, nothing left to change on a second run

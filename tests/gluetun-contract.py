@@ -137,10 +137,9 @@ class Lab:
             if source.is_relative_to(CONFIG):
                 target = f"{config / source.relative_to(CONFIG)}:{target}:ro"
             options += ["-v", target]
-        aliases = "".join(f",alias={alias}" for alias in self.gluetun["networks"]["shelfmark"]["aliases"])
         docker(
             "run", "-d", "--name", self.name("gluetun"), "--network", self.name("frontend"),
-            "--network", f"name={self.name('shelfmark')}{aliases}",
+            "--network", f"name={self.name('shelfmark')},alias=gluetun",
             "--dns", LAN_RESOLVER, "-v", f"{self.tmp}/tls:/tls:ro", *options, self.image,
         )  # fmt: skip
 
@@ -236,7 +235,7 @@ def check_who_gets_in(lab):
     found = lab.ask("neighbour", "knock", lab.address("gluetun"), *exposed)
     check(found == exposed, f"frontend reaches every port compose exposes, {exposed} (reached {found})")
     ports = lab.ask("app", "listening")
-    found = set(lab.ask("browser", "knock", "gluetun.docker", *ports, "dns"))
+    found = set(lab.ask("browser", "knock", "gluetun", *ports, "dns"))
     # qBittorrent's WebUI and the HTTP proxy.
     check(found == {"8080", "8888"}, f"shelfmark reaches 8080 and 8888 alone (reached {sorted(found)})")
 
@@ -246,7 +245,7 @@ def check_proxy(lab):
         # Until v3.41.4, a few HTTPS requests in a hundred lose their first bytes:
         # https://github.com/qdm12/gluetun/issues/3515
         for _ in range(5):
-            status, page = lab.get("browser", f"{scheme}://{SITE}/", proxy="http://gluetun.docker:8888")
+            status, page = lab.get("browser", f"{scheme}://{SITE}/", proxy="http://gluetun:8888")
             if "ip" in page:
                 break
         check(page.get("ip") == TUNNEL_CLIENT, f"the {scheme} proxy leaves by the tunnel (HTTP {status} {page})")
@@ -290,7 +289,7 @@ def check_cut(lab):
         return
     answered, _ = lab.escape("app", lab.address("gluetun"))
     check(not answered, f"tunnel cut, nothing qBittorrent tries gets an answer (got one by: {answered})")
-    status, page = lab.get("browser", f"http://{WEB}/", proxy="http://gluetun.docker:8888")
+    status, page = lab.get("browser", f"http://{WEB}/", proxy="http://gluetun:8888")
     check("ip" not in page, f"  nor what goes through the proxy (HTTP {status} {page})")
     left = lab.left("app") - {CARRIER}
     check(not left, f"  and nothing leaves over IPv4, IPv6 or DNS (left: {sorted(left)})")
