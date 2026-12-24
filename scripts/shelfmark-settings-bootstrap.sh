@@ -1,8 +1,6 @@
 #!/bin/sh
 # Configure the Shelfmark settings that live in its own config files rather than
-# in its environment: the Authelia OIDC client, the proxy that puts direct
-# downloads on the VPN, the Hardcover and Google Books metadata providers, and
-# the default search language.
+# in its environment.
 # A post-start hook (scripts/stack-up.sh). Idempotent: it writes, and restarts
 # Shelfmark, only when something actually differs.
 #

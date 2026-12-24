@@ -72,7 +72,7 @@ services:
       # Lets the Homepage widget read the public IP and port-forward status
       # without credentials; see the file.
       - HTTP_CONTROL_SERVER_AUTH_CONFIG_FILEPATH=/gluetun/custom/auth-config.toml
-      # For Shelfmark's direct downloads, plain HTTPS rather than torrents, at
+      # For Shelfmark's outbound traffic, plain HTTPS rather than torrents, at
       # gluetun:8888. Gluetun forwards it only over the VPN interface.
       - HTTPPROXY=on
       - VERSION_INFORMATION=off
