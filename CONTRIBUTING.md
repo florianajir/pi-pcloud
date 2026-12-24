@@ -24,10 +24,11 @@ Both leave the running stack alone.
 - **Give the second clone's directory another name than the installed one.** Compose names its project after the directory: a clone in `~/code/pi-pcloud` is safe beside a stack installed in `/opt/pi-web`, but beside one in `/opt/pi-pcloud`, `docker compose down` there stops the running stack. The same goes for a git worktree.
 - **Branch from `origin/main`.** In the installed clone, `main` sits at the last release.
 
-`tests/trilium-api-contract.sh` is the one suite that starts a container — a throwaway Trilium with no volumes and no published ports — and pulls the pinned image if it is missing; its header explains why it exists. Point it at a candidate before committing a Trilium bump:
+Two suites start a throwaway container, with no volumes and no published ports, and pull the pinned image if it is missing: `tests/trilium-api-contract.sh` and `tests/homepage-key-file-contract.py`. Each one's header explains why it exists. Point it at a candidate before committing a bump:
 
 ```bash
 TRILIUM_CONTRACT_IMAGE=triliumnext/trilium:v0.106.0 sh tests/trilium-api-contract.sh
+HOMEPAGE_CONTRACT_IMAGE=gethomepage/homepage:<tag> python3 tests/homepage-key-file-contract.py
 ```
 
 OpenClaw's config has a check of the same kind, `tests/openclaw-config-contract.py`, kept out of `make test` because it pulls the OpenClaw image; CI runs it on pull requests that touch the image or the renderer. Run it before committing an OpenClaw bump:

@@ -113,45 +113,10 @@ ensure_root_email() {
 # A failure is therefore self-limiting: the stack keeps a working password login
 # and the next run tries again.
 ensure_api_key() {
-    local file="" keys="" existing_id="" user_id="" key=""
+    local file="" key=""
 
     file="$(audiobookshelf_api_key_file)"
-
-    keys="$(abs_get "/api/api-keys" 2>/dev/null)" || {
-        log_error "could not list Audiobookshelf API keys; leaving local logins enabled"
-        return 1
-    }
-    existing_id="$(printf '%s' "$keys" | jq -r --arg n "$API_KEY_NAME" \
-        'first(.apiKeys[]? | select(.name == $n) | .id) // empty')"
-
-    # The value is shown once, at creation, and stored hashed after that - so a
-    # record whose file is gone (or whose file the server just rejected, which is
-    # the only way to reach this function) can never be recovered. Drop it and
-    # mint a matching pair; without the delete, every run would leave another
-    # dead key behind in the settings page.
-    if [ -n "$existing_id" ]; then
-        docker_curl -X DELETE -H "Authorization: Bearer $TOKEN" \
-            "$ABS_URL/api/api-keys/$existing_id" >/dev/null 2>&1 \
-            || log_warn "could not remove the orphaned '$API_KEY_NAME' API key"
-    fi
-
-    user_id="$(abs_get "/api/me" 2>/dev/null | jq -r '.id // empty')"
-    [ -n "$user_id" ] || {
-        log_error "could not read the Audiobookshelf user id; leaving local logins enabled"
-        return 1
-    }
-
-    # isActive has to be sent: the API stores !!req.body.isActive, so an omitted
-    # field creates a key that authenticates nothing. No expiresIn either - an
-    # expiring key would silently take the OIDC reconcile, the Homepage widget
-    # and password rotation down with it on some date nobody wrote down.
-    key="$(jq -cn --arg n "$API_KEY_NAME" --arg u "$user_id" \
-            '{name: $n, userId: $u, isActive: true}' \
-        | abs_send POST "/api/api-keys" 2>/dev/null | jq -r '.apiKey.apiKey // empty')"
-    [ -n "$key" ] || {
-        log_error "could not create an Audiobookshelf API key; leaving local logins enabled"
-        return 1
-    }
+    key="$(new_audiobookshelf_api_key "$ABS_URL" "$TOKEN" "$API_KEY_NAME")" || return 1
 
     # umask, not a chmod afterwards: the window between the two is enough for the
     # key to be world-readable on the data disk.

@@ -136,10 +136,12 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/audiobookshelf-bootstrap-test.sh
 	@sh tests/shelfmark-settings-bootstrap-test.sh
 	@sh tests/kavita-bootstrap-test.sh
+	@sh tests/homepage-widgets-bootstrap-test.sh
 	@sh tests/authelia-pre-start-test.sh
 	@sh tests/immich-server-pre-start-test.sh
 	@sh tests/compose-test.sh
 	@sh tests/trilium-api-contract.sh
+	@python3 tests/homepage-key-file-contract.py
 	@python3 tests/shelfmark-epub-hook-test.py
 	@python3 tests/maigret-watch-test.py
 	@python3 tests/openclaw-rooms-test.py

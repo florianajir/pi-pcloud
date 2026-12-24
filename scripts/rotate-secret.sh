@@ -189,9 +189,10 @@ run_pre_start_consumers() {
 # restores.
 run_post_start_consumers() {
     _failed="$(run_script run-hooks.sh post-start keep-going --only "@$TARGET")" && return 0
-    # It fails only on its Headscale key, and the check compares its copy.
-    [ "$_failed" != homepage-widgets-bootstrap.sh ] || return 0
-    unfinished "failed post-start hooks: ${_failed:-@$TARGET}" \
+    # Left out: it fails on any widget's key, and the check reads this one's copy.
+    _failed="$(printf '%s\n' ${_failed:-"@$TARGET"} | grep -vx homepage-widgets-bootstrap.sh | paste -sd' ' -)"
+    [ -n "$_failed" ] || return 0
+    unfinished "failed post-start hooks: $_failed" \
         "sudo sh scripts/run-hooks.sh post-start keep-going --only @$TARGET"
 }
 

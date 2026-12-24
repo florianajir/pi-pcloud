@@ -8,92 +8,94 @@
 # visible inside the homepage container at /app/config/secrets (it's a
 # subpath of the existing ./config/homepage:/app/config mount), and is
 # referenced from compose/compose-monitoring.yaml via HOMEPAGE_FILE_* env vars, which Homepage
-# substitutes as {{HOMEPAGE_FILE_x}} in widget labels.
+# substitutes as {{HOMEPAGE_FILE_x}} in widget labels. It opens the file at each
+# request, so a new value needs no restart: tests/homepage-key-file-contract.py.
 #
 # Runs last in the post-start chain (after Prowlarr/Headscale are already
 # bootstrapped by their own scripts). Idempotent: only (re)writes a secret
-# file if the value changed, and only restarts homepage if something did.
+# file if the value changed. A widget that cannot get its key fails the hook,
+# once the others have theirs; a stopped or disabled service does not.
 
 set -eu
 
 . "$(dirname "$0")/lib.sh"
 
 SECRETS_DIR="$PROJECT_DIR/config/homepage/secrets"
-CHANGED=0
-# Expired only once Homepage has restarted onto the key that replaces it.
-HEADSCALE_REPLACED_KEY_ID=""
 
-# Write $2 to file $1 if different from its current content. Sets CHANGED=1 on
-# write. In place, keeping the 0644 scripts/homepage-pre-start.sh gave it: the
-# containers that bind-mount the file follow its inode.
-write_secret() {
-    file="$1"
-    value="$2"
-    current=""
+# What the file called $1 holds, or nothing.
+stored() {
+    tr -d '\r\n' 2>/dev/null <"$SECRETS_DIR/$1" || true
+}
 
-    [ -n "$value" ] || return 1
-
-    if [ -f "$file" ]; then
-        current="$(tr -d '\r\n' < "$file")"
-    fi
-
-    if [ "$current" = "$value" ]; then
+# Put a widget's secret in its file, unless it is there already. In place, keeping
+# the 0644 scripts/homepage-pre-start.sh gave it: the containers that bind-mount
+# the file follow its inode.
+# Usage: store <widget> <file name> <value> [what a value that may be empty is]
+store() {
+    [ -n "$3" ] || {
+        log_error "$1 widget: could not read $4"
+        return 1
+    }
+    if [ "$(stored "$2")" = "$3" ]; then
+        log_debug "$1 widget: $2 is up to date"
         return 0
     fi
+    printf '%s' "$3" >"$SECRETS_DIR/$2" || {
+        log_error "$1 widget: could not write $SECRETS_DIR/$2"
+        return 1
+    }
+    log "$1 widget: updated $2"
+}
 
-    printf '%s' "$value" > "$file" || return 1
-    CHANGED=1
+# The same, for a value generated into an env file.
+# Usage: store_env_value <widget> <file name> <env file> <key>
+store_env_value() {
+    store "$1" "$2" "$(read_env_value_from_file "$3" "$4")" "$4 from $3"
+}
+
+# Whether an optional service is there to be asked for its key. Running is not
+# enough: `make disable` runs this hook before it stops the container.
+# Usage: can_ask <service>
+can_ask() {
+    service_enabled "$1" || return 1
+    container_is_running "pi-$1" || {
+        log_warn "pi-$1 not running; skipping its widget key"
+        return 1
+    }
 }
 
 # --- Prowlarr: read the API key already generated in its config.xml ---
 sync_prowlarr_key() {
-    if ! container_is_running "pi-prowlarr"; then
-        log_warn "pi-prowlarr not running; skipping Prowlarr widget key"
-        return 0
-    fi
+    can_ask prowlarr || return 0
 
-    key=$(docker exec pi-prowlarr sh -c "grep -oE '<ApiKey>[^<]+</ApiKey>' /config/config.xml" 2>/dev/null \
-        | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n')
-
-    if [ -z "$key" ]; then
-        log_warn "Could not read Prowlarr API key from config.xml"
-        return 1
-    fi
-
-    write_secret "$SECRETS_DIR/prowlarr_api_key" "$key"
-    log_debug "Prowlarr API key ready for Homepage widget"
+    # Not lib.sh's prowlarr_api_key: the host copy is 0600 and owned by the
+    # container's PUID, which a run without root may not be.
+    store Prowlarr prowlarr_api_key \
+        "$(docker exec pi-prowlarr cat /config/config.xml 2>/dev/null | arr_api_key_from_xml)" \
+        "the API key in its config.xml"
 }
 
 # --- Lidarr: mirror the API key lidarr-pre-start.sh generated ---
 sync_lidarr_key() {
     service_enabled lidarr || return 0
 
-    key="$(read_env_value_from_file "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY)"
-    if [ -z "$key" ]; then
-        log_warn "no LIDARR__AUTH__APIKEY in config/lidarr/lidarr.env; skipping Lidarr widget key"
-        return 1
-    fi
-
-    write_secret "$SECRETS_DIR/lidarr_api_key" "$key"
-    log_debug "Lidarr API key ready for Homepage widget"
+    store_env_value Lidarr lidarr_api_key "$PROJECT_DIR/config/lidarr/lidarr.env" LIDARR__AUTH__APIKEY
 }
 
 # --- Headscale: a dedicated API key (can't be re-read once created, so it is
 # minted once and renewed before it expires) + the tailscale client's node ID
 # (can change if the node re-registers, so refresh it every run). ---
 sync_headscale_key() {
-    key_file="$SECRETS_DIR/headscale_api_key"
-    key=""
-    replaced_id=""
-    [ -f "$key_file" ] && key="$(tr -d '\r\n' < "$key_file")"
+    local key="" replaced_id=""
 
+    key="$(stored headscale_api_key)"
     if [ -n "$key" ]; then
         replaced_id="$(headscale_api_key_to_replace "$key")" || {
-            log_error "could not check the Homepage widget's Headscale key; if Headscale no longer lists it, empty $key_file to mint a new one"
+            log_error "could not check the Homepage widget's Headscale key; if Headscale no longer lists it, empty $SECRETS_DIR/headscale_api_key to mint a new one"
             return 1
         }
         if [ -z "$replaced_id" ]; then
-            log_debug "Headscale API key ready for Homepage widget"
+            log_debug "Headscale widget: headscale_api_key is up to date"
             return 0
         fi
         log "Renewing the Homepage widget's Headscale API key (it expires within $HEADSCALE_API_KEY_RENEW_DAYS days)..."
@@ -102,36 +104,35 @@ sync_headscale_key() {
     fi
 
     key="$(create_headscale_api_key)"
-    if [ -z "$key" ]; then
+    [ -n "$key" ] || {
         log_error "Failed to create Headscale API key for Homepage widget"
         return 1
-    fi
-    write_secret "$key_file" "$key" || {
-        log_error "could not write $key_file; expire the unsaved key with 'headscale apikeys expire'"
+    }
+    store Headscale headscale_api_key "$key" || {
+        log_error "expire the unsaved key with 'headscale apikeys expire'"
         return 1
     }
-    HEADSCALE_REPLACED_KEY_ID="$replaced_id"
+    [ -z "$replaced_id" ] || expire_headscale_api_key "$replaced_id"
+}
+
+sync_headscale_node_id() {
+    store Headscale headscale_node_id \
+        "$(docker exec pi-headscale headscale nodes list --output json 2>/dev/null |
+            jq -r 'first(.[] | select(.name == "tailscale") | .id)' 2>/dev/null)" \
+        "the ID of its node 'tailscale'"
 }
 
 sync_headscale() {
-    local key_status=0
+    local status=0
 
     if ! container_is_running "pi-headscale"; then
         log_warn "pi-headscale not running; skipping Headscale widget key"
         return 0
     fi
 
-    sync_headscale_key || key_status=1
-
-    node_id=$(docker exec pi-headscale headscale nodes list --output json 2>/dev/null \
-        | jq -r '.[] | select(.name=="tailscale") | .id' | head -1)
-    if [ -n "$node_id" ]; then
-        write_secret "$SECRETS_DIR/headscale_node_id" "$node_id"
-        log_debug "Headscale node ID ($node_id) ready for Homepage widget"
-    else
-        log_warn "Could not find Headscale node 'tailscale' to read its node ID"
-    fi
-    return "$key_status"
+    sync_headscale_key || status=1
+    sync_headscale_node_id || status=1
+    return "$status"
 }
 
 # --- Kavita: the widget authenticates with an API key, not a login ---
@@ -139,108 +140,61 @@ sync_headscale() {
 # refuses every password; only apiKey logins are exempt. Homepage sends widget.key
 # as apiKey when no username/password is configured.
 sync_kavita_key() {
-    if ! container_is_running "pi-kavita"; then
-        log_warn "pi-kavita not running; skipping Kavita widget key"
-        return 0
-    fi
+    local key=""
 
-    key="$(kavita_admin_api_key)"
+    can_ask kavita || return 0
 
+    key="$(kavita_admin_api_key)" || {
+        log_error "Kavita widget: could not read an admin's API key from Kavita's database"
+        return 1
+    }
     if [ -z "$key" ]; then
         # Expected before anyone has registered the first Kavita admin.
         log_warn "no Kavita admin API key found yet; skipping Kavita widget key"
         return 0
     fi
-
-    write_secret "$SECRETS_DIR/kavita_api_key" "$key"
-    log_debug "Kavita API key ready for Homepage widget"
+    store Kavita kavita_api_key "$key"
 }
 
 # --- Audiobookshelf: mint a dedicated API key ---
-# Audiobookshelf returns a new key's value once, at creation, and stores only the
-# record afterwards - so the secret file is the only copy and the key on the
-# server is the only way to tell whether that copy is still valid. Both have to
-# agree: a key with no file cannot be recovered, and a file with no key is dead.
-ABS_KEY_NAME="homepage"
-
 sync_audiobookshelf_key() {
-    abs_url="http://pi-audiobookshelf"
-    file="$SECRETS_DIR/audiobookshelf_api_key"
+    local abs_url="http://pi-audiobookshelf" key="" token="" status=401
 
-    if ! container_is_running "pi-audiobookshelf"; then
-        log_warn "pi-audiobookshelf not running; skipping Audiobookshelf widget key"
-        return 0
+    can_ask audiobookshelf || return 0
+
+    key="$(stored audiobookshelf_api_key)"
+    # Only a refused key is replaced: a server that timed out may still hold it.
+    [ -z "$key" ] || status="$(docker_curl_raw -sS -o /dev/null -w '%{http_code}' \
+        -H "Authorization: Bearer $key" "$abs_url/api/me" 2>/dev/null)" || status=000
+    case "$status" in
+        200 | 401 | 403) ;;
+        *)
+            log_error "Audiobookshelf widget: could not check its API key, Audiobookshelf answered HTTP $status"
+            return 1
+            ;;
+    esac
+    if [ "$status" != 200 ]; then
+        # Almost always the API key scripts/audiobookshelf-bootstrap.sh stored, since
+        # that hook runs earlier in the chain and switches local logins off - the
+        # password fallback only covers the one run where it has not got there yet.
+        token="$(audiobookshelf_token "$abs_url")" && [ -n "$token" ] || {
+            log_error "Audiobookshelf widget: Audiobookshelf takes neither the stack's API key nor ADMIN_USER's password"
+            return 1
+        }
+        key="$(new_audiobookshelf_api_key "$abs_url" "$token" homepage)" || return 1
     fi
-
-    # Almost always the API key scripts/audiobookshelf-bootstrap.sh stored, since
-    # that hook runs earlier in the chain and switches local logins off - the
-    # password fallback only covers the one run where it has not got there yet.
-    token="$(audiobookshelf_token "$abs_url" || true)"
-    if [ -z "$token" ]; then
-        # Expected until scripts/audiobookshelf-bootstrap.sh has created the root account.
-        log_warn "could not authenticate to Audiobookshelf; skipping its widget key"
-        return 0
-    fi
-
-    keys="$(docker_curl -H "Authorization: Bearer $token" "$abs_url/api/api-keys" 2>/dev/null)" || {
-        log_warn "could not list Audiobookshelf API keys; skipping"
-        return 0
-    }
-    existing_id="$(printf '%s' "$keys" | jq -r --arg n "$ABS_KEY_NAME" \
-        'first(.apiKeys[]? | select(.name == $n) | .id) // empty')"
-
-    if [ -n "$existing_id" ] && [ -s "$file" ]; then
-        log_debug "Audiobookshelf API key already present for the Homepage widget"
-        return 0
-    fi
-
-    # Either half is missing, so the pair is unusable: drop the orphan record and
-    # mint a matching one. Deleting is what makes this safe to repeat - without
-    # it every run would add another "homepage" key nobody holds.
-    if [ -n "$existing_id" ]; then
-        docker_curl -X DELETE -H "Authorization: Bearer $token" \
-            "$abs_url/api/api-keys/$existing_id" >/dev/null 2>&1 \
-            || log_warn "could not remove the stale Audiobookshelf API key"
-    fi
-
-    user_id="$(docker_curl -H "Authorization: Bearer $token" "$abs_url/api/me" 2>/dev/null \
-        | jq -r '.id // empty')"
-    [ -n "$user_id" ] || { log_warn "could not read the Audiobookshelf user id; skipping"; return 0; }
-
-    # isActive must be sent explicitly: the API stores !!req.body.isActive, so an
-    # omitted field creates a key that authenticates nothing.
-    key="$(jq -cn --arg n "$ABS_KEY_NAME" --arg u "$user_id" \
-            '{name: $n, userId: $u, isActive: true}' \
-        | docker_curl_stdin -X POST -H "Authorization: Bearer $token" \
-            -H 'Content-Type: application/json' "$abs_url/api/api-keys" 2>/dev/null \
-        | jq -r '.apiKey.apiKey // empty')"
-
-    if [ -z "$key" ]; then
-        log_warn "could not create an Audiobookshelf API key"
-        return 0
-    fi
-
-    write_secret "$file" "$key"
-    log_debug "Audiobookshelf API key ready for Homepage widget"
+    store Audiobookshelf audiobookshelf_api_key "$key"
 }
 
 # --- changedetection.io: copy out the token its datastore generated ---
 # Nothing mints this one. The widget's /api/v1/watch call obeys
 # `api_access_token` even though no password is set on the instance.
 sync_changedetection_key() {
-    container_is_running "pi-changedetection" || return 0
+    can_ask changedetection || return 0
 
-    # Only once the container is up, so a disabled changedetection costs
-    # nothing: the wait is for its first start committing the datastore.
-    if ! wait_for_cmd 15 2 changedetection_has_api_key; then
-        log_warn "no changedetection.io API token yet; skipping its widget key"
-        return 0
-    fi
-
-    key="$(changedetection_api_key)"
-
-    write_secret "$SECRETS_DIR/changedetection_api_key" "$key"
-    log_debug "changedetection.io API key ready for Homepage widget"
+    # Its first start takes a while to write the token to the datastore.
+    wait_until "changedetection.io's API token" 15 2 changedetection_has_api_key || return 1
+    store changedetection.io changedetection_api_key "$(changedetection_api_key)" "its API token"
 }
 
 # --- Backrest: mirror the API password generated by backrest-pre-start.sh ---
@@ -248,69 +202,32 @@ sync_changedetection_key() {
 # backups themselves, so it is per-service rather than ${PASSWORD}. Homepage is the
 # only other holder, and the widget needs the plaintext.
 sync_backrest_password() {
-    src="$PROJECT_DIR/config/backrest/backrest.env"
-
-    if [ ! -f "$src" ]; then
-        log_warn "$src not found; skipping Backrest widget password"
-        return 0
-    fi
-
-    password="$(read_env_value_from_file "$src" BACKREST_AUTH_PASSWORD)"
-
-    if [ -z "$password" ]; then
-        log_warn "BACKREST_AUTH_PASSWORD is empty in $src"
-        return 1
-    fi
-
-    write_secret "$SECRETS_DIR/backrest_password" "$password"
-    log_debug "Backrest API password ready for Homepage widget"
+    store_env_value Backrest backrest_password "$PROJECT_DIR/config/backrest/backrest.env" BACKREST_AUTH_PASSWORD
 }
 
 # --- qBittorrent: mirror the WebUI password qbittorrent-pre-start.sh generated ---
 sync_qbittorrent_password() {
     service_enabled qbittorrent || return 0
 
-    password="$(read_env_value_from_file "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD)"
-    if [ -z "$password" ]; then
-        log_warn "no QBITTORRENT_PASSWORD in $QBITTORRENT_ENV_FILE; skipping qBittorrent widget password"
-        return 1
-    fi
-
-    write_secret "$SECRETS_DIR/qbittorrent_password" "$password"
-    log_debug "qBittorrent WebUI password ready for Homepage widget"
+    store_env_value qBittorrent qbittorrent_password "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD
 }
 
 main() {
-    local headscale_status=0
+    local failed=0
 
     log_debug "=== Homepage Widgets Bootstrap ==="
 
-    wait_for_container "pi-homepage" 60 2 || log_warn "pi-homepage did not appear in time"
-
-    sync_prowlarr_key || true
-    sync_lidarr_key || true
-    sync_headscale || headscale_status=1
-    sync_kavita_key || true
-    sync_audiobookshelf_key || true
-    sync_changedetection_key || true
-    sync_backrest_password || true
-    sync_qbittorrent_password || true
+    sync_prowlarr_key || failed=1
+    sync_lidarr_key || failed=1
+    sync_headscale || failed=1
+    sync_kavita_key || failed=1
+    sync_audiobookshelf_key || failed=1
+    sync_changedetection_key || failed=1
+    sync_backrest_password || failed=1
+    sync_qbittorrent_password || failed=1
 
     fix_ownership "$SECRETS_DIR"
-
-    if [ "$CHANGED" -eq 1 ] && container_is_running "pi-homepage"; then
-        log "Secret(s) changed; restarting Homepage to pick them up..."
-        if ! docker restart pi-homepage >/dev/null 2>&1; then
-            log_warn "Failed to restart Homepage; any Headscale key it replaces lapses on its own"
-            HEADSCALE_REPLACED_KEY_ID=""
-        fi
-    fi
-    [ -z "$HEADSCALE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADSCALE_REPLACED_KEY_ID"
-
-    log_debug "Homepage widgets bootstrap completed"
-    # Reported last, so the other widgets and the restart still happen: a key
-    # that was not renewed breaks the widget at its expiry date.
-    return "$headscale_status"
+    return "$failed"
 }
 
 main "$@"

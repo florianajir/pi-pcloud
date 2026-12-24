@@ -24,16 +24,16 @@ place to look.
 | `immich_api_key`    | Immich    | **you paste it**: Immich > Account Settings > API Keys, permission `server.statistics` |
 
 Everything except Immich regenerates on every stack boot - idempotent, only
-rewritten when the value actually changed, and Homepage is restarted only then.
+rewritten when the value actually changed. Homepage opens the file at each
+request, so a new value needs no restart. The script exits non-zero when a running
+service gives it no key, or a file cannot be written, once the other widgets have
+theirs.
 
-**Adding a new secret here needs `make update`, not just the bootstrap.** The
-script ends with `docker restart pi-homepage`, which is enough for a changed
-*file* but not for the new `HOMEPAGE_FILE_*` variable in
-`compose/compose-monitoring.yaml` that points at it: environment is fixed when a
-container is created, so a restart
-keeps the old set, `{{HOMEPAGE_FILE_...}}` never resolves and the widget shows
-a bare "API Error". `make update` runs `compose up -d`, which recreates the
-container first.
+**Adding a new secret here needs `make update`, not just the bootstrap.** The new
+`HOMEPAGE_FILE_*` variable in `compose/compose-monitoring.yaml` that points at the
+file is environment, fixed when a container is created: until then
+`{{HOMEPAGE_FILE_...}}` never resolves and the widget shows a bare "API Error".
+`make update` runs `compose up -d`, which recreates the container.
 
 Immich is the exception, and not for lack of trying: its admin password is set
 at signup and is not derivable from `.env`, and `api_key.key` is stored hashed,
