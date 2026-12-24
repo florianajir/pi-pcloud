@@ -114,8 +114,11 @@ def check_alerts():
 def check_assistant_thresholds():
     """The assistant's `anomalies` topic calls abnormal what the default alerts
     push to the phone. Its app.py is parsed: importing it takes FastAPI."""
-    with mock.patch.object(bootstrap, "get_env_value", lambda _key: ""):
-        alerts = bootstrap.resource_alerts()
+    alerts = bootstrap.resource_alerts()
+    wanted = {
+        constant: alerts[name]["value"]
+        for constant, name in (("DISK_PCT", "Disk"), ("MEMORY_PCT", "Memory"), ("TEMP_C", "Temperature"))
+    }
     app = ast.parse((ROOT / "config/system-tools/app.py").read_text(encoding="utf-8"))
     judged = {
         ast.unparse(node.targets[0]): node.value.value
@@ -123,14 +126,12 @@ def check_assistant_thresholds():
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
     }
     table = (ROOT / "docs/AI.md").read_text(encoding="utf-8")
-    documented = dict(re.findall(r"^\| \w+ \| `(\w+)`: (\d+)(?:%| °C)", table, re.MULTILINE))
+    rows = re.findall(r"^\| \w+ \| `(\w+)`: (\d+)(?:%| °C)", table, re.MULTILINE)
+    documented = {constant: int(value) for constant, value in rows}
 
-    for alert, constant in (("Disk", "DISK_PCT"), ("Memory", "MEMORY_PCT"), ("Temperature", "TEMP_C")):
-        value = alerts[alert]["value"]
-        ours = judged.get(constant)
-        check(ours == value, f"app.py's {constant} is Beszel's {alert} alert, {value:g}: {ours}")
-        ours = documented.get(constant)
-        check(ours == f"{value:g}", f"  and so is the one docs/AI.md gives: {ours}")
+    for source, values in (("app.py", judged), ("docs/AI.md", documented)):
+        ours = {constant: values.get(constant) for constant in wanted}
+        check(ours == wanted, f"{source} gives the assistant Beszel's default thresholds, {wanted}: {ours}")
 
 
 def main():
