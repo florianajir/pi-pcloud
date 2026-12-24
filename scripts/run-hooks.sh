@@ -134,8 +134,10 @@ aiometadata,@redis-auth:aiometadata-pre-start.sh
 n8n,n8n-runners:n8n-pre-start.sh
 '
 
-# lidarr-bootstrap.py after prowlarr-bootstrap.sh and qbittorrent-bootstrap.sh:
-# it registers Lidarr in the one and the other in Lidarr.
+# lldap-bootstrap.py before openclaw-bootstrap.py, which caches the members of
+# the group it fills. lidarr-bootstrap.py after prowlarr-bootstrap.sh and
+# qbittorrent-bootstrap.sh: it registers Lidarr in the one and the other in
+# Lidarr.
 # immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
 # people it mints keys for, and before openclaw-morning-photos-bootstrap.py,
 # which gives whoever has a key their morning job. paperless-bootstrap.py after
@@ -146,6 +148,7 @@ n8n,n8n-runners:n8n-pre-start.sh
 # crash-loop until the hook has created its role.
 POST_START_HOOKS='
 @enable:postgres-bootstrap.sh
+lldap-bootstrap.py
 headscale-init.sh
 tailscale-post-start.sh
 beszel,beszel-agent,@ntfy,@s3-keys:beszel-agent-bootstrap.py
