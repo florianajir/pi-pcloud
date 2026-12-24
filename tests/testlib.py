@@ -21,6 +21,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SUITE = Path(sys.argv[0]).stem
 
+# As testlib.sh does. pilib reads them at import, so it comes after this module.
+for _name in ("PROJECT_DIR", "ENV_FILE", "LOG_LEVEL"):
+    os.environ.pop(_name, None)
+
 _passed = 0
 _failed = 0
 
@@ -168,7 +172,7 @@ def healthy(service, container):
 def run_sh(project, *args, **variables):
     """`sh <args>`, with lib.sh working on the directory <project> instead of this checkout."""
     paths = {"PROJECT_DIR": str(project), "ENV_FILE": str(project / ".env")}
-    env = {**os.environ, **paths, "LOG_LEVEL": "info", **variables}
+    env = {**os.environ, **paths, **variables}
     return subprocess.run(["sh", *args], capture_output=True, text=True, env=env)
 
 

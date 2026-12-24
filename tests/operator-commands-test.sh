@@ -93,7 +93,7 @@ printf 'EMAIL=ops@example.test\n' >"$APP/.env"
 run() {
     : >"$CALLS"
     rc=0
-    out="$(env -u PROJECT_DIR -u ENV_FILE -u EMAIL "$@" 2>&1)" || rc=$?
+    out="$(env -u EMAIL "$@" 2>&1)" || rc=$?
     calls="$(cat "$CALLS")"
 }
 
@@ -162,8 +162,7 @@ STUB
 reset() {
     : >"$CALLS"
     rc=0
-    out="$(printf '%s\n' "$1" | env -u PROJECT_DIR -u ENV_FILE ${2:-} \
-        sh "$APP/scripts/headscale-nodes.sh" reset 2>&1)" || rc=$?
+    out="$(printf '%s\n' "$1" | env ${2:-} sh "$APP/scripts/headscale-nodes.sh" reset 2>&1)" || rc=$?
     calls="$(cat "$CALLS")"
 }
 

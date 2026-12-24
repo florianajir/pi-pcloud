@@ -63,8 +63,7 @@ fresh() {
 bootstrap() {
     : >"$WORK/calls"
     rc=0
-    FAILS="${1:-}" env -u PROJECT_DIR -u ENV_FILE -u LOG_LEVEL \
-        sh "$WORK/scripts/forgejo-oidc-bootstrap.sh" >"$WORK/log" 2>&1 || rc=$?
+    FAILS="${1:-}" sh "$WORK/scripts/forgejo-oidc-bootstrap.sh" >"$WORK/log" 2>&1 || rc=$?
     log="$(cat "$WORK/log")"
     calls="$(paste -sd' ' "$WORK/calls")"
 }

@@ -4,13 +4,9 @@ with the assistant - where the morning photos go, and what
 openclaw-bootstrap.py lists first in the bot's m.direct - against a stand-in
 Matrix server."""
 
-import sys
-from pathlib import Path
+from testlib import check, finish, load_script
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-import pilib  # noqa: E402
-from testlib import check, finish  # noqa: E402
+pilib = load_script("pilib.py")
 
 SERVER = "chat.test.local"
 BOT = f"@assistant:{SERVER}"

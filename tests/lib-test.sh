@@ -295,6 +295,23 @@ ok "a typed yes goes ahead"       "$(answer yes)" "0 Wipe it? Type 'yes' to conf
 ok "anything else aborts"         "$(answer y)" "1 Wipe it? Type 'yes' to confirm: Aborted"
 ok "so does the end of input"     "$(answer EOF)" "1 Wipe it? Type 'yes' to confirm: Aborted"
 
+# --- what a suite inherits -----------------------------------------------------
+
+# Usage: as_caller <command...> - with another install and a log level exported.
+as_caller() {
+    PROJECT_DIR=/elsewhere ENV_FILE=/elsewhere/settings LOG_LEVEL=debug PYTHONPATH="$TESTS_DIR" "$@"
+}
+
+# testlib.py resolves symlinks, REPO_DIR does not.
+real_repo="$(cd "$REPO_DIR" && pwd -P)"
+# shellcheck disable=SC2016
+ok "a shell suite drops the caller's install and log level" \
+    "$(as_caller sh -c '. "$0/testlib.sh"; echo "${PROJECT_DIR-}${ENV_FILE-}${LOG_LEVEL-}"' "$TESTS_DIR")" ""
+ok "  and so does a Python one" "$(as_caller python3 -c '
+import testlib
+pilib = testlib.load_script("pilib.py")
+print(pilib.PROJECT_DIR, pilib.ENV_FILE.parent, pilib.LOG_THRESHOLD)')" "$real_repo $real_repo 6"
+
 # --- log levels ----------------------------------------------------------------
 
 # Usage: logged <LOG_LEVEL> [LOG_STYLE] - what each level prints, one line per call.
