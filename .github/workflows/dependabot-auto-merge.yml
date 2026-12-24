@@ -53,3 +53,20 @@ jobs:
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Release notes list pull request titles, and Dependabot's names a group
+      # without its versions, with no option to add them. Last, so that a failure
+      # here cannot keep a bump from merging.
+      - name: Put the versions in a grouped bump's title
+        run: |
+          versions="$(jq -r 'select(length > 1)
+            | map("from \(.prevVersion) to \(.newVersion)") | unique
+            | select(length == 1) | .[0]' <<< "$UPDATES")"
+          if [ -n "$versions" ]; then
+            gh pr edit "$PR_URL" --title "chore(deps): bump $GROUP $versions"
+          fi
+        env:
+          UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+          GROUP: ${{ steps.metadata.outputs.dependency-group }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
