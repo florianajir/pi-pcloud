@@ -312,6 +312,15 @@ ok "render_template gives sed no value as an argument" "$(
     render_template "$WORK/template" __PASSWORD__ made-up </dev/null
 )" "-f - $WORK/template"
 
+# --- A credential in front of a function ---------------------------------------
+
+# POSIX leaves the export unspecified; dash(1) promises it. Shelfmark's settings,
+# rotate-secret.sh and Backrest's config give jq their credentials this way.
+unset REPO_PASSWORD
+REPO_PASSWORD="$AWKWARD" write_file_atomic "$WORK/out" sh -c 'printf %s "$REPO_PASSWORD"'
+ok "a variable assigned in front of a function reaches what it runs" "$(cat "$WORK/out")" "$AWKWARD"
+ok "  and is gone after the call" "${REPO_PASSWORD-gone}$(sh -c 'echo "${REPO_PASSWORD-gone}"')" gonegone
+
 # --- confirm_or_abort ----------------------------------------------------------
 
 # Usage: answer <input or "EOF"> - prints the status, then the output.

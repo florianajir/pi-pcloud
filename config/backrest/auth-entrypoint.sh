@@ -62,7 +62,8 @@ bootstrap_auth() {
   if [ "$disabled" = "false" ] && [ -n "$current" ]; then
     verify="$(mktemp)"
     printf '%s:%s\n' "$BACKREST_AUTH_USER" "$current" > "$verify"
-    if htpasswd -vb "$verify" "$BACKREST_AUTH_USER" "$BACKREST_AUTH_PASSWORD" >/dev/null 2>&1; then
+    # -i: on the command line, the host's process table would show the password.
+    if printf '%s\n' "$BACKREST_AUTH_PASSWORD" | htpasswd -vi "$verify" "$BACKREST_AUTH_USER" >/dev/null 2>&1; then
       rm -f "$verify"
       log "auth already up to date for user '$BACKREST_AUTH_USER'"
       return 0
@@ -72,7 +73,7 @@ bootstrap_auth() {
 
   # htpasswd emits the $2y$ marker; Go's bcrypt only accepts $2a$/$2b$. The
   # digest itself is identical, so rewriting the marker is safe.
-  hash="$(htpasswd -nbBC 10 "" "$BACKREST_AUTH_PASSWORD" | cut -d: -f2 | sed 's/^\$2y\$/\$2b\$/')"
+  hash="$(printf '%s\n' "$BACKREST_AUTH_PASSWORD" | htpasswd -niBC 10 "" | cut -d: -f2 | sed 's/^\$2y\$/\$2b\$/')"
   case "$hash" in
     '$2b$'*) ;;
     *) log "unexpected bcrypt output; leaving auth unchanged"; return 0 ;;

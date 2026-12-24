@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""No script shows a credential on the command line of jq or sed, which any local
-account can read in the process table. env is checked with them, because
+"""No script shows a credential on the command line of jq, sed or htpasswd, which any
+local account can read in the process table. env is checked with them, because
 `env NAME=value jq` shows what `NAME=value jq` hides.
 
 A value is judged by where it comes from, since a password can sit in $url: a
@@ -20,7 +20,7 @@ CREDENTIAL = re.compile(r"pass(word|wd|phrase)|secret|token|credential|cookie|[a
 # The path of a credential's file is no secret, its content is.
 PATH = re.compile(r"(file|dir|path)$", re.I)
 # --arg, for a function that hands its arguments to jq.
-COMMAND = re.compile(r"(?<![\w./$-])(?:jq|sed|env|--arg(?:json)?)(?=\s)")
+COMMAND = re.compile(r"(?<![\w./$-])(?:jq|sed|htpasswd|env|--arg(?:json)?)(?=\s)")
 CALL = re.compile(r"(?<![\w./$-])(\w+)(?=[ \t])")
 # What a function answers is not what it was given, unless it only rewrites it.
 REWRITES = re.compile(r"escape|quote|normali")
@@ -137,7 +137,7 @@ class Scripts:
         return None
 
     def exposed(self):
-        """Each word of a jq, sed or env command that shows a credential."""
+        """Each word of those commands that shows a credential."""
         for script in self.scripts:
             commands = COMMAND.finditer(script.text)
             shown = [(word, script.function(at.start())) for at in commands for word in words(script.text, at.end())]
@@ -171,6 +171,7 @@ CREDENTIALS = {
     "one another function fills in": 'send() {\n    local password=""\n    ask\n    jq -n --arg p "$password" .\n}',
     "one in sed's script": 'sed -e "s|__X__|$COOKIE_SECRET|g" "$template"',
     "one escaped for it": 'sed_escape() {\n    printf "%s" "$1"\n}\nsed "s|x|$(sed_escape "$COOKIE_SECRET")|" f',
+    "one to hash": 'hash="$(htpasswd -nbBC 10 "" "$password" | cut -d: -f2)"',
     "one given to env": 'env P="$password" jq -n "$filter"',
 }
 for what, text in CREDENTIALS.items():
