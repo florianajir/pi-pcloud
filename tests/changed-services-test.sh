@@ -164,6 +164,7 @@ answer "host-side tooling touches no container"     "" scripts/lint.sh
 answer "nor a file install-system copies to /etc"   "" config/completion/pi-pcloud.bash
 answer "nor the sysctl drop-in"                     "" config/sysctl.d/pi-pcloud.conf
 answer "nor the journald drop-in"                   "" config/journald/pi-pcloud.conf
+answer "nor the kernel module list"                 "" config/modules-load.d/pi-pcloud.conf
 : >"$RENDERS"
 answer "nor a path outside config/ and scripts/"    "" docs/COMMANDS.md
 # Each render loads the whole project, and such a pull needs none.

@@ -460,11 +460,11 @@ jobs:
         timeout-minutes: 5
         run: python3 tests/gluetun-contract.py
 
-      # Tailscale uses legacy iptables, whose modules its container cannot load.
-      # Stands in for the host, where nothing in this repository loads them; IPv4
-      # alone, the state tailscale-post-start.sh makes up for.
+      # As install-system.sh does on a real host, and from the same list.
       - name: Load the iptables modules Tailscale needs
-        run: sudo modprobe -a iptable_filter iptable_nat
+        run: |
+          set -euo pipefail
+          grep -v '^#' config/modules-load.d/pi-pcloud.conf | xargs sudo modprobe -a
 
       - name: Start the stack
         env:

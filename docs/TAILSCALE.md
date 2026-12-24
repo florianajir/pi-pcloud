@@ -69,16 +69,22 @@ What it costs:
 
 ### The IPv6 half of the exit node
 
-`tailscaled` advertises `0.0.0.0/0` **and** `::/0`, but here it installs its netfilter chains (`ts-input`, `ts-forward`, `ts-postrouting`) for IPv4 only. `tailscale status` looks right and IPv4 sites work through the exit node, but IPv6 sites stall: the client's packets leave the uplink with their `fd7a:115c:a1e0::/48` source and are dropped upstream.
+`tailscaled` advertises `0.0.0.0/0` **and** `::/0`, so its netfilter chains (`ts-input`, `ts-forward`, `ts-postrouting`) have to exist in both families. Without the IPv6 ones, `tailscale status` looks right and IPv4 sites work through the exit node, but IPv6 sites stall: the client's packets leave the uplink with their `fd7a:115c:a1e0::/48` source and are dropped upstream.
 
-`scripts/tailscale-post-start.sh`, a post-start hook, mirrors those three chains into the IPv6 tables of whichever backend `tailscaled` chose (`-legacy` or `-nft`), with the WireGuard port read off the IPv4 rule. It rebuilds a chain only when it differs. To check, compare with the IPv4 chains:
+Two things put them there:
+
+- **The host loads the modules at boot.** `tailscaled` installs its IPv6 chains only if it finds the IPv6 tables when it starts, and its container cannot load a kernel module. `make install-system` copies `config/modules-load.d/pi-pcloud.conf` to `/etc/modules-load.d/`, and loads the modules at once.
+- **`scripts/tailscale-post-start.sh`, a post-start hook, adds what is missing.** `tailscaled` writes two rules for IPv4 only: the drops, in `ts-input` and `ts-forward`, of packets that claim a tailnet source but did not come from `tailscale0`. Where `tailscaled` found no IPv6 table, the hook builds the three chains whole. Hooks run when the stack starts: if `pi-tailscale` restarts alone, `tailscaled` rewrites its chains, and the two drops are missing until the next start or until you run `sh scripts/tailscale-post-start.sh`.
+
+The hook works in whichever backend `tailscaled` chose (`-legacy` or `-nft`), with the WireGuard port read off the IPv4 rule, and rebuilds a chain only when it differs. To check, see what `tailscaled` found, then compare with the IPv4 chains:
 
 ```bash
+docker logs pi-tailscale 2>&1 | grep v6nat      # v6 = true, v6filter = true, v6nat = true
 sudo ip6tables-legacy -t filter -S ts-forward   # or ip6tables-nft, whichever holds the v4 chains
 sudo ip6tables-legacy -t nat    -S ts-postrouting
 ```
 
-The mirror is a hardcoded copy of the IPv4 rules: a `tailscaled` that starts managing IPv6 itself would be overwritten. CI enrols a node and compares the two (`tests/tailnet.py`), so a `tailscale/tailscale` bump that changes the IPv4 rules fails there.
+Its rules are a hardcoded copy of the IPv4 ones, and replace what `tailscaled` installed in IPv6. CI enrols a node and compares the two (`tests/tailnet.py`), so a `tailscale/tailscale` bump that changes the IPv4 rules fails there.
 
 ## Managing users and devices
 

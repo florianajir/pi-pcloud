@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 
-from testlib import ROOT, check, docker, finish, load_script, wait_until
+from testlib import ROOT, check, docker, finish, load_script, run_sh, wait_until
 
 get_env_value = load_script("pilib.py").get_env_value
 
@@ -45,6 +45,10 @@ def rules(command, table, chain):
     return [rule for rule in listed.stdout.splitlines() if rule.startswith("-A ")]
 
 
+def parent_of(chain):
+    return chain.removeprefix("ts-").upper()
+
+
 def check_dns_server(node):
     template = (ROOT / "config/headscale/config.yaml.template").read_text()
     servers = re.findall(r"^ +global:\n +- (\S+)$", template, re.MULTILINE)
@@ -58,12 +62,13 @@ def check_routes(node):
     check(approved == expected, f"the policy approved {sorted(expected)}: {sorted(approved)}")
 
 
-def check_ipv6_rules(node):
+def run_ipv6_hook():
+    ran = run_sh(ROOT, str(ROOT / "scripts/tailscale-post-start.sh"))
+    return ran.stdout + ran.stderr
+
+
+def compare_ipv6_rules(node, backend, when):
     address4, address6 = node["ip_addresses"]
-    backend = next((name for name in ("legacy", "nft") if rules(f"iptables-{name}", *CHAINS[-1])), None)
-    check(backend, "tailscaled installed its IPv4 rules")
-    if not backend:
-        return
     for table, chain in CHAINS:
         expected = [
             rule.replace(TAILNET4, TAILNET6).replace(f"{address4}/32", f"{address6}/128")
@@ -71,7 +76,30 @@ def check_ipv6_rules(node):
             if CHROMEOS not in rule
         ]
         mirrored = rules(f"ip6tables-{backend}", table, chain)
-        check(expected and mirrored == expected, f"{chain} is the same in IPv6: {mirrored}, not {expected}")
+        check(expected and mirrored == expected, f"{chain} is the same in IPv6 {when}: {mirrored}, not {expected}")
+        parent = parent_of(chain)
+        jumps = rules(f"ip6tables-{backend}", table, parent).count(f"-A {parent} -j {chain}")
+        check(jumps == 1, f"{parent} jumps to {chain} once in IPv6 {when}, not {jumps} times")
+
+
+def check_ipv6_rules(node, from_nothing):
+    backend = next((name for name in ("legacy", "nft") if rules(f"iptables-{name}", *CHAINS[-1])), None)
+    check(backend, "tailscaled installed its IPv4 rules")
+    if not backend:
+        return
+    logged = docker("logs", "pi-tailscale")
+    check("v6nat = true" in logged.stdout + logged.stderr, "tailscaled found the IPv6 tables the host loads for it")
+    compare_ipv6_rules(node, backend, "after the hooks")
+    again = run_ipv6_hook()
+    check(not again, f"a second run of the hook has nothing to change: {again}")
+    if not from_nothing:
+        return
+    # What tailscaled leaves when it starts without those tables.
+    for table, chain in CHAINS:
+        for command in (("-D", parent_of(chain), "-j", chain), ("-F", chain), ("-X", chain)):
+            subprocess.run(["sudo", f"ip6tables-{backend}", "-t", table, *command], check=True)
+    run_ipv6_hook()
+    compare_ipv6_rules(node, backend, "when the hook builds them")
 
 
 def check_homepage_tile(node):
@@ -109,15 +137,17 @@ def check_no_reusable_key():
 
 
 def main():
+    after_reset = "--after-reset" in sys.argv
     node = online_node("tailscale")
     if node:
         check_dns_server(node)
         check_routes(node)
-        check_ipv6_rules(node)
+        # Last of CI's three runs: the second sees tailscaled's own chains.
+        check_ipv6_rules(node, from_nothing=after_reset)
         check_homepage_tile(node)
     # Headplane enrols its agent itself, with the API key and the config from the hook.
     online_node("headplane-agent")
-    if "--after-reset" not in sys.argv:
+    if not after_reset:
         check_enrolled_once()
     check_shared_address()
     check_nothing_twice()
