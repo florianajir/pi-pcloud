@@ -607,6 +607,17 @@ compose() {
     (cd "$PROJECT_DIR" && docker compose "$@")
 }
 
+# Every container of the project, stopped ones and disabled services' included.
+# Not `compose ps`, which loads the whole project first. The working_dir label
+# spares knowing the project's name; oneoff=False drops `compose run` containers.
+# Usage: compose_containers <docker ps format>
+compose_containers() {
+    docker ps -a \
+        --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
+        --filter label=com.docker.compose.oneoff=False \
+        --format "$1"
+}
+
 # The render as JSON. It holds .env values: pipe it straight into a jq that keeps
 # names and paths. --no-env-resolution, or compose inlines each env_file as well.
 compose_render() {

@@ -137,8 +137,8 @@ contains "the unit starts the stack through stack-up.sh" \
 # --- a sandbox that runs the real script ------------------------------------
 
 mkdir -p "$WORK/scripts" "$WORK/bin"
-for name in lib.sh run-if-enabled.sh services.sh; do cp "$REPO_DIR/scripts/$name" "$WORK/scripts/"; done
-cp "$SCRIPT" "$HOOKS" "$WORK/scripts/"
+cp "$SCRIPT" "$HOOKS" "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/run-if-enabled.sh" \
+    "$REPO_DIR/scripts/services.sh" "$WORK/scripts/"
 
 write_stubs
 
@@ -168,9 +168,8 @@ case "\$*" in
         ;;
     "compose config "*)
         [ ! -f "$WORK/fail-config" ] || exit 1
-        printf 'traefik\nkavita\nagentgateway\n'
+        printf 'traefik\nkavita\nagentgateway\nopenclaw\n'
         case "\$*" in *--profiles) echo forgejo ;; esac
-        [ ! -f "$WORK/with-openclaw" ] || echo openclaw
         exit 0
         ;;
     "compose stop "* | "compose rm "*)
@@ -288,9 +287,8 @@ lacks    "a healthy one is not"                           "$warned" "traefik"
 contains "the bootstraps still run"                       "$out" "HOOK homepage-widgets-bootstrap.sh"
 rm -f "$WORK/unhealthy"
 
-# A service the current profiles do not select is not a service that is down.
-# Compose leaves its container behind when a profile stops selecting it, and the
-# start only removes it at its end.
+# A service the current profiles do not select is not a service that is down,
+# although its container stays until the end of the start.
 printf 'kapowarr exited Exited (0) 3 months ago\n' >"$WORK/unhealthy"
 HEALTH_TIMEOUT=2 HEALTH_INTERVAL=1 run_rc all
 lacks    "a disabled service's stopped container is not reported" "$out" "still not healthy"
@@ -339,7 +337,7 @@ contains "and leaves one-off containers out"               "$ps_args" "label=com
 # one stack-up.sh made.
 printf '#!/bin/sh\necho "SELECTED=[$SELECTED_SERVICES]"\n' >"$WORK/scripts/homepage-widgets-bootstrap.sh"
 out="$(run all)"
-contains "the hooks are handed the selection"              "$out" "SELECTED=[traefik kavita agentgateway ]"
+contains "the hooks are handed the selection"              "$out" "SELECTED=[traefik kavita agentgateway openclaw ]"
 printf '#!/bin/sh\necho "HOOK homepage-widgets-bootstrap.sh"\n' >"$WORK/scripts/homepage-widgets-bootstrap.sh"
 
 # --- a service taken out of COMPOSE_PROFILES by hand -------------------------
@@ -353,27 +351,23 @@ chmod +x "$WORK/bin/sudo"
 printf 'print("sync", file=open("%s/removed", "a"))\n' "$WORK" >"$WORK/scripts/openclaw-sync.py"
 printf 'traefik\nkavita\nforgejo\n' >"$WORK/containers"
 
-run_rc kavita,agentgateway
+run_rc kavita,agentgateway,openclaw
 ok       "a start with a deselected service succeeds" "$rc" 0
-ok       "  removes its container alone"  "$(cat "$WORK/removed")" "$(printf 'compose stop forgejo\ncompose rm -f forgejo')"
+ok       "  removes its container alone, the assistant's memory synced first" \
+    "$(paste -sd, "$WORK/removed")" "sync,compose stop forgejo,compose rm -f forgejo"
 ok       "  naming it, once the bootstraps are done" \
     "$(printf '%s\n' "$out" | grep -oE 'HOOK homepage-widgets|Removing [a-z]+|Stack is up' | paste -sd, -)" \
     "HOOK homepage-widgets,Removing forgejo,Stack is up"
 
 rm -f "$WORK/removed"
-: >"$WORK/with-openclaw"
-run_rc kavita,agentgateway,openclaw
-ok       "the assistant's memory is synced before Forgejo stops" "$(head -n1 "$WORK/removed")" "sync"
-
-rm -f "$WORK/removed" "$WORK/with-openclaw"
 : >"$WORK/fail-stop"
-run_rc kavita,agentgateway
+run_rc kavita,agentgateway,openclaw
 ok       "a removal that fails does not fail the start" "$rc" 0
 contains "  it warns instead"             "$out" "could not remove what COMPOSE_PROFILES no longer selects"
 rm -f "$WORK/removed" "$WORK/fail-stop"
 
 : >"$WORK/fail-config"
-run_rc kavita,agentgateway
+run_rc kavita,agentgateway,openclaw
 ok       "nor does a selection compose cannot list" "$rc" 0
 check    "  which removes nothing"        test ! -e "$WORK/removed"
 rm -f "$WORK/fail-config" "$WORK/containers"

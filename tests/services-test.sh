@@ -424,13 +424,13 @@ prune kavita gluetun kavita qbittorrent
 contains "  and goes with the last one"        "$out" "docker compose stop gluetun qbittorrent"
 
 prune kavita traefik kavita "" unknown
-ok       "nothing left over is silent"         "$rc:$out" "0:"
+ok       "a container of no known service stays" "$rc:$out" "0:"
 
 # Everything below would stop services people use if it removed anything.
 for selection in "" "kavitta,openclaw" "openclaw,kavita # a selection"; do
     prune "$selection" kavita openclaw
     ok       "COMPOSE_PROFILES=[$selection] is no failure" "$rc" 0
-    contains "  names what stays"              "$out" "leaves them out: kavita"
+    contains "  names what stays"              "$out" "what it leaves out stays: kavita"
     lacks    "  and removes nothing"           "$out" "docker compose"
 done
 
@@ -446,6 +446,9 @@ lacks    "  removing nothing"                  "$out" "docker compose stop"
 export SELECTED_SERVICES="traefik openclaw"
 prune openclaw,kavita kavita openclaw
 ok       "a service enabled during the start stays" "$rc:$out" "0:"
+# Each render costs a start seconds on a Pi: this one would fail.
+prune refused traefik openclaw
+ok       "nothing left over renders nothing"   "$rc:$out" "0:"
 unset SELECTED_SERVICES
 
 # --- list ------------------------------------------------------------------

@@ -125,15 +125,6 @@ run_compose_quiet() {
     }
 }
 
-# Containers only: `rm` without -v keeps every volume.
-# Usage: remove_containers <services>
-remove_containers() {
-    # shellcheck disable=SC2086 # service names, split on purpose
-    run_compose_quiet stop $1
-    # shellcheck disable=SC2086 # service names, split on purpose
-    run_compose_quiet rm -f $1
-}
-
 # `docker compose up` with the selection passed explicitly, so the started
 # set never depends on which .env compose reads. Dry mode prints instead.
 run_compose_up_with() {
@@ -221,6 +212,16 @@ sync_assistant_memory() {
     fi
 }
 
+# Their containers only: `rm` without -v keeps every volume.
+# Usage: remove_services <services>
+remove_services() {
+    sync_assistant_memory "$1"
+    # shellcheck disable=SC2086 # service names, split on purpose
+    run_compose_quiet stop $1
+    # shellcheck disable=SC2086 # service names, split on purpose
+    run_compose_quiet rm -f $1
+}
+
 # The services whose hooks re-run though they neither start nor stop: the
 # enabled ones whose pi-pcloud.reconfigure-on label names one of $1, the
 # services that do. OpenClaw's pre-start renders maigret's tool only while
@@ -302,11 +303,11 @@ apply_selection() {
             failed_steps="$failed_steps docker compose up -d$_dependents"
     fi
     run_hooks_keep_going post-start "$newly_on $_dependents @change"
-    sync_assistant_memory "$newly_on $newly_off"
+    sync_assistant_memory "$newly_on"
 
     if [ -n "$newly_off" ]; then
         echo "🛑 Stopping and removing$newly_off..."
-        remove_containers "$newly_off"
+        remove_services "$newly_off"
     fi
 }
 
@@ -802,45 +803,34 @@ cmd_disable() {
     report_selection "$svc disabled"
 }
 
-# Compose leaves the containers of a service taken out of COMPOSE_PROFILES by
-# hand: its profile is off, which --remove-orphans does not count as an orphan.
-# The start that calls this has just run every hook for the new selection, so
-# only the end of a disable is left to do.
-#
-# A wrong removal stops a service people use, so both the start's selection and
-# the one .env holds by now have to leave it out, and a line that is empty
-# (perhaps lost) or names no known service (a typo) removes nothing.
+# A service taken out of COMPOSE_PROFILES by hand keeps its containers: to
+# compose, a profile that is off makes no orphan. The start that calls this has
+# just run every hook for the new selection; only the removal is left.
 cmd_prune() {
-    present="$(docker ps -a \
-        --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
-        --filter label=com.docker.compose.oneoff=False \
-        --format '{{.Label "com.docker.compose.service"}}')" ||
+    present="$(compose_containers '{{.Label "com.docker.compose.service"}}')" ||
         die "docker did not list the containers; nothing was removed"
     selected="$(selected_services)" && [ -n "$selected" ] ||
         die "docker compose did not list the selected services; nothing was removed"
-    # The usual case, answered without rendering the project again.
-    printf '%s\n' "$present" | grep . | grep -qvxF "$selected" || return 0
+    # Usually nothing, known without rendering the project again.
+    leftover="$(printf '%s\n' "$present" | grep . | grep -vxF "$selected")" || return 0
 
-    known="$(known_profiles)"
+    # Read again, for a service enabled while the start ran.
     new_profiles="$(get_env_value_clean COMPOSE_PROFILES)"
     new_enabled="$(services_for_profiles "$new_profiles")" ||
         die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was removed"
-    newly_off="$(optional_only_in "$present" "$selected$ENV_LF$new_enabled")"
+    known="$(known_profiles)"
+    newly_off="$(optional_only_in "$leftover" "$new_enabled")"
     [ -n "$newly_off" ] || return 0
 
-    doubt=""
-    unknown="$(printf '%s\n' "$new_profiles" | grep -oE '[^,[:space:]]+' |
-        grep -vxF -e all -e "$known" | paste -sd' ' -)"
-    [ -n "$new_profiles" ] || doubt="is empty"
-    [ -z "$unknown" ] || doubt="names unknown services ($unknown)"
-    if [ -n "$doubt" ]; then
-        log_warn "COMPOSE_PROFILES $doubt, so these stay although it leaves them out:$newly_off (make disable <name> removes one)"
+    # A lost line or a typo would stop services in use.
+    unknown="$(printf '%s\n' "$new_profiles" | grep -oE '[^,[:space:]]+' | grep -vxF "$known" | paste -sd' ' -)"
+    if [ -z "$new_profiles" ] || [ -n "$unknown" ]; then
+        log_warn "COMPOSE_PROFILES is empty or names unknown services${unknown:+ ($unknown)}, so what it leaves out stays:$newly_off (make disable <name> removes one)"
         return 0
     fi
 
     log "Removing$newly_off: no longer in COMPOSE_PROFILES (the data stays)"
-    sync_assistant_memory "$newly_off"
-    remove_containers "$newly_off"
+    remove_services "$newly_off"
 }
 
 # Print the COMPOSE_PROFILES value the user picks, and nothing else, so
