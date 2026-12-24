@@ -237,6 +237,7 @@ GROUPS = [
         "containers": [],
     },
 ]
+GROUPS_BY_NAME = {group["name"]: group for group in GROUPS}
 
 # Subdomain -> group for the end-to-end route checks. These go through Traefik
 # with a Host header, so they cover routing + TLS termination + (where enabled)
@@ -274,19 +275,6 @@ ROUTE_SERVICES = {
     "immich": "immich-server",
     "vault": "vaultwarden",
     "llm": "agentgateway",
-}
-
-# Synthetic (non-container) monitor -> the compose service whose profile gates
-# it. dns/TLS belong to profile-less core services, so compose always lists
-# them and those two never pause in practice; "vpn public ip" follows gluetun,
-# which compose enables whenever any of its dependent profiles is on; "backup
-# freshness" follows system-tools because that is the container serving its
-# probe endpoint (backrest itself is core, but the probe dies with the tool).
-SPECIAL_MONITOR_SERVICES = {
-    "vpn public ip": "gluetun",
-    "dns resolution": "pihole",
-    "TLS certificate": "traefik",
-    "backup freshness": "system-tools",
 }
 
 
@@ -419,18 +407,6 @@ def route_service(subdomain):
     return ROUTE_SERVICES.get(subdomain, subdomain)
 
 
-def monitor_should_be_active(service, enabled_services):
-    """Whether a monitor should run, given the compose service that owns it.
-
-    `service` is None for monitors not owned by a single service (groups,
-    unmapped containers): those always run. An unknown enabled set (None)
-    also pauses nothing - see parse_enabled_services.
-    """
-    if enabled_services is None or service is None:
-        return True
-    return service in enabled_services
-
-
 def resolve_container_ip(name):
     """Resolve a container name to its IP on the network this script runs in.
 
@@ -464,6 +440,11 @@ class UptimeKumaBootstrap:
         self.notifications = []
         self.monitors = {}
         self.failed = False
+
+        # What ensure_member gives each monitor, filled by main() on the way.
+        self.tier_ids = {}
+        self.group_ids = {}
+        self.enabled_services = None  # unknown
 
         for event in ("autoLogin", "loginRequired"):
             self.sio.on(event, lambda *_, event=event: self._announced.add(event))
@@ -831,7 +812,7 @@ class UptimeKumaBootstrap:
             return [str(v) for v in value]
         return value
 
-    def ensure_monitor(self, name, desired, defaults=None):
+    def ensure_monitor(self, name, desired):
         """Create the monitor if it is missing, otherwise converge the desired fields.
 
         Converging (rather than skipping known names) is what lets this script
@@ -859,15 +840,17 @@ class UptimeKumaBootstrap:
             log(f"Updated monitor '{name}': {', '.join(sorted(drifted))}")
             return existing.get("id")
 
-        payload = dict(defaults or {})
-        payload.update(desired)
-        payload["name"] = name
-        r = self.add_monitor(payload)
+        r = self.add_monitor({"accepted_statuscodes": ["200-299"], "conditions": [], **desired, "name": name})
         monitor_id = r.get("monitorID")
         log(f"Added monitor '{name}' (id={monitor_id})")
         return monitor_id
 
-    def ensure_group_monitor(self, name, parent_id, notification_id, resend=0):
+    def notification_for(self, group, attached_to):
+        """The group's alert tier where its `notify` attaches it ("group" or "children"), nothing elsewhere."""
+        tier_id = self.tier_ids.get(group["tier"])
+        return {str(tier_id): True} if tier_id and group["notify"] == attached_to else {}
+
+    def ensure_group_monitor(self, name, parent_id, resend=0, notification=None):
         """Ensure a group monitor exists, with the right parent and alert binding.
 
         Group monitors are checked often and with no retry of their own: their
@@ -875,39 +858,47 @@ class UptimeKumaBootstrap:
         and a child in retry reports PENDING, which keeps the group out of the
         DOWN state until the failure is confirmed.
         """
-        desired = {
+        return self.ensure_monitor(name, {
             "type": "group",
             "parent": parent_id,
             "interval": 60,
             "retryInterval": 60,
             "maxretries": 0,
             "resendInterval": resend,
-            "notificationIDList": {str(notification_id): True} if notification_id else {},
-        }
-        return self.ensure_monitor(name, desired, defaults={
-            "accepted_statuscodes": ["200-299"],
-            "conditions": [],
+            "notificationIDList": notification or {},
         })
 
-    def ensure_container_monitor(self, container_name, docker_host_id, parent_id, group, notification_id):
-        """Ensure a Docker container monitor exists with its group's timing and tier."""
-        desired = {
+    def ensure_member(self, group_name, name, service, particular):
+        """Ensure a monitor exists in its group, paused while its compose service is disabled.
+
+        `particular` is what sets the monitor apart. Its parent, timing and
+        notification are its group's, unless `particular` names them too. A
+        monitor without a service is neither paused nor resumed.
+        """
+        group = GROUPS_BY_NAME[group_name]
+        with self.step(f"ensure monitor '{name}'"):
+            monitor_id = self.ensure_monitor(name, {
+                "parent": self.group_ids[group_name],
+                "interval": group["interval"],
+                "retryInterval": group["retry"],
+                "maxretries": group["maxretries"],
+                "resendInterval": group["resend"],
+                "notificationIDList": self.notification_for(group, "children"),
+                **particular,
+            })
+            if service:
+                enabled = self.enabled_services is None or service in self.enabled_services
+                self.reconcile_monitor_active(name, monitor_id, enabled)
+
+    def ensure_container_monitor(self, container_name, service, group_name, docker_host_id):
+        """Ensure a container is checked through the Docker host."""
+        self.ensure_member(group_name, monitor_display_name(container_name), service, {
             "type": "docker",
-            "parent": parent_id,
             "docker_container": container_name,
             "docker_host": docker_host_id,
-            "interval": group["interval"],
-            "retryInterval": group["retry"],
-            "maxretries": group["maxretries"],
-            "resendInterval": group["resend"],
-            "notificationIDList": {str(notification_id): True} if notification_id else {},
-        }
-        return self.ensure_monitor(monitor_display_name(container_name), desired, defaults={
-            "accepted_statuscodes": ["200-299"],
-            "conditions": [],
         })
 
-    def ensure_route_monitor(self, subdomain, host_name, parent_id, group, notification_id):
+    def ensure_route_monitor(self, subdomain, host_name, group_name):
         """Ensure an end-to-end HTTP check that goes through Traefik for one router.
 
         The request is sent to the Traefik container with a `Host` header instead
@@ -921,9 +912,8 @@ class UptimeKumaBootstrap:
         TLS verification is off because the certificate is issued for the public
         name, not for `pi-traefik`; certificate expiry has its own daily monitor.
         """
-        desired = {
+        self.ensure_member(group_name, f"route {subdomain}", route_service(subdomain), {
             "type": "http",
-            "parent": parent_id,
             "url": "https://pi-traefik/",
             "method": "GET",
             "headers": json.dumps({"Host": f"{subdomain}.{host_name}"}),
@@ -934,23 +924,16 @@ class UptimeKumaBootstrap:
             # AbortSignal and is permanently down.
             "timeout": 30,
             "expiryNotification": False,
-            "interval": group["interval"],
-            "retryInterval": group["retry"],
-            "maxretries": group["maxretries"],
-            "resendInterval": group["resend"],
-            "notificationIDList": {str(notification_id): True} if notification_id else {},
-        }
-        return self.ensure_monitor(f"route {subdomain}", desired, defaults={"conditions": []})
+        })
 
-    def ensure_tls_monitor(self, host_name, parent_id, group, notification_id):
+    def ensure_tls_monitor(self, host_name):
         """Ensure the wildcard certificate is checked daily.
 
         On auth, the one name Docker resolves to Traefik: any other may get the
         WAN address, and a hairpinned request a 403 from lan@docker.
         """
-        desired = {
+        self.ensure_member("External Chain", "TLS certificate", "traefik", {
             "type": "http",
-            "parent": parent_id,
             "url": f"https://auth.{host_name}",
             "timeout": 48,
             "interval": 86400,
@@ -958,14 +941,9 @@ class UptimeKumaBootstrap:
             "maxretries": 1,
             "resendInterval": 0,
             "expiryNotification": True,
-            "notificationIDList": {str(notification_id): True} if notification_id else {},
-        }
-        return self.ensure_monitor("TLS certificate", desired, defaults={
-            "accepted_statuscodes": ["200-299"],
-            "conditions": [],
         })
 
-    def ensure_internet_monitor(self, parent_id, group, notification_id):
+    def ensure_internet_monitor(self):
         """Ensure the uplink itself is checked, so a WAN cut is reported as one.
 
         A DNS query sent straight to three public resolvers by address, not
@@ -980,50 +958,36 @@ class UptimeKumaBootstrap:
         and a retry budget would let the containers it has to lead go down
         first, putting them rather than "internet" in the group's message.
         """
-        desired = {
+        self.ensure_member("Internet", "internet", None, {
             "type": "dns",
-            "parent": parent_id,
             "hostname": "a.root-servers.net",
             "dns_resolve_server": "1.1.1.1,9.9.9.9,8.8.8.8",
             "dns_resolve_type": "A",
             "port": 53,
-            "interval": group["interval"],
-            "retryInterval": group["retry"],
             "maxretries": 0,
-            "resendInterval": group["resend"],
-            "notificationIDList": {str(notification_id): True} if notification_id else {},
-        }
-        return self.ensure_monitor("internet", desired, defaults={
-            "accepted_statuscodes": ["200-299"],
-            "conditions": [],
         })
 
-    def ensure_dns_monitor(self, resolver_ip, parent_id, group, notification_id):
+    def ensure_dns_monitor(self, resolver_ip):
         """Ensure name resolution itself is checked, not just the DNS containers.
 
         Querying an external name through Pi-hole exercises the whole chain in one
         check: Pi-hole is up, it forwards to Unbound, and Unbound can still reach
         the root servers. A container-level check on either sees none of that.
+
+        In Internet, not Core: past Pi-hole's one-hour stale-serving window
+        (dns.cache.optimizer) a WAN cut fails this check too, while Pi-hole
+        or unbound going down is still caught by their container monitors
+        in Core.
         """
-        desired = {
+        self.ensure_member("Internet", "dns resolution", "pihole", {
             "type": "dns",
-            "parent": parent_id,
             "hostname": "github.com",
             "dns_resolve_server": resolver_ip,
             "dns_resolve_type": "A",
             "port": 53,
-            "interval": group["interval"],
-            "retryInterval": group["retry"],
-            "maxretries": group["maxretries"],
-            "resendInterval": group["resend"],
-            "notificationIDList": {str(notification_id): True} if notification_id else {},
-        }
-        return self.ensure_monitor("dns resolution", desired, defaults={
-            "accepted_statuscodes": ["200-299"],
-            "conditions": [],
         })
 
-    def ensure_vpn_monitor(self, parent_id, group, notification_id):
+    def ensure_vpn_monitor(self):
         """Ensure the VPN tunnel is actually carrying traffic.
 
         gluetun's control server answers with the public IP seen from inside the
@@ -1031,9 +995,8 @@ class UptimeKumaBootstrap:
         going through the VPN. The unauthenticated read on this route is already
         granted to the Homepage widget (config/gluetun/auth-config.toml).
         """
-        desired = {
+        self.ensure_member("Internet", "vpn public ip", "gluetun", {
             "type": "json-query",
-            "parent": parent_id,
             "url": "http://pi-gluetun:8000/v1/publicip/ip",
             "method": "GET",
             "jsonPath": "public_ip",
@@ -1041,15 +1004,9 @@ class UptimeKumaBootstrap:
             "expectedValue": ".",
             "timeout": 30,
             "accepted_statuscodes": ["200-299"],
-            "interval": group["interval"],
-            "retryInterval": group["retry"],
-            "maxretries": group["maxretries"],
-            "resendInterval": group["resend"],
-            "notificationIDList": {str(notification_id): True} if notification_id else {},
-        }
-        return self.ensure_monitor("vpn public ip", desired, defaults={"conditions": []})
+        })
 
-    def ensure_backup_freshness_monitor(self, parent_id, group, notification_id):
+    def ensure_backup_freshness_monitor(self):
         """Ensure a backup that never ran is noticed, not just one that failed.
 
         Backrest's hook fires on the runs that happen: a plan that never started
@@ -1057,15 +1014,18 @@ class UptimeKumaBootstrap:
         the whole time. system-tools reads the age of the last finished run off
         backrest's operation log and answers `ok` only while it is inside
         BACKUP_MAX_AGE_HOURS - the daily 04:00 schedule plus six hours of slack.
+        It serves the probe, so its profile, not backrest's, pauses the monitor.
 
         Hourly with a single retry: what is being measured moves once a day, so a
         tighter interval would only add heartbeats to the database. The status is
         matched rather than the HTTP code so the down message names the reason,
         and a fresh install is legitimately down here until its first backup.
+
+        In Personal Data, which alerts per child: a missed backup is worth its own
+        message rather than a group aggregate.
         """
-        desired = {
+        self.ensure_member("Personal Data", "backup freshness", "system-tools", {
             "type": "json-query",
-            "parent": parent_id,
             "url": "http://pi-system-tools:8000/health/backups",
             "method": "GET",
             "jsonPath": "status",
@@ -1077,9 +1037,7 @@ class UptimeKumaBootstrap:
             "retryInterval": 3600,
             "maxretries": 1,
             "resendInterval": 0,
-            "notificationIDList": {str(notification_id): True} if notification_id else {},
-        }
-        return self.ensure_monitor("backup freshness", desired, defaults={"conditions": []})
+        })
 
     def public_status_page(self, slug):
         """The status page as its public (auth-free) HTTP API shows it, None
@@ -1223,29 +1181,26 @@ def main():
 
         # Ensure one ntfy notification per alert tier. Without the password the
         # tiers cannot be created from scratch, but existing ones are reused.
-        tier_ids = {}
         for key, tier in TIERS.items():
             try:
-                tier_ids[key] = api.ensure_ntfy_tier(
+                api.tier_ids[key] = api.ensure_ntfy_tier(
                     tier, ntfy_url, ntfy_topic, ntfy_username, ntfy_password,
                 )
             except Exception as e:
                 api.refused(f"Failed to ensure notification '{tier['name']}': {e}")
                 existing = api.find_notification(tier["name"], ntfy_url)
-                tier_ids[key] = existing["id"] if existing else None
+                api.tier_ids[key] = existing["id"] if existing else None
 
         # Root group. It carries no notification of its own: every child group
         # already alerts, and a nested group would otherwise fire a third,
         # redundant push for the same outage.
         with api.step(f"ensure group '{ROOT_GROUP}'", required=True):
-            root_id = api.ensure_group_monitor(ROOT_GROUP, None, None)
+            root_id = api.ensure_group_monitor(ROOT_GROUP, None)
 
-        group_ids = {}
         for group in GROUPS:
-            notification_id = tier_ids.get(group["tier"]) if group["notify"] == "group" else None
             with api.step(f"ensure group '{group['name']}'", required=True):
-                group_ids[group["name"]] = api.ensure_group_monitor(
-                    group["name"], root_id, notification_id, resend=group["resend"],
+                api.group_ids[group["name"]] = api.ensure_group_monitor(
+                    group["name"], root_id, group["resend"], api.notification_for(group, "group"),
                 )
 
         container_map = build_container_map()
@@ -1259,13 +1214,13 @@ def main():
         # Profile-disabled services keep their monitors, paused. The enabled
         # list is computed by the host-side wrapper (docker compose is the
         # authority on COMPOSE_PROFILES) and handed over via ENABLED_SERVICES.
-        enabled_services = parse_enabled_services(env("ENABLED_SERVICES"))
-        if enabled_services is None:
+        api.enabled_services = parse_enabled_services(env("ENABLED_SERVICES"))
+        if api.enabled_services is None:
             log_warn("ENABLED_SERVICES is empty or unset; treating every "
                 "service as enabled - no monitor will be paused or resumed")
         else:
-            log_debug(f"Enabled services ({len(enabled_services)}): "
-                + ", ".join(sorted(enabled_services)))
+            log_debug(f"Enabled services ({len(api.enabled_services)}): "
+                + ", ".join(sorted(api.enabled_services)))
 
         for container_name, service in container_services.items():
             if container_name == "pi-uptime-kuma":
@@ -1275,20 +1230,7 @@ def main():
                 group = default_group
                 log_warn(f"{container_name} is not mapped to a group, "
                     f"falling back to '{group['name']}'")
-            notification_id = tier_ids.get(group["tier"]) if group["notify"] == "children" else None
-            with api.step(f"ensure monitor for {container_name}"):
-                monitor_id = api.ensure_container_monitor(
-                    container_name, docker_host_id, group_ids[group["name"]], group, notification_id,
-                )
-                api.reconcile_monitor_active(
-                    monitor_display_name(container_name), monitor_id,
-                    monitor_should_be_active(service, enabled_services),
-                )
-
-        groups_by_name = {group["name"]: group for group in GROUPS}
-
-        def tier_for(group):
-            return tier_ids.get(group["tier"]) if group["notify"] == "children" else None
+            api.ensure_container_monitor(container_name, service, group["name"], docker_host_id)
 
         # End-to-end checks: what a docker monitor cannot see
         # uptime-kuma-bootstrap.sh resolves HOST_NAME from .env and passes it
@@ -1297,79 +1239,27 @@ def main():
         host_name = env("HOST_NAME")
         if host_name:
             for subdomain, group_name in ROUTES:
-                group = groups_by_name[group_name]
-                with api.step(f"ensure route monitor for {subdomain}"):
-                    monitor_id = api.ensure_route_monitor(
-                        subdomain, host_name, group_ids[group_name], group, tier_for(group),
-                    )
-                    api.reconcile_monitor_active(
-                        f"route {subdomain}", monitor_id,
-                        monitor_should_be_active(route_service(subdomain), enabled_services),
-                    )
-
-            group = groups_by_name["External Chain"]
-            with api.step("ensure TLS certificate monitor"):
-                monitor_id = api.ensure_tls_monitor(
-                    host_name, group_ids["External Chain"], group, tier_for(group),
-                )
-                api.reconcile_monitor_active(
-                    "TLS certificate", monitor_id,
-                    monitor_should_be_active(
-                        SPECIAL_MONITOR_SERVICES["TLS certificate"], enabled_services,
-                    ),
-                )
+                api.ensure_route_monitor(subdomain, host_name, group_name)
+            api.ensure_tls_monitor(host_name)
         else:
             api.refused("HOST_NAME is not set; skipping route and TLS certificate monitors")
 
-        group = groups_by_name["Internet"]
-        with api.step("ensure internet monitor"):
-            api.ensure_internet_monitor(group_ids["Internet"], group, tier_for(group))
+        api.ensure_internet_monitor()
 
-        # In Internet, not Core: past Pi-hole's one-hour stale-serving window
-        # (dns.cache.optimizer) a WAN cut fails this check too, while Pi-hole
-        # or unbound going down is still caught by their container monitors
-        # in Core.
         resolver_ip = resolve_container_ip("pi-pihole")
         if resolver_ip:
-            with api.step("ensure DNS monitor"):
-                monitor_id = api.ensure_dns_monitor(resolver_ip, group_ids["Internet"], group, tier_for(group))
-                api.reconcile_monitor_active(
-                    "dns resolution", monitor_id,
-                    monitor_should_be_active(
-                        SPECIAL_MONITOR_SERVICES["dns resolution"], enabled_services,
-                    ),
-                )
+            api.ensure_dns_monitor(resolver_ip)
         else:
             api.refused("pi-pihole did not resolve; skipping the DNS resolution monitor")
 
-        with api.step("ensure VPN monitor"):
-            monitor_id = api.ensure_vpn_monitor(group_ids["Internet"], group, tier_for(group))
-            api.reconcile_monitor_active(
-                "vpn public ip", monitor_id,
-                monitor_should_be_active(
-                    SPECIAL_MONITOR_SERVICES["vpn public ip"], enabled_services,
-                ),
-            )
-
-        # Personal Data, where pi-backrest already sits, and it alerts per child:
-        # a missed backup is worth its own message rather than a group aggregate.
-        group = groups_by_name["Personal Data"]
-        with api.step("ensure backup freshness monitor"):
-            monitor_id = api.ensure_backup_freshness_monitor(
-                group_ids["Personal Data"], group, tier_for(group),
-            )
-            api.reconcile_monitor_active(
-                "backup freshness", monitor_id,
-                monitor_should_be_active(
-                    SPECIAL_MONITOR_SERVICES["backup freshness"], enabled_services,
-                ),
-            )
+        api.ensure_vpn_monitor()
+        api.ensure_backup_freshness_monitor()
 
         # Public status page consumed by the Homepage 'uptimekuma' widget
         with api.step("ensure Homepage status page"):
             api.ensure_status_page(
                 "homepage", "Homepage Widget", "Services",
-                [group_ids[group["name"]] for group in GROUPS],
+                [api.group_ids[group["name"]] for group in GROUPS],
             )
 
         if api.failed:
