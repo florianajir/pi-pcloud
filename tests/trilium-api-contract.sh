@@ -172,6 +172,8 @@ case "$code" in
     2* | 3*) passed ;;
     *) failed "POST /set-password is reachable without auth or CSRF"; printf '  got  [%s]\n' "$code" ;;
 esac
+ok "GET /bootstrap no longer reports a missing password, to a visitor who is not signed in" \
+   "$(probe "$BASE/bootstrap" | jq -r '.passwordSet != false')" true
 
 # --- 3. Signing in, and the CSRF handshake ---
 

@@ -34,7 +34,7 @@ class Stack(JsonStub):
         elif self.path == "/v1/models":
             self.answer(200, {"data": [{"id": "auto"}]})
         elif self.path == "/bootstrap":
-            self.answer(200, state.bootstrap, cookie="trilium-csrf=c; Path=/")
+            self.answer(200 if state.bootstrap else 500, state.bootstrap, cookie="trilium-csrf=c; Path=/")
         elif self.path == "/api/options":
             self.answer(200 if state.readable else 500, state.options if state.readable else {})
         else:
@@ -120,6 +120,8 @@ with tempfile.TemporaryDirectory() as work:
     check(bootstrap("trilium", [])[0] == 0, "an owner password that is not PASSWORD is left alone")
     state.bootstrap = {"passwordSet": False}
     check(bootstrap("trilium", [])[0] == 1, "a Trilium left without an owner password fails the hook")
+    state.bootstrap = {}
+    check(bootstrap("trilium", [])[0] == 1, "so does one that does not say whether it has one")
 
     state.setup = (200, {"isInitialized": False})
     check(bootstrap("trilium", [])[0] == 1, "a Trilium that refuses its first document fails the hook")

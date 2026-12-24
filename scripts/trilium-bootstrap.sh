@@ -79,9 +79,11 @@ claim_instance() {
 }
 
 # /set-password never says whether it worked, and without a password the first
-# visitor sets one and becomes the owner.
-has_no_password() {
-    docker_curl "$TRILIUM_URL/bootstrap" 2>/dev/null | jq -e '.passwordSet == false' >/dev/null 2>&1
+# visitor sets one and becomes the owner. No readable answer counts as none.
+# `!= false`: once one is set, only a signed-in browser is sent the field.
+has_owner_password() {
+    [ "$(docker_curl "$TRILIUM_URL/bootstrap" 2>/dev/null \
+        | jq -r 'type == "object" and .passwordSet != false' 2>/dev/null)" = true ]
 }
 
 # --- The options themselves ---
@@ -267,8 +269,8 @@ main() {
             log_warn "could not obtain a CSRF token from Trilium"
             failed=1
         fi
-    elif has_no_password; then
-        log_error "Trilium did not take PASSWORD as its owner password: whoever opens it first can set one"
+    elif ! has_owner_password; then
+        log_error "Trilium has no owner password, or did not say: without one, whoever opens it first can set it"
         return 1
     else
         # Normal once SSO is enrolled: nothing is broken, there is simply no way
