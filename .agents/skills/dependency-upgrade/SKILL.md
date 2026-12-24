@@ -186,8 +186,9 @@ you could not.
   is no diff of ours to review.
 - `make lint` and `make test`, after the review's fixes.
 - The service's contract test against the target tag, if it has one: the
-  `make <service>-check image=<ref>` targets `make help` lists, or
-  `TRILIUM_CONTRACT_IMAGE=<ref> sh tests/trilium-api-contract.sh`. Immich's
+  `make <service>-check image=<ref>` targets `make help` lists,
+  `TRILIUM_CONTRACT_IMAGE=<ref> sh tests/trilium-api-contract.sh` or
+  `HOMEPAGE_CONTRACT_IMAGE=<ref> python3 tests/homepage-key-file-contract.py`. Immich's
   public routes are checked against the new OpenAPI document by
   `tests/immich-share-surface.py`, which the smoke test runs.
 - CI on the PR, Smoke Test Stack Startup included. Dependabot's own run is

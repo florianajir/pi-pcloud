@@ -394,7 +394,7 @@ contains "  then re-runs the hooks that hand the keys over" "$calls" \
 run env COMPOSE_PROFILES=beszel sh "$REPO_DIR/scripts/run-hooks.sh" post-start --only @s3-keys --dry-run
 contains "  Beszel's among them, for a hub running without its agent" "$out" "DRY-RUN: beszel-agent-bootstrap.py"
 
-# Homepage's hook also fails on a Headscale key, so its copy decides.
+# Homepage's hook also fails on another widget's key, so its copy decides.
 cat >"$ROT/scripts/backrest-pre-start.sh" <<'STUB'
 #!/bin/sh
 printf 'BACKREST_AUTH_PASSWORD=new\n' >"$(dirname "$0")/../config/backrest/backrest.env"
@@ -404,6 +404,9 @@ echo new >"$ROT/config/homepage/secrets/backrest_password"
 run env STUB_RUNNING=pi-backrest FAIL_POST_START=homepage-widgets-bootstrap.sh \
     sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
 ok "a backrest-auth rotation succeeds when Homepage has the password, whatever else its hook failed on" "$rc" 0
+run env STUB_RUNNING=pi-backrest FAIL_POST_START="homepage-widgets-bootstrap.sh other-bootstrap.sh" \
+    sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes
+unfinished "a backrest-auth rotation another hook fails" "failed post-start hooks: other-bootstrap.sh"
 echo old >"$ROT/config/homepage/secrets/backrest_password"
 run env STUB_RUNNING=pi-backrest FAIL_POST_START=homepage-widgets-bootstrap.sh \
     sh "$ROT/scripts/rotate-secret.sh" backrest-auth --yes

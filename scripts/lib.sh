@@ -880,7 +880,57 @@ audiobookshelf_api_key() {
     key="$(tr -d '\r\n' < "$file")"
     [ -n "$key" ] || return 1
 
-    docker_curl -o /dev/null -H "Authorization: Bearer $key" "$base_url/api/me" >/dev/null 2>&1 || return 1
+    audiobookshelf_accepts "$base_url" "$key" || return 1
+    printf '%s' "$key"
+}
+
+# Usage: audiobookshelf_accepts <base_url> <key>
+audiobookshelf_accepts() {
+    docker_curl -o /dev/null -H "Authorization: Bearer $2" "$1/api/me" >/dev/null 2>&1
+}
+
+# Echo a new Audiobookshelf API key called <name>, in place of any it already has:
+# a key's value is shown once, at creation, so one whose copy is lost or refused is
+# dead, and each run would leave another behind in the settings page.
+# Usage: new_audiobookshelf_api_key <base_url> <token> <name>
+new_audiobookshelf_api_key() {
+    local base_url="$1" token="$2" name="$3" dead_ids="" id="" user_id="" key=""
+
+    # Strict on purpose: `input` fails on an empty answer, `map` on one without
+    # the list, where a laxer filter would find no key and add one on every run.
+    dead_ids="$(docker_curl -H "Authorization: Bearer $token" "$base_url/api/api-keys" 2>/dev/null |
+        jq -nr --arg name "$name" 'input.apiKeys | map(select(.name == $name) | .id)[]' 2>/dev/null)" || {
+        log_error "could not list Audiobookshelf API keys"
+        return 1
+    }
+    for id in $dead_ids; do
+        docker_curl -X DELETE -H "Authorization: Bearer $token" "$base_url/api/api-keys/$id" >/dev/null 2>&1 ||
+            log_warn "could not remove the dead '$name' API key from Audiobookshelf"
+    done
+
+    user_id="$(docker_curl -H "Authorization: Bearer $token" "$base_url/api/me" 2>/dev/null |
+        jq -r '.id // empty' 2>/dev/null)" || user_id=""
+    [ -n "$user_id" ] || {
+        log_error "could not read the Audiobookshelf user id"
+        return 1
+    }
+
+    # isActive has to be sent: the API stores !!req.body.isActive, so an omitted
+    # field creates a key that authenticates nothing. No expiresIn either: an
+    # expiring key would take its readers down on some date nobody wrote down.
+    key="$(jq -cn --arg name "$name" --arg user "$user_id" '{name: $name, userId: $user, isActive: true}' |
+        docker_curl_stdin -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            "$base_url/api/api-keys" 2>/dev/null |
+        jq -r '.apiKey.apiKey // empty' 2>/dev/null)" || key=""
+    [ -n "$key" ] || {
+        log_error "could not create an Audiobookshelf API key called '$name'"
+        return 1
+    }
+    # Its own hook switches local logins off on the strength of this key.
+    audiobookshelf_accepts "$base_url" "$key" || {
+        log_error "Audiobookshelf refuses the API key called '$name' it just created"
+        return 1
+    }
     printf '%s' "$key"
 }
 
