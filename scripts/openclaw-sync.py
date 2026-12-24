@@ -85,8 +85,6 @@ MEMORY_EXCLUDES = "/.household/\n/media/\n"
 # once its room exists: its own branch, its own proposals.
 FAMILY = {"agent": FAMILY_AGENT, "name": "Family"}
 STAGED_MEDIA_DAYS = 7
-# Never copied into a proposal: repository machinery, not knowledge.
-PROPOSAL_EXCLUDES = (".git", ".forgejo", ".gitea", ".github")
 PROVENANCE_CHECK = "core/doctor/memory-provenance"
 QUARANTINED_FILE = re.compile(r"/workspaces/([^/]+)/(.+)$")
 
@@ -481,7 +479,8 @@ def propose(git, owner, person):
     source = f"{STATE}/workspaces/{agent}/{PROPOSALS_DIR}"
     settle_finished_proposal(owner, agent, source)
     # Regular files only: -type f skips symlinks, so a proposal cannot point
-    # the copy at anything outside the workspace.
+    # the copy at anything outside the workspace. The folders left out are
+    # repository machinery, not knowledge.
     script = r"""
         cd "$1" 2>/dev/null || exit 0
         find . -type f | while IFS= read -r path; do

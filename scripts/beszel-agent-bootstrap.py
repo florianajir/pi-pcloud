@@ -100,16 +100,6 @@ class AgentEnv:
         self.changed = True
 
 
-def resolve_key_from_env() -> str:
-    """A hub public key supplied by hand in .env, under any of the three names
-    the Beszel docs have used."""
-    for name in ("BESZEL_AGENT_KEY", "BESZEL_KEY", "KEY"):
-        value = get_env_value(name)
-        if value:
-            return value
-    return ""
-
-
 # --- The hub API ---
 
 
@@ -144,19 +134,18 @@ class Hub:
         return data.get("items") or []
 
 
-def login(collection: str, email: str, password: str) -> str:
-    """Authenticate against a PocketBase auth collection; "" on failure.
+def login(email: str, password: str) -> str:
+    """Sign in as PocketBase's superuser; "" on failure.
 
-    `users` is the ordinary account, `_superusers` the admin one. They are
-    separate collections with separate tokens, and which one applies depends on
-    whether the hub has password auth disabled - see main().
+    `users`, the accounts people have, is a separate collection, which takes no
+    password: compose/compose-monitoring.yaml sets DISABLE_PASSWORD_AUTH=true.
     """
     data = pilib.docker_curl_json(
         "-X",
         "POST",
         "-H",
         "Content-Type: application/json",
-        f"{HUB_URL}/api/collections/{collection}/auth-with-password",
+        f"{HUB_URL}/api/collections/_superusers/auth-with-password",
         body=json.dumps({"identity": email, "password": password}, separators=(",", ":")),
     )
     return data.get("token") or ""
@@ -168,8 +157,7 @@ def get_hub_public_key(hub: Hub) -> str:
 
 def lookup_user_id_by_email(hub: Hub, email: str) -> str:
     """Empty when the account cannot be resolved, including when the call itself
-    fails: the token is then created without a user binding, which is what the
-    shell version's `|| true` at every call site produced."""
+    fails."""
     target = email.strip().lower()
     try:
         records = hub.records("users", fields="id,email")
@@ -185,45 +173,10 @@ def lookup_user_id_by_email(hub: Hub, email: str) -> str:
 # --- Universal token ---
 
 
-def get_or_create_permanent_universal_token(hub: Hub, user_id: str) -> str:
-    """The token the agent authenticates with, in password-auth mode.
-
-    Beszel API compatibility: some versions reject permanent=1 with HTTP 400, so
-    the permanent form is tried first and a plain one is accepted as a fallback.
-    """
-    current = hub.get("/api/beszel/universal-token")
-    token = current.get("token") or ""
-    if token and current.get("active"):
-        return token
-
-    attempts = [{"enable": 1, "permanent": 1, "token": token}, {"enable": 1, "token": token}]
-    created: dict = {}
-    for params in attempts:
-        if user_id:
-            params["user"] = user_id
-        try:
-            created = hub.get("/api/beszel/universal-token", **params)
-        except CurlError:
-            continue
-        if created.get("token"):
-            break
-
-    token = created.get("token") or ""
-    if not token or not created.get("active"):
-        log_error("Failed to create universal token")
-        return ""
-
-    if created.get("permanent"):
-        log("Created permanent universal token")
-    else:
-        log("Created non-permanent universal token (API does not support permanent mode)")
-    return token
-
-
 def get_or_create_db_universal_token_for_user(hub: Hub, user_id: str) -> str:
-    """The same token, but written straight to the universal_tokens collection.
+    """The token the agent authenticates with, written straight to the
+    universal_tokens collection.
 
-    Used in passwordless mode, where we hold a _superusers token:
     /api/beszel/universal-token binds ownership to e.Auth.Id, which would be the
     superuser id - not a valid value for systems.users, so the agent would
     connect and never be visible to the account that has to see it.
@@ -288,23 +241,15 @@ def has_expected_oidc_provider(auth_methods: dict) -> bool:
 
 
 def configure_oidc_provider(email: str, password: str) -> bool:
-    """False when the hub does not offer sign-in through Authelia afterwards.
-
-    Applied with a _superusers token even in password-auth mode: the OIDC
-    config lives on the users *collection*, which an ordinary user cannot
-    PATCH."""
-    token = login("_superusers", email, password)
+    """False when the hub does not offer sign-in through Authelia afterwards."""
+    token = login(email, password)
     if not token:
         log_error("Could not set up sign-in through Authelia: no token for the Beszel superuser")
         return False
     hub = Hub(token)
 
     host_name = get_env_value("HOST_NAME") or "pi.lan"
-    client_secret = pilib.get_oidc_secret("beszel", "BESZEL_OIDC_CLIENT_SECRET")
-    if not client_secret:
-        log_error("Could not set up sign-in through Authelia: Beszel's client secret cannot be read")
-        return False
-
+    client_secret = pilib.get_oidc_secret("beszel")
     hub.send("PATCH", "/api/collections/users", build_oidc_payload(host_name, client_secret))
 
     if not has_expected_oidc_provider(hub.get("/api/collections/users/auth-methods")):
@@ -375,7 +320,7 @@ def build_s3_settings() -> dict:
 
 
 def configure_pocketbase_settings(email: str, password: str) -> None:
-    token = login("_superusers", email, password)
+    token = login(email, password)
     # Sent on every start: GET /api/settings redacts the SMTP and S3 secrets, so
     # a rotated one cannot be told from the one in place.
     Hub(token).send("PATCH", "/api/settings", build_pocketbase_settings_payload())
@@ -601,24 +546,18 @@ def configure_resource_alerts(hub: Hub) -> bool:
 # --- Agent ---
 
 
-def persist_agent_config(agent_env: AgentEnv, token: str, hub_key: str) -> bool:
+def persist_agent_config(agent_env: AgentEnv, token: str, hub_key: str) -> None:
     if agent_env.get("TOKEN") != token:
         agent_env.set("TOKEN", token)
         log(f"Updated TOKEN in {agent_env.path}")
     else:
         log_debug(f"TOKEN already up to date in {agent_env.path}")
 
-    target_key = hub_key or resolve_key_from_env()
-    if not target_key:
-        log_error("KEY is required but no hub key (or override key) is available")
-        return False
-
-    if agent_env.get("KEY") != target_key:
-        agent_env.set("KEY", target_key)
+    if agent_env.get("KEY") != hub_key:
+        agent_env.set("KEY", hub_key)
         log(f"Updated KEY in {agent_env.path}")
     else:
         log_debug(f"KEY already up to date in {agent_env.path}")
-    return True
 
 
 def restart_agent_if_needed(agent_env: AgentEnv) -> None:
@@ -708,47 +647,28 @@ def main() -> int:
     # Before the agent's credentials, whose failure ends the hook.
     try:
         sign_in_set = configure_oidc_provider(email, password)
-    except CurlError as exc:
+    except (CurlError, LookupError) as exc:
         log_error(f"Could not set up sign-in through Authelia: {exc}")
         sign_in_set = False
 
-    # compose/compose-monitoring.yaml sets DISABLE_PASSWORD_AUTH=true, so this is the normal path:
-    # the `users` collection refuses auth-with-password and only _superusers
-    # answers. The password branch below is what a hub with the flag turned off
-    # takes, and what a first install needs before OIDC is reachable.
-    if pilib.is_truthy(pilib.container_env_value(HUB_CONTAINER, "DISABLE_PASSWORD_AUTH")):
-        status = main_passwordless(agent_env, email, password)
-    else:
-        status = main_password_auth(agent_env, email, password)
-    if status != 0 or not sign_in_set:
+    if bootstrap_agent(agent_env, email, password) != 0 or not sign_in_set:
         return 1
     log_debug("Bootstrap completed successfully")
     return 0
 
 
-def main_passwordless(agent_env: AgentEnv, email: str, password: str) -> int:
-    log_debug("Detected DISABLE_PASSWORD_AUTH=true on Beszel; skipping password-based API bootstrap")
-
-    token = login("_superusers", email, password)
+def bootstrap_agent(agent_env: AgentEnv, email: str, password: str) -> int:
+    token = login(email, password)
     if not token:
-        log_error("Beszel password auth is disabled and superuser auth fallback failed")
-        log("Set BESZEL_DISABLE_PASSWORD_AUTH=false temporarily, run bootstrap once, then re-enable OIDC-only mode.")
+        log_error("Could not set up the Beszel agent: no token for the Beszel superuser")
         return 1
     hub = Hub(token)
-
-    # A KEY supplied by hand in .env is seeded before the completeness check, so
-    # an install that carries its own hub key needs no API round trip at all.
-    if not agent_env.get("KEY"):
-        sourced_key = resolve_key_from_env()
-        if sourced_key:
-            agent_env.set("KEY", sourced_key)
-            log(f"Seeded KEY in {agent_env.path} from environment")
 
     if agent_env.get("TOKEN") and agent_env.get("KEY"):
         log_debug(f"Using existing agent TOKEN/KEY from {agent_env.path}")
         return finish_bootstrap(agent_env, email, password, hub)
 
-    log("TOKEN/KEY are incomplete in passwordless mode; trying superuser fallback bootstrap")
+    log(f"TOKEN/KEY are incomplete in {agent_env.path}; asking the hub for them")
 
     user_id = lookup_user_id_by_email(hub, email)
     if not user_id:
@@ -757,32 +677,10 @@ def main_passwordless(agent_env: AgentEnv, email: str, password: str) -> int:
     universal_token = get_or_create_db_universal_token_for_user(hub, user_id)
     hub_public_key = get_hub_public_key(hub)
     if not universal_token or not hub_public_key:
-        die("Failed to bootstrap TOKEN/KEY using superuser fallback")
+        die("Beszel's hub did not give the agent's TOKEN/KEY")
 
     universal_token = keep_existing_token_if_active(hub, agent_env, universal_token)
-    if not persist_agent_config(agent_env, universal_token, hub_public_key):
-        return 1
-    return finish_bootstrap(agent_env, email, password, hub)
-
-
-def main_password_auth(agent_env: AgentEnv, email: str, password: str) -> int:
-    token = login("users", email, password)
-    if not token:
-        die("Failed to authenticate to Beszel (no token returned)")
-    hub = Hub(token)
-
-    user_id = lookup_user_id_by_email(hub, email)
-    universal_token = get_or_create_permanent_universal_token(hub, user_id)
-    if not universal_token:
-        die("Could not obtain universal token")
-
-    hub_public_key = get_hub_public_key(hub)
-    if not hub_public_key:
-        die("Could not obtain Beszel hub public key")
-
-    universal_token = keep_existing_token_if_active(hub, agent_env, universal_token)
-    if not persist_agent_config(agent_env, universal_token, hub_public_key):
-        return 1
+    persist_agent_config(agent_env, universal_token, hub_public_key)
     return finish_bootstrap(agent_env, email, password, hub)
 
 

@@ -20,10 +20,10 @@ GITLEAKS_IMAGE="zricethezav/gitleaks:v8.28.0"
 
 # A floor, not just a non-empty check: a pathspec that half-breaks (a renamed
 # directory, a glob that stops matching config/**) still returns *something*,
-# and the gate would pass having checked three files. There are 58 today;
-# raise the floor when that count grows well past it, and never lower it to
-# make a failure go away.
-SHELL_FILE_FLOOR=50
+# and the gate would pass having checked three files. Raise the floor when the
+# count this gate prints grows well past it, and never lower it to make a
+# failure go away.
+SHELL_FILE_FLOOR=100
 
 STRICT="${LINT_STRICT:-0}"
 failures=0

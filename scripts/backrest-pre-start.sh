@@ -287,22 +287,11 @@ if [ ! -f "${TEMPLATE_FILE}" ]; then
   die "template not found at ${TEMPLATE_FILE}"
 fi
 
-if [ -f "${CONFIG_FILE}" ]; then
-  if [ -s "${CONFIG_FILE}" ]; then
-    if jq -e 'has("instance") and (.instance | type == "string") and (.instance | length > 0)' "${CONFIG_FILE}" >/dev/null 2>&1; then
-      log_debug "config already exists at ${CONFIG_FILE}; skipping initialization"
-      converge_config
-      fix_ownership "${CONFIG_DIR}"
-      exit 0
-    fi
-
-    write_file_atomic "${CONFIG_FILE}" jq --arg instance "${BACKREST_INSTANCE}" '.instance = $instance' "${CONFIG_FILE}" ||
-      die "failed to patch missing instance in existing config"
-    converge_config
-    fix_ownership "${CONFIG_DIR}"
-    log "patched existing config with instance=${BACKREST_INSTANCE}"
-    exit 0
-  fi
+if [ -s "${CONFIG_FILE}" ]; then
+  log_debug "config already exists at ${CONFIG_FILE}; skipping initialization"
+  converge_config
+  fix_ownership "${CONFIG_DIR}"
+  exit 0
 fi
 
 mkdir -p "${CONFIG_DIR}"

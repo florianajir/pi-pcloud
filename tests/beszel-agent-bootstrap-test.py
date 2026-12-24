@@ -63,9 +63,30 @@ def run(refused=(), unreadable=(), empty=(), users=ADMIN, offers_sign_in=True, o
         return {"id": "u1", "settings": {}}
 
     bootstrap.Hub.get, bootstrap.Hub.records, bootstrap.Hub.send = get, records, send
-    bootstrap.pilib.get_oidc_secret = lambda *_: oidc_secret
+    bootstrap.pilib.authelia_secret = lambda _file: oidc_secret
     rc, log = exit_and_stderr(lambda: sys.exit(bootstrap.main()))
     return rc, written, log
+
+
+def check_first_start():
+    """The agent's credentials on a hub nobody has set up yet."""
+    collections = {"users": [{"id": "user1", "email": "me@example.com"}], "universal_tokens": [], "systems": []}
+    sent = []
+    hub = SimpleNamespace(
+        records=lambda name, **_: collections[name],
+        get=lambda path: {"/api/beszel/getkey": {"key": "the hub's"}}[path],
+        send=lambda *call: sent.append(call),
+    )
+    stand_ins = mock.patch.multiple(bootstrap, Hub=lambda _token: hub, finish_bootstrap=lambda *_: 0)
+    with tempfile.TemporaryDirectory() as tmp, stand_ins:
+        agent_env = bootstrap.AgentEnv(Path(tmp) / "agent")
+        for start in ("first", "second"):
+            status, log = exit_and_stderr(lambda: sys.exit(bootstrap.bootstrap_agent(agent_env, "me@example.com", "")))
+            check(status == 0, f"the {start} start gives the agent its credentials: {log}")
+        token, key = agent_env.get("TOKEN"), agent_env.get("KEY")
+    created = ("POST", "/api/collections/universal_tokens/records", {"user": "user1", "token": token})
+    check(sent == [created], f"  one token, the user's: {sent}")
+    check(key == "the hub's", f"  and the hub's key: {key}")
 
 
 def alerts_sent(alerts, **env):
@@ -224,6 +245,7 @@ def main():
     rc, _, log = run(refused=[SYSTEM])
     check(rc == 0 and "WARNING" in log, "refused system access only warns")
 
+    check_first_start()
     check_alerts()
     check_assistant_thresholds()
     check_assistant_temperature()
@@ -239,8 +261,6 @@ if __name__ == "__main__":
         bootstrap.AGENT_ENV_FILE = Path(tmp) / "agent.env"
         bootstrap.AGENT_ENV_FILE.write_text("TOKEN=token\nKEY=key\n")
         bootstrap.pilib.wait_for_container = bootstrap.pilib.wait_for_health = lambda *_: True
-        # DISABLE_PASSWORD_AUTH, as compose sets it.
-        bootstrap.pilib.container_env_value = lambda *_: "true"
         bootstrap.restart_agent_if_needed = lambda _env: None
         bootstrap.login = lambda *_: "token"
         main()

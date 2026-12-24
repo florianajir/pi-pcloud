@@ -174,8 +174,7 @@ configure_oidc() {
         return 1
     }
 
-    secret="$(get_oidc_secret "audiobookshelf")" || secret=""
-    [ -n "$secret" ] || {
+    secret="$(get_oidc_secret "audiobookshelf")" || {
         log_error "Could not set up sign-in through Authelia: Audiobookshelf's client secret cannot be read"
         return 1
     }

@@ -74,8 +74,7 @@ write_redis_url() {
 write_oidc_secret() {
     local secret=""
 
-    secret="$(get_oidc_secret aiometadata)" || secret=""
-    if [ -n "$secret" ]; then
+    if secret="$(get_oidc_secret aiometadata)"; then
         printf 'OIDC_CLIENT_SECRET=%s\n' "$(escape_compose_env_value "$secret")"
         return 0
     fi

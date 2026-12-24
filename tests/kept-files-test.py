@@ -125,6 +125,20 @@ def check_morning_photos(work):
         check(created == ["alice"], f"and nobody gets a second one: {created}")
 
 
+def check_paperless_sign_in(path):
+    """Paperless's settings of the sign-in through Authelia, once Authelia has
+    no client secret for it any more."""
+    rendered = path.read_text(encoding="utf-8")
+    nothing_there = mock.patch.object(pilib, "authelia_secret", lambda _file: "")
+    with nothing_there, mock.patch.object(paperless, "get_oidc_secret", pilib.get_oidc_secret):
+        status, log = exit_and_stderr(paperless.main)
+        kept = status == 0 and path.read_text(encoding="utf-8") == rendered
+        check(kept and "keeping the copy" in log, f"without a client secret, the one rendered is kept: {log}")
+        path.unlink()
+        status, log = exit_and_stderr(paperless.main)
+        check(status == 1 and path.name in log, f"  and with none rendered, the hook fails: exit {status}, {log}")
+
+
 def check_paperless(work):
     for source in (work / "redis" / "redis-password", work / "postgres-secrets" / "roles" / "paperless"):
         source.parent.mkdir(parents=True)
@@ -142,6 +156,7 @@ def check_paperless(work):
         first = path.read_text(encoding="utf-8")
         paperless.main()
         check(len(first) == 64 and path.read_text(encoding="utf-8") == first, "Paperless's key is generated, then kept")
+        check_paperless_sign_in(work / "paperless-secrets" / "socialaccount_providers.json")
         check_refused("Paperless's key", path, paperless.main)
 
 

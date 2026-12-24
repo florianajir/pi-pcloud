@@ -119,8 +119,8 @@ def main():
     if not pilib.wait_for_health(CONTAINER):
         die(f"{CONTAINER} is not healthy; no Immich key was minted for the assistant")
     left_out = []
-    # Also taken by openclaw-bootstrap.py's morning photos: a timer's run that
-    # lands on a start's would otherwise mint a second key for the same person.
+    # Also taken by openclaw-morning-photos-bootstrap.py: a timer's run that lands
+    # on a start's would otherwise mint a second key for the same person.
     with directory_lock(key_dir):
         for person in people:
             key_file = key_dir / person["agent"]

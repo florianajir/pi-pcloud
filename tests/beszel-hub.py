@@ -16,7 +16,7 @@ CONNECT_TIMEOUT_S = 90
 
 def main():
     email, password = bootstrap.get_env_value("EMAIL"), bootstrap.get_env_value("PASSWORD")
-    hub = bootstrap.Hub(bootstrap.login("_superusers", email, password))
+    hub = bootstrap.Hub(bootstrap.login(email, password))
 
     def statuses():
         return [system.get("status") for system in hub.records("systems")]

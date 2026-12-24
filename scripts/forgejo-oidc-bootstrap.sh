@@ -89,8 +89,7 @@ main() {
     ensure_authelia_oidc_materials "forgejo" "Forgejo" "$MAX_RETRIES" "$RETRY_INTERVAL" ||
         die "Could not set up sign-in through Authelia: its client files for Forgejo are not ready"
 
-    CLIENT_SECRET="$(get_oidc_secret forgejo)" || CLIENT_SECRET=""
-    [ -n "$CLIENT_SECRET" ] ||
+    CLIENT_SECRET="$(get_oidc_secret forgejo)" ||
         die "Could not set up sign-in through Authelia: Forgejo's client secret cannot be read"
 
     host_name="$(get_env_value HOST_NAME)"

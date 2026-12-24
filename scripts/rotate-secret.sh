@@ -247,11 +247,6 @@ recreate_env_file_readers() {
 
 # --- Backrest -----------------------------------------------------------------
 
-backrest_repo_json() {
-    docker exec "$BACKREST_CONTAINER" jq -cer --arg r "$1" \
-        '.repos[] | select(.id==$r)' /config/backrest/config.json
-}
-
 backrest_repo_password() {
     jq -r --arg r "$1" '.repos[]|select(.id==$r)|.password' "$BACKREST_CONFIG"
 }

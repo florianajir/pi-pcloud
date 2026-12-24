@@ -98,11 +98,10 @@ main() {
     trilium_etapi_token="$(read_trilium_etapi_token)"
     [ -n "$trilium_etapi_token" ] || trilium_etapi_token="pending-trilium-bootstrap"
 
-    client_secret="$(get_oidc_secret agentgateway)" || client_secret=""
-    if [ -z "$client_secret" ]; then
+    client_secret="$(get_oidc_secret agentgateway)" || {
         log_warn "no Authelia OIDC secret for agentgateway yet; it will not start until there is one"
         return 0
-    fi
+    }
 
     mkdir -p "$AGW_ENV_DIR"
     printf 'OIDC_COOKIE_SECRET=%s\nUI_CLIENT_SECRET=%s\nLLM_API_KEY=%s\nAGENT_API_KEY=%s\nTRILIUM_LLM_KEY=%s\nMCP_API_KEY=%s\nTRILIUM_ETAPI_TOKEN=%s\nOPENCLAW_LLM_KEY=%s\nN8N_LLM_KEY=%s\nDIGARR_LLM_KEY=%s\nSELF_LLM_KEY=%s\n' \

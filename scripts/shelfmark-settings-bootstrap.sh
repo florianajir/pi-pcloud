@@ -95,7 +95,6 @@ configure_oidc() {
         || die "Shelfmark OIDC prerequisites are missing in Authelia configuration"
 
     secret="$(get_oidc_secret "shelfmark")" || die "Could not read Shelfmark OIDC client secret"
-    [ -n "$secret" ] || die "Shelfmark OIDC client secret is empty"
 
     # Merged, not replaced: the tab also carries the proxy-auth and Calibre-Web
     # fields, and a user may have set unrelated ones.

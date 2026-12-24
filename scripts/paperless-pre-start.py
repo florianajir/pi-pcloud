@@ -92,14 +92,16 @@ def desired_values(data_dir, rendered_dir) -> dict:
     already rendered is then kept, and a missing one is fatal."""
     redis_password = read_stripped(data_dir / "redis" / "redis-password")
     db_password = read_stripped(data_dir / "postgres-secrets" / "roles" / "paperless")
-    client_secret = get_oidc_secret("paperless")
-    host_name = get_env_value("HOST_NAME") or "pi.lan"
+    try:
+        providers = providers_json(get_env_value("HOST_NAME") or "pi.lan", get_oidc_secret("paperless"))
+    except LookupError:
+        providers = None
     return {
         "secret_key": (read_if_exists(rendered_dir / "secret_key") or "").strip() or secrets.token_hex(32),
         "db_password": db_password or None,
         # Hex, so nothing in it needs percent-encoding.
         "redis_url": f"redis://:{redis_password}@redis:6379/{REDIS_DATABASE}" if redis_password else None,
-        "socialaccount_providers.json": providers_json(host_name, client_secret) if client_secret else None,
+        "socialaccount_providers.json": providers,
         "ocr_language": ocr_language(get_env_value("DEFAULT_LANGUAGE")),
     }
 
