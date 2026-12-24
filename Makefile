@@ -144,7 +144,6 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/dockhand-oidc-bootstrap-test.sh
 	@sh tests/compose-test.sh
 	@sh tests/trilium-api-contract.sh
-	@python3 tests/homepage-key-file-contract.py
 	@python3 tests/shelfmark-epub-hook-test.py
 	@python3 tests/maigret-watch-test.py
 	@python3 tests/openclaw-rooms-test.py
