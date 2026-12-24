@@ -285,8 +285,7 @@ BEGIN
             coalesce(value::jsonb, '{}'::jsonb),
             ARRAY[idx::text],
             jsonb_build_object(
-                'enable', true, 'connection_type', 'local',
-                'tags', '[]'::jsonb, 'model_ids', '[]'::jsonb,
+                'enable', true, 'tags', '[]'::jsonb, 'model_ids', '[]'::jsonb,
                 'prefix_id', '$prefix'
             ),
             true
