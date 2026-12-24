@@ -57,8 +57,15 @@ is_remembered() {
     [ -f "$1" ] && [ "$(cat "$1.checked" 2>/dev/null)" = "$(stat -c "$2 %s" "$1")" ]
 }
 
+# Whatever revision it is of, a file cut short since its record was written serves
+# nobody.
+is_usable() {
+    [ -f "$1" ] || return 1
+    [ ! -s "$1.checked" ] || [ "$(cut -d' ' -f2 "$1.checked")" = "$(stat -c %s "$1")" ]
+}
+
 fetch() {
-    local dest="$MODELS_DIR/$1" sha256="$2" url="$3" failed=0 status="" other=""
+    local dest="$MODELS_DIR/$1" sha256="$2" url="$3" failed=0 status="" other="" room="" resumed=""
     # Named after its checksum, so that a partial of another revision is never
     # resumed into this one.
     local part="$dest.$sha256.part"
@@ -75,10 +82,19 @@ fetch() {
     fi
 
     log "Downloading $1"
+    # A damaged model must not hold the room its replacement needs.
+    is_usable "$dest" || rm -f "$dest" "$dest.checked"
+    [ ! -s "$part" ] || resumed=1
+    # The databases are on the same disk: curl starts nothing larger than what is
+    # free (+ 1, because it reads 0 as no limit).
+    room="$(($(stat -f -c '%a * %S' "$MODELS_DIR") + 1))"
     # No progress meter: this runs from systemd, where it would be thousands of
     # journald lines. The two log lines around it are the progress report.
     status="$(curl -fL --retry 3 --retry-delay 2 --no-progress-meter --continue-at - \
-        -w '%{http_code}' -o "$part" "$url")" || failed=$?
+        --max-filesize "$room" -w '%{http_code}' -o "$part" "$url")" || failed=$?
+    # The partial has no byte left to ask for, an error or not by curl's version: its
+    # checksum tells.
+    [ "$status" != 416 ] || failed=0
 
     if [ "$failed" -eq 0 ] && matches "$part" "$sha256"; then
         # A crash here must not leave the new file under the old one's record.
@@ -89,20 +105,29 @@ fetch() {
         return 0
     fi
 
-    if [ "$failed" -eq 0 ]; then
-        log "ERROR: $1 does not have the checksum it is pinned to"
-        rm -f "$part"
-    # 416: the partial has no byte left to ask for. 23: it could not be written, and
-    # one that filled the disk would leave no room to the databases beside it.
-    elif [ "$status" = 416 ] || [ "$failed" -eq 23 ]; then
-        rm -f "$part"
-    fi
+    case "$failed" in
+        0)
+            log "ERROR: $1 does not have the checksum it is pinned to"
+            rm -f "$part"
+            if [ -n "$resumed" ]; then
+                # Once: there is no partial left to resume.
+                log "Starting over, without the partial download"
+                fetch "$@"
+                return
+            fi
+            ;;
+        # Larger than what is free, or the disk filled up meanwhile.
+        63 | 23)
+            log "ERROR: could not store $1 in the $((room / 1000000)) MB that were free"
+            rm -f "$part"
+            ;;
+    esac
     # This hook blocks the whole start, and the model already there still answers.
     if [ -f "$dest" ]; then
         printf '%s ' "$1"
         return 0
     fi
-    log "ERROR: $1 is missing"
+    log "ERROR: there is no usable $1"
     return 1
 }
 
