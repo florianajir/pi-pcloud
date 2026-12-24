@@ -37,28 +37,34 @@ generates the key this hands over. Idempotent.
 import json
 import secrets
 
-from pilib import (
+from openclaw_lib import (
+    ADMINS_FILE,
+    ASSISTANT_BOT_LOCALPART,
+    CONFIG_FILE,
     FAMILY_AGENT,
     FAMILY_NEXTCLOUD_ACCOUNT,
+    FAMILY_ROOM_FILE,
+    MATRIX_PASSWORD,
+    OPENCLAW_ENV_FILE,
     OPENCLAW_STATE_DIR,
-    PROJECT_DIR,
+    assistant_data_dir,
     assistant_people,
+    hand_to_gateway,
+)
+from pilib import (
     die,
     fix_ownership,
     gateway_key,
     get_env_value,
-    hand_to_gateway,
     log,
     read_env_value_from_file,
     read_if_exists,
     read_json,
-    resolve_data_location_path,
     safe_chmod,
     service_enabled,
     write_file_atomic,
 )
 
-BOT_LOCALPART = "assistant"
 # config/openclaw/plugins, and the Nextcloud app passwords, Immich API keys and
 # Paperless tokens openclaw-bootstrap.py, immich-server-bootstrap.py and
 # paperless-bootstrap.py hand over, as compose/compose-ai.yaml mounts them.
@@ -67,11 +73,7 @@ NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
 PAPERLESS_TOKENS = "/run/paperless-tokens"
 PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
-# The room openclaw-bootstrap.py created for the family's agent.
-FAMILY_ROOM_FILE = "family-room.json"
 FAMILY_WORKSPACE = f"{OPENCLAW_STATE_DIR}/workspaces/{FAMILY_AGENT}"
-# LLDAP's admin group, which openclaw-bootstrap.py caches beside people.json.
-ADMINS_FILE = "admins.json"
 # A message that starts with the bot's name wakes it, besides Element's
 # mention pill: OpenClaw would otherwise derive a pattern from the agent's
 # name and wake on the word anywhere in a sentence.
@@ -93,15 +95,9 @@ FAMILY_ROOM_PROMPT = (
     "Keep replies short: this is a group chat."
 )
 
-# An env_file, read by the Docker daemon, rather than a mounted secrets file:
-# OpenClaw's file provider refuses a file another uid owns, and a hook run by
-# anyone but root - CI's runner, a non-root `make update` - cannot chown one to
-# the container's uid. Same shape and same trade as agentgateway.env.
-ENV_FILE = PROJECT_DIR / "config" / "openclaw" / "openclaw.env"
 # The CLI's credential inside the container: trusted-proxy mode refuses a
 # gateway token and takes a password for callers that bypass the proxy.
 GATEWAY_PASSWORD = "OPENCLAW_GATEWAY_PASSWORD"
-MATRIX_PASSWORD = "OPENCLAW_MATRIX_PASSWORD"
 LLM_KEY = "OPENCLAW_LLM_KEY"
 # Traefik's static address on openclaw_web (compose.yaml), the only proxy whose
 # identity headers the gateway believes.
@@ -118,19 +114,19 @@ def ensure_env_file():
     reaches the assistant at the next `up -d` (env_file values are frozen at
     container creation)."""
     # First: it refuses a file whose passwords would read back as missing.
-    current = read_if_exists(ENV_FILE)
+    current = read_if_exists(OPENCLAW_ENV_FILE)
     values = {
-        GATEWAY_PASSWORD: read_env_value_from_file(ENV_FILE, GATEWAY_PASSWORD) or secrets.token_hex(32),
-        MATRIX_PASSWORD: read_env_value_from_file(ENV_FILE, MATRIX_PASSWORD) or secrets.token_hex(32),
+        GATEWAY_PASSWORD: read_env_value_from_file(OPENCLAW_ENV_FILE, GATEWAY_PASSWORD) or secrets.token_hex(32),
+        MATRIX_PASSWORD: read_env_value_from_file(OPENCLAW_ENV_FILE, MATRIX_PASSWORD) or secrets.token_hex(32),
         LLM_KEY: gateway_key("openclaw"),
     }
     rendered = "".join(f"{name}={value}\n" for name, value in values.items())
     if rendered != current:
-        ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
-        write_file_atomic(ENV_FILE, rendered)
-        log(f"Wrote {ENV_FILE.name}")
-    safe_chmod(0o600, ENV_FILE)
-    fix_ownership(ENV_FILE)
+        OPENCLAW_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+        write_file_atomic(OPENCLAW_ENV_FILE, rendered)
+        log(f"Wrote {OPENCLAW_ENV_FILE.name}")
+    safe_chmod(0o600, OPENCLAW_ENV_FILE)
+    fix_ownership(OPENCLAW_ENV_FILE)
 
 
 def read_admins(data_dir):
@@ -742,7 +738,7 @@ def render_config(
                 # plugin refuses a private address unless told otherwise.
                 "homeserver": "http://tuwunel:8008",
                 "network": {"dangerouslyAllowPrivateNetwork": True},
-                "userId": f"@{BOT_LOCALPART}:{server_name}",
+                "userId": f"@{ASSISTANT_BOT_LOCALPART}:{server_name}",
                 "password": secret_ref(MATRIX_PASSWORD),
                 "deviceName": "Assistant",
                 "encryption": True,
@@ -770,13 +766,13 @@ def render_config(
 def main():
     host_name = get_env_value("HOST_NAME") or "pi.lan"
     timezone = get_env_value("TIMEZONE") or "Europe/Paris"
-    data_dir = resolve_data_location_path() / "openclaw"
+    data_dir = assistant_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
 
     ensure_env_file()
 
     people = assistant_people()
-    config_file = data_dir / "openclaw.json"
+    config_file = data_dir / CONFIG_FILE
     family_room = read_json(data_dir / FAMILY_ROOM_FILE, {}).get("room_id", "")
     config = render_config(
         people,

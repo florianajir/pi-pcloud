@@ -284,7 +284,7 @@ kept="admins.json memory-index-scope morning-photos.json openclaw.json people.js
 # The files its hooks keep there, named in their source by a literal or a constant.
 assistant_files() {
     local ref=""
-    set -- "$REPO_DIR"/scripts/openclaw-*.py "$REPO_DIR/scripts/pilib.py"
+    set -- "$REPO_DIR"/scripts/openclaw[-_]*.py
     grep -ohE '(data_dir(\(\))?|data_location_path\(\) / "openclaw") / ("[^"]+"|[A-Z0-9_]+)|cache\(("[^"]+"|[A-Z0-9_]+)' "$@" |
         sed 's/.*[ (]//' | sort -u |
         while read -r ref; do

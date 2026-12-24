@@ -951,7 +951,7 @@ def recreate_mapping_gaps(repo_dir, services):
                if path.startswith("scripts/") and path.count("/") == 1}
     classified = lists["SHARED_START_PATH"] | lists["HOST_ONLY"]
     for script in sorted(scripts):
-        if any(script.startswith(f"{service}-") for service in services):
+        if script_owner(script, services):
             continue
         if script in classified or script in bound_scripts:
             continue
@@ -994,9 +994,11 @@ def hook_code(repo_dir, script):
     )
 
 
-def hook_owner(script, services):
-    """The service a hook is named after: the longest prefix, None without one."""
-    return max((name for name in services if script.startswith(f"{name}-")), key=len, default=None)
+def script_owner(script, services):
+    """The service a script is named after, as changed-services.sh reads it: the
+    longest prefix, None without one."""
+    base = script.replace("_", "-")
+    return max((name for name in services if base.startswith(f"{name}-")), key=len, default=None)
 
 
 def redis_dependency_gaps(services):
@@ -1054,7 +1056,7 @@ def reconfigure_gaps(repo_dir, services):
         if other not in services
     ]
     for words, script in hook_entries(repo_dir):
-        owner = hook_owner(script, services)
+        owner = script_owner(script, services)
         if owner is None or "@change" in words:
             continue
         code = hook_code(repo_dir, script)
@@ -1089,7 +1091,7 @@ def gate_gaps(repo_dir, services, targets):
         for mark in sorted({word for word in words if word.startswith("@")} - marks):
             messages.append(f"{script} gates on {mark}, which is not one of {', '.join(sorted(marks))}")
         profiles = [word for word in words if not word.startswith("@")]
-        owner = hook_owner(script, services)
+        owner = script_owner(script, services)
         gates.append((script, profiles, [owner] if owner and profiles else []))
     for unit in sorted(Path(repo_dir, "config/systemd/system").glob("*.service")):
         for line in unit.read_text().splitlines():

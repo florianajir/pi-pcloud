@@ -45,8 +45,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
+from openclaw_lib import (
+    ASSISTANT_BOT_LOCALPART,
+    MATRIX_PASSWORD,
+    OPENCLAW_ENV_FILE,
+    assistant_people,
+    matrix_account_exists,
+    matrix_api,
+    matrix_login,
+    matrix_logout,
+)
 from pilib import (
-    PROJECT_DIR,
     container_is_running,
     die,
     docker,
@@ -54,10 +63,6 @@ from pilib import (
     get_env_value,
     log,
     log_warn,
-    matrix_account_exists,
-    matrix_api,
-    matrix_login,
-    matrix_logout,
     read_env_value_from_file,
     read_json,
     resolve_data_location_path,
@@ -79,9 +84,6 @@ XON_SPACING_S = 1.0
 XON_TIMEOUT_S = 30
 FALSE_POSITIVES = "false-positives.json"
 ROOMS = "rooms.json"
-BOT_LOCALPART = "assistant"
-OPENCLAW_ENV = PROJECT_DIR / "config" / "openclaw" / "openclaw.env"
-MATRIX_PASSWORD = "OPENCLAW_MATRIX_PASSWORD"
 ROOM_NAME = "Weekly check"
 ROOM_TOPIC = "The data breaches that exposed your email address, and the accounts found under its username."
 ACCOUNTS_CAVEAT = "A username is often used by other people too: check that each account is really yours."
@@ -379,14 +381,13 @@ def check_person(person: Person, previous: dict, false_sites: set[str], now: str
 
 def run(dry_run: bool) -> None:
     server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
-    data = resolve_data_location_path()
-    everyone = household(read_json(data / "openclaw" / "people.json", []))
+    everyone = household(assistant_people())
     checked = [p for p in everyone if matrix_account_exists(f"@{p.uid}:{server_name}")]
     if not checked:
         log("Nobody with an email address has signed in to the chat yet; nothing to check")
         return
 
-    watch_dir = data / "maigret" / "watch"
+    watch_dir = resolve_data_location_path() / "maigret" / "watch"
     now = now_iso()
     history = read_json(watch_dir / FALSE_POSITIVES, {})
     if any(person.username for person in checked):
@@ -431,8 +432,8 @@ def run(dry_run: bool) -> None:
 
     told = 0
     if posts:
-        password = read_env_value_from_file(OPENCLAW_ENV, MATRIX_PASSWORD)
-        token = matrix_login(f"@{BOT_LOCALPART}:{server_name}", password, "maigret-watch") if password else ""
+        password = read_env_value_from_file(OPENCLAW_ENV_FILE, MATRIX_PASSWORD)
+        token = matrix_login(f"@{ASSISTANT_BOT_LOCALPART}:{server_name}", password, "maigret-watch") if password else ""
         if token:
             try:
                 told = tell(token, posts, rooms, server_name, now)

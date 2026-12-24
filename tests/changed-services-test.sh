@@ -139,6 +139,10 @@ answer "and both together name it once"            "kavita" \
 answer "the longest service name owns a script"    "beszel-agent" \
     scripts/beszel-agent-pre-start.sh
 
+# A module several scripts import takes no hyphen in its name.
+answer "so does a Python module's prefix"          "openclaw" scripts/openclaw_lib.py
+answer "  the longest service name again"          "beszel-agent" scripts/beszel_agent_lib.py
+
 # --- the couplings the render shows ------------------------------------------
 
 answer "a config tree another service binds" "headplane headscale" \
@@ -265,6 +269,9 @@ else
     real "real: config/homepage's"               "grafana homepage system-tools" \
         scripts/homepage-pre-start.sh
     real "real: gluetun's network namespace"     "gluetun kapowarr qbittorrent" config/gluetun/x.conf
+    # Immich's, Paperless's and maigret's scripts import it too, on the host:
+    # their containers read nothing of it, and stay.
+    real "real: the assistant's shared module"   "openclaw" scripts/openclaw_lib.py
     real "real: backrest's bound hooks"          "backrest" scripts/db-backup.sh scripts/sqlite-backup.sh
     real "real: redis's client that never reconnects" "aiometadata redis" config/redis/x.conf
 fi

@@ -33,9 +33,8 @@ import re
 import subprocess
 
 import pilib
+from openclaw_lib import assistant_people, assistant_secret_dir, hand_to_gateway
 from pilib import (
-    assistant_people,
-    assistant_secret_dir,
     die,
     directory_lock,
     log,
@@ -117,7 +116,7 @@ def write_token(person, token_file, token):
         return
     pilib.write_file_atomic(token_file, token)
     # Already 0600: write_file_atomic writes through mkstemp.
-    pilib.hand_to_gateway(token_file, f"{person['agent']}'s Paperless token")
+    hand_to_gateway(token_file, f"{person['agent']}'s Paperless token")
     log(f"Gave the assistant {person['agent']}'s Paperless token")
 
 
