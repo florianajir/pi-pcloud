@@ -17,6 +17,7 @@ only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
 """
 
 import json
+import re
 import socket
 import ssl
 import sys
@@ -149,9 +150,15 @@ def create():
 
 
 def check_open_webui():
+    browser = sign_in_to_open_webui()
     tool = "server:" + shell_value("open-webui-bootstrap.sh", "TOOLS_ID")
-    tools = [entry["id"] for entry in sign_in_to_open_webui().json(f"{OPEN_WEBUI}/api/v1/tools/")]
+    tools = [entry["id"] for entry in browser.json(f"{OPEN_WEBUI}/api/v1/tools/")]
     check(tool in tools, f"Open WebUI offers the system-status tool: {tools}")
+
+    # Titles, follow-ups and the like, each a request to the model behind an answer.
+    settings = browser.json(f"{OPEN_WEBUI}/api/v1/system_model/config")
+    generations = {name: on for name, on in settings.items() if re.fullmatch("ENABLE_.*_GENERATION", name)}
+    check(generations and not any(generations.values()), f"Open WebUI generates nothing behind an answer: {generations}")
 
 
 def kavita_libraries(browser):

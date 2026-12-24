@@ -301,6 +301,14 @@ services:
       - ENABLE_OLLAMA_API=false
       - ENABLE_VERSION_UPDATE_CHECK=false
       - DEFAULT_LOCALE=${DEFAULT_LANGUAGE:-en-US}
+      # Each is one more request to the model behind an answer: unnoticed on a
+      # cloud API, but at ~10 tok/s it multiplies the wait. Read on a fresh
+      # instance only; Admin Settings owns them afterwards.
+      - ENABLE_TITLE_GENERATION=false
+      - ENABLE_TAGS_GENERATION=false
+      - ENABLE_FOLLOW_UP_GENERATION=false
+      - ENABLE_SEARCH_QUERY_GENERATION=false
+      - ENABLE_RETRIEVAL_QUERY_GENERATION=false
       # PersistentConfig: applied on a fresh instance only, and
       # scripts/open-webui-bootstrap.sh carries these to an existing one. The
       # base URL is required: it defaults to OPENAI_API_BASE_URL, the gateway.
