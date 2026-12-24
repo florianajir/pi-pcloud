@@ -822,9 +822,12 @@ cmd_prune() {
     newly_off="$(optional_only_in "$leftover" "$new_enabled")"
     [ -n "$newly_off" ] || return 0
 
-    # A lost line or a typo would stop services in use.
-    unknown="$(printf '%s\n' "$new_profiles" | grep -oE '[^,[:space:]]+' | grep -vxF "$known" | paste -sd' ' -)"
-    if [ -z "$new_profiles" ] || [ -n "$unknown" ]; then
+    # A lost line or a typo would stop services in use. Split as compose does, on
+    # commas alone: to it, "kavita openclaw" is one profile that selects nothing.
+    names="$(printf '%s\n' "$new_profiles" | tr ',' '\n' |
+        sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep .)" || true
+    unknown="$(printf '%s\n' "$names" | grep -vxF "$known" | paste -sd, -)"
+    if [ -z "$names" ] || [ -n "$unknown" ]; then
         log_warn "COMPOSE_PROFILES is empty or names unknown services${unknown:+ ($unknown)}, so what it leaves out stays:$newly_off (make disable <name> removes one)"
         return 0
     fi

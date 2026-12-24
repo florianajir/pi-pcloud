@@ -55,6 +55,7 @@ esac
 # A selection compose refuses, for the case that checks it is put back.
 [ "${COMPOSE_PROFILES-}" != refused ] || exit 1
 awk -v mode="${1:-}" -v selection="${COMPOSE_PROFILES-all}" '
+    BEGIN { gsub(/[ \t]*,[ \t]*/, ",", selection) }
     function flush() {
         if (svc == "") return
         if (mode == "--profiles") {
@@ -423,11 +424,15 @@ contains "a dependency an enabled service still starts stays" "$out" "docker com
 prune kavita gluetun kavita qbittorrent
 contains "  and goes with the last one"        "$out" "docker compose stop gluetun qbittorrent"
 
+prune "openclaw, kavita" kavita openclaw forgejo
+ok "spaces around a name are no typo" \
+    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: docker compose stop //p')" forgejo
+
 prune kavita traefik kavita "" unknown
 ok       "a container of no known service stays" "$rc:$out" "0:"
 
 # Everything below would stop services people use if it removed anything.
-for selection in "" "kavitta,openclaw" "openclaw,kavita # a selection"; do
+for selection in "" " " "," "kavitta,openclaw" "openclaw kavita" "openclaw,kavita # a selection"; do
     prune "$selection" kavita openclaw
     ok       "COMPOSE_PROFILES=[$selection] is no failure" "$rc" 0
     contains "  names what stays"              "$out" "what it leaves out stays: kavita"
