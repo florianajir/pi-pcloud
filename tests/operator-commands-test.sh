@@ -53,6 +53,8 @@ case "$*" in
     "ps --format {{.Names}}") printf '%s\n' ${STUB_RUNNING-} ;;
     "inspect --format {{if .State.Health}}"*) echo "${STUB_HEALTH-healthy}" ;;
     "inspect "*" --format {{range .Config.Env}}"*) printf '%s\n' "${STUB_ENV-}" ;;
+    *"--entrypoint ldapwhoami "*) [ -z "${FAIL_BIND:-}" ] ;;
+    "exec pi-beszel /beszel superuser upsert "*) [ -z "${FAIL_UPSERT:-}" ] ;;
     "exec -i pi-redis valkey-cli") echo PONG ;;
     "exec pi-vaultwarden cat /run/secrets/admin_token_hash") echo "${STUB_DIGEST-}" ;;
     "exec pi-qbittorrent cat /config/qBittorrent/qBittorrent.conf") printf '%s\n' "${STUB_QB_CONF-}" ;;
@@ -508,5 +510,29 @@ contains "  after recreating the services named after the roles" "$calls" \
 run env PATH="$WORK/root-bin:$PATH" STUB_RENDER="" sh "$ROT/scripts/rotate-secret.sh" redis-auth --yes
 ok "a rotation that cannot render the compose files is refused" "$rc" 1
 lacks "  before it changes anything" "$calls" "compose up"
+
+# --- rotate-password ---------------------------------------------------------------
+
+cp "$REPO_DIR/scripts/rotate-password.sh" "$REPO_DIR/scripts/run-if-enabled.sh" "$ROT/scripts/"
+mkdir -p "$ROT/data/authelia-config/secrets"
+printf 'ADMIN_USER=admin\nPASSWORD=old\nEMAIL=ops@example.test\n' >"$ROT/.env"
+
+run env COMPOSE_PROFILES= STUB_RUNNING="pi-lldap pi-postgres" sh "$ROT/scripts/rotate-password.sh" --yes
+ok "a password rotation with the optional services disabled succeeds" "$rc" 0
+contains "  reporting them as skipped" "$out" "… Skipped Navidrome"
+run env COMPOSE_PROFILES=navidrome STUB_RUNNING="pi-lldap pi-postgres" \
+    sh "$ROT/scripts/rotate-password.sh" --yes
+ok "  and fails when an enabled one is stopped" "$rc" 1
+contains "  after going through the others" "$out" "… Skipped Dockhand"
+run env COMPOSE_PROFILES= FAIL_UPSERT=1 STUB_RUNNING="pi-lldap pi-postgres pi-beszel" \
+    sh "$ROT/scripts/rotate-password.sh" --yes
+ok "  or when Beszel refuses the new password" "$rc" 1
+
+run env STUB_RUNNING="pi-lldap pi-authelia" sh "$ROT/scripts/rotate-password.sh" --yes --skip-postgres
+ok "an SSO password rotation succeeds" "$rc" 0
+for fault in STUB_RUNNING=pi-authelia FAIL_BIND=1 STUB_HEALTH=unhealthy; do
+    run env STUB_RUNNING="pi-lldap pi-authelia" "$fault" sh "$ROT/scripts/rotate-password.sh" --yes --skip-postgres
+    ok "  and fails with $fault" "$rc" 1
+done
 
 finish
