@@ -17,7 +17,7 @@ place to look.
 | `prowlarr_api_key`  | Prowlarr  | `scripts/homepage-widgets-bootstrap.sh` reads it from Prowlarr's own `config.xml` |
 | `lidarr_api_key`    | Lidarr    | same script, copies `LIDARR__AUTH__APIKEY` out of `config/lidarr/lidarr.env`, which `scripts/lidarr-pre-start.sh` generates |
 | `headscale_api_key` | Headscale | same script, creates a dedicated `headscale apikeys create` token |
-| `headscale_node_id` | Headscale | same script, looks up the `tailscale` client's node ID |
+| `headscale_node_id` | Headscale | same script, looks up the `tailscale` client's node ID, again after `make headscale-reset`, which changes it |
 | `kavita_api_key`    | Kavita    | same script, reads an admin key from `kavita.db` - Kavita refuses password logins while OIDC is enforced, so a key is the only way in |
 | `audiobookshelf_api_key` | Audiobookshelf | same script, logs in as the root account and mints a `homepage` API key - Audiobookshelf shows a key's value once, at creation, so this file is the only copy |
 | `backrest_password` | Backrest  | same script, copies the per-service password out of `config/backrest/backrest.env` - `scripts/rotate-secret.sh` keeps the two in step |

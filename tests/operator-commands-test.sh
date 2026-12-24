@@ -71,7 +71,7 @@ APP="$WORK/app"
 mkdir -p "$APP/scripts"
 cp "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/check-secrets.sh" \
     "$REPO_DIR/scripts/headscale-nodes.sh" "$REPO_DIR/scripts/doctor.sh" \
-    "$REPO_DIR/scripts/run-if-enabled.sh" "$APP/scripts/"
+    "$REPO_DIR/scripts/run-if-enabled.sh" "$REPO_DIR/scripts/run-hooks.sh" "$APP/scripts/"
 
 cat >"$APP/scripts/ram-usage.sh" <<'STUB'
 #!/bin/sh
@@ -154,11 +154,14 @@ echo "headscale-init" >>"$CALLS"
 [ -z "${FAIL_INIT:-}" ] && [ "$(grep -c '^headscale-init$' "$CALLS")" -gt "${INIT_FAILURES:-0}" ]
 STUB
 
-cat >"$APP/scripts/tailscale-post-start.sh" <<'STUB'
+# The hooks marked @tailnet, which the real run-hooks.sh runs.
+for hook in tailscale-post-start homepage-widgets-bootstrap; do
+    cat >"$APP/scripts/$hook.sh" <<STUB
 #!/bin/sh
-echo "tailscale-post-start" >>"$CALLS"
-[ -z "${FAIL_MIRROR:-}" ]
+echo "$hook" >>"\$CALLS"
+[ "\${FAIL_HOOK:-}" != "$hook" ]
 STUB
+done
 
 # Usage: reset <answer> ["<VARIABLE>=<value> ..."]
 reset() {
@@ -191,6 +194,7 @@ docker compose restart headscale
 headscale-init
 docker compose exec -T headscale headscale nodes list -o json
 tailscale-post-start
+homepage-widgets-bootstrap
 docker compose stop headplane
 docker compose run --rm --no-deps -T --entrypoint /nodejs/bin/node headplane -e require("node:fs").rmSync("/var/lib/headplane/agent/tailscaled.state", { force: true })
 docker compose start headplane
@@ -204,8 +208,10 @@ contains "  before Headplane starts" "$calls" "compose start headplane"
 reset yes "COMPOSE_PROFILES=headplane INIT_FAILURES=1 ENROLLED_AFTER=2"
 ok "a hook the Tailscale container's restart cut short is run again" "$rc" 0
 
-reset yes "COMPOSE_PROFILES=headplane FAIL_MIRROR=1"
-contains "IPv6 rules that are not restored are named" "$out" "IPv6 rules were not restored"
+reset yes "COMPOSE_PROFILES=headplane FAIL_HOOK=tailscale-post-start"
+contains "a hook that fails on the new node is named" "$out" "errors above: tailscale-post-start.sh"
+contains "  with the command that runs it again" "$out" "run-hooks.sh post-start keep-going --only @tailnet"
+contains "  the next one still runs" "$calls" "homepage-widgets-bootstrap"
 contains "  and Headplane still starts" "$calls" "compose start headplane"
 ok "  but the command fails" "$rc" 1
 

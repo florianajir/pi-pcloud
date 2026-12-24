@@ -72,7 +72,7 @@ start_headplane() {
 # Best-effort once the first node is deleted: one that will not delete must not
 # keep every preauth key alive.
 reset() {
-    local id="" ids="" complete=1 enrolled=0
+    local id="" ids="" complete=1 enrolled=0 failed=""
     echo "⚠️  This will WIPE ALL Headscale nodes, preauth keys, and IP allocations!"
     confirm_or_abort "Are you sure?"
     # Headplane's agent enrols by itself, and the Pi has to come first
@@ -104,9 +104,13 @@ reset() {
         echo "  ⚠ the Pi was not enrolled, so Headplane stays stopped - run the reset again"
         complete=0
     else
-        # Deleting its node restarted tailscaled, which cleared these rules.
-        run_script tailscale-post-start.sh ||
-            { echo "  ⚠ the exit node's IPv6 rules were not restored"; complete=0; }
+        # What depends on the Pi's node. The command to run again is given, since
+        # another reset would sign every device out again.
+        failed="$(run_script run-hooks.sh post-start keep-going --only @tailnet)" || {
+            echo "  ⚠ failed hooks, see their errors above: ${failed:-run-hooks.sh}"
+            echo "    once fixed, run: sudo sh scripts/run-hooks.sh post-start keep-going --only @tailnet"
+            complete=0
+        }
         if service_enabled headplane; then
             start_headplane || { echo "  ⚠ Headplane did not start"; complete=0; }
         fi
