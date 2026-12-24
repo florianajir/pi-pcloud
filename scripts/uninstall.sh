@@ -18,15 +18,13 @@ unset PROJECT_DIR ENV_FILE
 [ "$#" -eq 0 ] || die "takes no arguments (got: $*)"
 
 # What the services keep under DATA_LOCATION, split by who filled it: the stack
-# wrote the state and goes with it, a person filled the media libraries. Of the
-# assistant's directory, only the credentials and the markers of accounts that
-# go: kept, its hooks would take those accounts for created. The rest is about
-# people.
+# wrote the state and goes with it, a person filled the media libraries.
 STATE_PATHS='nextcloud-config nextcloud-themes n8n lldap authelia-config
 openclaw/secrets openclaw/forgejo-provisioned'
-# A chat disabled before the uninstall keeps its volume, and with it the
-# assistant's account and the family room.
-if service_enabled tuwunel,openclaw; then
+# A marker that outlives its account stops the assistant's hooks from creating
+# it again. These two describe Tuwunel's volume, which `down -v` leaves while no
+# selected service uses it.
+if service_selected tuwunel; then
     STATE_PATHS="$STATE_PATHS openclaw/matrix-account openclaw/family-room.json"
 fi
 MEDIA_DIRS='nextcloud immich comics manga download'

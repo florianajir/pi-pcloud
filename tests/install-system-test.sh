@@ -80,7 +80,7 @@ export PATH
 APP="$WORK/app"
 mkdir -p "$APP/scripts" "$APP/config/postgres"
 cp "$REPO_DIR/scripts/install-system.sh" "$REPO_DIR/scripts/uninstall.sh" \
-    "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/run-if-enabled.sh" "$APP/scripts/"
+    "$REPO_DIR/scripts/lib.sh" "$APP/scripts/"
 cp -R "$REPO_DIR/config/systemd" "$REPO_DIR/config/sysctl.d" "$REPO_DIR/config/journald" \
     "$REPO_DIR/config/completion" "$APP/config/"
 sed 's/^SERVICES="/&newservice /' "$REPO_DIR/config/postgres/init-databases.sh" \
@@ -184,6 +184,10 @@ removed_outside() {
     grep -v -E -e "^$APP/(\./)?data/" -e '^/(etc|usr)/' "$REMOVED" || true
 }
 
+# The selected services, which the docker stub cannot tell.
+SELECTED_SERVICES=kavita
+export SELECTED_SERVICES
+
 uninstall() {
     reset_records
     rc=0
@@ -201,6 +205,11 @@ media_removed() {
         [ "$(removed "$1/$dir")" = no ] || list="$list $dir"
     done
     printf '%s' "${list# }"
+}
+
+# What goes from the assistant's directory.
+assistant_removed() {
+    sed -n "s|^$APP/\./data/openclaw/||p" "$REMOVED" | sort | tr '\n' ' '
 }
 
 uninstall no
@@ -236,6 +245,8 @@ ok "the stack stops before its volumes go" "$([ "${first_stop:-0}" -gt 0 ] && [ 
 ok "the state directories go" "$(removed "$APP/./data/lldap")" yes
 ok "  Nextcloud's config.php with them" "$(removed "$APP/./data/nextcloud-config")" yes
 contains "  the versioned Postgres cluster too" "$(cat "$REMOVED")" "$APP/./data/postgres18"
+ok "  and the assistant's accounts, but not those in the volume of a disabled chat" \
+    "$(assistant_removed)" "forgejo-provisioned secrets "
 ok "the media libraries stay" "$(media_removed "$APP/./data")" ""
 contains "  and the end of the run lists them by path" "$out" "   - $APP/./data/immich"
 contains "  with the database dumps left" "$out" "   - $APP/./data/vaultwarden/backups"
@@ -252,24 +263,20 @@ lacks "an exported PROJECT_DIR is ignored" "$(cat "$REMOVED")" "$WORK/elsewhere"
 
 # --- uninstall: the assistant's accounts ---------------------------------------------------
 
-# What goes from the assistant's directory; a leading space if all of it does.
-assistant_removed() {
-    sed -n "s|^$APP/\./data/openclaw/*||p" "$REMOVED" | sort | tr '\n' ' '
-}
-
+SELECTED_SERVICES="openclaw tuwunel"
 uninstall yes
-ok "with the chat disabled, what describes its volume stays" \
-    "$(assistant_removed)" "forgejo-provisioned secrets "
-
-printf 'COMPOSE_PROFILES=kavita,openclaw\n' >>"$APP/.env"
-uninstall yes
-ok "the credentials and markers of the assistant's accounts go, and nothing else of its own" \
+ok "with the chat selected, the assistant's accounts there go too" \
     "$(assistant_removed)" "family-room.json forgejo-provisioned matrix-account secrets "
-unknown=""
-for marker in family-room.json forgejo-provisioned matrix-account; do
-    grep -qF "\"$marker\"" "$REPO_DIR"/scripts/openclaw-*.py || unknown="$unknown $marker"
+
+# Kept: who the assistant answers, what they chose, and what the hooks render or
+# compare again.
+kept="admins.json memory-index-scope morning-photos.json openclaw.json people.json room-key-backup-checked"
+undecided=""
+for name in $(grep -ohE '_FILE = "[^"]+"|data_dir(\(\))? / "[^"]+"|cache\("[^"]+"' \
+    "$REPO_DIR"/scripts/openclaw-*.py | sed 's/.*"\(.*\)"$/\1/' | sort -u); do
+    case " $(assistant_removed)$kept " in *" $name "*) ;; *) undecided="$undecided $name" ;; esac
 done
-ok "  under the names its hooks give them" "$unknown" ""
+ok "  every other file its hooks keep there is kept on purpose" "$undecided" ""
 
 # --- uninstall: a data root outside the checkout ------------------------------------------
 
