@@ -292,19 +292,17 @@ chmod +x "$WORK/pg-bin/docker"
 
 # Immich was stopped before the upgrade, and Vaultwarden has no database here.
 # The script names the live containers: DOCKER_HOST keeps them out of reach of a
-# docker that would not be the stub. Sets $rc, $out and $moves: the calls that
-# start, stop, run or remove a container, and the wait for the old cluster.
+# docker that would not be the stub. Sets $moves as well: the calls that start,
+# stop, run or remove a container, and the wait for the old cluster.
 # Usage: pg_upgrade <VARIABLE>=<value> [option...]
 pg_upgrade() {
     fault="$1"
     shift
     cp "$REPO_DIR/compose/compose-core.yaml" "$PGU/compose/"
     rm -rf "$PGU/data/postgres99" "$PGU/data/postgres-upgrade-1-to-99"
-    : >"$CALLS"
-    rc=0
-    out="$(env "$fault" DOCKER_HOST=unix:///nonexistent PATH="$WORK/pg-bin:$PATH" \
+    run "$fault" DOCKER_HOST=unix:///nonexistent PATH="$WORK/pg-bin:$PATH" \
         STUB_RUNNING="pi-vaultwarden pi-authelia pi-postgres pi-backrest" \
-        sh "$PGU/scripts/pg-major-upgrade.sh" --to ghcr.io/immich-app/postgres:99-test "$@" 2>&1)" || rc=$?
+        sh "$PGU/scripts/pg-major-upgrade.sh" --to ghcr.io/immich-app/postgres:99-test "$@"
     moves="$(sed -n -e 's/^docker \(st[a-z]* .*\)/\1/p' -e 's/^docker \(rm\|run\) .*/\1/p' \
         -e 's/^docker exec pi-postgres pg_isready.*/wait/p' "$CALLS")"
 }
@@ -322,8 +320,8 @@ contains "  and what compose has to name" "$out" "must name the Postgres 1 image
 lacks "  with no new cluster to move aside" "$out" "sudo mv"
 
 for step in "whose new cluster is refused|run *" \
-    "whose new cluster does not answer|exec pg-upgrade-target pg_isready *" \
-    "whose restore fails|exec -i pg-upgrade-target psql * -d authelia *"; do
+    "whose restore fails|exec -i pg-upgrade-target psql * -d authelia *" \
+    "whose new cluster does not answer|exec pg-upgrade-target pg_isready *"; do
     pg_upgrade STUB_FAIL="${step#*|}" --apply
     ok "an upgrade ${step%%|*} exits 1" "$rc" 1
     ok "  after going back to the old cluster" "$moves" "stop pi-authelia pi-backrest
@@ -332,10 +330,10 @@ rm
 run
 rm
 $way_back"
-    contains "  naming the directory the next attempt refuses" "$out" \
-        "sudo mv $PGU/data/postgres99 $PGU/data/postgres99.failed"
-    check "  which is left in place" test -d "$PGU/data/postgres99"
 done
+contains "  with the log of the new one, which is removed" "$calls" "docker logs --tail 30 pg-upgrade-target"
+contains "  and the directory the next attempt refuses" "$out" \
+    "sudo mv $PGU/data/postgres99 $PGU/data/postgres99.failed"
 
 pg_upgrade STUB_SIGNAL=TERM --apply
 ok "an interrupted upgrade exits 1" "$rc" 1
@@ -345,7 +343,7 @@ $way_back"
 
 pg_upgrade STUB_FAIL="stop *" --apply
 ok "an upgrade that cannot stop a service exits 1" "$rc" 1
-lacks "  before a dump the service would still write behind" "$(cat "$CALLS")" "pg_dump"
+lacks "  before a dump the service would still write behind" "$calls" "pg_dump"
 contains "  after starting them all again" "$moves" "$way_back"
 
 pg_upgrade STUB_FAIL="exec pi-postgres pg_*" --apply

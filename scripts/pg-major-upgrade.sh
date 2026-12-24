@@ -116,24 +116,15 @@ DUMP_DIR="$DATA_LOCATION/postgres-upgrade-$CURRENT_MAJOR-to-$TARGET_MAJOR"
 
 [ ! -d "$NEW_DIR" ] || die "$NEW_DIR already exists; move it aside or finish the previous attempt"
 
-# The postgres service lives in compose/compose-core.yaml since compose.yaml became
-# `include:` plus the networks and volumes. Resolved once, and asserted, so a
-# service that moves domain files fails here instead of silently matching
-# nothing and leaving compose pointed at the old major's directory.
+# Checked before the outage: an edit that matched nothing would leave compose on
+# the old cluster after a migration that succeeded.
 PG_COMPOSE_FILE="$PROJECT_DIR/compose/compose-core.yaml"
 [ -f "$PG_COMPOSE_FILE" ] || die "$PG_COMPOSE_FILE is missing; the postgres service has moved - find it under compose/ and re-run"
 
-old_image_line="$(grep -n 'image: ghcr.io/immich-app/postgres:' "$PG_COMPOSE_FILE" | head -n1)"
-[ -n "$old_image_line" ] || die "could not find the postgres image line in $PG_COMPOSE_FILE"
-
-# Only the tail is matched, so the substitution survives whatever interpolation
-# prefixes the host path - today ${POSTGRES_DATA_LOCATION:-${DATA_LOCATION:-./data}},
-# which the older ${DATA_LOCATION:-./data} pattern silently no longer matched.
-# A silent miss here is the worst outcome available: compose would still point
-# at the old major's directory, and the next start would initialise an empty
-# cluster over the top of a migration that had just succeeded.
+grep -q 'image: ghcr.io/immich-app/postgres:' "$PG_COMPOSE_FILE" \
+    || die "could not find the postgres image line in $PG_COMPOSE_FILE"
+# Only the tail, to match whatever interpolation the host path starts with.
 PG_VOLUME_RE='/postgres[0-9]*:/var/lib/postgresql\(/data\)\{0,1\}$'
-
 [ "$APPLY" = "0" ] || grep -q "$PG_VOLUME_RE" "$PG_COMPOSE_FILE" \
     || die "could not find the postgres data mount in $PG_COMPOSE_FILE; run without --apply and make both edits by hand"
 
@@ -230,11 +221,9 @@ trap on_exit EXIT
 trap 'exit 1' HUP INT PIPE TERM
 
 # --- Quiesce ---------------------------------------------------------------
-# Writers stop BEFORE the dump, not after: everything a service wrote between
-# the dump and the old `compose down` used to be silently absent from the new
-# cluster. With the writers stopped first, the dump is the complete final
-# state. Only those running: a service the operator disabled or stopped must
-# not start on the way back.
+# Writers stop BEFORE the dump, so that it is the complete final state. Only
+# those running are recorded: a service the operator had stopped must not start
+# on the way back.
 if [ "$REHEARSE" = "1" ]; then
     log "REHEARSAL: leaving every service running (writes during the dump stay in the live cluster only)"
 else
