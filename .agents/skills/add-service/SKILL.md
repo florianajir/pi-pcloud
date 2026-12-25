@@ -262,6 +262,9 @@ An optional service also needs its greyed "(disabled)" tile in
 prints the line to add. A new group goes in that file as well as in
 `settings.yaml`'s layout, at the same place.
 
+A service people use day to day also gets an entry in `config/hub/services.json`,
+in both languages, and its name in the `pi-pcloud.reconfigure-on` label of `hub`.
+
 `homepage.group` doubles as the section the service is listed under in
 `make config`, and `homepage.description` is the line shown beside it there. If
 the service is pointless on its own (an addon, a worker, a sidecar), also add

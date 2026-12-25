@@ -1,0 +1,135 @@
+{{- /* Text/template escapes nothing: every value goes through `html`. */ -}}
+{{- $fr := hasSuffix "fr" (regexFind "(^|[,\\s])(fr|en)\\b" (lower (.Req.Header.Get "Accept-Language"))) -}}
+{{- $lang := ternary "fr" "en" $fr -}}
+{{- $host := env "HOST_NAME" -}}
+{{- $agent := .Req.Header.Get "User-Agent" -}}
+{{- $iphone := regexMatch "iPhone|iPad" $agent -}}
+{{- $android := contains "Android" $agent -}}
+{{- $groups := splitList "," (.Req.Header.Get "Remote-Groups") -}}
+{{- $profiles := splitList "," (nospace (env "COMPOSE_PROFILES")) -}}
+{{- $services := list -}}
+{{- range mustFromJson (readFile "services.json") -}}
+  {{- $runs := or (not .profiles) (has "all" $profiles) -}}
+  {{- range .profiles }}{{ if has . $profiles }}{{ $runs = true }}{{ end }}{{ end -}}
+  {{- if and $runs (or (has "household" $groups) (has (print "app-" .host) $groups)) -}}
+    {{- $services = append $services . -}}
+  {{- end -}}
+{{- end -}}
+{{- define "address" -}}
+<p class="address">
+  <code id="{{html .id}}">{{html .value}}</code>
+  <button type="button" data-copy="{{html .id}}" hidden>
+    <span>{{if .fr}}Copier<span class="unseen"> l'adresse</span>{{else}}Copy<span class="unseen"> the address</span>{{end}}</span>
+    <span hidden>{{if .fr}}Copié{{else}}Copied{{end}}</span>
+  </button>
+</p>
+{{- end -}}
+<!doctype html>
+<html lang="{{$lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{if $fr}}Mes services{{else}}My services{{end}} · Pi Pcloud</title>
+  <link rel="stylesheet" href="/hub.css">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  {{- /* Without credentials the browser asks for it signed out, and gets the portal. */}}
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <script src="/hub.js" defer></script>
+</head>
+<body>
+<header>
+  <img src="/icons/android-chrome-192x192.png" alt="" width="48" height="48">
+  <h1>{{if $fr}}Bonjour{{else}}Hello{{end}}{{with .Req.Header.Get "Remote-Name"}} {{html .}}{{end}}</h1>
+</header>
+<main>
+{{- if not $services}}
+  <section>
+    <h2>{{if $fr}}Votre compte n'a encore aucun service{{else}}Your account has no service yet{{end}}</h2>
+    {{- if $fr}}
+    <p>Demandez à la personne qui vous a donné cette adresse de vous ouvrir un accès. Rechargez ensuite cette page&nbsp;: le changement peut prendre cinq minutes.</p>
+    {{- else}}
+    <p>Ask the person who gave you this address to open one for you. Then reload this page: the change can take five minutes.</p>
+    {{- end}}
+  </section>
+{{- else}}
+  <section id="connection">
+    <h2>{{if $fr}}Votre connexion{{else}}Your connection{{end}}</h2>
+    {{- if $fr}}
+    <p data-away>Vos services s'ouvrent depuis le Wi-Fi de la maison où se trouve le serveur. Partout ailleurs, il faut d'abord activer le VPN, un lien privé entre votre téléphone et le serveur.</p>
+    {{- else}}
+    <p data-away>Your services open from the Wi-Fi of the house where the server is. Anywhere else, turn the VPN on first: a private link between your phone and the server.</p>
+    {{- end}}
+    <div role="status">
+      <p class="state" data-state="checking" hidden>{{if $fr}}Vérification…{{else}}Checking…{{end}}</p>
+      <p class="state" data-state="inside" hidden><strong>{{if $fr}}Connexion active.{{else}}You are connected.{{end}}</strong> {{if $fr}}Vos services peuvent s'ouvrir.{{else}}Your services will open.{{end}}</p>
+      <p class="state" data-state="outside" hidden><strong>{{if $fr}}Pas encore de connexion.{{else}}Not connected yet.{{end}}</strong> {{if $fr}}Si vous avez déjà Tailscale, ouvrez-le et activez-le. Sinon, suivez les étapes ci-dessous.{{else}}If you already have Tailscale, open it and turn it on. If not, follow the steps below.{{end}}</p>
+    </div>
+    <button type="button" id="check" data-away hidden>{{if $fr}}Vérifier à nouveau{{else}}Check again{{end}}</button>
+    <details id="join" open>
+      <summary>{{if $fr}}Installer le VPN{{else}}Set up the VPN{{end}}</summary>
+      {{- $server := dict "fr" $fr "value" (print "https://headscale." $host)}}
+      {{- if not $android}}
+      <h3>{{if $fr}}Sur un iPhone{{else}}On an iPhone{{end}}</h3>
+      <ol>
+        <li>{{if $fr}}Installez <a href="https://apps.apple.com/app/id1470499037">Tailscale depuis l'App Store</a>, puis ouvrez-le. Acceptez l'ajout d'une configuration VPN.{{else}}Install <a href="https://apps.apple.com/app/id1470499037">Tailscale from the App Store</a>, then open it. Allow it to add a VPN configuration.{{end}}</li>
+        <li>{{if $fr}}Touchez l'icône de compte en haut à droite, puis «&nbsp;<span lang="en">Log in…</span>&nbsp;».{{else}}Tap the account icon at the top right, then “Log in…”.{{end}}</li>
+        <li>{{if $fr}}Touchez le menu en haut à droite, puis «&nbsp;<span lang="en">Use custom coordination server</span>&nbsp;».{{else}}Tap the menu at the top right, then “Use custom coordination server”.{{end}}</li>
+        <li>{{if $fr}}Collez cette adresse&nbsp;:{{else}}Paste this address:{{end}}
+          {{template "address" set $server "id" "vpn-iphone"}}</li>
+        <li>{{if $fr}}Identifiez-vous avec le même compte que sur cette page, puis revenez ici.{{else}}Sign in with the account you used for this page, then come back here.{{end}}</li>
+      </ol>
+      {{- end}}
+      {{- if not $iphone}}
+      <h3>{{if $fr}}Sur un téléphone Android{{else}}On an Android phone{{end}}</h3>
+      <ol>
+        <li>{{if $fr}}Installez <a href="https://play.google.com/store/apps/details?id=com.tailscale.ipn">Tailscale depuis Google Play</a>, puis ouvrez-le.{{else}}Install <a href="https://play.google.com/store/apps/details?id=com.tailscale.ipn">Tailscale from Google Play</a>, then open it.{{end}}</li>
+        <li>{{if $fr}}Touchez les réglages en haut à droite, puis «&nbsp;<span lang="en">Accounts</span>&nbsp;».{{else}}Tap the settings at the top right, then “Accounts”.{{end}}</li>
+        <li>{{if $fr}}Touchez les trois points en haut à droite, puis «&nbsp;<span lang="en">Use an alternate server</span>&nbsp;».{{else}}Tap the three dots at the top right, then “Use an alternate server”.{{end}}</li>
+        <li>{{if $fr}}Collez cette adresse&nbsp;:{{else}}Paste this address:{{end}}
+          {{template "address" set $server "id" "vpn-android"}}</li>
+        <li>{{if $fr}}Identifiez-vous avec le même compte que sur cette page, puis revenez ici.{{else}}Sign in with the account you used for this page, then come back here.{{end}}</li>
+      </ol>
+      {{- end}}
+    </details>
+  </section>
+  <section>
+    <h2>{{if $fr}}Vos services{{else}}Your services{{end}}</h2>
+    <ul>
+    {{- range $services}}
+      <li>
+        <h3><a href="https://{{html .host}}.{{html $host}}">{{html (get .name $lang)}}</a></h3>
+        <p>{{html (get .about $lang)}}</p>
+        {{- with .app}}
+        {{- $ios := and (not $android) (get . "ios")}}
+        {{- $play := and (not $iphone) (get . "android")}}
+        {{- if or $ios $play}}
+        <details>
+          <summary>{{if $fr}}L'application {{html .name}}{{else}}The {{html .name}} app{{end}}</summary>
+          <ol>
+            <li>{{if $fr}}Installez {{html .name}}&nbsp;:{{else}}Install {{html .name}}:{{end}}
+              {{if $ios}}<a href="{{html $ios}}">App Store<span class="unseen"> ({{html .name}})</span></a>{{end}}
+              {{if $play}}<a href="{{html $play}}">Google Play<span class="unseen"> ({{html .name}})</span></a>{{end}}</li>
+            {{- $open := and (or $iphone $android) (get . "open")}}
+            {{- if $open}}
+            <li><a href="{{html (replace "<HOST_NAME>" $host $open)}}">{{if $fr}}Ouvrir {{html .name}} sur ce serveur{{else}}Open {{html .name}} on this server{{end}}</a></li>
+            {{- end}}
+            <li>
+              {{- if hasKey . "where"}}{{html (get .where $lang)}}
+              {{- else if $open}}{{if $fr}}Si l'application demande un serveur, collez cette adresse&nbsp;:{{else}}If the app asks for a server, paste this address:{{end}}
+              {{- else}}{{if $fr}}Quand l'application demande un serveur, collez cette adresse&nbsp;:{{else}}When the app asks for a server, paste this address:{{end}}
+              {{- end}}
+              {{template "address" dict "fr" $fr "id" (print "app-" (lower (replace " " "-" .name))) "value" (replace "<HOST_NAME>" $host .server)}}</li>
+          </ol>
+        </details>
+        {{- end}}
+        {{- end}}
+      </li>
+    {{- end}}
+    </ul>
+  </section>
+{{- end}}
+</main>
+</body>
+</html>

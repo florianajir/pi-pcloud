@@ -33,7 +33,8 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 - **One login for everything.** Authelia SSO + LLDAP directory, with 2FA on the admin surfaces. Services speak OIDC where they can, forward-auth where they can't.
 - **Real HTTPS, everywhere.** Traefik terminates TLS with wildcard Let's Encrypt certificates issued over the Cloudflare DNS challenge, so nothing but `443` (TCP, plus UDP for HTTP/3) ever has to reach the internet.
 - **Private DNS.** Pi-hole filters ads and trackers for your whole LAN; Unbound resolves recursively from the root servers, so most queries reach no DNS provider.
-- **Reachable from anywhere, exposed to no one.** Headscale runs your own Tailscale control plane; everything but the login portal is restricted to your LAN and your tailnet.
+- **Reachable from anywhere, exposed to no one.** Headscale runs your own Tailscale control plane; everything but the login portal and the page that shows people how to join is restricted to your LAN and your tailnet.
+- **A page to start from.** `hub.<HOST_NAME>` shows each person the services they can open, the app to install for each one, and how to put their phone on the VPN, in English or French.
 - **Backups you can restore.** Backrest (restic) snapshots app data and databases nightly, encrypted and deduplicated, to any S3-compatible bucket.
 - **Alerts on your phone.** Beszel watches the hardware, Uptime Kuma watches the services *through* Traefik, Prometheus records what they were doing at the time, and everything pushes to ntfy — split into muteable topics.
 - **A family assistant in your chat.** `@assistant` lives in the household's encrypted Matrix chat and works with each person's own services: calendar, files and contacts in Nextcloud, photos in Immich, documents in Paperless-ngx, reminders, web search and the server's health. [What it can do](#a-family-assistant-in-your-chat).
@@ -84,7 +85,7 @@ Enable `openclaw` and set `GEMINI_API_KEY`: see [the family assistant](docs/AI.m
 | **Notes & knowledge** | Trilium, changedetection.io |
 | **Search** | SearXNG, Maigret (username search) |
 | **AI** | OpenClaw (family assistant), Open WebUI, Agentgateway, llama.cpp, Piper (TTS), Parakeet (STT), system-tools |
-| **Monitoring & backup** | Beszel, Uptime Kuma, Prometheus + Grafana, ntfy, Homepage, Backrest, Dockhand |
+| **Monitoring & backup** | Beszel, Uptime Kuma, Prometheus + Grafana, ntfy, Homepage, the hub, Backrest, Dockhand |
 | **Infrastructure** | PostgreSQL, Redis (Valkey), ddns-updater, socket-proxy |
 
 You don't have to run all of it. Core infrastructure always starts; every other service is toggled per-install with `make enable` / `make disable`, or the `make config` checklist — see [Choosing which services run](docs/CONFIGURATION.md#choosing-which-services-run).
@@ -117,6 +118,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | Password resets, 2FA enrolment, sharing and alert emails | Your SMTP provider ([who sends what](docs/EMAIL.md#who-sends-what)) | If `SMTP_HOST` is set |
 | A listing of the chosen Drive folders every 15 minutes, then a download of each new or edited file, and its removal to the trash when it sits in a `move` folder; nothing is uploaded | Google Drive, with your account's token ([details](docs/ARCHITECTURE.md#google-drive-folders-into-paperless)) | If you import the n8n workflow |
 | The domain of each login saved in Vaultwarden, to fetch its icon (cached 30 days) | That site, from the Pi | If `vaultwarden` runs |
+| The chat's address, `chat.<HOST_NAME>` | Element's website, when someone taps the hub's link to Element X on a phone without the app | If `tuwunel` runs |
 | The map areas someone opens in Immich | Immich's map tile server, from their browser or app | If `immich-server` runs |
 | What people send `@assistant`, and what its tools return to it: the [files, events and contacts](docs/AI.md#nextcloud) asked about, the [server's status](docs/AI.md#the-servers-status) (with tailnet devices and their owners for admins), the dates, places, people and album names of [photos](docs/AI.md#photo-search) — never the photos, [document](docs/AI.md#document-search) excerpts, username-search results | Google Gemini, then OpenRouter when Gemini answers 429 or 503; neither while [your own computer](docs/AI.md#a-model-on-your-own-computer) answers ([details](docs/AI.md#the-family-assistant-openclaw)) | If `openclaw` runs, and each tool's service |
 | The email address of each chat user, once a week | XposedOrNot, for the breaches that exposed it; the part before the @ also goes through Maigret ([details](docs/AI.md#the-weekly-check)) | If `maigret` and `openclaw` run |

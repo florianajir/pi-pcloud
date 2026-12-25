@@ -460,6 +460,11 @@ jobs:
         timeout-minutes: 3
         run: python3 tests/authelia-contract.py
 
+      - name: Check what the hub shows each account
+        if: matrix.group != 'assistant'
+        timeout-minutes: 3
+        run: python3 tests/hub-contract.py
+
       # The boot below leaves gluetun out. On every run, not only when its files
       # change: the result also depends on compose's networks.
       - name: Check that nothing leaves gluetun's namespace outside the tunnel

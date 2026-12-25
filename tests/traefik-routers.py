@@ -53,6 +53,10 @@ MIN_AUTH_PROBES = 5
 # negated with `!` is skipped for the same reason.
 MATCHER = re.compile(r"(!\s*)?(Host|PathPrefix|Path)\(\s*`([^`]+)`")
 
+# One literal path of a host. Traefik tries the longest rule first, so on a
+# shared host this router answers that path before the host's own.
+ONE_PATH = re.compile(r"Host\(`[^`]+`\) && Path\(`[^`]+`\)")
+
 ROUTER_LABEL = re.compile(r"traefik\.http\.routers\.([^.]+)\.(rule|entrypoints|middlewares|service)$")
 ALLOWLIST_LABEL = re.compile(r"traefik\.http\.middlewares\.([^.]+)\.ipallowlist\.sourcerange$")
 FORWARD_AUTH_LABEL = re.compile(r"traefik\.http\.middlewares\.([^.]+)\.forwardauth\.address$")
@@ -170,10 +174,11 @@ def main():
             published[name] = router
         out.append(f"ROUTER {name}")
 
-    # One router per host, or the probe cannot say which of them answered: a
-    # host with several routers is decided by priority, and asserting against
-    # the wrong one would fail a stack that is correct. Those routers are still
-    # covered by the API check above, which needs no request at all.
+    # One router per host, or one path of it, or the probe cannot say which of
+    # them answered: a host with several routers is decided by priority, and
+    # asserting against the wrong one would fail a stack that is correct. Those
+    # routers are still covered by the API check above, which needs no request
+    # at all.
     hosts = {}
     for name, router in published.items():
         host, _ = host_and_path(router.get("rule") or "")
@@ -183,11 +188,11 @@ def main():
 
     gated_ranges = []
     probes = 0
-    for host, names in sorted(hosts.items()):
-        if len(names) != 1:
+    for host, name in sorted((host, name) for host, names in hosts.items() for name in names):
+        rule = published[name].get("rule") or ""
+        if len(hosts[host]) != 1 and not ONE_PATH.fullmatch(rule):
             continue
-        name = names[0]
-        _, path = host_and_path(published[name].get("rule") or "")
+        _, path = host_and_path(rule)
         gates = [m for m in middlewares_of(published[name]) if m in allowlists]
         for gate in gates:
             gated_ranges.extend(allowlists[gate])

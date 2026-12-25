@@ -171,10 +171,10 @@ def authelia_access(repo):
     }
 
 
-def create_lldap_account(pilib, container, name, password, group=None):
+def create_lldap_account(pilib, container, name, password, group=None, **details):
     """An account in LLDAP, member of <group> alone."""
     token = pilib.lldap_sign_in()
-    account = {"id": name, "email": f"{name}@example.com"}
+    account = {"id": name, "email": f"{name}@example.com", **details}
     pilib.lldap_graphql(token, "mutation($user: CreateUserInput!) { createUser(user: $user) { id } }", user=account)
     docker(
         "exec", "-e", f"LLDAP_USER_PASSWORD={password}", container, "/app/lldap_set_password",

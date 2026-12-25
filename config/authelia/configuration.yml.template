@@ -84,6 +84,11 @@ access_control:
         - 'group:household'
       policy: one_factor
 
+    # The one rule that names no group: the page shows the services of the
+    # groups it is handed, and says so to someone who has none.
+    - domain: 'hub.__HOST_NAME__'
+      policy: one_factor
+
     - domain: 'headscale.__HOST_NAME__'
       resources:
         - '^/admin(/.*)?$'

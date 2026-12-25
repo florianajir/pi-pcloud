@@ -88,7 +88,7 @@ Then, in LLDAP:
 
 - Create users under **Admin → Users**.
 - Add everyone who lives in the household to the **`household` group**, administrators included: it opens every service but the admin tools, and the family assistant answers its members alone. Like `admin`, it exists from the first start, with LLDAP's `admin` account in it.
-- For someone outside the household, use `app-immich`, `app-nextcloud` or `app-chat` instead, each of which opens that service alone. An account in no group opens nothing.
+- For someone outside the household, use `app-immich`, `app-nextcloud` or `app-chat` instead, each of which opens that service alone. An account in no group opens only the hub, which tells it to ask you.
 - Add your admin accounts to the **`admin` group**, too. It opens the admin tools, with 2FA ([Security](SECURITY.md#access-control-policies)), and makes an account a Nextcloud, Immich and Paperless-ngx administrator.
 - Leave the built-in `lldap_*` groups to the accounts that administer the directory. They are filtered out of the `groups` claim, and `lldap_strict_readonly` grants read access to every user record.
 
@@ -97,6 +97,8 @@ Then, in LLDAP:
 Visit `https://auth.<HOST_NAME>` and sign in with an LLDAP account. Admins are asked to enrol TOTP or a WebAuthn key the first time they open an admin tool; without SMTP, run the command above with their username.
 
 ### 3. Open your services
+
+Give people one address, `https://hub.<HOST_NAME>`: it opens from anywhere, shows each person [their services](ARCHITECTURE.md#the-hub) and the apps to install, and walks their phone onto the VPN.
 
 `https://homepage.<HOST_NAME>` lists every service with live widgets. Each one at `https://<name>.<HOST_NAME>` sends you to the portal if it needs to; how each is protected is in [Security](SECURITY.md#per-service-protection).
 

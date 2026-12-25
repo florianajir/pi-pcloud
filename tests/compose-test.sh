@@ -89,8 +89,13 @@ none "every authelia@docker router's host has an access_control rule" AUTHELIA
 none "every gating access_control rule serves an authelia@docker router" AUTHRULE
 
 # An account in no group opens nothing. Whether each group opens what it should
-# is tests/authelia-contract.py's to say.
+# is tests/authelia-contract.py's to say. The hosts any account opens are listed
+# in OPEN_TO_ANY_ACCOUNT, with the reason.
 none "every rule, policy and client of Authelia names a group that exists" ACCESS
+
+# A link to a renamed host, or to a service that does not run, would be the first
+# thing someone new taps.
+none "the hub links only to hosts Traefik routes, while their service is selected" HUB
 
 # OpenClaw believes Remote-User from one address only: a renumbered Traefik
 # would be refused as an untrusted proxy on every Control UI request.
@@ -442,7 +447,28 @@ reports "a client open to any account" \
     "$(authelia_tree "/client_id: kavita/,/consent_mode/s/policy: household/policy: one_factor/")" '^ACCESS the kavita client uses one_factor'
 reports "a service that bypasses Authelia" \
     "$(authelia_tree "s/^    - domain: 'auth\\./    - domain: 'grafana./")" '^ACCESS grafana bypasses Authelia'
+reports "the hub's exception taken by another host" \
+    "$(authelia_tree "s/^    - domain: 'hub\\./    - domain: 'chat./")" '^ACCESS the rule for chat names no group'
+reports "an exception no rule uses any more" \
+    "$(authelia_tree "s/^    - domain: 'hub\\./    - domain: 'chat./")" '^ACCESS OPEN_TO_ANY_ACCOUNT lists hub'
 reports "a misspelt group" "$(authelia_tree "s/'group:household'/'group:houshold'/")" '^ACCESS houshold is neither'
+
+hub_tree="$(fixture_tree)"
+mkdir -p "$hub_tree/config/hub"
+printf '%s' '[{"host": "photos", "profiles": ["photos"]}, {"host": "chat", "profiles": ["chat"]},
+  {"host": "music", "profiles": ["music"]}, {"host": "gone", "profiles": ["gone"]}]' >"$hub_tree/config/hub/services.json"
+hub_out="$(printf '%s' '{"services": {
+  "hub": {"image": "x:1", "labels": {"pi-pcloud.reconfigure-on": "photos disk"}},
+  "photos": {"image": "x:1", "profiles": ["photos", "all"], "labels": {"traefik.http.routers.a.rule": "Host(`photos.pi.lan`)"}},
+  "chat": {"image": "x:1", "profiles": ["chat", "assistant", "all"], "labels": {"traefik.http.routers.b.rule": "Host(`chat.pi.lan`)"}},
+  "player": {"image": "x:1", "profiles": ["music", "all"], "labels": {"traefik.http.routers.c.rule": "Host(`music.pi.lan`)"}}}}' \
+    | python3 "$TESTS_DIR/compose-invariants.py" "$hub_tree" | grep '^HUB ' || true)"
+rm -rf "$hub_tree"
+ok "a hub entry without a router, with another profile, or left out of the label is reported" "$hub_out" \
+    "HUB services.json shows chat for chat, which are not the profiles of chat
+HUB services.json links to gone.<HOST_NAME>, which no router serves
+HUB the pi-pcloud.reconfigure-on label names more than services.json shows: disk
+HUB the pi-pcloud.reconfigure-on label does not name player"
 
 redis_out="$(printf '%s' '{"services": {"cache-user": {"image": "x:1", "volumes": [
   {"type": "bind", "source": "/srv/redis/redis-password", "target": "/run/x"}]}}}' \

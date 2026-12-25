@@ -1,0 +1,36 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	header {
+		Cache-Control no-store
+		Content-Security-Policy "default-src 'none'; connect-src 'self'; img-src 'self'; manifest-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	}
+
+	# Its router asks for no sign-in, only for the address: no content here.
+	handle /inside {
+		respond 204
+	}
+
+	handle_path /icons/* {
+		root /srv/icons
+		file_server
+	}
+
+	handle {
+		# services.json and this file sit above the served root: the template reads
+		# them, no request can.
+		root /etc/caddy/site
+		templates {
+			root /etc/caddy
+			mime text/html
+		}
+		# A range is cut from the template before it is filled in, which can leave
+		# its source in the answer.
+		request_header -Range
+		file_server
+	}
+}

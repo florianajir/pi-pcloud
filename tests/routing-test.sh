@@ -179,6 +179,14 @@ ok "and both are still declared" \
 ok "and each still names its host, for a check that knows which one answers" \
     "$(printf '%s\n' "$records" | grep -cE '^HOST (r1|alt) h1.test$')" 2
 
+# Except the one that names a single path: no shorter rule can answer it first.
+records="$(project 10.199.0.250 "$(render '"one": {"image": "x:1", "labels": {
+  "traefik.http.routers.one.rule": "Host(`h1.test`) && Path(`/inside`)",
+  "traefik.http.routers.one.entrypoints": "websecure",
+  "traefik.http.routers.one.middlewares": "lan@docker"}}')")"
+ok "but a router for one path of a shared host is, on that path" \
+    "$(printf '%s\n' "$records" | grep -E '^PROBE (r1|one) ')" "PROBE one h1.test /inside lan"
+
 # --- what it must refuse -----------------------------------------------------
 #
 # Each of these would otherwise leave the outside half of routing-smoke.sh

@@ -1,0 +1,144 @@
+[
+  {
+    "host": "immich",
+    "profiles": ["immich-server"],
+    "name": {"en": "Photos", "fr": "Photos"},
+    "about": {
+      "en": "Back up the photos on your phone, find them again and share them.",
+      "fr": "Sauvegarder les photos de votre téléphone, les retrouver et les partager."
+    },
+    "app": {
+      "name": "Immich",
+      "ios": "https://apps.apple.com/app/id1613945652",
+      "android": "https://play.google.com/store/apps/details?id=app.alextran.immich",
+      "server": "https://immich.<HOST_NAME>"
+    }
+  },
+  {
+    "host": "nextcloud",
+    "profiles": ["nextcloud"],
+    "name": {"en": "Files and calendar", "fr": "Fichiers et agenda"},
+    "about": {
+      "en": "Your files, calendars and contacts.",
+      "fr": "Vos fichiers, vos agendas et vos contacts."
+    },
+    "app": {
+      "name": "Nextcloud",
+      "ios": "https://apps.apple.com/app/id1125420102",
+      "android": "https://play.google.com/store/apps/details?id=com.nextcloud.client",
+      "server": "https://nextcloud.<HOST_NAME>"
+    }
+  },
+  {
+    "host": "chat",
+    "profiles": ["tuwunel", "openclaw"],
+    "name": {"en": "Messages", "fr": "Messages"},
+    "about": {
+      "en": "Write to each other and call, on this server only.",
+      "fr": "S'écrire et s'appeler, sur ce serveur seulement."
+    },
+    "app": {
+      "name": "Element X",
+      "ios": "https://apps.apple.com/app/id1631335820",
+      "android": "https://play.google.com/store/apps/details?id=io.element.android.x",
+      "server": "chat.<HOST_NAME>",
+      "open": "https://mobile.element.io/element/?account_provider=chat.<HOST_NAME>"
+    }
+  },
+  {
+    "host": "vault",
+    "profiles": ["vaultwarden"],
+    "name": {"en": "Passwords", "fr": "Mots de passe"},
+    "about": {
+      "en": "Keep your passwords in one safe place, behind a master password of its own.",
+      "fr": "Garder vos mots de passe en lieu sûr, derrière un mot de passe principal à part."
+    },
+    "app": {
+      "name": "Bitwarden",
+      "ios": "https://apps.apple.com/app/id1137397744",
+      "android": "https://play.google.com/store/apps/details?id=com.x8bit.bitwarden",
+      "server": "https://vault.<HOST_NAME>",
+      "where": {
+        "en": "Under “Logging in on”, choose “Self-hosted”, then paste this address:",
+        "fr": "Sous «\u00a0Se connecter sur\u00a0», choisissez «\u00a0Auto-hébergé\u00a0», puis collez cette adresse\u00a0:"
+      }
+    }
+  },
+  {
+    "host": "docs",
+    "profiles": ["paperless"],
+    "name": {"en": "Documents", "fr": "Documents"},
+    "about": {
+      "en": "Letters, bills and scans, found again by any word in them.",
+      "fr": "Courriers, factures et scans, à retrouver par n'importe quel mot."
+    }
+  },
+  {
+    "host": "kavita",
+    "profiles": ["kavita"],
+    "name": {"en": "Books and comics", "fr": "Livres et BD"},
+    "about": {
+      "en": "Read in the browser, on a phone too.",
+      "fr": "Lire dans le navigateur, sur un téléphone aussi."
+    }
+  },
+  {
+    "host": "shelfmark",
+    "profiles": ["shelfmark"],
+    "name": {"en": "Add a book", "fr": "Ajouter un livre"},
+    "about": {
+      "en": "Look for a book that the library does not have yet.",
+      "fr": "Chercher un livre que la bibliothèque n'a pas encore."
+    }
+  },
+  {
+    "host": "audiobooks",
+    "profiles": ["audiobookshelf"],
+    "name": {"en": "Audiobooks", "fr": "Livres audio"},
+    "about": {
+      "en": "Listen, and pick up where you left off.",
+      "fr": "Écouter, et reprendre où vous en étiez."
+    },
+    "app": {
+      "name": "Audiobookshelf",
+      "android": "https://play.google.com/store/apps/details?id=com.audiobookshelf.app",
+      "server": "https://audiobooks.<HOST_NAME>"
+    }
+  },
+  {
+    "host": "music",
+    "profiles": ["navidrome"],
+    "name": {"en": "Music", "fr": "Musique"},
+    "about": {
+      "en": "Listen to the music library. It needs an account of its own: ask for yours.",
+      "fr": "Écouter la musique du serveur. Il faut un compte à part\u00a0: demandez le vôtre."
+    }
+  },
+  {
+    "host": "ai",
+    "profiles": ["open-webui"],
+    "name": {"en": "AI chat", "fr": "Discuter avec une IA"},
+    "about": {
+      "en": "Ask a question, or get help with a text.",
+      "fr": "Poser une question, ou se faire aider pour un texte."
+    }
+  },
+  {
+    "host": "search",
+    "profiles": ["searxng", "open-webui", "openclaw"],
+    "name": {"en": "Web search", "fr": "Recherche web"},
+    "about": {
+      "en": "Search several engines at once, without an account.",
+      "fr": "Chercher dans plusieurs moteurs à la fois, sans compte."
+    }
+  },
+  {
+    "host": "rss",
+    "profiles": ["freshrss"],
+    "name": {"en": "News", "fr": "Actualités"},
+    "about": {
+      "en": "Follow the sites you like in one place.",
+      "fr": "Suivre vos sites préférés au même endroit."
+    }
+  }
+]

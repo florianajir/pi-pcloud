@@ -156,7 +156,7 @@ COMPOSE_PROFILES=immich-server,nextcloud,aiostreams,llama-cpp # a selection
 COMPOSE_PROFILES=                                             # core services only
 ```
 
-**Core services always run:** `traefik`, `socket-proxy`, `authelia`, `lldap`, `postgres`, `redis`, `pihole`, `unbound`, `headscale`, `tailscale`, `ntfy`, `backrest`, `ddns-updater`, `homepage`. Subdomain resolution depends on Pi-hole's wildcard record, and remote access on Headscale and Tailscale. Every other service is optional; `make services` lists them.
+**Core services always run:** `traefik`, `socket-proxy`, `authelia`, `lldap`, `postgres`, `redis`, `pihole`, `unbound`, `headscale`, `tailscale`, `ntfy`, `backrest`, `ddns-updater`, `homepage`, `hub`. Subdomain resolution depends on Pi-hole's wildcard record, and remote access on Headscale and Tailscale. Every other service is optional; `make services` lists them.
 
 **Some services start their dependencies**, which carry the dependent's profile too:
 
