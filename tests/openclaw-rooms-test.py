@@ -2,11 +2,16 @@
 """Which room openclaw_lib.assistant_rooms takes for each person's conversation
 with the assistant - where the morning photos go, and what
 openclaw-bootstrap.py lists first in the bot's m.direct - against a stand-in
-Matrix server."""
+Matrix server. And what the hooks learn when that server refuses the bot."""
+
+import tempfile
+from pathlib import Path
+from unittest import mock
 
 from testlib import check, finish, load_script
 
 openclaw_lib = load_script("openclaw_lib.py")
+morning_photos = load_script("openclaw-morning-photos-bootstrap.py")
 
 SERVER = "chat.test.local"
 BOT = f"@assistant:{SERVER}"
@@ -40,7 +45,48 @@ def fake_matrix_api(_token, method, path, _body=None):
     raise AssertionError(f"unexpected {method} {path}")
 
 
+def check_refusals():
+    def rooms(token="token", direct_status=200):
+        def matrix_api(token, method, path, body=None):
+            if path.endswith("/account_data/m.direct"):
+                return (direct_status if method == "PUT" else 200), {}
+            return fake_matrix_api(token, method, path, body)
+
+        with mock.patch.multiple(
+            openclaw_lib,
+            assistant_matrix_password=lambda: "unused",
+            matrix_login=lambda *_args: token,
+            matrix_logout=lambda _token: None,
+            matrix_api=matrix_api,
+        ):
+            return openclaw_lib.ensure_assistant_rooms(SERVER, PEOPLE)
+
+    found, listed = rooms()
+    check(set(found) == {ALICE, BOB} and listed, f"the bot lists the conversations it found: {found}, {listed}")
+    check(rooms(token="") == ({}, False), "a bot that cannot sign in is not one without conversations")
+    check(rooms(direct_status=403) == (found, False), "one Matrix does not let list them still names them")
+
+    created = []
+    people = [{"id": "alice", "agent": "alice"}, {"id": "bob", "agent": "bob"}]
+    with (
+        tempfile.TemporaryDirectory() as work,
+        mock.patch.multiple(
+            morning_photos,
+            assistant_data_dir=lambda: Path(work),
+            get_env_value=lambda _key: "test.local",
+            has_secret_file=lambda _path: True,
+            ensure_assistant_rooms=lambda *_args: ({ALICE: "!alice-dm"}, False),
+            create_job=lambda agent, *_args: created.append(agent) or "job",
+            fix_ownership=lambda _path: None,
+        ),
+    ):
+        done = morning_photos.ensure_morning_photos(people, Path(work))
+    check(created == ["alice"], f"the morning photos go to the conversations found all the same: {created}")
+    check(done is False, "  and the hook then fails, for the next run to retry")
+
+
 def main():
+    check_refusals()
     openclaw_lib.matrix_api = fake_matrix_api
     mapped = {ALICE: ["!alice-weekly"], BOB: ["!bob-weekly-gone", "!bob-dm"]}
     rooms = openclaw_lib.assistant_rooms("token", BOT, PEOPLE, SERVER, mapped)

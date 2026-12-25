@@ -35,6 +35,7 @@ scripts/openclaw-morning-photos-bootstrap.py's, after Immich's keys.
 Restarts the gateway once if the account, the people, the family room or the
 memory indexes' scope changed, or if the config it runs is not the one last
 rendered. Idempotent: the next start redoes nothing that is already in place.
+A step that is refused leaves the others to run, then fails the script.
 """
 
 import base64
@@ -87,6 +88,7 @@ from pilib import (
     lldap_sign_in,
     log,
     log_debug,
+    log_error,
     log_warn,
     read_json,
     read_stripped,
@@ -157,6 +159,15 @@ GATEWAY_STOP_TIMEOUT = 330
 STATE_LOCKED = ("undergoing offline maintenance", "file_lock_timeout")
 STATE_LOCK_WAIT = 120
 STATE_LOCK_RETRY_INTERVAL = 15
+
+
+# What this run could not set up; main() fails on it once the other steps have run.
+FAILURES = []
+
+
+def fail(message):
+    log_error(message)
+    FAILURES.append(message)
 
 
 def stop_gateway():
@@ -292,6 +303,23 @@ def ensure_bot_account(server_name, password):
 
 # The gateway start for which the room-key backup was last found on the server.
 ROOM_KEY_BACKUP_FILE = "room-key-backup-checked"
+# `matrix verify` goes through the gateway, and needs the bot's device logged
+# in, which the container's health check does not wait for.
+ROOM_KEY_STATUS_TRIES = 5
+ROOM_KEY_STATUS_INTERVAL = 10
+
+
+def room_key_backup_missing(verify):
+    """Whether the homeserver has no backup; None when the gateway does not say."""
+    for attempt in range(ROOM_KEY_STATUS_TRIES):
+        if attempt:
+            time.sleep(ROOM_KEY_STATUS_INTERVAL)
+        status = docker(*verify, "status", timeout=180)
+        if "Backup: missing" in status.stdout:
+            return True
+        if status.returncode == 0 and "Backup:" in status.stdout:
+            return False
+    return None
 
 
 def ensure_room_key_backup():
@@ -308,15 +336,16 @@ def ensure_room_key_backup():
     if started and read_stripped(marker) == started:
         log_debug("The room-key backup was already confirmed for this gateway start")
         return
-    openclaw = ["exec", CONTAINER, "node", "openclaw.mjs", "matrix", "verify"]
-    status = docker(*openclaw, "status", timeout=180)
-    if "Backup: missing" in status.stdout:
-        if docker(*openclaw, "bootstrap", timeout=300).returncode != 0:
-            log_warn("could not create the bot's room-key backup; run `openclaw matrix verify bootstrap` by hand")
+    verify = ["exec", CONTAINER, "node", "openclaw.mjs", "matrix", "verify"]
+    missing = room_key_backup_missing(verify) if pilib.wait_for_health(CONTAINER) else None
+    if missing is None:
+        fail("could not tell whether the bot's room keys are backed up; run `openclaw matrix verify status` by hand")
+        return
+    if missing:
+        if docker(*verify, "bootstrap", timeout=300).returncode != 0:
+            fail("could not create the bot's room-key backup; run `openclaw matrix verify bootstrap` by hand")
             return
         log("Created the bot's server-side room-key backup")
-    elif status.returncode != 0 or "Backup:" not in status.stdout:
-        return
     if started:
         pilib.write_file_atomic(marker, started + "\n")
         fix_ownership(marker)
@@ -392,7 +421,7 @@ def sync_from_lldap():
     try:
         users = lldap_users()
     except CurlError as exc:
-        log_warn(f"LLDAP did not answer ({exc}); keeping the cached people and admins")
+        fail(f"LLDAP did not answer ({exc}); keeping the cached people and admins")
         return False
     people = people_from(users)
     admins = admins_from(users)
@@ -465,7 +494,7 @@ def create_family_room(token, invitees):
         "invite": invitees,
     })  # fmt: skip
     if status != 200 or not created.get("room_id"):
-        log_warn(f"creating the family room answered {status} {created.get('errcode', '')}")
+        fail(f"creating the family room answered {status} {created.get('errcode', '')}")
         return ""
     return created["room_id"]
 
@@ -511,7 +540,7 @@ def ensure_family_room(server_name, password, people):
     bot_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
     token = matrix_login(bot_id, password, "openclaw-bootstrap")
     if not token:
-        log_warn("the bot could not sign in to set up the family room; the next start retries")
+        fail("the bot could not sign in to set up the family room")
         return False
     created = False
     try:
@@ -528,13 +557,13 @@ def ensure_family_room(server_name, password, people):
         if not state.get("bot_demoted"):
             state["bot_demoted"] = demote_bot(token, state["room_id"], bot_id)
             if not state["bot_demoted"]:
-                log_warn("could not lower the bot's rank in the family room; the next start retries")
+                fail("could not lower the bot's rank in the family room")
         for user_id in pending:
             if invite(token, state["room_id"], user_id):
                 invited.add(user_id)
                 log(f"Invited {user_id} to the family room")
             else:
-                log_warn(f"could not invite {user_id} to the family room; the next start retries")
+                fail(f"could not invite {user_id} to the family room")
         state["invited"] = sorted(invited | set(state.get("invited", [])))
         save_family_room_state(state)
     finally:
@@ -644,31 +673,29 @@ def rebuild_memory_indexes(scope):
         proc = retry_while_state_locked(run_reindex)
     except subprocess.TimeoutExpired:
         docker("rm", "-f", REINDEX_CONTAINER)
-        log_warn("the memory index rebuild timed out")
-        return False
+        fail("the memory index rebuild timed out; memory search still runs on its old indexes")
+        return
     if proc.returncode != 0:
-        log_warn(f"could not rebuild the memory indexes: {proc.stderr.strip()[-400:]}")
-        return False
+        fail(f"memory search still runs on its old indexes, which could not be rebuilt: {proc.stderr.strip()[-400:]}")
+        return
     scope_file = assistant_data_dir() / MEMORY_SCOPE_FILE
     pilib.write_file_atomic(scope_file, scope + "\n")
     fix_ownership(scope_file)
     log("Rebuilt the memory indexes for their new scope")
-    return True
 
 
 def restart_gateway(reindex_scope):
-    """False when the gateway is back, but on the memory indexes it had."""
     log(f"Restarting {CONTAINER} to apply the changes")
     if not stop_gateway():
         die(f"could not stop {CONTAINER}")
-    indexed = rebuild_memory_indexes(reindex_scope) if reindex_scope else True
+    if reindex_scope:
+        rebuild_memory_indexes(reindex_scope)
     if docker("start", CONTAINER).returncode != 0:
         die(f"could not start {CONTAINER}")
     # The CLI steps after it exec into the gateway, and fail against one still
     # starting.
     if not pilib.wait_for_health(CONTAINER):
         die(f"{CONTAINER} did not come back healthy after the restart")
-    return indexed
 
 
 # --- 6. Nextcloud ---
@@ -690,7 +717,7 @@ def create_family_account():
     """Nobody signs in to it: the password occ generates is shown to no one."""
     proc = occ("user:add", "--generate-password", "--display-name", FAMILY_ACCOUNT_NAME, FAMILY_NEXTCLOUD_ACCOUNT)
     if proc.returncode != 0:
-        log_warn(f"could not create the Nextcloud account {FAMILY_NEXTCLOUD_ACCOUNT}")
+        fail(f"could not create the Nextcloud account {FAMILY_NEXTCLOUD_ACCOUNT}")
         return False
     log(f"Created the Nextcloud account {FAMILY_NEXTCLOUD_ACCOUNT}")
     return True
@@ -707,7 +734,7 @@ def mint_app_password(account):
 def store_app_password(agent, account):
     secret = mint_app_password(account)
     if not secret:
-        log_warn(f"could not mint {agent}'s Nextcloud app password")
+        fail(f"could not mint {agent}'s Nextcloud app password")
         return
     token_file = assistant_data_dir() / "secrets" / "nextcloud" / agent
     pilib.write_file_atomic(token_file, secret)
@@ -785,21 +812,20 @@ def share_requests(add, remove):
 
 def ensure_family_calendar(people):
     """The family room's calendar, shared read-write with the people in LLDAP
-    only: one removed from it keeps their Nextcloud sessions and app passwords.
-    False when it could not be set up."""
+    only: one removed from it keeps their Nextcloud sessions and app passwords."""
     if not people or not family_room_state().get("room_id"):
-        return True
+        return
     token_dir = assistant_secret_dir("nextcloud")
     if token_dir is None:
         log_debug("This run cannot read the family assistant's app password; leaving its calendar as it is")
-        return True
+        return
     if not has_secret_file(token_dir / FAMILY_AGENT):
         if occ("user:info", FAMILY_NEXTCLOUD_ACCOUNT).returncode != 0 and not create_family_account():
-            return False
+            return
         store_app_password(FAMILY_AGENT, FAMILY_NEXTCLOUD_ACCOUNT)
     secret = read_stripped(token_dir / FAMILY_AGENT)
     if not secret:
-        return False
+        return
 
     status, shares = read_family_shares(secret)
     if status == 404:
@@ -808,18 +834,18 @@ def ensure_family_calendar(people):
         # first, so that a failure is retried along with the creation.
         default = occ("user:setting", FAMILY_NEXTCLOUD_ACCOUNT, "dav", "defaultCalendar", FAMILY_CALENDAR_URI)
         if default.returncode != 0:
-            log_warn(f"could not make {FAMILY_CALENDAR_NAME} the family room's default calendar")
-            return False
+            fail(f"could not make {FAMILY_CALENDAR_NAME} the family room's default calendar")
+            return
         status, _ = family_calendar(secret, "MKCALENDAR", CREATE_CALENDAR)
         if status != 201:
-            log_warn(f"Nextcloud answered {status} creating the {FAMILY_CALENDAR_NAME} calendar")
-            return False
+            fail(f"Nextcloud answered {status} creating the {FAMILY_CALENDAR_NAME} calendar")
+            return
         log(f"Created the {FAMILY_CALENDAR_NAME} calendar")
         status, shares = read_family_shares(secret)
     if status != 207:
         hint = "; see docs/AI.md (The Family calendar) for a new app password" if status == 401 else ""
-        log_warn(f"Nextcloud answered {status} reading the {FAMILY_CALENDAR_NAME} calendar{hint}")
-        return False
+        fail(f"Nextcloud answered {status} reading the {FAMILY_CALENDAR_NAME} calendar{hint}")
+        return
 
     can_write = writers(shares)
     # Whoever has an app password has an account to share with.
@@ -831,12 +857,12 @@ def ensure_family_calendar(people):
     emails = {person["email"].lower() for person in people}
     remove = [account for account in shares if account.lower() not in emails]
     if not add and not remove:
-        return True
+        return
     for body in share_requests(add, remove):
         status, _ = family_calendar(secret, "POST", body)
         if status != 200:
-            log_warn(f"Nextcloud answered {status} sharing the {FAMILY_CALENDAR_NAME} calendar")
-            return False
+            fail(f"Nextcloud answered {status} sharing the {FAMILY_CALENDAR_NAME} calendar")
+            return
     # Nextcloud answers 200 and skips an account it does not know.
     shared = writers(read_family_shares(secret)[1])
     for account in add:
@@ -846,7 +872,6 @@ def ensure_family_calendar(people):
             log_warn(f"Nextcloud did not share the {FAMILY_CALENDAR_NAME} calendar with {account}")
     for account in remove:
         log(f"Stopped sharing the {FAMILY_CALENDAR_NAME} calendar with {account}")
-    return True
 
 
 def main():
@@ -876,28 +901,23 @@ def main():
     reindex = memory_scope_changed(scope)
     # Before anything that can die: the next run finds people.json, admins.json
     # and the family room already current, and would never ask for this restart again.
-    indexed = True
     if restart or reindex:
-        indexed = restart_gateway(scope if reindex else None)
+        restart_gateway(scope if reindex else None)
         restart = True
     ensure_household_rules()
     people = assistant_people()
-    failures = []
     # The selection too: a `make disable nextcloud` runs this while it is still up.
     if pilib.service_enabled("nextcloud") and pilib.container_is_running(NEXTCLOUD):
         ensure_nextcloud_app_passwords(people)
-        if not ensure_family_calendar(people):
-            failures.append("the family room's calendar is not set up")
-    ensure_assistant_rooms(server_name, people)
+        ensure_family_calendar(people)
+    if not ensure_assistant_rooms(server_name, people)[1]:
+        fail("a message to a person may not reach their conversation with the assistant")
     if not restart:
         # Needs the device logged in, which a restart just undid; the next
         # start does it instead.
         ensure_room_key_backup()
-    # Last: the assistant answers without them, and everything else is in place.
-    if not indexed:
-        failures.append("memory search still runs on its old indexes")
-    if failures:
-        die(f"{'; '.join(failures)}; the next start retries")
+    if FAILURES:
+        die("the assistant is only partly set up; the next start retries")
 
 
 if __name__ == "__main__":

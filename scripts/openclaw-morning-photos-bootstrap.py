@@ -74,9 +74,9 @@ def create_job(agent, room_id, timezone):
 
 
 def ensure_morning_photos(people, key_dir):
-    """False when someone's job could not be created. The jobs created before
-    a failure are recorded all the same, so the next run does not add them
-    twice."""
+    """False when someone's job could not be created, or Matrix refused the
+    bot. The jobs created all the same are recorded, so the next run does not
+    add them twice."""
     state_file = assistant_data_dir() / STATE_FILE
     given = read_json(state_file, {})
     server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
@@ -84,8 +84,7 @@ def ensure_morning_photos(people, key_dir):
     waiting = [p for p in people if p["agent"] not in given and has_secret_file(key_dir / p["agent"])]
     if not waiting:
         return True
-    rooms = ensure_assistant_rooms(server_name, waiting)
-    ok = True
+    rooms, ok = ensure_assistant_rooms(server_name, waiting)
     created = False
     for person in waiting:
         room_id = rooms.get(f"@{person['id']}:{server_name}")

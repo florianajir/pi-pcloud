@@ -116,7 +116,7 @@ def check_morning_photos(work):
         assistant_data_dir=lambda: work / "openclaw",
         get_env_value=lambda _key: "test.local",
         has_secret_file=lambda _path: True,
-        ensure_assistant_rooms=lambda _server, _people: {"@alice:chat.test.local": "!alice"},
+        ensure_assistant_rooms=lambda _server, _people: ({"@alice:chat.test.local": "!alice"}, True),
         create_job=lambda agent, *_args: created.append(agent) or "job",
         fix_ownership=lambda _path: None,
     ):

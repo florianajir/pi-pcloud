@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""openclaw-bootstrap.py when the memory indexes cannot be rebuilt or the
-family room's calendar set up: the gateway comes back and every other step
-still runs, then the script fails. CI's stack boot depends on that status to
-refuse an image whose memory command or calendar sharing changed.
+"""openclaw-bootstrap.py when a step is refused: the gateway comes back and
+every other step still runs, then the script fails. CI's stack boot depends on
+that status to refuse an image whose commands or API changed.
 
 And who the family room's calendar is shared with, against a stand-in for
 Nextcloud."""
@@ -12,19 +11,28 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 from testlib import check, exit_and_stderr, finish, load_script
 
 bootstrap = load_script("openclaw-bootstrap.py")
+CurlError = bootstrap.CurlError
 
 
-def run_main(reindex_status, calendar_ready=True, nextcloud=True):
-    """main() with a memory scope that changed and Nextcloud's container up:
-    (exit status, the steps taken)."""
+def run_main(reindex_status, refused=(), rooms=True, nextcloud=True):
+    """main() with a memory scope that changed, Nextcloud's container up and
+    the steps in `refused` failing: (exit status, the steps taken)."""
     steps = []
+    bootstrap.FAILURES.clear()
 
     def step(name, result=None):
-        return lambda *_args, **_kwargs: steps.append(name) or result
+        def run(*_args, **_kwargs):
+            steps.append(name)
+            if name in refused:
+                bootstrap.fail(f"{name} refused")
+            return result
+
+        return run
 
     def docker(*args):
         steps.append(f"docker {args[0]}")
@@ -43,12 +51,11 @@ def run_main(reindex_status, calendar_ready=True, nextcloud=True):
             "fix_ownership": lambda _path: None,
             "ensure_household_rules": step("rules"),
             "ensure_nextcloud_app_passwords": step("nextcloud"),
-            "ensure_family_calendar": step("calendar", calendar_ready),
-            "ensure_assistant_rooms": step("rooms"),
-            **{
-                name: lambda *_args: False
-                for name in ("ensure_plugins", "ensure_bot_account", "sync_from_lldap", "ensure_family_room")
-            },
+            "ensure_family_calendar": step("calendar"),
+            "ensure_assistant_rooms": step("rooms", ({}, rooms)),
+            "sync_from_lldap": step("people", False),
+            "ensure_family_room": step("family room", False),
+            **{name: lambda *_args: False for name in ("ensure_plugins", "ensure_bot_account")},
             "runs_stale_config": lambda: False,
         }
         for name, stub in stubs.items():
@@ -124,8 +131,11 @@ def check_family_calendar():
         bootstrap.occ = occ
 
         def run(people):
+            """(whether nothing failed, what Nextcloud was sent)."""
             nextcloud.writes.clear()
-            return bootstrap.ensure_family_calendar(people), list(nextcloud.writes)
+            bootstrap.FAILURES.clear()
+            bootstrap.ensure_family_calendar(people)
+            return not bootstrap.FAILURES, list(nextcloud.writes)
 
         both = {"alice@example.com": True, "bob@example.com": True}
         result = run([alice, bob, newcomer])
@@ -158,9 +168,127 @@ def check_family_calendar():
         check(result == (False, []), f"a refused app password is reported: {result}")
 
 
+def failures_of(step, **stubs):
+    """What one step of the bootstrap records as failed, and what it returns."""
+    bootstrap = load_script("openclaw-bootstrap.py")
+    with (
+        tempfile.TemporaryDirectory() as work,
+        mock.patch.multiple(
+            bootstrap,
+            **{"assistant_data_dir": lambda: Path(work), "fix_ownership": lambda _path: None, **stubs},
+        ),
+    ):
+        returned = getattr(bootstrap, step[0])(*step[1:])
+    return bootstrap.FAILURES, returned
+
+
+def answer(returncode=0, stdout=""):
+    return subprocess.CompletedProcess([], returncode, stdout, "")
+
+
+def check_people():
+    def no_answer():
+        raise CurlError([], 7, "Failed to connect")
+
+    failures, changed = failures_of(("sync_from_lldap",), lldap_users=no_answer)
+    check(len(failures) == 1 and "LLDAP" in failures[0], f"LLDAP not answering is a failure: {failures}")
+    check(changed is False, "  and restarts nothing: the cached people stay")
+
+
+def check_family_room():
+    """The room's steps against a Matrix that refuses one of them."""
+    people = [{"id": "alice"}, {"id": "newcomer"}]
+
+    def run(refused=None, signs_in=True, state=None):
+        def matrix_api(_token, method, path, _body=None):
+            action = {"createRoom": "create", "m.room.power_levels": "rank", "invite": "invite"}.get(
+                path.rsplit("/", 1)[-1]
+            )
+            if action and action == refused and method != "GET":
+                return 403, {"errcode": "M_FORBIDDEN"}
+            if "/state/m.room.member/" in path:
+                return 404, {}
+            return 200, {"room_id": "!family"} if action == "create" else {}
+
+        return failures_of(
+            ("ensure_family_room", "chat.test.local", "unused", people),
+            matrix_api=matrix_api,
+            matrix_account_exists=lambda user_id: "newcomer" not in user_id,
+            matrix_login=lambda *_args: "token" if signs_in else "",
+            matrix_logout=lambda _token: None,
+            render_config=lambda: None,
+            **({"family_room_state": lambda: dict(state)} if state else {}),
+        )
+
+    failures, created = run()
+    check(created and not failures, f"someone with no Matrix account yet fails nothing: {failures}")
+    existing = {"room_id": "!family", "invited": [], "bot_demoted": True}
+    for name, case in {
+        "a bot that cannot sign in": {"signs_in": False},
+        "a room Matrix refuses": {"refused": "create"},
+        "a rank it does not lower": {"refused": "rank"},
+        "an invitation it refuses": {"refused": "invite", "state": existing},
+    }.items():
+        failures, _ = run(**case)
+        check(len(failures) == 1, f"{name} is a failure: {failures}")
+
+
+def check_app_passwords():
+    people = [{"agent": name, "email": f"{name}@example.com"} for name in ("alice", "bob", "newcomer")]
+    asked = []
+
+    def occ(command, *args):
+        if command == "user:info":
+            return answer(1 if "newcomer" in args[0] else 0)
+        asked.append(args[-1])
+        return answer(1)
+
+    failures, _ = failures_of(("ensure_nextcloud_app_passwords", people), occ=occ)
+    check(len(failures) == 2, f"each app password Nextcloud refuses is a failure, no account yet is not: {failures}")
+    check(asked == ["alice@example.com", "bob@example.com"], f"  and one refused does not stop the next: {asked}")
+
+
+def check_room_key_backup():
+    def run(*statuses, healthy=True, bootstrap_status=0):
+        """The gateway gives `statuses` in turn, then repeats the last."""
+        statuses = list(statuses)
+
+        def docker(*args, **_kwargs):
+            if args[-1] == "bootstrap":
+                return answer(bootstrap_status)
+            return statuses.pop(0) if len(statuses) > 1 else statuses[0]
+
+        with mock.patch.object(bootstrap.pilib, "wait_for_health", lambda _name: healthy):
+            failures, _ = failures_of(
+                ("ensure_room_key_backup",),
+                docker=docker,
+                docker_inspect=lambda *_args: "today",
+                ROOM_KEY_STATUS_INTERVAL=0,
+            )
+        return failures
+
+    active, missing, refused = answer(stdout="Backup: active"), answer(stdout="Backup: missing"), answer(returncode=1)
+    check(not run(active), "a backup in place fails nothing")
+    check(not run(missing), "nor does one just created")
+    check(not run(refused, refused, active), "nor does a bot that takes a moment to log in")
+    for name, failures in {
+        "a backup that cannot be created": run(missing, bootstrap_status=1),
+        "a status the gateway never gives": run(refused),
+        "a status it no longer spells that way": run(answer(stdout="Key backup: none")),
+        "a gateway that is not healthy": run(active, healthy=False),
+    }.items():
+        check(len(failures) == 1, f"{name} is a failure: {failures}")
+
+
 def main():
     check_family_calendar()
-    everything = ["stop", "reindex", "docker start", "rules", "nextcloud", "calendar", "rooms"]
+    check_people()
+    check_family_room()
+    check_app_passwords()
+    check_room_key_backup()
+    everything = [
+        "people", "family room", "stop", "reindex", "docker start", "rules", "nextcloud", "calendar", "rooms"
+    ]  # fmt: skip
     status, steps, recorded = run_main(reindex_status=0)
     check(status == 0 and recorded, f"a rebuilt index is recorded and succeeds: exit {status}, recorded {recorded}")
     check(steps == everything, f"the steps around a rebuild: {steps}")
@@ -168,9 +296,12 @@ def main():
     check(status == 1, f"a refused rebuild fails the bootstrap: exit {status}")
     check(not recorded, "a refused rebuild leaves the scope unrecorded, so the next start retries")
     check(steps == everything, f"a refused rebuild skips no other step: {steps}")
-    status, steps, _ = run_main(reindex_status=0, calendar_ready=False)
-    check(status == 1, f"a calendar that cannot be set up fails the bootstrap: exit {status}")
-    check(steps == everything, f"a calendar that cannot be set up skips no other step: {steps}")
+    for refused in ("people", "family room", "nextcloud", "calendar"):
+        status, steps, _ = run_main(reindex_status=0, refused=(refused,))
+        check(status == 1, f"{refused}, when refused, fails the bootstrap: exit {status}")
+        check(steps == everything, f"{refused}, when refused, skips no other step: {steps}")
+    status, steps, _ = run_main(reindex_status=0, rooms=False)
+    check(status == 1 and steps == everything, f"so does Matrix refusing the bot: exit {status}, {steps}")
     status, steps, _ = run_main(reindex_status=0, nextcloud=False)
     check(status == 0, f"a Nextcloud being disabled fails nothing: exit {status}")
     check(not {"nextcloud", "calendar"} & set(steps), f"nor is it set up again while still up: {steps}")

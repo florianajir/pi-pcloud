@@ -62,6 +62,7 @@ from pilib import (
     fix_ownership,
     get_env_value,
     log,
+    log_error,
     log_warn,
     read_env_value_from_file,
     read_json,
@@ -304,10 +305,10 @@ def write_json(path, value):
 # --- Matrix ---
 
 
-def room_for(token: str, rooms: dict, uid: str, user_id: str) -> str:
-    """The person's conversation with the bot, created on first use. Someone
-    who left it is not followed into a new one: leaving is how they stop the
-    messages."""
+def room_for(token: str, rooms: dict, uid: str, user_id: str) -> str | None:
+    """The person's conversation with the bot, created on first use; None when
+    Matrix refuses to. "" for someone who left it, who is not followed into a
+    new one: leaving is how they stop the messages."""
     room_id = (rooms.get(uid) or {}).get("room_id", "")
     if room_id:
         room = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}"
@@ -325,32 +326,39 @@ def room_for(token: str, rooms: dict, uid: str, user_id: str) -> str:
         "invite": [user_id],
     })  # fmt: skip
     if status != 200 or not created.get("room_id"):
-        log_warn(f"creating {uid}'s weekly check conversation answered {status} {created.get('errcode', '')}")
-        return ""
+        log_error(f"creating {uid}'s weekly check conversation answered {status} {created.get('errcode', '')}")
+        return None
     rooms[uid] = {**(rooms.get(uid) or {}), "room_id": created["room_id"]}
     return created["room_id"]
 
 
-def post(token: str, room_id: str, text: str, rich: str) -> bool:
+def post(token: str, room_id: str, uid: str, text: str, rich: str) -> bool:
     path = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/send/m.room.message/watch-{secrets.token_hex(8)}"
-    status, _ = matrix_api(token, "PUT", path, {
+    status, answer = matrix_api(token, "PUT", path, {
         "msgtype": "m.notice",
         "body": text,
         "format": "org.matrix.custom.html",
         "formatted_body": rich,
     })  # fmt: skip
+    if status != 200:
+        log_error(f"sending {uid} their news answered {status} {answer.get('errcode', '')}")
     return status == 200
 
 
-def tell(token: str, posts: dict[str, tuple[str, str]], rooms: dict, server_name: str, now: str) -> int:
-    """Sends each person their news as @assistant; returns how many were told."""
-    told = 0
+def tell(token: str, posts: dict[str, tuple[str, str]], rooms: dict, server_name: str, now: str) -> tuple[int, int]:
+    """Sends each person their news as @assistant; returns how many were told,
+    and for how many Matrix refused it."""
+    told = refused = 0
     for uid, (text, rich) in posts.items():
         room_id = room_for(token, rooms, uid, f"@{uid}:{server_name}")
-        if room_id and post(token, room_id, text, rich):
+        if room_id == "":
+            continue
+        if room_id and post(token, room_id, uid, text, rich):
             rooms[uid]["told_until"] = now
             told += 1
-    return told
+        else:
+            refused += 1
+    return told, refused
 
 
 # --- The run ---
@@ -430,20 +438,23 @@ def run(dry_run: bool) -> None:
         if stale.name not in kept:
             stale.unlink()
 
-    told = 0
+    told = refused = 0
     if posts:
         password = read_env_value_from_file(OPENCLAW_ENV_FILE, MATRIX_PASSWORD)
         token = matrix_login(f"@{ASSISTANT_BOT_LOCALPART}:{server_name}", password, "maigret-watch") if password else ""
         if token:
             try:
-                told = tell(token, posts, rooms, server_name, now)
+                told, refused = tell(token, posts, rooms, server_name, now)
             finally:
                 matrix_logout(token)
             write_json(watch_dir / ROOMS, rooms)
         else:
-            log_warn("the assistant's Matrix account could not sign in; the news waits for the next run")
+            log_error("the assistant's Matrix account could not sign in")
+            refused = len(posts)
     fix_ownership(watch_dir.parent)
     log(f"Checked {len(checked)} people; {len(false_sites)} sites claim any name; told {told} of {len(posts)}")
+    if refused:
+        die(f"{refused} people did not get their news, which waits for the next run")
 
 
 def main():

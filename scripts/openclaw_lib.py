@@ -48,7 +48,8 @@ def matrix_login(user_id: str, password: str, device_name: str) -> str:
         login = docker_curl_json(
             "-H", "Content-Type: application/json", f"{TUWUNEL}/_matrix/client/v3/login", body=json.dumps(body)
         )
-    except CurlError:
+    except CurlError as exc:
+        log_warn(f"{user_id} could not sign in to Matrix: {exc}")
         return ""
     return login.get("access_token", "")
 
@@ -176,17 +177,16 @@ def assistant_rooms(token: str, bot_id: str, people: list, server_name: str, map
     }
 
 
-def ensure_assistant_rooms(server_name: str, people: list) -> dict:
+def ensure_assistant_rooms(server_name: str, people: list) -> tuple[dict, bool]:
     """Puts each person's conversation with the assistant first in the bot's
-    m.direct, and returns them as assistant_rooms does. OpenClaw sends anything
-    addressed to a person - a reminder from someone else - to the first room
-    listed there, and the weekly check's room, also a direct room with the bot,
-    could be that one. Returns {} when the bot cannot sign in."""
+    m.direct, and returns them as assistant_rooms does, with whether Matrix
+    accepted all of it. OpenClaw sends anything addressed to a person - a
+    reminder from someone else - to the first room listed there, and the weekly
+    check's room, also a direct room with the bot, could be that one."""
     bot_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
     token = matrix_login(bot_id, assistant_matrix_password(), "pi-pcloud-rooms")
     if not token:
-        log_warn("the bot could not sign in to find each person's conversation with the assistant")
-        return {}
+        return {}, False
     try:
         direct_path = f"/_matrix/client/v3/user/{quote(bot_id, safe='')}/account_data/m.direct"
         status, direct = matrix_api(token, "GET", direct_path)
@@ -196,10 +196,11 @@ def ensure_assistant_rooms(server_name: str, people: list) -> dict:
         for user, room_id in rooms.items():
             wanted[user] = [room_id, *(room for room in direct.get(user, []) if room != room_id)]
         if wanted != direct:
-            if matrix_api(token, "PUT", direct_path, wanted)[0] == 200:
-                log(f"Listed {len(rooms)} people's conversation with the assistant first in the bot's m.direct")
-            else:
-                log_warn("could not update the bot's m.direct; a message to a person may reach another room")
-        return rooms
+            status, _ = matrix_api(token, "PUT", direct_path, wanted)
+            if status != 200:
+                log_warn(f"updating the bot's m.direct answered {status}")
+                return rooms, False
+            log(f"Listed {len(rooms)} people's conversation with the assistant first in the bot's m.direct")
+        return rooms, True
     finally:
         matrix_logout(token)
