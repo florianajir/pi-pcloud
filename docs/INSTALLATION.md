@@ -98,7 +98,7 @@ Visit `https://auth.<HOST_NAME>` and sign in with an LLDAP account. Admins are a
 
 ### 3. Open your services
 
-Give people one address, `https://hub.<HOST_NAME>`: it opens from anywhere, shows each person [their services](ARCHITECTURE.md#the-hub) and the apps to install, and walks their phone onto the VPN.
+Give people one address, `https://hub.<HOST_NAME>`: it opens from anywhere, shows each person [their services](ARCHITECTURE.md#the-hub) and the apps to install, and walks their phone onto the VPN. The VPN accepts the accounts of `household` alone ([Security](SECURITY.md#accepted-risks)).
 
 `https://homepage.<HOST_NAME>` lists every service with live widgets. Each one at `https://<name>.<HOST_NAME>` sends you to the portal if it needs to; how each is protected is in [Security](SECURITY.md#per-service-protection).
 
