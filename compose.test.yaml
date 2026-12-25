@@ -59,7 +59,7 @@ services:
   # holds a placeholder token here: tests/ci-tls-store.sh files a throwaway leaf
   # in the ACME store instead, and they only need its root.
   #
-  # SSL_CERT_FILE is what all but the last two read: headscale and forgejo are Go,
+  # SSL_CERT_FILE is what all but the last three read: headscale and forgejo are Go,
   # kavita is .NET, and agentgateway's own image already sets this variable.
   #
   # forgejo fetches it twice over: `forgejo admin auth add-oauth` validates the
@@ -73,6 +73,7 @@ services:
   kavita: *trust-ci-ca
   homepage: *trust-ci-ca
   dockhand: *trust-ci-ca
+  immich-server: *trust-ci-ca
 
   # --- beszel-agent: reach the hub through CI's Traefik ---
   beszel-agent:
@@ -135,7 +136,7 @@ services:
   # the mounts are production's, which is the arrangement worth testing anyway.
   nextcloud:
     # The mount alone: it downloads its apps from the internet, and
-    # tests/first-accounts.py adds the root to the list Nextcloud keeps.
+    # tests/families.py adds the root to the list Nextcloud keeps.
     volumes: *trust-ci-ca-volumes
     healthcheck:
       # installed:true, not a status code: 503 is what a Nextcloud that cannot

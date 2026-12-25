@@ -178,8 +178,14 @@ def authelia_access(repo):
     }
 
 
-def create_lldap_account(pilib, container, name, password, group=None, **details):
-    """An account in LLDAP, member of <group> alone."""
+def outsiders_gib():
+    """The space Authelia's template gives who is outside the household, in GiB."""
+    template = (ROOT / AUTHELIA_TEMPLATE).read_text(encoding="utf-8")
+    return int(re.search(r"\$outsiders_gib := (\d+)", template)[1])
+
+
+def create_lldap_account(pilib, container, name, password, *groups, **details):
+    """An account in LLDAP, member of <groups> alone."""
     token = pilib.lldap_sign_in()
     account = {"id": name, "email": f"{name}@example.com", **details}
     pilib.lldap_graphql(token, "mutation($user: CreateUserInput!) { createUser(user: $user) { id } }", user=account)
@@ -187,11 +193,11 @@ def create_lldap_account(pilib, container, name, password, group=None, **details
         "exec", "-e", f"LLDAP_USER_PASSWORD={password}", container, "/app/lldap_set_password",
         "--base-url", "http://localhost:17170", "--token", token, "--username", name,
     )  # fmt: skip
-    if group:
-        listed = pilib.lldap_graphql(token, "{ groups { id displayName } }")["groups"]
-        [group_id] = [entry["id"] for entry in listed if entry["displayName"] == group]
-        add = "mutation($user: String!, $group: Int!) { addUserToGroup(userId: $user, groupId: $group) { ok } }"
-        pilib.lldap_graphql(token, add, user=name, group=group_id)
+    listed = pilib.lldap_graphql(token, "{ groups { id displayName } }")["groups"]
+    ids = {entry["displayName"]: entry["id"] for entry in listed}
+    add = "mutation($user: String!, $group: Int!) { addUserToGroup(userId: $user, groupId: $group) { ok } }"
+    for group in groups:
+        pilib.lldap_graphql(token, add, user=name, group=ids[group])
 
 
 def docker(*args, check=True):

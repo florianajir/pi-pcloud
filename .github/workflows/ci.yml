@@ -738,10 +738,10 @@ jobs:
           docker compose exec -T openclaw node --input-type=module < tests/openclaw-paperless-contract.mjs
 
       # After the checks above, which act as the account it signs in to.
-      - name: Check which LLDAP groups Nextcloud follows
+      - name: Check that two families are kept apart, and the household is not
         if: matrix.group != 'others'
-        timeout-minutes: 3
-        run: python3 tests/first-accounts.py check-nextcloud
+        timeout-minutes: 5
+        run: python3 tests/families.py
 
       # The n8n template that imports Google Drive folders, against this Paperless
       # and a stand-in for Drive. On pi-n8n's volume, since only a started n8n

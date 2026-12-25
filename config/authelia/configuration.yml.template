@@ -61,6 +61,16 @@ authentication_backend:
     user: uid=admin,ou=people,dc=home,dc=ldap
     password: '{{ secret "/config/secrets/ldap_password" }}'
 
+# The space of who is outside the household, in GiB. Immich and Nextcloud each read
+# theirs at every sign-in, over what an admin set there by hand.
+{{ $outsiders_gib := 50 }}
+definitions:
+  user_attributes:
+    immich_quota:
+      expression: '"household" in groups ? -1 : {{ $outsiders_gib }}'
+    nextcloud_quota:
+      expression: '"household" in groups ? "none" : "{{ $outsiders_gib }} GB"'
+
 access_control:
   default_policy: deny
   rules:
@@ -211,6 +221,17 @@ __OIDC_PRIVATE_KEY__
         id_token:
           - preferred_username
           - email
+      # Under the names Immich and Nextcloud read by default.
+      quotas:
+        custom_claims:
+          immich_quota: {}
+          quota:
+            attribute: nextcloud_quota
+    scopes:
+      quotas:
+        claims:
+          - immich_quota
+          - quota
     enable_client_debug_messages: false
     cors:
       endpoints:
@@ -233,6 +254,7 @@ __OIDC_PRIVATE_KEY__
         public: false
         authorization_policy: nextcloud
         consent_mode: implicit
+        claims_policy: quotas
         redirect_uris:
           - 'https://nextcloud.__HOST_NAME__/index.php/apps/user_oidc/code'
           - 'https://nextcloud.__HOST_NAME__/apps/user_oidc/code'
@@ -241,6 +263,7 @@ __OIDC_PRIVATE_KEY__
           - profile
           - email
           - groups
+          - quotas
           - offline_access
         response_types:
           - code
@@ -259,6 +282,7 @@ __OIDC_PRIVATE_KEY__
         public: false
         authorization_policy: immich
         consent_mode: implicit
+        claims_policy: quotas
         redirect_uris:
           - 'https://immich.__HOST_NAME__/auth/login'
           - 'https://immich.__HOST_NAME__/user-settings'
@@ -272,6 +296,7 @@ __OIDC_PRIVATE_KEY__
           - profile
           - email
           - groups
+          - quotas
         response_types:
           - code
         grant_types:

@@ -136,7 +136,9 @@ n8n,n8n-runners:n8n-pre-start.sh
 '
 
 # lldap-bootstrap.py before openclaw-bootstrap.py, which caches the members of
-# the group it fills. lidarr-bootstrap.py after prowlarr-bootstrap.sh and
+# the group it fills, and before nextcloud-groups-bootstrap.py, which copies that
+# group to Nextcloud for openclaw-bootstrap.py to share a calendar with its
+# members. lidarr-bootstrap.py after prowlarr-bootstrap.sh and
 # qbittorrent-bootstrap.sh: it registers Lidarr in the one and the other in
 # Lidarr.
 # immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
@@ -155,6 +157,7 @@ headscale-init.sh
 beszel,beszel-agent,@ntfy,@s3-keys:beszel-agent-bootstrap.py
 dockhand,@ntfy:dockhand-oidc-bootstrap.py
 nextcloud:nextcloud-oidc-bootstrap.sh
+nextcloud:nextcloud-groups-bootstrap.py
 forgejo:forgejo-oidc-bootstrap.sh
 pihole-bootstrap.sh
 qbittorrent,@ntfy:qbittorrent-bootstrap.sh
