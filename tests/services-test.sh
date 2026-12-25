@@ -421,16 +421,10 @@ ok       "prune succeeds"                      "$rc" 0
 contains "  naming what it removes"            "$out" "Removing forgejo kavita:"
 ok "  the assistant's memory synced first, no hook run again" \
     "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
-    "openclaw-sync.py --strict,docker compose stop forgejo kavita,docker compose rm -f forgejo kavita"
+    "openclaw-sync.py,docker compose stop forgejo kavita,docker compose rm -f forgejo kavita"
 
 prune kavita forgejo kavita
 ok "a Forgejo the assistant does not use goes without a sync" \
-    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
-    "docker compose stop forgejo,docker compose rm -f forgejo"
-
-# The stub answers every `docker ps` alike: the second line is the state's.
-prune openclaw openclaw forgejo forgejo:exited
-ok "a Forgejo already stopped, which no sync can reach, goes without one" \
     "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
     "docker compose stop forgejo,docker compose rm -f forgejo"
 
@@ -474,10 +468,9 @@ unset SELECTED_SERVICES
 # The same while prune itself works, which takes it seconds.
 export ENABLED_MEANWHILE="openclaw,kavita"
 prune openclaw kavita n8n openclaw
-ok       "a service enabled during the removal stays" \
-    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: docker compose stop //p')" n8n
-prune openclaw kavita openclaw
-ok       "  and nothing is left to remove"     "$rc:$out" "0:"
+ok       "a line that changes during the removal is no failure" "$rc" 0
+contains "  leaves the rest to the next start" "$out" "the next start removes what it leaves out"
+lacks    "  and removes nothing"               "$out" "docker compose"
 unset ENABLED_MEANWHILE
 
 # --- list ------------------------------------------------------------------

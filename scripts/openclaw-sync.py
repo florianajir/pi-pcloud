@@ -31,16 +31,12 @@ The git directories live outside the workspaces, so nothing an agent writes -
 a hook, a config, a filter - is ever executed by this script's git, which also
 runs with hooks disabled. Idempotent; a pass with nothing new pushes nothing,
 and once the account and repositories exist it asks Forgejo nothing about them.
-
---strict, for services.sh prune, which removes Forgejo next: exit 1 unless the
-pass brought back all that was edited there, within STRICT_SECONDS.
 """
 
 import fcntl
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -89,8 +85,6 @@ MEMORY_EXCLUDES = "/.household/\n/media/\n"
 # once its room exists: its own branch, its own proposals.
 FAMILY = {"agent": FAMILY_AGENT, "name": "Family"}
 STAGED_MEDIA_DAYS = 7
-# Out of the 300 s stack-up.sh gives the whole removal.
-STRICT_SECONDS = 120
 # Never copied into a proposal: repository machinery, not knowledge.
 PROPOSAL_EXCLUDES = (".git", ".forgejo", ".gitea", ".github")
 PROVENANCE_CHECK = "core/doctor/memory-provenance"
@@ -101,7 +95,8 @@ def wait_for_other_passes(data_dir):
     """One pass at a time, held until this process exits. services.sh starts
     one whenever Forgejo is enabled or disabled, which can land on the timer's,
     and each pass starts its helper by removing any container of that name: a
-    second pass would kill the first's mid-commit."""
+    second pass would kill the first's mid-commit and leave an index.lock that
+    stops that person's sync until someone deletes it."""
     fcntl.flock(os.open(data_dir, os.O_RDONLY), fcntl.LOCK_EX)
 
 
@@ -306,27 +301,22 @@ def start_helper(image, volume, token_file):
     )  # fmt: skip
     if proc.returncode != 0:
         die(f"could not start the sync container: {proc.stderr.strip()}")
-    # A git killed with an earlier helper, by --strict's time limit or a power
-    # cut, leaves its lock, which fails every later pass. No other pass runs now.
-    shell('find "$1" -path "*.git/*" -name "*.lock" -delete', GIT_DIRS)
 
 
 def sync_memory(git, remote, person):
-    """Whether the volume now holds all that was edited on the person's branch:
-    a push goes through only once it does."""
     agent = person["agent"]
     env = {"GIT_DIR": f"{GIT_DIRS}/memory/{agent}.git", "GIT_WORK_TREE": f"{STATE}/workspaces/{agent}"}
     if shell('[ -d "$1" ]', env["GIT_WORK_TREE"]).returncode != 0:
-        return True
+        return
     if shell('[ -d "$1" ]', env["GIT_DIR"]).returncode != 0:
         shell('mkdir -p "$(dirname "$1")"', env["GIT_DIR"])
         if not git.ok("init", "-q", "-b", agent, env=env):
             log_warn(f"could not initialise the memory repository of {agent}")
-            return False
+            return
     exclude = shell('mkdir -p "$1/info" && printf "%s" "$2" > "$1/info/exclude"', env["GIT_DIR"], MEMORY_EXCLUDES)
     if exclude.returncode != 0:
         log_warn(f"could not write the excludes of {agent}'s memory repository; nothing was committed")
-        return False
+        return
     git.run("add", "-A", env=env)
     if not git.ok("diff", "--cached", "--quiet", env=env):
         stamp = f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC"
@@ -345,18 +335,12 @@ def sync_memory(git, remote, person):
         ):
             git.run("merge", "--abort", env=env)
             log_warn(f"{agent}'s memory and its Forgejo branch conflict; resolve it there, nothing was pushed")
-            return False
+            return
     if not git.ok("rev-parse", "-q", "--verify", "HEAD", env=env):
-        # Nothing on either side, unless the branch exists (2: no such branch)
-        # and the fetch or the reset above failed.
-        listed = git.run("ls-remote", "--exit-code", remote, f"refs/heads/{agent}", env=env)
-        if listed.returncode != 2:
-            log_warn(f"could not restore {agent}'s memory from its Forgejo branch")
-        return listed.returncode == 2
+        return
     push = git.run("push", "-q", remote, f"HEAD:refs/heads/{agent}", env=env)
     if push.returncode != 0:
         log_warn(f"pushing {agent}'s memory failed: {push.stderr.strip()[-300:]}")
-    return push.returncode == 0
 
 
 def memory_head(git, agent):
@@ -461,8 +445,8 @@ def sync_knowledge(git, remote):
         proc = shell(script, KNOWLEDGE_CLONE, KNOWLEDGE_VIEW, head)
         if proc.returncode != 0:
             log_warn(f"exporting the knowledge base failed: {proc.stderr.strip()[-300:]}")
-            return False
-        log(f"The agents now read knowledge base {head[:10]}")
+        else:
+            log(f"The agents now read knowledge base {head[:10]}")
     return True
 
 
@@ -561,30 +545,31 @@ def prune_staged_media(image, volume):
         log_warn(f"could not prune old attachments from the workspaces: {proc.stderr.strip()[-300:]}")
 
 
-def sync():
-    """One pass: whether the volume now holds all that was edited in Forgejo."""
+def main():
     data_dir = assistant_data_dir()
     token_file = data_dir / "secrets" / "forgejo_token"
     if not pilib.container_is_running(CONTAINER):
         log("OpenClaw is not running; nothing to sync")
-        return False
+        return
     wait_for_other_passes(data_dir)
     image, volume = gateway_image_and_volume(CONTAINER)
     prune_staged_media(image, volume)
     if not pilib.container_is_running(FORGEJO):
         log("Forgejo is not running; nothing to sync")
-        return False
+        return
     # Starting - at boot, or restarted by its own OIDC bootstrap - it fails
     # every fetch and push, a warning each; the next pass finds it ready.
     if not pilib.container_is_healthy(FORGEJO):
         log("Forgejo is not healthy yet; nothing to sync")
-        return False
+        return
     host_name = get_env_value("HOST_NAME") or "pi.lan"
     owner = ensure_forgejo(data_dir, token_file, host_name)
     if not owner:
-        # Provisioned once, the repositories may hold edits this pass cannot reach.
-        return not (data_dir / "forgejo-provisioned").exists()
-    people = pilib.read_json(data_dir / PEOPLE_FILE, [])
+        return
+    try:
+        people = json.loads((data_dir / PEOPLE_FILE).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        people = []
     if (data_dir / FAMILY_ROOM_FILE).is_file():
         people.append(FAMILY)
 
@@ -592,10 +577,9 @@ def sync():
     start_helper(image, volume, token_file)
     try:
         memory_moved = False
-        synced = True
         for person in people:
             before = memory_head(git, person["agent"])
-            synced &= sync_memory(git, f"http://forgejo:3000/{owner}/{MEMORY_REPO}.git", person)
+            sync_memory(git, f"http://forgejo:3000/{owner}/{MEMORY_REPO}.git", person)
             memory_moved |= memory_head(git, person["agent"]) != before
         # A file's trust only changes with its content, so a pass that moved no
         # memory skips the check's eight seconds - but the first of each hour
@@ -605,20 +589,8 @@ def sync():
         if sync_knowledge(git, f"http://forgejo:3000/{owner}/{KNOWLEDGE_REPO}.git"):
             for person in people:
                 propose(git, owner, person)
-        else:
-            synced = False
-        return synced
     finally:
         docker("rm", "-f", HELPER)
-
-
-def main():
-    if "--strict" not in sys.argv[1:]:
-        sync()
-        return 0
-    signal.signal(signal.SIGALRM, lambda *_args: die(f"the sync took more than {STRICT_SECONDS} s"))
-    signal.alarm(STRICT_SECONDS)
-    return 0 if sync() else 1
 
 
 if __name__ == "__main__":
