@@ -129,6 +129,8 @@ ok "  with the client secret Authelia has" "$(jq -r .authOpenIDClientSecret "$WO
 ok "  the root account's password is PASSWORD" "$(jq -r .newRoot.password "$WORK/abs/init")" "$AWKWARD"
 ok "  as the hook then signs in" "$(jq -r '"\(.username) \(.password)"' "$WORK/abs/login")" "admin $AWKWARD"
 contains "  and the library is there" "$calls" "POST /api/libraries"
+api_key_file="$WORK/data/audiobookshelf/config/pi-web-api-key"
+ok "  and the API key, for its owner alone" "$(cat "$api_key_file") $(stat -c %a "$api_key_file")" "key 600"
 bootstrap
 ok "a second run changes nothing and says nothing" "$rc [$calls] [$log]" "0 [] []"
 

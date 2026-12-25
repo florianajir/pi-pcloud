@@ -47,7 +47,7 @@ main() {
         OIDC_HEADSCALE_SECRET=$(cat "$OIDC_SECRET_FILE")
     fi
 
-    UPDATED_POLICY=$(sed "s|__HOST_LAN_SUBNET__|$(sed_escape "$HOST_LAN_SUBNET")|g" "$POLICY_TEMPLATE_FILE")
+    UPDATED_POLICY=$(render_template "$POLICY_TEMPLATE_FILE" __HOST_LAN_SUBNET__ "$HOST_LAN_SUBNET")
 
     if [ -f "$POLICY_FILE" ] && [ "$UPDATED_POLICY" = "$(cat "$POLICY_FILE")" ]; then
         log_debug "Policy already up to date"

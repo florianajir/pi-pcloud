@@ -118,9 +118,7 @@ ensure_api_key() {
     file="$(audiobookshelf_api_key_file)"
     key="$(new_audiobookshelf_api_key "$ABS_URL" "$TOKEN" "$API_KEY_NAME")" || return 1
 
-    # umask, not a chmod afterwards: the window between the two is enough for the
-    # key to be world-readable on the data disk.
-    (umask 077 && printf '%s' "$key" > "$file") || {
+    printf '%s' "$key" | write_secret_file "$file" || {
         log_error "could not write $file; leaving local logins enabled"
         return 1
     }

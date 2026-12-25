@@ -70,7 +70,10 @@ def render(data, project, me):
 
 def run(config, project, data):
     """main() against the fixture render; returns (exit code, stderr)."""
-    step.compose = lambda *args: SimpleNamespace(returncode=0, stdout=json.dumps(config))
+    # Answers only a render that leaves the env files, and their secrets, out.
+    step.compose = lambda *args: SimpleNamespace(
+        returncode=0 if "--no-env-resolution" in args else 1, stdout=json.dumps(config)
+    )
     step.PROJECT_DIR = project
     step.resolve_data_location_path = lambda: data
     return exit_and_stderr(step.main)

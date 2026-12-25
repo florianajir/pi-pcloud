@@ -56,10 +56,7 @@ LOCAL_PLAN_ID="usb-env"
 # /repos in compose/compose-monitoring.yaml, so restic sees a plain local repository here.
 LOCAL_REPO_URI="/repos/env"
 
-# Trailing slash stripped so the host paths below don't come out with "//" in
-# every log line (DATA_LOCATION is commonly written "/mnt/usbdrive/").
-LOCAL_REPOS_DIR="$(resolve_data_location_path)"
-LOCAL_REPOS_DIR="${LOCAL_REPOS_DIR%/}/backrest/repos"
+LOCAL_REPOS_DIR="$(resolve_data_location_path)/backrest/repos"
 LOCAL_PW_FILE="${LOCAL_REPOS_DIR}/env-repo-password"
 LOCAL_README="${LOCAL_REPOS_DIR}/env-RESTORE.txt"
 

@@ -62,6 +62,17 @@ qb_curl() {
     docker exec "$QB_CONTAINER" curl -sS "$@"
 }
 
+# Prints the HTTP status. --data-urlencode rather than a raw body: qBittorrent's
+# form parser turns a '+' into a space, silently storing a login nobody can use,
+# and a '&' truncates the field.
+# Usage: set_preferences <json>
+set_preferences() {
+    printf '%s' "$1" | docker exec -i "$QB_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
+        -H "Referer: http://127.0.0.1:8080" \
+        --data-urlencode "json@-" \
+        "$QB_API/app/setPreferences"
+}
+
 # Converges the WebUI login on ADMIN_USER and the generated password, then
 # checks the stored hash, so a qBittorrent that hashes differently fails the
 # start instead of locking Shelfmark out.
@@ -87,13 +98,7 @@ ensure_credentials() {
     prefs="$(QB_WEB_UI_PASSWORD="$password" jq -nc --arg u "$username" \
         '{web_ui_username: $u, web_ui_password: $ENV.QB_WEB_UI_PASSWORD}')" ||
         die "could not build the WebUI login preferences"
-    # --data-urlencode rather than a raw body: qBittorrent's form parser decodes
-    # a '+' in either value back to a space (silently storing a login nobody can
-    # use), and a '&' truncates the field. ADMIN_USER is arbitrary user input.
-    http_code="$(printf '%s' "$prefs" | docker exec -i "$QB_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -H "Referer: http://127.0.0.1:8080" \
-        --data-urlencode "json@-" \
-        "$QB_API/app/setPreferences")"
+    http_code="$(set_preferences "$prefs")"
     [ "$http_code" = "200" ] || die "WebUI login setPreferences returned HTTP $http_code"
     # qBittorrent saves its settings file a few seconds after the call.
     wait_until "qBittorrent to save the WebUI login" 15 1 \
@@ -132,10 +137,7 @@ configure_autorun() {
     fi
 
     prefs="$(jq -nc --arg p "$program" '{autorun_enabled: true, autorun_program: $p}')"
-    http_code="$(printf '%s' "$prefs" | docker exec -i "$QB_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -H "Referer: http://127.0.0.1:8080" \
-        --data-urlencode "json@-" \
-        "$QB_API/app/setPreferences")"
+    http_code="$(set_preferences "$prefs")"
     if [ "$http_code" = "200" ]; then
         log "Configured qBittorrent on-completion ntfy notification"
     else
@@ -167,10 +169,7 @@ configure_category_relocation() {
     fi
 
     prefs='{"category_changed_tmm_enabled": true}'
-    http_code="$(printf '%s' "$prefs" | docker exec -i "$QB_CONTAINER" curl -sS -o /dev/null -w '%{http_code}' \
-        -H "Referer: http://127.0.0.1:8080" \
-        --data-urlencode "json@-" \
-        "$QB_API/app/setPreferences")"
+    http_code="$(set_preferences "$prefs")"
     if [ "$http_code" = "200" ]; then
         log "Enabled qBittorrent relocate-on-category-change"
     else

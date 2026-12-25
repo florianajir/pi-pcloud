@@ -626,11 +626,10 @@ compose_render() {
 
 # The image compose runs <service> on, for a hook that starts a throwaway
 # container of it: a second pin in a script is one Dependabot never bumps.
-# Piped straight into jq, because the render inlines every env_file.
 # Usage: compose_service_image <service>
 compose_service_image() {
     local _image=""
-    _image="$(compose config --format json 2>/dev/null | jq -r --arg service "$1" '.services[$service].image // empty')"
+    _image="$(compose_render | jq -r --arg service "$1" '.services[$service].image // empty')"
     [ -n "$_image" ] || {
         log_error "could not read $1's image out of the compose files"
         return 1
