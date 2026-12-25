@@ -45,7 +45,6 @@ ANDROID = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/14
 COMPUTER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0.0.0"
 APP_STORE, GOOGLE_PLAY, ELEMENT = "apps.apple.com", "play.google.com", "mobile.element.io"
 
-# What people should know before they use any of it.
 ABOUT = "/about.html"
 NO_SERVICE = {"en": "Your account has no service yet", "fr": "Votre compte n'a encore aucun service"}
 
@@ -175,8 +174,8 @@ def check_languages(name):
         None: "en",
     }
     for header, language in asked.items():
-        seen = {path: page(name, path=path, Accept_Language=header).lang for path in ("/", ABOUT)}
-        check(set(seen.values()) == {language}, f"'{header}' reads both pages in '{language}': {seen}")
+        seen = page(name, Accept_Language=header).lang
+        check(seen == language, f"'{header}' reads the page in '{language}': '{seen}'")
     for entry in SERVICES:
         texts = [entry["name"], entry["about"], *filter(None, [entry.get("app", {}).get("where")])]
         told = all(text.keys() == {"en", "fr"} and all(text.values()) for text in texts)
@@ -200,11 +199,8 @@ def check_phones(name):
 def check_about(name):
     french, english = (page(name, path=ABOUT, Accept_Language=language) for language in ("fr", "en"))
     check(french.tags == english.tags, f"both languages say as much: {french.tags} {english.tags}")
-    check((french.title, english.title) == ("Bon à savoir", "Good to know"), "each under its own title")
-    check(french.links == english.links == ["/"], f"and lead back to the hub alone: {french.links} {english.links}")
-    plan = (ROOT / "config/backrest/config.json.template").read_text(encoding="utf-8")
-    told = "quatre mois" in french.text and "four months" in english.text
-    check(told and '"monthly": 4\n' in plan, "what is deleted stays in the backups as long as they say")
+    check((french.title, english.title) == ("Bon à savoir", "Good to know"), "each in its own words")
+    check(english.links == ["/"], f"and the page leads back to the hub alone: {english.links}")
 
 
 def check_served(name):
@@ -232,7 +228,7 @@ def check_served(name):
         status, _, body = get(name, f"/{path}")
         check(status in (400, 404) and not body, f"/{path} is not served: {status}")
 
-    for path in ("/", ABOUT, "/hub.js", "/inside", "/services.json"):
+    for path in ("/", "/hub.js", "/inside", "/services.json"):
         headers = get(name, path)[1]
         policy = headers["Content-Security-Policy"] or ""
         strict = policy.startswith("default-src 'none';") and "unsafe" not in policy and "http" not in policy

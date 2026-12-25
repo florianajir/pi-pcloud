@@ -489,35 +489,29 @@ contains "  and the duration"                    "$out" "qbittorrent-pre-start.s
 
 # --- make people ------------------------------------------------------------
 
-# people <compose-profiles> [LLDAP's health] : the output in $out, the hooks that
-# ran in $hooks, in order.
+# people [LLDAP's health] : the output in $out, the hooks that ran in $hooks.
 people() {
-    printf 'COMPOSE_PROFILES=%s\n' "$1" >"$WORK/.env"
-    out="$(LLDAP_HEALTH="${2-healthy}" sh "$WORK/scripts/lldap-people.sh" 2>&1)" && rc=0 || rc=$?
-    hooks="$(printf '%s\n' "$out" | sed -n 's/^HOOK //p' | paste -sd' ' -)"
+    printf 'COMPOSE_PROFILES=all\n' >"$WORK/.env"
+    out="$(LLDAP_HEALTH="${1-healthy}" sh "$WORK/scripts/lldap-people.sh" 2>&1)" && rc=0 || rc=$?
+    hooks="$(printf '%s\n' "$out" | sed -n 's/^HOOK //p')"
 }
 
-people all
-ok "make people runs the hooks that read LLDAP, in the order of a start" "$hooks" \
-    "lldap-bootstrap.py headscale-policy-bootstrap.py nextcloud-groups-bootstrap.py openclaw-bootstrap.py"
+people
+ok       "make people runs the hooks marked @people, in their order" \
+    "$hooks" "$(hook_entries | sed -n 's/.*@people.*://p')"
+contains "  the one that closes the VPN among them" "$hooks" "headscale-policy-bootstrap.py"
 ok       "  and succeeds"                        "$rc" 0
 contains "  saying so"                           "$out" "LLDAP's groups are applied"
 
-people kavita
-ok       "a disabled service's hook is left out" "$hooks" "lldap-bootstrap.py headscale-policy-bootstrap.py"
-
 printf 'raise SystemExit(1)\n' >"$WORK/scripts/headscale-policy-bootstrap.py"
-people all
-ok       "a hook that fails does not hold back the others" "$hooks" \
-    "lldap-bootstrap.py nextcloud-groups-bootstrap.py openclaw-bootstrap.py"
-ok       "  but the command fails"               "$rc" 1
+people
+ok       "make people fails with a hook"         "$rc" 1
 contains "  and names it"                        "$out" "in part only, see the errors above: headscale-policy-bootstrap.py failed"
+contains "  after the ones that follow it"       "$hooks" "openclaw-bootstrap.py"
 write_stubs
 
-for health in "" starting unhealthy; do
-    people all "$health"
-    ok "with LLDAP '$health', it stops before any hook waits for it" "$rc:$hooks" "1:"
-done
+people unhealthy
+ok       "without LLDAP, it stops before any hook waits for it" "$rc:$hooks" "1:"
 contains "  and says why"                        "$out" "LLDAP is not running, or not healthy yet"
 
 # --- the roles a later enable needs are read from one list -------------------

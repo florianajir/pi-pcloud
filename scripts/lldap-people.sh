@@ -11,7 +11,7 @@ set -eu
 # shellcheck source=scripts/lib.sh disable=SC1091
 . "$(dirname "$0")/lib.sh"
 
-# Each hook would wait minutes for it, without a word.
+# No hook can do anything without it, and the first would wait minutes to say so.
 container_is_healthy pi-lldap ||
     die "LLDAP is not running, or not healthy yet: nothing was applied. Once it is, run \`make people\` again"
 

@@ -2,17 +2,15 @@
 
 Adding someone, closing one of their services, removing them. Their password and groups live in LLDAP (`https://lldap.<HOST_NAME>`), but each service creates an account of its own at their first sign-in, and keeps it, with its open sessions, when LLDAP's goes: leaving takes more than one step.
 
-`make people`, on the Pi, applies LLDAP's groups at once to the VPN, to Nextcloud's [families](SECURITY.md#keeping-families-apart) and to the assistant, which otherwise follow at the next start. It is safe while people use the services: only the assistant restarts, when the household or the administrators changed. It says what it changed, names a step that failed and can be run again. The sign-in page and the hub follow by themselves, within five minutes.
+The commands run on the Pi, in the project directory. `make people` applies LLDAP's groups at once to the VPN, to Nextcloud's [families](SECURITY.md#keeping-families-apart) and to the assistant, which otherwise follow at the next start. It is safe while people use the services: only the assistant restarts, when the household or the administrators changed. It says what it changed, names a step that failed and can be run again. The sign-in page and the hub follow by themselves, within five minutes.
 
 ## Adding someone
 
-1. **Create their account** in LLDAP, under **Admin → Users**, with an email address that is theirs alone: Nextcloud names their account after it. The username is for life ([why](#never-give-a-username-to-someone-else)): at least two characters, starting with a letter, and not `stack`.
-2. **Add them to their groups**: `household` for someone who lives there. For anyone else, one `family-<name>` group, which you create for the first of them, and an `app-` group for each service: `app-immich`, `app-nextcloud`, `app-chat` ([what each group opens](SECURITY.md#access-control-policies)).
-3. **Run `make people`.** Before that, their phone joins the VPN but reaches nothing.
-4. **Send them** `https://hub.<HOST_NAME>`, their username, and one instruction: choose a password with "Reset password" on the sign-in page. That needs [SMTP](EMAIL.md). Without it, set a first password in LLDAP and give it to them in person.
+1. **Create their account** in LLDAP, under **Admin → Users**, with an email address that is theirs alone: Nextcloud names their account after it. The username is for life ([why](#never-give-a-username-to-someone-else)): at least two characters, starting with a letter, or Headscale refuses it, and not `stack`, the VPN's own account.
+2. **Add them to their groups**: `household` for someone who lives there. For anyone else, one `family-<name>` group, which you create for the first of them, and an `app-` group for each service: `app-immich`, `app-nextcloud`, `app-chat`. They open that service and [the VPN to reach it](TAILSCALE.md#who-reaches-what), and in Nextcloud people [find and share with their own family alone](SECURITY.md#keeping-families-apart).
+3. **Run `make people`**, once for several people. Before that, their phone joins the VPN but reaches nothing.
+4. **Send them** `https://hub.<HOST_NAME>`, their username, and one instruction: choose a password with "Reset password" on the sign-in page. That needs [SMTP](EMAIL.md). Without it, set a first password in LLDAP and give it to them in person. The hub links to a page they should read first: who can see what, the VPN, backups, leaving.
 5. **Check with them**, on their phone and away from your Wi-Fi: the hub says "You are connected", and a photo they take arrives in Immich.
-
-The hub links to a page to read first: who can see what, what the VPN does, backups, leaving.
 
 ## Closing one service
 
@@ -41,11 +39,10 @@ The public links to those files open again, under their new owner, who has to de
 | 5. Chat | In the room `#admins:chat.<HOST_NAME>`: `!admin users deactivate @<USERNAME>:chat.<HOST_NAME>` | Sessions, and every room, which they leave. Their messages stay | The command answers that the user has been deactivated |
 | 6. Devices | `docker compose exec headscale headscale nodes list`, then for each of theirs `docker compose exec headscale headscale nodes delete --identifier <ID>` | Their registration on the VPN: the device is signed out | The list no longer shows them |
 | 7. Second factor | `docker exec pi-authelia authelia storage user totp delete <USERNAME>`, then `docker exec pi-authelia authelia storage user webauthn delete <USERNAME> --all` | Their authenticator app and security keys, which would serve the next account of that name | The first command fails when they had no authenticator app |
-| 8. Accounts | `docker exec pi-nextcloud php occ user:delete <THEIR_EMAIL>`, then delete the account in LLDAP | Their Nextcloud data, and the session still open on the sign-in page, within five minutes | |
+| 8. Accounts | `docker exec pi-nextcloud php occ user:delete <THEIR_EMAIL>`, then delete the account in LLDAP | Their Nextcloud data, and the session still open on the sign-in page, within five minutes | LLDAP no longer lists them |
 
 - **Immich keeps the account seven days before it removes it**, and until then the links it shared stay open. No administrator can list or delete them, hence the immediate deletion, which cannot be undone.
 - **What can be undone.** Until step 8, put the groups back and run `make people`, then `occ user:enable` for Nextcloud and **Restore** for Immich, within the seven days: the sessions, app passwords, API keys and links they had work again. Tuwunel has no command to undo a deactivation.
-- **LLDAP alone is not enough.** Deleting only that account leaves their chat session open and their devices on the VPN until the next `make people` or start.
 - **Someone who leaves the household** has an account in every service they used, not only in these three: go through [the list](SECURITY.md#per-service-protection), and [Vaultwarden's sessions](SECURITY.md#vaultwarden). Two things are left to do for [the assistant](AI.md#when-someone-leaves-the-household). If they knew `PASSWORD`, [rotate it](CONFIGURATION.md#changing-passwords).
 - **Backups keep what was deleted** for about four months, the time the [last monthly snapshot](BACKUP.md#what-is-backed-up) takes to go.
 

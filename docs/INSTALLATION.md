@@ -88,12 +88,11 @@ Then, in LLDAP:
 
 - Create users under **Admin → Users**.
 - Add everyone who lives in the household to the **`household` group**, administrators included: it opens every service but the admin tools, and the family assistant answers its members alone. Like `admin`, it exists from the first start, with LLDAP's `admin` account in it.
-- For someone outside the household, use `app-immich`, `app-nextcloud` or `app-chat` instead, each of which opens that service alone, and the VPN to reach it ([who reaches what](TAILSCALE.md#who-reaches-what)). Create a `family-<name>` group for each family and add its members: in Nextcloud, people [find and share with their own family alone](SECURITY.md#keeping-families-apart). An account in no group opens only the hub, which tells it to ask you.
-- Give usernames of at least two characters that start with a letter: Headscale refuses the others. `stack` is taken, by the VPN's own account.
+- For someone outside the household, use the `app-` and `family-` groups instead: [People](PEOPLE.md) has the steps, and the usernames to avoid, for whoever you add, and for someone who leaves. An account in no group opens only the hub, which tells it to ask you.
 - Add your admin accounts to the **`admin` group**, too. It opens the admin tools, with 2FA ([Security](SECURITY.md#access-control-policies)), and makes an account a Nextcloud, Immich and Paperless-ngx administrator.
 - Leave the built-in `lldap_*` groups to the accounts that administer the directory. They are filtered out of the `groups` claim, and `lldap_strict_readonly` grants read access to every user record.
 
-Then run `make people`, or their devices join the VPN and reach nothing until the next start. [People](PEOPLE.md) has the steps for someone who arrives, and for someone who leaves.
+Then run `make people`, or their devices join the VPN and reach nothing until the next start.
 
 ### 2. Log in through the SSO portal
 

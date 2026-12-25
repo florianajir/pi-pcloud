@@ -77,8 +77,8 @@ SHARED_START_PATH='lib.sh pilib.py run-hooks.sh run-if-enabled.sh stack-up.sh'
 # itself two lines before calling this. Without the entry, the prefix rule reads
 # it as Authelia's and recreates the identity provider for a host watcher.
 # uptime-kuma-watchdog.sh is the same case, run fresh by its timer each time,
-# and so is headscale-nodes.sh: the operator's command for headscale's CLI, run
-# on demand, which the prefix rule would otherwise read as headscale's config.
+# and so are headscale-nodes.sh and lldap-people.sh: operator's commands, run on
+# demand, which the prefix rule would otherwise read as their service's config.
 #
 # changed-services.sh is this file. By the time it answers, the pull that
 # rewrote it has already happened and the new version is the one running.
@@ -92,8 +92,8 @@ SHARED_START_PATH='lib.sh pilib.py run-hooks.sh run-if-enabled.sh stack-up.sh'
 # build on any scripts/ file that is neither owned by a service nor named here.
 HOST_ONLY='api-keys.sh authelia-ntfy-watch.sh changed-services.sh check-env.sh
 check-secrets.sh configure-kernel-params.sh configure-swap.sh doctor.sh
-headscale-nodes.sh image-staleness.py install-system.sh lint.sh pg-major-upgrade.sh pi-pcloud
-preflight.sh pull-images.sh ram-usage.sh recovery-kit.sh rotate-password.sh
+headscale-nodes.sh image-staleness.py install-system.sh lint.sh lldap-people.sh
+pg-major-upgrade.sh pi-pcloud preflight.sh pull-images.sh ram-usage.sh recovery-kit.sh rotate-password.sh
 rotate-secret.sh sarif-merge.py services.sh services-catalogue.py services-picker.py
 uninstall.sh update.sh wan-allowlist-sync.sh openclaw-sync.py uptime-kuma-watchdog.sh
 bind-sources.py update-check.py'

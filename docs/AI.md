@@ -241,9 +241,9 @@ Removing someone from `household` takes effect at the next start, or at once wit
 - **The assistant** stops answering them, in direct chats and in the family room. Their reminders stay scheduled but are skipped.
 - **The Family calendar** is no longer shared with them. The events they added stay, and so does a calendar of theirs [shown to the room](#the-family-calendar), until they stop sharing it.
 - **Their Nextcloud app password, Immich key and Paperless token** are deleted. Each file is the only live copy: the names left in their Nextcloud and Immich settings open nothing. The Paperless token is the account's own, and still works in the apps they signed in with.
-- **Their morning photos** are deleted, at the next start or the next morning before they would be sent, and so is the record of [the weekly check](#the-weekly-check), at its next run.
+- **Their morning photos** are deleted, and so is the record of [the weekly check](#the-weekly-check), at its next run.
 
-Someone who returns gets all of it again at the next start, except that record. A group left empty, to which the next start adds LLDAP's `admin` account, deletes nothing of anyone's.
+Someone who returns gets all of it again the same way, except that record. A group left empty, to which the next start adds LLDAP's `admin` account, deletes nothing of anyone's.
 
 Two things are left to you:
 

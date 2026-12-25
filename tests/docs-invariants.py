@@ -15,6 +15,8 @@
 - docs/SECURITY.md's registered-clients table lists exactly the OIDC clients the
   Authelia template declares: it is the one place a reader learns what each
   client may do, and a client added without its row is one nobody reviewed.
+- What people are told about the data they delete, on the hub too, follows the
+  retention of the backup plan.
 """
 
 import re
@@ -57,6 +59,13 @@ EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
 CLIENTS_PAGE = "docs/SECURITY.md"
 CLIENTS_MARKER = "**Registered clients**"
 CLIENT_ROW = re.compile(r"^\| `([a-z0-9-]+)` \|")
+BACKUP_PLAN = "config/backrest/config.json.template"
+# The pages that say how long four monthly snapshots keep what was deleted.
+RETENTION_TOLD = {
+    "docs/BACKUP.md": ["4 monthly"],
+    "docs/PEOPLE.md": ["four months"],
+    "config/hub/site/about.html": ["four months", "quatre mois"],
+}
 
 findings = []
 
@@ -207,6 +216,15 @@ def check_oidc_clients():
         report("oidc-clients", CLIENTS_PAGE, lineno, f"a row for {client!r}, not declared in {AUTHELIA_TEMPLATE}")
 
 
+def check_retention():
+    if re.findall(r'"monthly":\s*(\d+)', read_text(BACKUP_PLAN) or "") != ["4"]:
+        report("retention", BACKUP_PLAN, 1, "no longer keeps 4 monthly snapshots: update RETENTION_TOLD and its pages")
+    for rel, phrases in RETENTION_TOLD.items():
+        for phrase in phrases:
+            if phrase not in (read_text(rel) or ""):
+                report("retention", rel, 1, f"no longer says {phrase!r}, the retention of {BACKUP_PLAN}")
+
+
 def main():
     tracked = set(tracked_files())
     tracked_dirs = {str(parent) for path in tracked for parent in Path(path).parents if str(parent) != "."}
@@ -226,6 +244,7 @@ def main():
         check_prose(rel, text)
         check_comments(rel, text)
     check_oidc_clients()
+    check_retention()
     for finding in findings:
         print(finding)
     return 1 if findings else 0

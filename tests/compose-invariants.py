@@ -147,9 +147,11 @@ SKIP_DIRS = {".git", "data", "node_modules", "__pycache__"}
 # targets. Its header says when each runs.
 HOOK_MARKS = {"@enable", "@change", "@tailnet", "@people"}
 
-# How a hook's source names each credential it can copy, by rotate-secret.sh
-# target. None: only the hooks of the service it belongs to read it.
-CREDENTIAL_READS = {
+# How a hook's source names what a mark stands for: LLDAP's people, or the
+# credential of a rotate-secret.sh target. None: only the hooks of the service it
+# belongs to read it.
+MARKED_READS = {
+    "people": r"\b(?:lldap_graphql|assistant_people)\(",
     "backrest-auth": r"BACKREST_AUTH_PASSWORD",
     "beszel-token": None,
     "n8n-runner": None,
@@ -163,9 +165,10 @@ CREDENTIAL_READS = {
     "s3-keys": r"S3_SECRET_ACCESS_KEY",
 }
 
-# Hooks that read a credential without its mark, by (script, target).
+# Hooks that read one without its mark, by (script, mark).
 UNMARKED_READERS = {
     ("backrest-pre-start.sh", "s3-keys"): "the target patches config.json itself",
+    ("openclaw-pre-start.py", "people"): "openclaw-bootstrap.py runs it when they change",
     ("postgres-bootstrap.sh", "postgres-roles"): "the target alters the roles itself",
 }
 
@@ -997,37 +1000,24 @@ def redis_dependency_gaps(services):
     ]
 
 
-def rotation_mark_gaps(repo_dir, targets):
-    """Every hook that reads a rotated credential carries its target's mark.
+def mark_gaps(repo_dir, targets):
+    """Every hook that reads a rotated credential, or LLDAP's people, carries the mark.
 
-    Without it a rotation leaves that hook's copy on the old value, and nothing
-    says so until the consumer is refused.
+    Without it a rotation leaves that hook's copy on the old value, and
+    `make people` leaves someone who left what that hook closes. Nothing says so.
     """
     messages = [
-        f"rotate-secret.sh's {target} is not in CREDENTIAL_READS: say there how a hook names it"
-        for target in sorted(targets.keys() - CREDENTIAL_READS.keys())
+        f"rotate-secret.sh's {target} is not in MARKED_READS: say there how a hook names it"
+        for target in sorted(targets.keys() - MARKED_READS.keys())
     ]
     for words, script in hook_entries(repo_dir):
         code = hook_code(repo_dir, script)
-        for target, pattern in CREDENTIAL_READS.items():
-            if pattern is None or f"@{target}" in words or script in targets.get(target, ()):
+        for mark, pattern in MARKED_READS.items():
+            if pattern is None or f"@{mark}" in words or script in targets.get(mark, ()):
                 continue
-            if re.search(pattern, code) and (script, target) not in UNMARKED_READERS:
-                messages.append(f"{script} reads the {target} credential: its run-hooks.sh gate must carry @{target}")
+            if re.search(pattern, code) and (script, mark) not in UNMARKED_READERS:
+                messages.append(f"{script} reads what @{mark} is for: its run-hooks.sh gate must carry it")
     return messages
-
-
-def people_mark_gaps(repo_dir):
-    """Every hook that asks LLDAP who is who carries @people.
-
-    Without it `make people` leaves open what that hook closes, and still says
-    that the groups are applied.
-    """
-    return [
-        f"{script} reads LLDAP: its run-hooks.sh gate must carry @people"
-        for words, script in hook_entries(repo_dir)
-        if "@people" not in words and re.search(r"\blldap_graphql\(", hook_code(repo_dir, script))
-    ]
 
 
 def optional_containers_asked_about(code, services):
@@ -1331,8 +1321,7 @@ def main():
     targets = rotation_targets(repo_dir)
     for message in [
         *gate_gaps(repo_dir, services, targets),
-        *rotation_mark_gaps(repo_dir, targets),
-        *people_mark_gaps(repo_dir),
+        *mark_gaps(repo_dir, targets),
         *reconfigure_gaps(repo_dir, services),
         *redis_dependency_gaps(services),
     ]:

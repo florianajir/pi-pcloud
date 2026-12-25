@@ -115,7 +115,7 @@ docker compose exec headscale headscale users destroy --identifier <ID>
 make people                                             # the VPN opens again
 ```
 
-Destroy the account without an email address, the one nobody signs in to. Headscale keeps an account that still has devices: delete them first (`headscale nodes list`, then `headscale nodes delete --identifier <ID>`).
+Destroy the account without an email address, the one nobody signs in to. Headscale keeps an account that still has devices: [delete them](TAILSCALE.md#managing-users-and-devices) first.
 
 **A device online in the tailnet that nothing reaches.** Either it relays through the embedded DERP region and cannot look that region's name up, or its LAN reuses `HOST_LAN_SUBNET` ([Tailscale → Remote networks numbered like yours](TAILSCALE.md#remote-networks-numbered-like-yours)). On the device, `tailscale dns status` must list `headscale.<HOST_NAME>` among the split DNS routes, to `1.1.1.1` and `9.9.9.9`; `nslookup headscale.<HOST_NAME>` must return the public address, `tailscale netcheck` must list the embedded region with a latency, and `tailscale ping <pi-tailnet-ip>` must answer. On the Pi, `docker compose exec headscale headscale nodes list-routes` must show `<HOST_LAN_IP>/32` approved and serving. A Linux client gets that route only with `--accept-routes`.
 

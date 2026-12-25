@@ -42,7 +42,7 @@
 #              monitor
 #   @tailnet   once headscale-nodes.sh has enrolled the Pi again, as a new node
 #   @people    after a change to LLDAP's accounts or groups (make people): the
-#              hook reads them
+#              hook reads them, or the assistant's people, taken from them
 #   @<target>  once rotate-secret.sh has rotated that target: the hook copies
 #              the credential where a consumer reads it
 #
@@ -180,9 +180,9 @@ digarr:digarr-bootstrap.py
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
 openclaw,@people:openclaw-bootstrap.py
-immich-server:immich-server-bootstrap.py
-openclaw:openclaw-morning-photos-bootstrap.py
-paperless:paperless-bootstrap.py
+immich-server,@people:immich-server-bootstrap.py
+openclaw,@people:openclaw-morning-photos-bootstrap.py
+paperless,@people:paperless-bootstrap.py
 changedetection,@ntfy:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n,n8n-runners:n8n-bootstrap.py
