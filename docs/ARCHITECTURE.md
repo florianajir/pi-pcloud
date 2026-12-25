@@ -101,7 +101,7 @@ Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for 
 | **Homepage** | Dashboard with live widgets | users |
 | **Beszel** | Hardware metrics and threshold alerts | admins |
 | **beszel-agent** | Host-side collector; opens a WebSocket *to* the Beszel hub through Traefik | Beszel only |
-| **Uptime Kuma** | Service and route monitoring | signed-in users |
+| **Uptime Kuma** | Service and route monitoring | users |
 | **Prometheus** | Scrapes the stack's `/metrics` endpoints and receives OpenClaw's pushes; 90 days, capped at 8 GiB. No router: Grafana is the only reader | Grafana, OpenClaw |
 | **Grafana** | Dashboards over Prometheus and over the APIs of Headscale, Immich, Kavita, Audiobookshelf, Paperless-ngx and AIOStreams | admins |
 | **Dockhand** | Container management UI | admins |

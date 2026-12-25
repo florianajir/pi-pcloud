@@ -23,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from testlib import AUTHELIA_TEMPLATE, authelia_clients, labels_of
+from testlib import AUTHELIA_TEMPLATE, authelia_access, authelia_clients, labels_of
 
 # The pre-start step itself, so BIND judges a render by the rules that apply it.
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
@@ -329,23 +329,6 @@ def project(service):
             ],
         },
     }
-
-
-def authelia_rules(repo_dir):
-    """The Authelia template's access_control rules as (hosts, policy) pairs, or
-    None when there is no template to read."""
-    path = Path(repo_dir, "config/authelia/configuration.yml.template")
-    if not path.is_file():
-        return None
-    match = re.search(r"^access_control:\n(.*?)^\S", path.read_text(), re.M | re.S)
-    if not match:
-        return None
-    rules = []
-    for block in re.split(r"^    - domain", match.group(1), flags=re.M)[1:]:
-        policy = re.search(r"^\s+policy: *'?(\w+)", block, re.M)
-        hosts = set(re.findall(r"'([a-z0-9-]+)\.__HOST_NAME__'", block))
-        rules.append((hosts, policy.group(1) if policy else None))
-    return rules
 
 
 def uses_forward_auth(spec):
@@ -1198,6 +1181,30 @@ def unreachable_issuer(repo_dir, services, host_name):
     return messages
 
 
+def ungrouped_access(access, routed_hosts):
+    """Where Authelia's template lets in an account no group names. A misspelt
+    group counts: it closes its service without a word, where Authelia refuses
+    to start on a misspelt policy."""
+    policies = {f"the {name} policy": policy for name, policy in access["policies"].items()}
+    defaults = {"access_control": access["default"], **{name: policy["default"] for name, policy in policies.items()}}
+    messages = [f"{name} does not deny by default" for name, default in defaults.items() if default != "deny"]
+    named = [(name, groups) for name, policy in policies.items() for groups in policy["rules"]]
+    for rule in access["rules"]:
+        if rule["policy"] != "bypass":
+            named.append((f"the rule for {', '.join(sorted(rule['hosts']))}", rule["groups"]))
+        elif rule["hosts"] != {"auth"}:
+            messages.append(f"{', '.join(sorted(rule['hosts']))} bypasses Authelia, which only the portal may")
+    messages += [f"{name} names no group, so it opens to every account" for name, groups in named if not groups]
+    for client, spec in access["clients"].items():
+        if spec["policy"] not in access["policies"]:
+            messages.append(f"the {client} client uses {spec['policy']}, which names no group: use household, "
+                            "admin_only or a policy of its own")  # fmt: skip
+    offered = {f"app-{host}" for host in routed_hosts}
+    for group in sorted(set().union(*(groups for _, groups in named)) - {"admin", "household"} - offered):
+        messages.append(f"{group} is neither admin, household nor app-<host> for a host Traefik routes")
+    return messages
+
+
 def looks_like_a_file(bind):
     return bind.target.startswith("/run/secrets/") or bool(bind.source.suffix)
 
@@ -1369,8 +1376,9 @@ def main():
             report("IMAGE", f"{name} uses {image}, a moving tag")
 
     routers = routers_of(services)
-    rules = authelia_rules(repo_dir)
-    authelia_hosts = None if rules is None else {host for hosts, _ in rules for host in hosts}
+    access = authelia_access(repo_dir)
+    rules = access["rules"] if access else []
+    authelia_hosts = {host for rule in rules for host in rule["hosts"]}
     if len(routers) < MIN_ROUTERS:
         report("FLOOR", f"found only {len(routers)} Traefik routers, expected at least {MIN_ROUTERS}")
 
@@ -1397,7 +1405,7 @@ def main():
         # with a bare 403; routing-smoke sees it only for the services a boot starts.
         if uses_forward_auth(spec):
             host = re.search(r"Host\(`([a-z0-9-]+)\.", spec["rule"])
-            if authelia_hosts is None:
+            if not authelia_hosts:
                 report("AUTHELIA", "could not read access_control from config/authelia/configuration.yml.template")
             elif not host or host.group(1) not in authelia_hosts:
                 report("AUTHELIA", f"{router} ({spec['_service']}) uses authelia@docker, "
@@ -1405,16 +1413,20 @@ def main():
 
     # The converse: a rule asking for a login that no router sends through
     # forward-auth protects nothing, and reads as a gate that is not there.
-    forward_auth_hosts = set()
+    routed_hosts, forward_auth_hosts = set(), set()
     for spec in routers.values():
         host = re.search(r"Host\(`([a-z0-9-]+)\.", spec.get("rule", ""))
-        if host and uses_forward_auth(spec):
-            forward_auth_hosts.add(host.group(1))
-    for hosts, policy in rules or []:
-        for host in sorted(hosts - forward_auth_hosts):
-            if policy != "bypass":
-                report("AUTHRULE", f"access_control gates {host}.<HOST_NAME> with {policy}, "
+        if host:
+            routed_hosts.add(host.group(1))
+            if uses_forward_auth(spec):
+                forward_auth_hosts.add(host.group(1))
+    for rule in rules:
+        for host in sorted(rule["hosts"] - forward_auth_hosts):
+            if rule["policy"] != "bypass":
+                report("AUTHRULE", f"access_control gates {host}.<HOST_NAME> with {rule['policy']}, "
                                    "but no authelia@docker router serves that host")
+    for message in ungrouped_access(access, routed_hosts) if access else []:
+        report("ACCESS", message)
 
     # Only the traefik.* labels are kept, so any at all is one too many.
     if services.get("authelia", {}).get("labels"):

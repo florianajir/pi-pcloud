@@ -453,6 +453,13 @@ jobs:
         env:
           AGENTGATEWAY_CONTRACT_FROM: HEAD^1
 
+      # Every client and every gated host, where a pull request boots half of the
+      # services in each job.
+      - name: Check which groups open what
+        if: matrix.group != 'assistant'
+        timeout-minutes: 3
+        run: python3 tests/authelia-contract.py
+
       # The boot below leaves gluetun out. On every run, not only when its files
       # change: the result also depends on compose's networks.
       - name: Check that nothing leaves gluetun's namespace outside the tunnel
@@ -569,10 +576,14 @@ jobs:
       # Open WebUI, and registered with Kavita. Homepage has to read its key files
       # while they are empty, for the check below to show that it reads them again.
       # Dockhand's binds its ntfy channel to the environments an operator has added.
+      # LLDAP's hook first: without the groups it creates, Authelia lets nobody in.
       - name: Give Open WebUI and Kavita their first account, Dockhand an environment, and open Homepage
         if: matrix.group != 'assistant'
         timeout-minutes: 3
-        run: python3 tests/first-accounts.py create
+        run: |
+          set -euo pipefail
+          python3 scripts/lldap-bootstrap.py
+          python3 tests/first-accounts.py create
 
       # The other half of the boot sequence. Blocking, unlike on a real boot: a
       # bootstrap that cannot finish is what this is here to catch, where on the

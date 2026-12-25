@@ -33,7 +33,17 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
-from testlib import ROOT, SUITE, check, docker, finish, load_script, rendered_compose, shell_value
+from testlib import (
+    ROOT,
+    SUITE,
+    check,
+    create_lldap_account,
+    docker,
+    finish,
+    load_script,
+    rendered_compose,
+    shell_value,
+)
 
 pilib = load_script("pilib.py")
 
@@ -342,14 +352,8 @@ def check_lldap():
 
 
 def create_account(name):
-    """An LLDAP account in no group, which signs in with PASSWORD."""
-    token = pilib.lldap_sign_in()
-    account = {"id": name, "email": f"{name}@example.com"}
-    pilib.lldap_graphql(token, "mutation($user: CreateUserInput!) { createUser(user: $user) { id } }", user=account)
-    docker(
-        "exec", "-e", f"LLDAP_USER_PASSWORD={PASSWORD}", "pi-lldap", "/app/lldap_set_password",
-        "--base-url", "http://localhost:17170", "--token", token, "--username", name,
-    )  # fmt: skip
+    """Someone of the household who is no administrator."""
+    create_lldap_account(pilib, "pi-lldap", name, PASSWORD, group="household")
 
 
 def dockhand_login_url(browser):

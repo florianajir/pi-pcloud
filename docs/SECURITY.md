@@ -70,32 +70,32 @@ Signing out of any other client leaves the portal session standing, so the next 
 
 **The LDAP bind tolerates a stalled host.** `authentication_backend.ldap` sets `timeout: 15s` and pools connections (5 connections, 2 retries, `10s` to get one), because a bind that times out during a token grant reaches the client as a `500`, and for a refresh grant loses the token being rotated. The cost: with LLDAP wedged, a forward-auth request can hang about 25 s before failing, while Authelia's health check stays green. To fail fast instead, lower `timeout` and keep pooling.
 
-**Registered clients**, all confidential and `consent_mode: implicit`, in `config/authelia/configuration.yml.template`, whose comments record why each auth method, PKCE setting and scope list is what it is. `admin_only` is a named policy there: deny by default, `two_factor` for the `admin` group.
+**Registered clients**, all confidential and `consent_mode: implicit`, in `config/authelia/configuration.yml.template`, whose comments record why each auth method, PKCE setting and scope list is what it is. Each names a policy that denies by default and lets [groups](#access-control-policies) in: `admin_only` the `admin` group with two factors, `household` the `household` group with one, and `immich`, `nextcloud` and `chat` that group or the `app-` group of the service, with one.
 
 | Client | Scopes | Auth method | PKCE | Policy | Notes |
 |--------|--------|-------------|:----:|--------|-------|
-| `nextcloud` | openid profile email groups offline_access | client_secret_post | — | one_factor | Group provisioning, for [`admin`](#access-control-policies) alone (`--group-whitelist-regex`) |
-| `immich` | openid profile email groups | client_secret_post | — | one_factor | `roleClaim: groups` ([roles](#access-control-policies)). Also the mobile-app callback |
+| `nextcloud` | openid profile email groups offline_access | client_secret_post | — | nextcloud | Group provisioning, for [`admin`](#access-control-policies) alone (`--group-whitelist-regex`) |
+| `immich` | openid profile email groups | client_secret_post | — | immich | `roleClaim: groups` ([roles](#access-control-policies)). Also the mobile-app callback |
 | `beszel` | openid profile email | client_secret_basic | S256 | **admin_only** | |
 | `dockhand` | openid profile email groups | client_secret_post | — | **admin_only** | |
 | `headplane` | openid profile email offline_access | client_secret_basic | — | **admin_only** | |
-| `headscale` | openid profile email | client_secret_basic | — | one_factor | VPN device registration, open to every account ([accepted risk](#accepted-risks)) |
-| `open-webui` | openid profile email | client_secret_basic | — | one_factor | |
+| `headscale` | openid profile email | client_secret_basic | — | household | VPN device registration ([accepted risk](#accepted-risks)) |
+| `open-webui` | openid profile email | client_secret_basic | — | household | |
 | `agentgateway` | openid profile email | client_secret_basic | S256 | **admin_only** | Gates the UI only ([AI](AI.md#three-surfaces-three-different-gates)) |
-| `vaultwarden` | openid profile email offline_access | client_secret_basic | — | one_factor | The master password is still required |
-| `shelfmark` | openid profile email groups | client_secret_basic | S256 | one_factor | The `admin` group is Shelfmark's admin |
-| `aiostreams` | openid profile email groups | client_secret_post | S256 | one_factor | Deny-by-default: only `admin` maps to a permission (`AIOSTREAMS_OIDC_GROUP_PERMISSIONS`), so without the scope nobody signs in |
-| `aiometadata` | openid profile email groups | client_secret_basic | S256 | one_factor | Same deny-by-default mapping (`OIDC_GROUP_PERMISSIONS`) |
-| `kavita` | openid profile email offline_access | client_secret_post | — | one_factor | No `groups`: role sync is off, roles come from `DefaultRoles`, admin is set in Kavita |
-| `audiobookshelf` | openid profile email | client_secret_basic | S256 | one_factor | No `groups`: it reads the claim as a role and refuses anyone outside admin/user/guest |
-| `freshrss` | openid profile email | client_secret_basic | S256 | one_factor | Runs in Apache's `mod_auth_openidc`. No roles, so the policy is the whole access decision |
-| `trilium` | openid profile email | client_secret_basic | S256 | one_factor | Single owner: binds the first `sub` that enrolls ([below](#triliums-sso-has-to-be-enrolled-by-hand-once)) |
-| `forgejo` | openid profile email groups | client_secret_basic | S256 | one_factor | `--admin-group admin`: Forgejo re-evaluates admin from the claim at every sign-in |
-| `paperless` | openid profile email groups | client_secret_basic | S256 | one_factor | `PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP=admin` grants and revokes superuser at every sign-in; other accounts start with no permission |
-| `tuwunel` | openid profile email | client_secret_post | S256 | one_factor | One redirect URI for Element Web and Element X. The localpart is `preferred_username` (`UNIQUE_ID_FALLBACKS=false` refuses a sign-in without one); the first account to sign in is server admin |
-| `digarr` | openid profile email | client_secret_post | S256 | one_factor | `claims_policy: digarr` puts `preferred_username` and `email` in the ID token: digarr never calls UserInfo, and would name accounts after a piece of the `sub`. No `groups`: it reads no role from them, so the bootstrap makes `ADMIN_USER` its admin |
+| `vaultwarden` | openid profile email offline_access | client_secret_basic | — | household | The master password is still required |
+| `shelfmark` | openid profile email groups | client_secret_basic | S256 | household | The `admin` group is Shelfmark's admin |
+| `aiostreams` | openid profile email groups | client_secret_post | S256 | household | Deny-by-default: only `admin` maps to a permission (`AIOSTREAMS_OIDC_GROUP_PERMISSIONS`), so without the scope nobody signs in |
+| `aiometadata` | openid profile email groups | client_secret_basic | S256 | household | Same deny-by-default mapping (`OIDC_GROUP_PERMISSIONS`) |
+| `kavita` | openid profile email offline_access | client_secret_post | — | household | No `groups`: role sync is off, roles come from `DefaultRoles`, admin is set in Kavita |
+| `audiobookshelf` | openid profile email | client_secret_basic | S256 | household | No `groups`: it reads the claim as a role and refuses anyone outside admin/user/guest |
+| `freshrss` | openid profile email | client_secret_basic | S256 | household | Runs in Apache's `mod_auth_openidc`. No roles, so the policy is the whole access decision |
+| `trilium` | openid profile email | client_secret_basic | S256 | household | Single owner: binds the first `sub` that enrolls ([below](#triliums-sso-has-to-be-enrolled-by-hand-once)) |
+| `forgejo` | openid profile email groups | client_secret_basic | S256 | household | `--admin-group admin`: Forgejo re-evaluates admin from the claim at every sign-in |
+| `paperless` | openid profile email groups | client_secret_basic | S256 | household | `PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP=admin` grants and revokes superuser at every sign-in; other accounts start with no permission |
+| `tuwunel` | openid profile email | client_secret_post | S256 | chat | One redirect URI for Element Web and Element X. The localpart is `preferred_username` (`UNIQUE_ID_FALLBACKS=false` refuses a sign-in without one); the first account to sign in is server admin |
+| `digarr` | openid profile email | client_secret_post | S256 | household | `claims_policy: digarr` puts `preferred_username` and `email` in the ID token: digarr never calls UserInfo, and would name accounts after a piece of the `sub`. No `groups`: it reads no role from them, so the bootstrap makes `ADMIN_USER` its admin |
 | `grafana` | openid profile email groups | client_secret_basic | S256 | **admin_only** | `admin` → Admin, anyone else → Viewer, a fail-safe behind two gates. Keep `client_secret_basic`: Grafana tries it first, and `post` would fail every first exchange and raise a spurious "OIDC grant rejected" alert |
-| `homepage` | openid profile email | client_secret_basic | S256 | one_factor | No roles. Also behind forward-auth ([why](#per-service-protection)) |
+| `homepage` | openid profile email | client_secret_basic | S256 | household | No roles. Also behind forward-auth ([why](#per-service-protection)) |
 
 ## Per-service protection
 
@@ -212,7 +212,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | Domain | Subject | Policy |
 |--------|---------|--------|
 | `auth.*` | — | bypass (the portal itself) |
-| `uptime.*`, `homepage.*`, `qbittorrent.*`, `prowlarr.*`, `kapowarr.*`, `lidarr.*`, `ytdl.*`, `stremthru.*`, `changes.*` | any user | one_factor |
+| `uptime.*`, `homepage.*`, `qbittorrent.*`, `prowlarr.*`, `kapowarr.*`, `lidarr.*`, `ytdl.*`, `stremthru.*`, `changes.*` | `household` group | one_factor |
 | `headscale.*`, path `/admin` | `admin` group | two_factor |
 | `vault.*`, path `/admin` | `admin` group | two_factor |
 | `backrest.*`, `pihole.*`, `traefik.*`, `lldap.*`, `grafana.*`, `maigret.*`, `openclaw.*` | `admin` group | two_factor |
@@ -224,11 +224,21 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 
 | Group | For |
 |-------|-----|
-| `admin` | Your administrators: the `admin` rows above and the `admin_only` clients |
-| `household` | Everyone who lives in the household, administrators included |
+| `admin` | Your administrators: the `admin` rows above and the `admin_only` clients, and nothing else |
+| `household` | Everyone who lives in the household, administrators included: the `household` row and every other client |
 | `app-immich`, `app-nextcloud`, `app-chat` | Someone outside it who gets one service, named after its host |
 
-No client uses the OIDC policies that name the last two rows, so those groups open and close nothing. Three consequences of the groups:
+An account in no group opens nothing that asks Authelia. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
+
+**The assistant does not read these groups.** With OpenClaw, everyone with an LLDAP account, the members of an `app-` group included, gets an agent and an invitation to the family room, and once they have signed in to Nextcloud, the Family calendar ([AI](AI.md#one-agent-per-person)).
+
+**Leaving a group does not end what is already open:**
+
+- **An OIDC service** keeps the person signed in: Authelia checks the policy at the sign-in alone, and a refresh token still works afterwards. The service's own session, app passwords and VPN devices live on too, until they are removed there.
+- **Behind forward-auth**, it takes up to five minutes, the time Authelia keeps a person's groups.
+- **Public links stay public**: Immich and Nextcloud shares, and Stremio add-on addresses.
+
+Three consequences of the groups:
 
 - **LLDAP's own `lldap_*` groups never reach a client.** They are the directory's permission model, not application roles, so `groups_filter` is `(&(member={dn})(!(cn=lldap_*)))`. Keep regular accounts out of `lldap_strict_readonly`, which grants read access to the whole directory.
 - **`admin` is Nextcloud's superuser group.** Group provisioning maps it onto Nextcloud's built-in `admin`, so making someone admin anywhere makes them a Nextcloud server administrator, with write access to the library tree. No other LLDAP group reaches Nextcloud, whose own groups are managed there by hand.
@@ -389,7 +399,7 @@ Deliberate trade-offs, written down so they are not rediscovered as findings.
 
 **Pi-hole's public upstreams see a share of normal traffic.** dnsmasq spreads queries across Unbound and the public resolvers, and `strict-order` would leave DNSSEC-bogus domains unanswered ([Networking](NETWORKING.md#the-dns-pipeline)). Both public resolvers validate DNSSEC, so the cost is privacy, not integrity.
 
-**The VPN and the download tooling are one-factor.** Any LLDAP account can join the tailnet (the `headscale` client is `one_factor` with no group filter, and the shipped ACL accepts all traffic, the advertised LAN subnet included) and reach qBittorrent, Prowlarr, Kapowarr, Lidarr and yubal, where Prowlarr exposes indexer credentials and its API key. To change it, give the `headscale` client a `two_factor` policy and move those domains to a `two_factor` rule.
+**The VPN and the download tooling are one-factor.** Anyone in `household` can join the tailnet (the shipped ACL accepts all traffic, the advertised LAN subnet included) and reach qBittorrent, Prowlarr, Kapowarr, Lidarr and yubal, where Prowlarr exposes indexer credentials and its API key. To change it, give the `headscale` client a policy of its own with `two_factor`, and move those domains to a `two_factor` rule.
 
 **`ALLOW_IP_RANGES` includes `172.30.0.0/16`.** Every container passes `lan`, so a compromised one reaches any `lan`-gated router through Traefik. Narrowing it means pinning addresses for Uptime Kuma's probes and the tailnet and host gateways; most services behind those routers have their own login, so the gain is judged smaller than the breakage risk. The Docker networks have no IPv6 counterpart in the list ([Configuration](CONFIGURATION.md#network)).
 

@@ -80,6 +80,8 @@ access_control:
         # password as well - which this service never stores.
         - 'stremthru.__HOST_NAME__'
         - 'changes.__HOST_NAME__'
+      subject:
+        - 'group:household'
       policy: one_factor
 
     - domain: 'headscale.__HOST_NAME__'
@@ -175,8 +177,13 @@ __OIDC_PRIVATE_KEY__
         rules:
           - policy: 'two_factor'
             subject: 'group:admin'
-      # The services offered one by one outside the household. No client uses
-      # these; scripts/lldap-bootstrap.py creates the groups they name.
+      household:
+        default_policy: 'deny'
+        rules:
+          - policy: 'one_factor'
+            subject: 'group:household'
+      # The services offered one by one outside the household, to a group named
+      # after their host. scripts/lldap-bootstrap.py creates every group named here.
       immich:
         default_policy: 'deny'
         rules:
@@ -219,7 +226,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Nextcloud
         client_secret: '{{ secret "/config/secrets/oidc_nextcloud_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: nextcloud
         consent_mode: implicit
         redirect_uris:
           - 'https://nextcloud.__HOST_NAME__/index.php/apps/user_oidc/code'
@@ -245,7 +252,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Immich
         client_secret: '{{ secret "/config/secrets/oidc_immich_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: immich
         consent_mode: implicit
         redirect_uris:
           - 'https://immich.__HOST_NAME__/auth/login'
@@ -333,7 +340,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Headscale
         client_secret: '{{ secret "/config/secrets/oidc_headscale_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         redirect_uris:
           - 'https://headscale.__HOST_NAME__/oidc/callback'
@@ -352,7 +359,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Open WebUI
         client_secret: '{{ secret "/config/secrets/oidc_open-webui_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         redirect_uris:
           - 'https://ai.__HOST_NAME__/oauth/oidc/callback'
@@ -395,7 +402,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Vaultwarden
         client_secret: '{{ secret "/config/secrets/oidc_vaultwarden_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         # Vaultwarden derives this callback from its own DOMAIN setting; it is not
         # configurable, so it must match https://vault.__HOST_NAME__ exactly.
@@ -418,7 +425,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Shelfmark
         client_secret: '{{ secret "/config/secrets/oidc_shelfmark_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         redirect_uris:
           - 'https://shelfmark.__HOST_NAME__/api/auth/oidc/callback'
@@ -458,7 +465,7 @@ __OIDC_PRIVATE_KEY__
         client_name: AIOStreams
         client_secret: '{{ secret "/config/secrets/oidc_aiostreams_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         redirect_uris:
           - 'https://aiostreams.__HOST_NAME__/api/v1/auth/oidc/callback'
@@ -480,7 +487,7 @@ __OIDC_PRIVATE_KEY__
         client_name: AIOMetadata
         client_secret: '{{ secret "/config/secrets/oidc_aiometadata_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         redirect_uris:
           - 'https://aiometadata.__HOST_NAME__/api/auth/oidc/callback'
@@ -502,7 +509,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Kavita
         client_secret: '{{ secret "/config/secrets/oidc_kavita_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         redirect_uris:
           - 'https://kavita.__HOST_NAME__/signin-oidc'
@@ -529,7 +536,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Audiobookshelf
         client_secret: '{{ secret "/config/secrets/oidc_audiobookshelf_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         redirect_uris:
           - 'https://audiobooks.__HOST_NAME__/auth/openid/callback'
@@ -559,7 +566,7 @@ __OIDC_PRIVATE_KEY__
         client_name: FreshRSS
         client_secret: '{{ secret "/config/secrets/oidc_freshrss_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         # mod_auth_openidc's own callback path, fixed by the image's
         # FreshRSS.Apache.conf (OIDCRedirectURI /i/oidc/) - not configurable
@@ -591,11 +598,11 @@ __OIDC_PRIVATE_KEY__
         client_name: Trilium Notes
         client_secret: '{{ secret "/config/secrets/oidc_trilium_secret_hash" }}'
         public: false
-        # one_factor, not admin_only, because Authelia is not the last gate here:
+        # household, not admin_only, because Authelia is not the last gate here:
         # Trilium binds the first `sub` that enrolls and refuses every other one
         # afterwards (`wrong_account`), so a second account passing this policy
         # still cannot sign in. See docs/SECURITY.md for the enrollment step.
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         # Fixed by OIDC_ROUTES in apps/server/src/services/open_id.ts and not
         # exposed as a setting - only the host part moves, via oauthBaseUrl.
@@ -635,10 +642,10 @@ __OIDC_PRIVATE_KEY__
         client_name: Forgejo
         client_secret: '{{ secret "/config/secrets/oidc_forgejo_secret_hash" }}'
         public: false
-        # one_factor, not admin_only: the forge is for everyone who writes code
+        # household, not admin_only: the forge is for everyone who writes code
         # here, and `groups` below is what separates an admin from a plain user
         # once they are in.
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         # Built by Forgejo as AppURL + "user/oauth2/" + PathEscape(<source name>)
         # + "/callback" (services/auth/source/oauth2/providers.go). The source
@@ -679,7 +686,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Paperless-ngx
         client_secret: '{{ secret "/config/secrets/oidc_paperless_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         # django-allauth's /accounts/oidc/<provider_id>/login/callback/. The
         # provider_id `authelia` is set by scripts/paperless-pre-start.py.
@@ -706,7 +713,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Chat
         client_secret: '{{ secret "/config/secrets/oidc_tuwunel_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: chat
         consent_mode: implicit
         # The one callback for both flows Tuwunel brokers here: Element Web's
         # legacy SSO and Element X's next-gen auth, whose OAuth server is
@@ -736,7 +743,7 @@ __OIDC_PRIVATE_KEY__
         client_name: digarr
         client_secret: '{{ secret "/config/secrets/oidc_digarr_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         claims_policy: digarr
         redirect_uris:
@@ -804,7 +811,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Homepage
         client_secret: '{{ secret "/config/secrets/oidc_homepage_secret_hash" }}'
         public: false
-        authorization_policy: one_factor
+        authorization_policy: household
         consent_mode: implicit
         # Fixed by NextAuth: provider id `homepage-oidc`, path built from
         # HOMEPAGE_EXTERNAL_URL. Not configurable on the client side.
