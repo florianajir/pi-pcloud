@@ -78,6 +78,7 @@ EXPECTED_DUMPS="$(
 
 # --- A fresh install renders the template, then adds every dump hook ---
 run_hook
+ok "a fresh render names the instance" "$(jq -r .instance "$CONFIG")" pi.example
 ok "a fresh render dumps every Postgres database" "$(dump_hooks)" "$EXPECTED_DUMPS"
 ok "  after the template's own start hooks" "$(s3_hooks | sed -n 3p)" \
     "ON_ERROR_IGNORE /bin/sh /hooks/sqlite-backup.sh"
@@ -138,13 +139,6 @@ ok "  and nothing else in the config changes" \
     "$(jq -c . "$WORK/edited.json")"
 ok "  Backrest restarts to load it" "$(cat "$WORK/calls")" "compose restart backrest"
 contains "  and says so" "$(cat "$WORK/log")" "Added the db-backup.sh hooks of newdb"
-
-# --- A config without an instance gets one, and keeps the rest ---
-jq 'del(.instance)' "$WORK/edited.json" >"$CONFIG"
-cp "$REPO_DIR/config/postgres/init-databases.sh" "$WORK/config/postgres/"
-run_hook
-ok "a config without an instance gets one, and keeps the rest" \
-    "$(jq -S . "$CONFIG")" "$(jq -S '.instance = "pi.example"' "$WORK/edited.json")"
 
 # --- A config jq cannot read is left as it is ---
 printf '{"instance": "pi' >"$CONFIG"

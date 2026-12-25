@@ -1142,7 +1142,7 @@ def main():
     ntfy_env = read_env_file(ntfy_env_file)
     # ADMIN_USER comes from the environment: the wrapper passes just this key
     # rather than bind-mounting .env, which would put every secret in the
-    # stack inside a container that pip-installs from PyPI at runtime.
+    # stack inside this container.
     username = env("ADMIN_USER")
     password = ntfy_env.get("UPTIME_KUMA_ADMIN_PASSWORD", "")
     if not username:

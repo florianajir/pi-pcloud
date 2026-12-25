@@ -1153,37 +1153,22 @@ trilium_csrf_material() {
 
 # --- OIDC secret retrieval ---
 
-# Falls back from the env var to the secret file on disk to a docker exec, so it
-# works before the file exists on a fresh install and after the stack is up.
-# Usage: get_oidc_secret <client_name> [env_var_name]
+# Read through the container when this run cannot open the file: Authelia's
+# entrypoint gives the whole directory to root. Fails when there is no secret, an
+# empty file included. Mirrored in pilib.py.
+# Usage: get_oidc_secret <client_name>
 get_oidc_secret() {
-    local client_name="$1"
-    local env_var_name="${2:-}"
-    local secret_value data_root secret_file
+    local client_name="$1" secret_value="" secret_file=""
 
-    if [ -n "$env_var_name" ]; then
-        secret_value="$(eval "printf '%s' \"\${$env_var_name:-}\"")"
-        [ -z "$secret_value" ] && secret_value="$(get_env_value "$env_var_name")"
-        if [ -n "$secret_value" ]; then
-            printf '%s' "$secret_value"
-            return 0
-        fi
-    fi
-
-    data_root="$(resolve_data_location_path)"
-    secret_file="$data_root/authelia-config/secrets/oidc_${client_name}_secret.txt"
+    secret_file="$(resolve_data_location_path)/authelia-config/secrets/oidc_${client_name}_secret.txt"
     if [ -r "$secret_file" ]; then
-        tr -d '\r\n' < "$secret_file"
-        return 0
+        secret_value="$(tr -d '\r\n' < "$secret_file")"
+    else
+        secret_value="$(compose exec -T authelia sh -ec "cat /config/secrets/oidc_${client_name}_secret.txt" 2>/dev/null | tr -d '\r\n')"
     fi
 
-    secret_value="$(compose exec -T authelia sh -ec "cat /config/secrets/oidc_${client_name}_secret.txt" 2>/dev/null | tr -d '\r\n')"
-    if [ -n "$secret_value" ]; then
-        printf '%s' "$secret_value"
-        return 0
-    fi
-
-    return 1
+    [ -n "$secret_value" ] || return 1
+    printf '%s' "$secret_value"
 }
 
 # --- HTTP to a compose service ---

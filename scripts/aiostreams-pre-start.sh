@@ -134,8 +134,7 @@ render() {
 
     # The host copy, not `docker exec`: on a cold boot no container is up yet
     # and a container read would come back empty.
-    oidc_secret="$(get_oidc_secret aiostreams)" || oidc_secret=""
-    if [ -n "$oidc_secret" ]; then
+    if oidc_secret="$(get_oidc_secret aiostreams)"; then
         printf 'AIOSTREAMS_OIDC_CLIENT_SECRET=%s\n' "$(escape_compose_env_value "$oidc_secret")"
     else
         # AIOSTREAMS_OIDC_ENABLED stays true in compose/compose-media.yaml

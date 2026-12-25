@@ -131,11 +131,7 @@ def get_env_value(key: str) -> str:
 
 
 def is_truthy(value: str) -> bool:
-    """lib.sh's is_truthy. It does not strip, because .env values cannot carry
-    surrounding whitespace (env_value_is_safe rejects them at the prompt); strip
-    here anyway so a value read from a container's environment, where no such
-    rule applies, behaves the same.
-    """
+    """Whether a value of .env turns its option on."""
     return (value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -662,12 +658,10 @@ def authelia_secret(file_name: str) -> str:
     return read_stripped(path) or _docker_stdout(["exec", "pi-authelia", "cat", f"/config/secrets/{file_name}"]).strip()
 
 
-def get_oidc_secret(client_name: str, env_var_name: str = "") -> str:
-    """The client secret for an Authelia OIDC client: from the environment,
-    else as authelia_secret finds it. Returns "" when neither has it."""
-    if env_var_name:
-        value = os.environ.get(env_var_name) or get_env_value(env_var_name)
-        if value:
-            return value
-
-    return authelia_secret(f"oidc_{client_name}_secret.txt")
+def get_oidc_secret(client_name: str) -> str:
+    """lib.sh's get_oidc_secret: an Authelia OIDC client's secret, or a
+    LookupError when there is none, an empty file included."""
+    secret = authelia_secret(f"oidc_{client_name}_secret.txt")
+    if not secret:
+        raise LookupError(f"no OIDC client secret for {client_name}; authelia-pre-start.sh writes it")
+    return secret

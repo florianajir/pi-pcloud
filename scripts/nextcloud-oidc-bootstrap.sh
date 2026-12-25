@@ -174,13 +174,9 @@ main() {
 
     ensure_user_oidc_app || exit 1
 
-    OIDC_CLIENT_SECRET="$(get_oidc_secret "nextcloud" "NEXTCLOUD_OIDC_CLIENT_SECRET")" || {
+    OIDC_CLIENT_SECRET="$(get_oidc_secret "nextcloud")" || {
         die "Could not read Nextcloud OIDC client secret"
     }
-
-    if [ -z "$OIDC_CLIENT_SECRET" ]; then
-        die "Nextcloud OIDC client secret is empty"
-    fi
 
     configure_provider "$OIDC_CLIENT_SECRET"
 

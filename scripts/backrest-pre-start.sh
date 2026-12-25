@@ -278,7 +278,7 @@ converge_config() {
 # snapshot. Generated per-service here instead, like the Vaultwarden admin token,
 # and rotate-password.sh leaves it alone.
 #
-# Deliberately above every early return below: an install whose config.json already
+# Deliberately above the early return below: an install whose config.json already
 # exists must still get the file, and config/backrest/auth-entrypoint.sh re-hashes
 # whatever it finds here on each start, so a rotation is picked up by itself.
 ensure_env_secrets "${CONFIG_DIR}/backrest.env" BACKREST_AUTH_PASSWORD
@@ -287,22 +287,11 @@ if [ ! -f "${TEMPLATE_FILE}" ]; then
   die "template not found at ${TEMPLATE_FILE}"
 fi
 
-if [ -f "${CONFIG_FILE}" ]; then
-  if [ -s "${CONFIG_FILE}" ]; then
-    if jq -e 'has("instance") and (.instance | type == "string") and (.instance | length > 0)' "${CONFIG_FILE}" >/dev/null 2>&1; then
-      log_debug "config already exists at ${CONFIG_FILE}; skipping initialization"
-      converge_config
-      fix_ownership "${CONFIG_DIR}"
-      exit 0
-    fi
-
-    write_file_atomic "${CONFIG_FILE}" jq --arg instance "${BACKREST_INSTANCE}" '.instance = $instance' "${CONFIG_FILE}" ||
-      die "failed to patch missing instance in existing config"
-    converge_config
-    fix_ownership "${CONFIG_DIR}"
-    log "patched existing config with instance=${BACKREST_INSTANCE}"
-    exit 0
-  fi
+if [ -s "${CONFIG_FILE}" ]; then
+  log_debug "config already exists at ${CONFIG_FILE}; skipping initialization"
+  converge_config
+  fix_ownership "${CONFIG_DIR}"
+  exit 0
 fi
 
 mkdir -p "${CONFIG_DIR}"

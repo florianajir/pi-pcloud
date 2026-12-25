@@ -567,6 +567,25 @@ for damaged in '' '{"kept": 1' '["kept"]' '{} {}'; do
     ok "a file holding [$damaged] fails" "$(json_of "$SETTINGS")" "1 "
 done
 
+# --- get_oidc_secret -------------------------------------------------------------
+#
+# Its callers write what it returns without looking at it, so it has to fail when
+# there is nothing to return.
+
+# What the authelia container's own copy holds.
+compose() { printf '%s' "$IN_CONTAINER"; }
+
+resolve_data_location_path() { printf '%s' "$WORK/oidc"; }
+mkdir -p "$WORK/oidc/authelia-config/secrets"
+printf '%s\n' "$AWKWARD" >"$WORK/oidc/authelia-config/secrets/oidc_written_secret.txt"
+: >"$WORK/oidc/authelia-config/secrets/oidc_empty_secret.txt"
+IN_CONTAINER=""
+ok "a client's secret is the file's content" "$(get_oidc_secret written || echo failed)" "$AWKWARD"
+ok "  an empty file fails"                   "$(get_oidc_secret empty || echo failed)" failed
+ok "  and so does a missing one"             "$(get_oidc_secret missing || echo failed)" failed
+IN_CONTAINER="$AWKWARD"
+ok "  unless the container can read it"      "$(get_oidc_secret missing || echo failed)" "$AWKWARD"
+
 # --- arr_api_key_from_xml ------------------------------------------------------
 
 ok "an *arr config.xml yields its key" \

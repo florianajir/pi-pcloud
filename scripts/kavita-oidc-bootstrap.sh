@@ -129,19 +129,12 @@ sync_appsettings() {
 }
 
 main() {
-    local enabled host_name authority secret
+    local host_name authority secret
 
     log_debug "=== Kavita OIDC Bootstrap ==="
 
     if [ ! -f "$ENV_FILE" ]; then
         die ".env missing at $ENV_FILE"
-    fi
-
-    enabled="$(get_env_value KAVITA_OIDC_ENABLED)"
-    [ -n "$enabled" ] || enabled="true"
-    if ! is_truthy "$enabled"; then
-        log_debug "KAVITA_OIDC_ENABLED is disabled, skipping bootstrap"
-        exit 0
     fi
 
     host_name="$(get_env_value HOST_NAME)"
@@ -157,7 +150,6 @@ main() {
     wait_for_http_endpoint "$KAVITA_URL_DOCKER/api/health" "Kavita HTTP API" "$MAX_RETRIES" "$RETRY_INTERVAL" || exit 1
 
     secret="$(get_oidc_secret "kavita")" || die "Could not read Kavita OIDC client secret"
-    [ -n "$secret" ] || die "Kavita OIDC client secret is empty"
 
     # Order matters: the database copy of Authority/ClientId/Secret/CustomScopes is
     # re-seeded from disk on the restart above, so the API round-trip below has to

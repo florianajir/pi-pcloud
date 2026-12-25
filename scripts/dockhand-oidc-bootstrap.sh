@@ -985,7 +985,7 @@ main() {
         }
     fi
 
-    oidc_client_secret="$(get_oidc_secret "dockhand" "DOCKHAND_OIDC_CLIENT_SECRET")" || {
+    oidc_client_secret="$(get_oidc_secret "dockhand")" || {
         die "Could not read Dockhand OIDC client secret"
     }
 
