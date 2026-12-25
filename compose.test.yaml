@@ -97,9 +97,6 @@ services:
   # --- headplane: trust the CI certificate authority ---
   headplane:
     <<: *trust-ci-ca
-    labels:
-      # Its config is empty until headscale-init.sh writes it.
-      - "pi-pcloud.ci-ready-after-hooks=true"
 
   # --- open-webui: run without the excluded inference backend, and be signed in to ---
   open-webui:

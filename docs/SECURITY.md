@@ -291,6 +291,8 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `${DATA_LOCATION}/postgres-secrets/roles/` | The passwords of the roles that do not share `PASSWORD` ([below](#the-shared-postgresql)) | `postgres-pre-start.sh` |
 | `${DATA_LOCATION}/redis/` | Valkey's `requirepass` include and a bare copy of the password | `redis-pre-start.sh` |
 | `${DATA_LOCATION}/paperless-secrets/` | Django's secret key, the role password, the Redis URL, the OIDC provider settings | `paperless-pre-start.py` |
+| `${DATA_LOCATION}/headplane-secrets/` | The secret that signs Headplane's session cookie; regenerating it signs everyone out | `headscale-pre-start.sh` |
+| `config/headplane/headscale_api_key` | Headplane's admin key to Headscale | `headscale-init.sh` |
 | `${DATA_LOCATION}/tuwunel-secrets/` | The registration shared secret, worth an admin token on the homeserver | `tuwunel-pre-start.sh` |
 | `${DATA_LOCATION}/openclaw/secrets/forgejo_token` | The assistant bot's `write:repository` token, mounted only into the throwaway container that syncs its repositories: the agent holds no Forgejo credential | `openclaw-sync.py` |
 | `${DATA_LOCATION}/digarr/digarr.env` | The key that encrypts the credentials in digarr's database, never rotated and backed up beside its dump; the password of its `pi-pcloud` account; the OIDC client secret | `digarr-pre-start.sh` |
@@ -311,7 +313,7 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `config/aiometadata/aiometadata.env` | `ADMIN_KEY`, the admin bypass when the provider is unreachable, which also signs the artwork-proxy URLs; `REDIS_URL` with the password inlined; the OIDC client secret | `aiometadata-pre-start.sh` |
 | `config/aiometadata/api-keys.env` | The provider keys, which you paste in; seeded commented out and never rewritten | `aiometadata-pre-start.sh` |
 
-The rendered Headscale config (its OIDC client secret), Headplane's (the secret that signs its session cookies) and `qBittorrent.conf` carry secrets too. Every file under `config/` above is gitignored.
+The rendered Headscale config (its OIDC client secret) and `qBittorrent.conf` carry secrets too. Every file under `config/` above is gitignored.
 
 **The gateway's keys** (`${DATA_LOCATION}/agentgateway/secrets/`), independent of `PASSWORD` because `llm.<HOST_NAME>` carries no forward-auth. `make api-keys` prints the three a client presents (`llm_api_key`, `agent_api_key`, `mcp_api_key`):
 

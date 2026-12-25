@@ -30,7 +30,7 @@ fi
 MEDIA_DIRS='nextcloud immich comics manga download'
 # The two API keys only open the Headscale whose volume goes: kept, they would
 # stop the next install from minting its own.
-GENERATED_CONFIGS='headplane/config.yaml headplane/headscale_api_key
+GENERATED_CONFIGS='headplane/headscale_api_key
 homepage/secrets/headscale_api_key headscale/config.yaml
 headscale/policy.hujson ntfy/ntfy.env beszel-agent/agent.env'
 
