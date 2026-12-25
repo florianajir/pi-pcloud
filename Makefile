@@ -126,6 +126,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/operator-commands-test.sh
 	@sh tests/uptime-kuma-watchdog-test.sh
 	@sh tests/ntfy-pre-start-test.sh
+	@python3 tests/llama-cpp-pre-start-test.py
 	@sh tests/backrest-pre-start-test.sh
 	@sh tests/headscale-pre-start-test.sh
 	@sh tests/postgres-bootstrap-test.sh
@@ -152,6 +153,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/kept-files-test.py
 	@python3 tests/kapowarr-bootstrap-test.py
 	@python3 tests/lidarr-bootstrap-test.py
+	@python3 tests/trackhop-bootstrap-test.py
 	@python3 tests/lldap-bootstrap-test.py
 	@python3 tests/beszel-agent-bootstrap-test.py
 	@python3 tests/trilium-bootstrap-test.py
@@ -159,6 +161,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/immich-server-bootstrap-test.py
 	@python3 tests/gitignore-secrets-test.py
 	@python3 tests/uptime-kuma-bootstrap-test.py
+	@sh tests/uptime-kuma-bootstrap-test.sh
 	@python3 tests/update-check-test.py
 	@sh tests/routing-test.sh
 	@sh tests/sarif-merge-test.sh

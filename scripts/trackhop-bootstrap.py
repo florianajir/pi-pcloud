@@ -83,8 +83,8 @@ def people() -> list[str]:
     return [name for name in names if PERSON_NAME.fullmatch(name)]
 
 
-def disable_update_check() -> None:
-    if settings(None).get("updatesCheck") is False:
+def disable_update_check(current: dict) -> None:
+    if current.get("updatesCheck") is False:
         log_debug("Trackhop's update check is already off")
         return
     trackhop(None, "settings", "set", "updatesCheck", "false")
@@ -110,8 +110,7 @@ def save_lidarr_link(person: str | None, key: str) -> None:
     in_container("curl", "-sS", "--fail-with-body", "--max-time", "30", "--config", "-", stdin=config)
 
 
-def ensure_lidarr_link(person: str | None, key: str) -> None:
-    current = settings(person)
+def ensure_lidarr_link(person: str | None, current: dict, key: str) -> None:
     if current.get("lidarrUrl") == LIDARR and current.get("lidarrApiKeySet"):
         log_debug(f"{label(person)} is already linked to Lidarr")
         return
@@ -125,17 +124,19 @@ def main() -> int:
     if not wait_for_health(TRACKHOP_CONTAINER):
         die("Trackhop did not become healthy")
     try:
-        disable_update_check()
+        # Each call to the command starts a Java process, over a second on a Pi.
+        admin_settings = settings(None)
+        disable_update_check(admin_settings)
         # A disabled Lidarr is never linked, and a link already saved stays:
         # Trackhop then reports each failed send itself.
         if not service_enabled("lidarr"):
             log_debug("lidarr is not enabled; Trackhop sends missing songs nowhere")
             return 0
         key = lidarr_api_key()
-        ensure_lidarr_link(None, key)
+        ensure_lidarr_link(None, admin_settings, key)
         for person in people():
             try:
-                ensure_lidarr_link(person, key)
+                ensure_lidarr_link(person, settings(person), key)
             except TrackhopError as exc:
                 if exc.returncode != REFUSED:
                     raise

@@ -9,13 +9,17 @@
 #     -v ./config/llama-cpp/fetch-models.sh:/fetch-models.sh:ro \
 #     --entrypoint sh ghcr.io/ggml-org/llama.cpp:server-bXXXXX /fetch-models.sh
 #
-# Idempotent: a file whose size already matches the remote one is left alone,
-# a partial download is resumed rather than restarted.
+# Idempotent: a file already checked against its pin costs no request, and a
+# partial download is resumed rather than restarted. Prints the files it had to
+# keep although they are not the pinned ones.
 set -eu
 
 MODELS_DIR="${MODELS_DIR:-/models}"
 
-# "<destination file>|<url>". The main weights are Google's own QAT build:
+# "<destination file>|<sha256>|<url>", each url at a commit of its repository
+# rather than at main: docs/AI.md says how to move to a newer one.
+#
+# The main weights are Google's own QAT build:
 # quantisation-aware training recovers most of the quality that plain
 # post-training Q4_0 loses, at identical size and speed. Q4_0 specifically (not
 # Q4_K_M) because llama.cpp repacks it into the ARM dotprod kernels the
@@ -28,89 +32,104 @@ MODELS_DIR="${MODELS_DIR:-/models}"
 # pass can verify several drafted tokens. Speculative decoding does not change
 # what the model outputs - drafts the main model rejects are discarded.
 DOWNLOADS="
-gemma-4-E2B-it-qat-Q4_0.gguf|https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/main/gemma-4-E2B_q4_0-it.gguf
-mmproj-gemma-4-E2B-it.gguf|https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/main/gemma-4-E2B-it-mmproj.gguf
-mtp-gemma-4-E2B-it-Q4_0.gguf|https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/main/mtp-gemma-4-E2B-it-Q4_0.gguf
+gemma-4-E2B-it-qat-Q4_0.gguf|fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634|https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/347eef722ec7f151f37d1ef0b5c7c77d8de4efcb/gemma-4-E2B_q4_0-it.gguf
+mmproj-gemma-4-E2B-it.gguf|021059cce659fe7f9170d5599761d7bbaf644b798dab9503aca30dc43e6beb14|https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B-it-mmproj.gguf
+mtp-gemma-4-E2B-it-Q4_0.gguf|718d3a44057924d5840c65a0aeedf7929366adeeda92a2006955ccabaf645ef4|https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/64ef033dc9f85a88f88e70cceb0a7457366bea64/mtp-gemma-4-E2B-it-Q4_0.gguf
 "
 
 log() {
     echo "[fetch-models] $*" >&2
 }
 
-remote_size() {
-    # HuggingFace serves LFS objects through a redirect; the size that matters
-    # is the content-length of the final hop, so keep the last one seen.
-    curl -fsIL --retry 3 --retry-delay 2 "$1" 2>/dev/null |
-        tr -d '\r' |
-        awk -F': ' 'tolower($1) == "content-length" { size = $2 } END { print size }'
+matches() {
+    [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]
+}
+
+# Hashing gigabytes at every start would cost more than the request it spares, so
+# a file that passed is remembered, with its size: one cut short since fails. A
+# full disk takes no record, which must not block the start.
+remember() {
+    stat -c "$2 %s" "$1" >"$1.checked" ||
+        log "could not record that $1 was checked; the next start hashes it again"
+}
+
+is_remembered() {
+    [ -f "$1" ] && [ "$(cat "$1.checked" 2>/dev/null)" = "$(stat -c "$2 %s" "$1")" ]
 }
 
 fetch() {
-    local dest="$MODELS_DIR/$1"
-    local url="$2"
-    local expected actual
+    local dest="$MODELS_DIR/$1" sha256="$2" url="$3" failed=0 status="" other="" room="" resumed=""
+    # Named after its checksum, so that a partial of another revision is never
+    # resumed into this one.
+    local part="$dest.$sha256.part"
+    # Gigabytes that the download below may need.
+    for other in "$dest".*.part; do
+        [ "$other" = "$part" ] || rm -f "$other"
+    done
 
-    expected="$(remote_size "$url" || true)"
-
-    if [ -f "$dest" ]; then
-        actual="$(stat -c '%s' "$dest")"
-        if [ -z "$expected" ]; then
-            log "$1 present, remote size unknown (offline?) - keeping it"
-            return 0
-        fi
-        if [ "$actual" = "$expected" ]; then
-            log "$1 up to date ($actual bytes)"
-            return 0
-        fi
-        log "$1 size mismatch (local $actual, remote $expected) - refetching"
-        # The .part goes with it: the remote object changed, so any leftover
-        # partial belongs to the previous revision and --continue-at - would
-        # splice the two together. The byte-count check after the download
-        # cannot catch that — a spliced file still totals $expected bytes.
-        rm -f "$dest" "$dest.part" "$dest.part.size"
-    elif [ -z "$expected" ]; then
-        log "ERROR: $1 is missing and $url is unreachable"
-        return 1
+    ! is_remembered "$dest" "$sha256" || return 0
+    # -s: a power cut or a full disk can leave the record empty.
+    if [ -f "$dest" ] && [ ! -s "$dest.checked" ] && matches "$dest" "$sha256"; then
+        remember "$dest" "$sha256"
+        return 0
     fi
 
-    # A partial is only resumable against the very remote object it was cut
-    # from. The sidecar records the remote size the download started against;
-    # a mismatch (upstream pushed a new revision) or a partial already at
-    # least as large as the object means stale, and resuming would splice two
-    # revisions into a file whose byte count still passes the check below.
-    if [ -f "$dest.part" ]; then
-        actual="$(stat -c '%s' "$dest.part")"
-        recorded="$(cat "$dest.part.size" 2>/dev/null || true)"
-        if [ "$recorded" != "$expected" ] || [ "$actual" -ge "$expected" ]; then
-            log "$1 partial is stale (local $actual bytes, started against ${recorded:-unknown}, remote now $expected) - discarding it"
-            rm -f "$dest.part" "$dest.part.size"
-        fi
-    fi
-    printf '%s' "$expected" > "$dest.part.size"
-
-    log "Downloading $1 ($expected bytes)"
+    log "Downloading $1"
+    [ ! -s "$part" ] || resumed=1
+    # The databases are on the same disk: curl starts nothing that would leave them
+    # less than 1 GB. It reads 0 as no limit.
+    room="$(($(stat -f -c '%a * %S' "$MODELS_DIR") - 1000000000))"
+    [ "$room" -gt 0 ] || room=1
     # No progress meter: this runs from systemd, where it would be thousands of
     # journald lines. The two log lines around it are the progress report.
-    curl -fL --retry 3 --retry-delay 2 --no-progress-meter --continue-at - -o "$dest.part" "$url"
+    status="$(curl -fL --retry 3 --retry-delay 2 --no-progress-meter --continue-at - \
+        --max-filesize "$room" -w '%{http_code}' -o "$part" "$url")" || failed=$?
+    # The partial has no byte left to ask for, an error or not by curl's version: its
+    # checksum tells.
+    [ "$status" != 416 ] || failed=0
 
-    actual="$(stat -c '%s' "$dest.part")"
-    if [ "$actual" != "$expected" ]; then
-        log "ERROR: $1 downloaded $actual bytes, expected $expected"
-        rm -f "$dest.part" "$dest.part.size"
-        return 1
+    if [ "$failed" -eq 0 ] && matches "$part" "$sha256"; then
+        # A crash here must not leave the new file under the old one's record.
+        rm -f "$dest.checked"
+        mv "$part" "$dest"
+        remember "$dest" "$sha256"
+        log "$1 ready"
+        return 0
     fi
 
-    mv "$dest.part" "$dest"
-    rm -f "$dest.part.size"
-    log "$1 ready"
+    case "$failed" in
+        0)
+            log "ERROR: $1 does not have the checksum it is pinned to"
+            rm -f "$part"
+            if [ -n "$resumed" ]; then
+                # Once: there is no partial left to resume.
+                log "Starting over, without the partial download"
+                fetch "$@"
+                return
+            fi
+            ;;
+        # Larger than that room, or the disk filled up meanwhile.
+        63 | 23)
+            log "ERROR: $1 does not fit on the disk, 1 GB of which is left to the other services"
+            rm -f "$part"
+            ;;
+    esac
+    # Even a damaged one: this hook blocks the whole start, for a file that stops
+    # llama-cpp alone.
+    if [ -f "$dest" ]; then
+        printf '%s ' "$1"
+        return 0
+    fi
+    log "ERROR: $1 is missing and could not be downloaded"
+    return 1
 }
 
 main() {
     mkdir -p "$MODELS_DIR"
 
-    while IFS='|' read -r name url; do
+    while IFS='|' read -r name sha256 url; do
         [ -n "$name" ] || continue
-        fetch "$name" "$url"
+        fetch "$name" "$sha256" "$url"
     done <<EOF
 $DOWNLOADS
 EOF
