@@ -292,7 +292,7 @@ Login messages carry the username, the client IP (`remote_ip`), the auth method,
 
 ## Dockhand container events
 
-`scripts/dockhand-oidc-bootstrap.sh` creates an Apprise channel, **Dockhand ntfy**, on the local Docker environment, publishing to `monitoring` as the `dockhand` ntfy user. It carries one event type, `container_oom`, which Uptime Kuma cannot see. `container_unhealthy` is left off: it would push per container on the first failed probe, outside Kuma's retries and grouping; Kuma itself is covered by [the watchdog](#who-watches-uptime-kuma).
+`scripts/dockhand-oidc-bootstrap.py` creates an Apprise channel, **Dockhand ntfy**, on the local Docker environment, publishing to `monitoring` as the `dockhand` ntfy user. It carries one event type, `container_oom`, which Uptime Kuma cannot see. `container_unhealthy` is left off: it would push per container on the first failed probe, outside Kuma's retries and grouping; Kuma itself is covered by [the watchdog](#who-watches-uptime-kuma).
 
 Dockhand's daily image-update check skips the images built from a `config/*/Dockerfile` (`:local`), through a `dockhand.update=false` label, since no registry holds them; `tests/compose-invariants.py` fails a built service that lacks it.
 

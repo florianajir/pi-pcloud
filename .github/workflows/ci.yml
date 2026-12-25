@@ -568,7 +568,8 @@ jobs:
       # Their hooks skip what needs an account until someone has signed in to
       # Open WebUI, and registered with Kavita. Homepage has to read its key files
       # while they are empty, for the check below to show that it reads them again.
-      - name: Give Open WebUI and Kavita their first account, and open Homepage
+      # Dockhand's binds its ntfy channel to the environments an operator has added.
+      - name: Give Open WebUI and Kavita their first account, Dockhand an environment, and open Homepage
         if: matrix.group != 'assistant'
         timeout-minutes: 3
         run: python3 tests/first-accounts.py create

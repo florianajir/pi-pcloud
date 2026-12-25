@@ -476,10 +476,10 @@ ok "  and keeps no backup of the old credentials" "$(backups)" 0
 contains "  then says so" "$out" "ntfy: rotated and verified"
 
 printf 'NTFY_BACKREST_PASSWORD=old\n' >"$ROT/config/ntfy/ntfy.env"
-run env FAIL_POST_START="dockhand-oidc-bootstrap.sh prowlarr-bootstrap.sh" \
+run env FAIL_POST_START="dockhand-oidc-bootstrap.py prowlarr-bootstrap.sh" \
     sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 unfinished "an ntfy rotation whose publisher hooks fail" \
-    "failed post-start hooks: dockhand-oidc-bootstrap.sh prowlarr-bootstrap.sh"
+    "failed post-start hooks: dockhand-oidc-bootstrap.py prowlarr-bootstrap.sh"
 contains "  which stays in ntfy.env" "$(cat "$ROT/config/ntfy/ntfy.env")" "NTFY_BACKREST_PASSWORD=new"
 # Against the real run-hooks.sh, which --dry-run keeps from running any hook.
 repair="$(printf '%s\n' "$out" | sed -n 's/^ *run: sudo //p')"
@@ -669,6 +669,29 @@ contains "  after going through the others" "$out" "… Skipped Dockhand"
 run env COMPOSE_PROFILES= FAIL_UPSERT=1 STUB_RUNNING="pi-lldap pi-postgres pi-beszel" \
     sh "$ROT/scripts/rotate-password.sh" --yes
 ok "  or when Beszel refuses the new password" "$rc" 1
+
+# It reads PASSWORD itself, which has to be the new one by then.
+cat >"$ROT/scripts/dockhand-oidc-bootstrap.py" <<'STUB'
+import os, pathlib, sys
+settings = pathlib.Path(__file__).parent.parent / ".env"
+if sys.argv[1:] != ["rotate-password"] or "PASSWORD=old" in settings.read_text().split() or "FAIL_DOCKHAND" in os.environ:
+    sys.exit(1)
+print(os.environ["STUB_ACCOUNT"])
+STUB
+rotate_with_dockhand() {
+    printf 'ADMIN_USER=admin\nPASSWORD=old\nEMAIL=ops@example.test\n' >"$ROT/.env"
+    run env COMPOSE_PROFILES=dockhand STUB_RUNNING="pi-lldap pi-postgres pi-dockhand" "$@" \
+        sh "$ROT/scripts/rotate-password.sh" --yes
+}
+rotate_with_dockhand STUB_ACCOUNT=admin
+ok "a password rotation with Dockhand running succeeds" "$rc" 0
+contains "  naming the account that has the new password" "$out" "✔ Rotated Dockhand password for local user 'admin'"
+rotate_with_dockhand STUB_ACCOUNT=
+ok "  or with no password to rotate there" "$rc" 0
+contains "  which it does not call rotated" "$out" "… Skipped Dockhand (no account there has a password)"
+rotate_with_dockhand FAIL_DOCKHAND=1
+ok "  and fails when Dockhand keeps the old password" "$rc" 1
+contains "  saying so" "$out" "✘ FAILED to rotate Dockhand's local administrator"
 
 run env STUB_RUNNING="pi-lldap pi-authelia" sh "$ROT/scripts/rotate-password.sh" --yes --skip-postgres
 ok "an SSO password rotation succeeds" "$rc" 0

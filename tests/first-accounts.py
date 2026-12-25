@@ -3,13 +3,14 @@
 signed in to Open WebUI, and registered with Kavita, their hooks skip most of
 their work.
 
-Usage: first-accounts.py create   before the hooks: those two accounts, and a
-                                  first look at Homepage, whose key files are
-                                  still empty
+Usage: first-accounts.py create   before the hooks: those two accounts, an
+                                  environment in Dockhand, and a first look at
+                                  Homepage, whose key files are still empty
        first-accounts.py check    after them: what they then set up, and that
-                                  Authelia signs people in to both services and
-                                  to Homepage, asks LLDAP's admin for a second
-                                  factor, and refuses Beszel to who is no admin
+                                  Authelia signs people in to these services,
+                                  asks LLDAP's admin for a second factor, which
+                                  opens Dockhand, and refuses Beszel and
+                                  Dockhand to who is no admin
        first-accounts.py check-nextcloud   after them too: which LLDAP groups
                                   Nextcloud follows. Apart, since a pull request
                                   boots it without the services above
@@ -18,11 +19,15 @@ Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
 """
 
+import base64
+import hmac
 import json
 import re
 import socket
 import ssl
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from html.parser import HTMLParser
@@ -36,6 +41,7 @@ HOST_NAME = pilib.get_env_value("HOST_NAME")
 EMAIL, PASSWORD = pilib.get_env_value("EMAIL"), pilib.get_env_value("PASSWORD")
 AUTHELIA = f"https://auth.{HOST_NAME}"
 BESZEL = f"https://beszel.{HOST_NAME}"
+DOCKHAND = f"https://dockhand.{HOST_NAME}"
 HOMEPAGE = f"https://homepage.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
 LLDAP = f"https://lldap.{HOST_NAME}"
@@ -47,6 +53,13 @@ TIMEOUT_S = 60
 
 def query_of(url):
     return dict(parse_qsl(urlsplit(url).query))
+
+
+def totp(key):
+    """What an authenticator app shows for <key>, with the settings Authelia defaults to."""
+    digest = hmac.digest(base64.b32decode(key + "=" * (-len(key) % 8)), (int(time.time()) // 30).to_bytes(8), "sha1")
+    offset = digest[-1] & 15
+    return f"{(int.from_bytes(digest[offset : offset + 4]) & 0x7FFFFFFF) % 10**6:06}"
 
 
 class HiddenForm(HTMLParser):
@@ -103,6 +116,13 @@ class Browser:
     def first_factor(self, **flow):
         return self.json(f"{AUTHELIA}/api/firstfactor", {"username": self.username, "password": PASSWORD, **flow})
 
+    def second_factor(self, **flow):
+        """With a key it gives the account, which Authelia knows by its name and not by its email."""
+        command = ("authelia", "storage", "user", "totp", "generate", self.username, "--force")
+        made = docker("exec", "pi-authelia", *command, "--config", "/config/configuration.yml").stdout
+        key = re.search(r"[?&]secret=([A-Z2-7]+)", made)[1]
+        return self.json(f"{AUTHELIA}/api/secondfactor/totp", {"token": totp(key), **flow})
+
     def sign_in(self, login_url):
         refusal = self.try_to_sign_in(login_url)
         if refusal:
@@ -112,10 +132,14 @@ class Browser:
         """From a service's sign-in link, through Authelia's portal, back to the
         service: the address that carried a refusal, if any."""
         url, _ = self.open(login_url)
-        flow = query_of(url)
-        if not url.startswith(AUTHELIA) or "flow_id" not in flow:
+        asked = query_of(url)
+        if not url.startswith(AUTHELIA) or "flow_id" not in asked:
             sys.exit(f"{SUITE}: {login_url} led to {url}, not to Authelia's portal")
-        answer = self.first_factor(flow=flow["flow"], flowID=flow["flow_id"])
+        flow = {"flow": asked["flow"], "flowID": asked["flow_id"]}
+        answer = self.first_factor(**flow)
+        # Nowhere to go yet: the client's policy wants a second factor.
+        if "data" not in answer:
+            answer = self.second_factor(**flow)
         url, page = self.open(answer["data"]["redirect"])
 
         # Whatever the client's consent_mode, for one that asks for offline_access.
@@ -178,6 +202,8 @@ def create():
     # Not the LLDAP admin's address: signing in then has an account to provision.
     owner = {"username": "owner", "email": "owner@example.com", "password": PASSWORD}
     Browser().json(f"{KAVITA}/api/Account/register", owner)
+    # Without a session, which Dockhand asks for once its hook has run.
+    Browser().json(f"{DOCKHAND}/api/environments", {"name": "local", "connectionType": "socket"})
     # So that Homepage has read the key files before the hooks fill them, which
     # do not restart it. 401 is Headscale's: Homepage found the tile and asked.
     seen = headscale_tile(sign_in_to_homepage())
@@ -326,13 +352,43 @@ def create_account(name):
     )  # fmt: skip
 
 
-def check_beszel():
+def dockhand_login_url(browser):
+    [provider] = browser.json(f"{DOCKHAND}/api/auth/providers")["providers"]
+    return DOCKHAND + provider["initiateUrl"]
+
+
+def check_admins_only():
     create_account("outsider")
-    browser = Browser("outsider")
-    [provider] = browser.json(f"{BESZEL}/api/collections/users/auth-methods")["oauth2"]["providers"]
-    refusal = browser.try_to_sign_in(provider["authURL"] + quote(f"{BESZEL}/api/oauth2-redirect", safe=""))
-    denied = query_of(refusal).get("error") == "access_denied"
-    check(denied, f"Authelia refuses Beszel to an account outside `admin`: {refusal or 'let in'}")
+    [beszel] = Browser().json(f"{BESZEL}/api/collections/users/auth-methods")["oauth2"]["providers"]
+    login_urls = {
+        "Beszel": beszel["authURL"] + quote(f"{BESZEL}/api/oauth2-redirect", safe=""),
+        "Dockhand": dockhand_login_url(Browser()),
+    }
+    for service, login_url in login_urls.items():
+        refusal = Browser("outsider").try_to_sign_in(login_url)
+        denied = query_of(refusal).get("error") == "access_denied"
+        check(denied, f"Authelia refuses {service} to an account outside `admin`: {refusal or 'let in'}")
+
+
+def check_dockhand():
+    browser = Browser(pilib.LLDAP_ADMIN)
+    seen = browser.json(f"{DOCKHAND}/api/auth/session")
+    check(seen == {"authenticated": False, "authEnabled": True}, f"Dockhand asks for a sign-in: {seen}")
+    browser.sign_in(dockhand_login_url(browser))
+    account = browser.json(f"{DOCKHAND}/api/auth/session")["user"]
+    admin = pilib.get_env_value("ADMIN_USER")
+    seen = (account["username"], account["isAdmin"])
+    check(seen == (admin, True), f"and signs an admin in: {seen}")
+    [environment] = browser.json(f"{DOCKHAND}/api/environments")
+    [channel] = browser.json(f"{DOCKHAND}/api/environments/{environment['id']}/notifications")
+    seen = channel["eventTypes"]
+    check(seen == ["container_oom"], f"Dockhand's environment tells ntfy of OOM kills alone: {seen}")
+
+    # What `make rotate-password-full` runs. Last: it ends the session above.
+    hook = [sys.executable, str(ROOT / "scripts/dockhand-oidc-bootstrap.py"), "rotate-password"]
+    rotation = subprocess.run(hook, capture_output=True, text=True)
+    seen = (rotation.returncode, rotation.stdout.strip())
+    check(seen == (0, admin), f"Dockhand's local administrator takes a new password: {seen} {rotation.stderr}")
 
 
 def check_homepage():
@@ -353,7 +409,7 @@ def check_nextcloud():
 def main():
     commands = {
         "create": (create,),
-        "check": (check_open_webui, check_kavita, check_lldap, check_beszel, check_homepage),
+        "check": (check_open_webui, check_kavita, check_lldap, check_admins_only, check_dockhand, check_homepage),
         "check-nextcloud": (check_nextcloud,),
     }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
