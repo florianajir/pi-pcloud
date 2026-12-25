@@ -18,12 +18,12 @@
 #     to the already-provisioned admin user. The only way to change it is the LDAP
 #     password-modify extended operation (ldappasswd), authenticated with the
 #     OLD password.
-#   - Nextcloud's DB password lives in config.php, written once at install.
-#     You MUST update it via `occ config:system:set dbpassword` while the OLD
-#     Postgres role password is still valid (i.e. BEFORE rotating the
-#     `nextcloud` role), or Nextcloud loses its DB connection in the gap.
-#   - .env's PASSWORD feeds Postgres connection strings for
-#     immich-server, open-webui, and backrest, AND local-login
+#   - Nextcloud opens a database connection per request, with the password its
+#     container was created with. Its admin password is reset through occ, so
+#     BEFORE its Postgres role is rotated, and its container is recreated right
+#     after the role: it answers 500 in between.
+#   - .env's PASSWORD feeds the Postgres connections of backrest and of every
+#     service whose role has no password of its own, AND local-login
 #     fallbacks for pihole/homepage. Writing a new PASSWORD into .env
 #     without also rotating the Postgres roles those services hold poisons .env
 #     for a FUTURE, unrelated container recreate (a reboot, `make restart`, an
@@ -98,8 +98,8 @@ confirm() {
         echo "⚠️  This will rotate PASSWORD everywhere it's persisted:"
         echo "   Postgres roles (immich, nextcloud, open-webui,"
         echo "   freshrss, forgejo), the LLDAP admin account (LDAP password-modify, not env),"
-        echo "   Authelia's ldap_password secret, Nextcloud (DB + admin"
-        echo "   login), Pi-hole, Beszel, ntfy, Audiobookshelf, Navidrome, Trilium,"
+        echo "   Authelia's ldap_password secret, Nextcloud's admin login,"
+        echo "   Pi-hole, Beszel, ntfy, Audiobookshelf, Navidrome, Trilium,"
         echo "   Dockhand,"
         echo "   and recreates the containers that bake it into their environment."
     fi
@@ -150,8 +150,8 @@ backup_secret_file() {
 # --- Postgres: generic role rotation + live auth verification ---
 # ALTER ROLE takes effect immediately and leaves established connections alone;
 # the only risk is a client still holding the OLD password failing its NEXT
-# connection. Verification is a real auth check rather than "ALTER ROLE returned
-# OK", because callers gate their dependent step on this return code.
+# connection. So the return code callers gate their recreate on is ALTER ROLE's:
+# past it, the old password is dead, and a failed login check is only reported.
 
 rotate_postgres_role() {
     local role="$1"
@@ -179,7 +179,7 @@ rotate_postgres_role() {
     fi
 
     note "✘ Rotated postgres role '$role' but verification connect FAILED - check manually"
-    return 1
+    return 0
 }
 
 # The per-role *_ROLE_OK flags let main() gate each dependent step on whether THAT
@@ -188,16 +188,17 @@ rotate_postgres_role() {
 rotate_postgres_roles() {
     if ! container_is_running "pi-postgres"; then
         note "✘ FAILED to rotate the postgres roles (pi-postgres not running)"
-        IMMICH_ROLE_OK=0; OPEN_WEBUI_ROLE_OK=0
+        IMMICH_ROLE_OK=0; OPEN_WEBUI_ROLE_OK=0; NEXTCLOUD_ROLE_OK=0
         FRESHRSS_ROLE_OK=0; FORGEJO_ROLE_OK=0
         return 0
     fi
     rotate_postgres_role immich immich          && IMMICH_ROLE_OK=1     || IMMICH_ROLE_OK=0
     rotate_postgres_role open-webui open-webui  && OPEN_WEBUI_ROLE_OK=1 || OPEN_WEBUI_ROLE_OK=0
     rotate_postgres_role forgejo forgejo        && FORGEJO_ROLE_OK=1     || FORGEJO_ROLE_OK=0
-    # nextcloud is rotated in rotate_nextcloud_db_password() and freshrss in
-    # rotate_freshrss(), each after its own config.php is updated - see the
-    # ordering notes there.
+    # Last, because main() recreates nextcloud first - see the file header.
+    rotate_postgres_role nextcloud nextcloud    && NEXTCLOUD_ROLE_OK=1  || NEXTCLOUD_ROLE_OK=0
+    # freshrss is rotated in rotate_freshrss(), after its own config.php is
+    # updated - see the ordering notes there.
 }
 
 # --- LLDAP: the actual admin login password (LDAP password-modify, not env) ---
@@ -295,40 +296,7 @@ rotate_authelia_ldap_secret() {
     fi
 }
 
-# --- Nextcloud: config.php dbpassword + real admin account ---
-# occ needs the OLD role password still valid to boot and write the new one into
-# config.php, so config.php goes first and the ALTER ROLE follows. Nextcloud
-# cannot reach its DB in the gap between the two, which self-heals immediately.
-
-rotate_nextcloud_db_password() {
-    NEXTCLOUD_ROLE_OK=0
-
-    if is_stopped nextcloud "Nextcloud dbpassword"; then return 0; fi
-
-    # Handed over on stdin, not on `--value=`, where it would sit in the process
-    # table for the life of the exec. config:import merges: every config.php key
-    # not named in the payload is left untouched.
-    if NEW_DB_PASSWORD="$NEW_PASSWORD" jq -nc '{system: {dbpassword: $ENV.NEW_DB_PASSWORD}}' \
-        | docker exec -i pi-nextcloud php occ config:import >/dev/null 2>&1; then
-        note "✔ Updated Nextcloud config.php dbpassword"
-    else
-        note "✘ FAILED to update Nextcloud config.php dbpassword - NOT rotating postgres role 'nextcloud', or Nextcloud would be locked out of its DB"
-        return 1
-    fi
-
-    if rotate_postgres_role nextcloud nextcloud; then
-        NEXTCLOUD_ROLE_OK=1
-    else
-        return 1
-    fi
-
-    if docker exec pi-nextcloud php occ status >/dev/null 2>&1; then
-        note "✔ Verified Nextcloud can still reach its DB"
-    else
-        note "✘ Nextcloud DB connectivity check FAILED after dbpassword rotation - check manually"
-        NEXTCLOUD_ROLE_OK=0
-    fi
-}
+# --- Nextcloud: the admin account's password lives in its own database ---
 
 rotate_nextcloud_admin_password() {
     local username
@@ -349,13 +317,13 @@ rotate_nextcloud_admin_password() {
 }
 
 # --- FreshRSS: data/config.php dbpassword + the admin account's API password ---
-# Same shape as Nextcloud, and for the same reason: FreshRSS keeps its database
-# password in data/config.php, written once at install, so rotating the role
-# alone would lock it out for good. reconfigure.php rewrites that file, and
-# update-user.php resets the password the Google Reader API checks (the web UI
-# has none - it trusts REMOTE_USER from mod_auth_openidc). update-user.php needs
-# the database, so it runs while the OLD role password is still valid; the gap
-# between config.php and the ALTER ROLE self-heals on the next request.
+# FreshRSS keeps its database password in data/config.php, written once at
+# install, and reads no other: rotating the role alone would lock it out for
+# good. reconfigure.php rewrites that file, and update-user.php resets the
+# password the Google Reader API checks (the web UI has none - it trusts
+# REMOTE_USER from mod_auth_openidc). update-user.php needs the database, so it
+# runs while the OLD role password is still valid; the gap between config.php
+# and the ALTER ROLE self-heals on the next request.
 #
 # The new password reaches both through `docker exec -e` by name. Spelled out on
 # the exec's own argv it would sit in the *host* process table; this way only the
@@ -642,8 +610,7 @@ main() {
     if [ "$SKIP_POSTGRES" = "1" ]; then
         log "=== --skip-postgres set: stopping here ==="
     else
-        log "=== Nextcloud (pre-rotation: needs the OLD password still valid) ==="
-        rotate_nextcloud_db_password
+        log "=== Nextcloud admin account (needs the OLD role password still valid) ==="
         rotate_nextcloud_admin_password
 
         log "=== FreshRSS (data/config.php + API password, then its role) ==="
@@ -656,12 +623,12 @@ main() {
         # Gated per role: a container whose role failed to rotate is left running
         # on its current, still-consistent env rather than recreated into a crash
         # loop against a password Postgres does not have.
+        if [ "$NEXTCLOUD_ROLE_OK" = "1" ]; then recreate nextcloud; else note "… Skipped recreating nextcloud - its Postgres role didn't rotate"; fi
         # Ungated: lldap's role keeps its own password, and only its
         # LLDAP_LDAP_USER_PASS, which a restart never applies, follows PASSWORD.
         recreate lldap
         if [ "$OPEN_WEBUI_ROLE_OK" = "1" ]; then recreate open-webui; else note "… Skipped recreating open-webui - its Postgres role didn't rotate"; fi
         if [ "$IMMICH_ROLE_OK" = "1" ]; then recreate immich-server pi-immich; else note "… Skipped recreating immich-server - its Postgres role didn't rotate"; fi
-        if [ "$NEXTCLOUD_ROLE_OK" = "1" ]; then recreate nextcloud; else note "… Skipped recreating nextcloud - its Postgres role/dbpassword didn't rotate cleanly"; fi
         # FORGEJO__database__PASSWD is in its environment, so the
         # recreate is what applies the new role password. Its OIDC client secret
         # is independent of PASSWORD and untouched here - see

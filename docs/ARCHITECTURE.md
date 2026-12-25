@@ -238,6 +238,8 @@ Lidarr fetches albums, Navidrome plays them, Trackhop and yubal bring in playlis
 
 `config/nextcloud/custom.config.php` is bind-mounted into Nextcloud's config directory, which stops the image from seeding its own `*.config.php` files there (Redis with its password, the `custom_apps` path, SMTP). The pre-installation hook `config/nextcloud/hooks/pre-installation/10-seed-config.sh` copies the missing ones on a fresh install.
 
+The database password comes from the `NC_dbpassword` variable, which wins over the `dbpassword` that `config.php` keeps from the installation. Nextcloud never writes the variable back, so after a [rotation](CONFIGURATION.md#changing-passwords) the file holds an old password that nothing uses.
+
 ### Google Drive folders into Paperless
 
 `config/n8n/google-drive-to-paperless.json` is an n8n workflow that imports the files dropped in chosen Google Drive folders into Paperless-ngx. It is a template, imported once and then edited in n8n, and needs `paperless`, `n8n` and `n8n-runners`.

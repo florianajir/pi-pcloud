@@ -125,7 +125,7 @@ In order: each check exercises a different failure, and the first two gate the r
 | 3 | **Authelia + LLDAP login** | Sign in at `https://auth.<HOST_NAME>` | Their data did not restore; everything else is behind this |
 | 4 | **Immich upload** | Upload a photo, then check its thumbnail and that search finds it | Write path and the vchord index: a broken `clip_index` shows as empty search results, not as an error |
 | 5 | **Vaultwarden** | Unlock the vault and open an entry | Its migrations did not run cleanly against restored data |
-| 6 | **Nextcloud** | `docker exec -u www-data pi-nextcloud php occ status`, then `docker exec -u www-data pi-nextcloud php occ db:add-missing-indices` | Expect `installed: true` and no index added; a `dbpassword` mismatch shows here first |
+| 6 | **Nextcloud** | `docker exec -u www-data pi-nextcloud php occ status`, then `docker exec -u www-data pi-nextcloud php occ db:add-missing-indices` | Expect `installed: true` and no index added; a role password other than `NC_dbpassword` shows here first |
 | 7 | **Open WebUI** | Open a past conversation, not just the login page | It reads an empty database instead of the restored history |
 | 8 | Backups | Run the Backrest plan by hand; every `db-backup.sh` hook must succeed | Backrest still has the old client: step 5 did not rebuild it |
 | 9 | Row counts | Already compared by the script; `--keep-dumps` keeps `counts.before` and `counts.after` for a second look | — |
