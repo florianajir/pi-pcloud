@@ -6,7 +6,9 @@ router is also the one website of its internet, and the devices of two people.
 The policy comes from headscale-pre-start.sh, then from
 headscale-policy-bootstrap.py for groups that change, LLDAP's answer stubbed.
 Traefik is there because Tailscale's client insists on HTTPS. Touches nothing of
-the running stack, on networks with no way out. Run with `make headscale-check`.
+the running stack, on networks with no way out. Without the modules of
+config/modules-load.d/ on the host, the Pi's stand-in masquerades nothing: the
+LAN and the website do not answer. Run with `make headscale-check`.
 """
 
 import json

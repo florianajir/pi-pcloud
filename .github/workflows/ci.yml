@@ -472,18 +472,18 @@ jobs:
         timeout-minutes: 5
         run: python3 tests/gluetun-contract.py
 
+      # As install-system.sh does on a real host, and from the same list.
+      - name: Load the iptables modules Tailscale needs
+        run: |
+          set -euo pipefail
+          grep -v '^#' config/modules-load.d/pi-pcloud.conf | xargs sudo modprobe -a
+
       # The boot below has one device on the VPN and nobody outside the household.
       # On every run too: Dependabot bumps Headscale and Tailscale.
       - name: Check who reaches what on the VPN
         if: matrix.group != 'assistant'
         timeout-minutes: 5
         run: python3 tests/headscale-contract.py
-
-      # As install-system.sh does on a real host, and from the same list.
-      - name: Load the iptables modules Tailscale needs
-        run: |
-          set -euo pipefail
-          grep -v '^#' config/modules-load.d/pi-pcloud.conf | xargs sudo modprobe -a
 
       - name: Start the stack
         env:

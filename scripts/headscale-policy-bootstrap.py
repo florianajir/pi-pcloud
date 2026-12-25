@@ -7,8 +7,8 @@ place and reloads. A policy Headscale refuses never replaces the current one: a
 reload would ignore it, but the next start would stop on it.
 
 After lldap-bootstrap.py, which creates the groups, and headscale-init.sh, whose
-own account is in the policy. headscale-pre-start.sh writes the first policy,
-with nobody in the groups. Idempotent.
+own account is in the policy. Before Headscale starts, headscale-pre-start.sh
+renders the same template with the members of the last run. Idempotent.
 """
 
 import json
@@ -38,7 +38,7 @@ POLICY_FILE = PROJECT_DIR / "config/headscale/policy.hujson"
 POLICY_TEMPLATE = PROJECT_DIR / "config/headscale/policy.hujson.template"
 READ_GROUPS = "{ groups { displayName users { id } } }"
 # The household in a rendered policy, as names() wrote it.
-HOUSEHOLD_LINE = re.compile(r'"group:household": \["stack@", (.*)\]')
+HOUSEHOLD_LINE = re.compile(r'"group:household": \[(.*)\]')
 
 
 def lldap_groups() -> dict[str, list[str]]:
@@ -89,17 +89,21 @@ def main() -> None:
         policy = render(lldap_groups(), current)
     except CurlError as exc:
         die(f"LLDAP did not give its groups ({exc}); the VPN keeps its current policy")
-    if policy == current:
-        log_debug("The VPN's policy already follows LLDAP's groups")
-        return
+    # Even unchanged: two accounts of one name are enough to make a valid policy invalid.
     checked = docker("exec", "-i", CONTAINER, "headscale", "policy", "check", "--file", "/dev/stdin", input=policy)
     if checked.returncode != 0:
         die(f"Headscale refuses the policy made from LLDAP's groups, and keeps its current one: {checked.stderr}")
-    write_file_atomic(POLICY_FILE, policy)
-    fix_ownership(POLICY_FILE)
+    if policy != current:
+        write_file_atomic(POLICY_FILE, policy)
+        fix_ownership(POLICY_FILE)
+    # Even unchanged: the pre-start may have written it under a running Headscale,
+    # or the last reload have failed.
     if docker("kill", "--signal", "HUP", CONTAINER).returncode != 0:
         die("could not reload Headscale; it takes the new policy at its next start")
-    log("Updated the VPN's policy from LLDAP's groups")
+    if policy == current:
+        log_debug("The VPN's policy already follows LLDAP's groups")
+    else:
+        log("Updated the VPN's policy from LLDAP's groups")
 
 
 if __name__ == "__main__":

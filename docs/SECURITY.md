@@ -238,7 +238,7 @@ An account in no group opens nothing that asks Authelia but the hub, which tells
 **Leaving a group does not end what is already open:**
 
 - **An OIDC service** keeps the person signed in: Authelia checks the policy at the sign-in alone, and a refresh token still works afterwards. The service's own session and app passwords live on too, until they are removed there.
-- **On the VPN**, their devices keep their access until the next start, then reach nothing, though they stay registered.
+- **On the VPN**, their devices keep their access until the next start, then reach nothing, though they stay registered. `household` left with LLDAP's `admin` alone is the exception: its last members [keep theirs](TAILSCALE.md#who-reaches-what).
 - **Behind forward-auth**, it takes up to five minutes, the time Authelia keeps a person's groups.
 - **Public links stay public**: Immich and Nextcloud shares, and Stremio add-on addresses.
 

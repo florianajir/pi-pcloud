@@ -22,6 +22,8 @@ The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node
    On a phone, open `https://hub.<HOST_NAME>`: it gives the steps for iPhone or Android, with the address to paste.
 3. Open the URL it prints: it leads to Authelia, then asks to confirm the device.
 
+A device that joins but reaches nothing belongs to someone in no group, or put in one since the last start: [apply the groups](#who-reaches-what).
+
 If the browser flow is not practical, register the node key on the Pi instead:
 
 ```bash
@@ -69,8 +71,8 @@ The DNS settings Headscale pushes: [Networking → DNS on the VPN](NETWORKING.md
 sudo python3 scripts/headscale-policy-bootstrap.py
 ```
 
-- **The VPN does not tell the services apart**, since they share port 443: Authelia does. Someone in an `app-` group therefore also reaches what asks Authelia nothing: SearXNG, which has no sign-in, and the sign-in pages of n8n, Navidrome, ntfy and Trackhop, which have accounts of their own.
-- **When LLDAP does not answer, the policy stays as it is.** So does the household's part of it while `household` has nobody but LLDAP's `admin`: a group emptied by mistake would otherwise lock everyone out. The hook then logs who still has access, and how to end it.
+- **The VPN does not tell the services apart**, since they share port 443: Authelia does. Someone in an `app-` group therefore also reaches every host that has no `authelia` in [Security's table](SECURITY.md#per-service-protection): SearXNG, which has no sign-in, and the sign-in pages of the others.
+- **When LLDAP does not answer, the groups stay as they were.** So does the household's part of it while `household` has nobody but LLDAP's `admin`: a group emptied by mistake would otherwise lock everyone out. The hook then logs who still has access, and how to end it.
 - **A device stays registered after its owner has left every group**, and reaches nothing. Delete it in Headplane.
 
 For someone outside the household, two things change on their device while the VPN is on:
@@ -122,7 +124,7 @@ docker compose exec headscale headscale nodes delete --identifier <node_id>
 make headscale-reset       # wipe ALL nodes, preauth keys and IP allocations, then enrol the Pi again — destructive
 ```
 
-The policy is HuJSON, loaded from `config/headscale/policy.hujson` (`policy.mode: file`) and rendered from `config/headscale/policy.hujson.template`: `scripts/headscale-pre-start.sh` writes the first one, with nobody in its groups, and `scripts/headscale-policy-bootstrap.py` every later one, once Headscale has accepted it. To change it, edit the template, then run `make update`.
+The policy is HuJSON, loaded from `config/headscale/policy.hujson` (`policy.mode: file`) and rendered from `config/headscale/policy.hujson.template`: `scripts/headscale-pre-start.sh` renders it before Headscale starts, with the members it already had, then `scripts/headscale-policy-bootstrap.py` puts in those of LLDAP, once Headscale has accepted the result. To change it, edit the template, then run `make update`.
 
 It names people by username (`alice@`), never by address: Headscale refuses to start on a name or an address two accounts share. That is also why no LLDAP account may be called `stack`. `make headscale-check` connects real clients under this policy and checks [who reaches what](#who-reaches-what), as CI does on every pull request. The policy has no `ssh` rule, so no node accepts a Tailscale SSH session, and Headplane's browser SSH console has nothing to open: reach the Pi with plain SSH. Syntax: the [Headscale docs](https://headscale.net/).
 

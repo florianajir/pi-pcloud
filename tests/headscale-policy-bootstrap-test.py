@@ -57,14 +57,15 @@ def check_groups():
     status, messages, policy, reloaded = run(groups, first_policy())
     check((status, reloaded) == (0, True), f"new members reach Headscale: {messages}")
     seen = members(policy, "household")
-    check(seen == ["stack@", "alice@", "bob@"], f"the household is there, with the stack's own devices: {seen}")
+    check(seen == ["alice@", "bob@"], f"the household is there: {seen}")
     check(members(policy, "apps") == ["guest@", "zoe@"], f"everyone offered a service, once: {members(policy, 'apps')}")
     check(members(policy, "app-chat") == ["guest@"], f"and who may call: {members(policy, 'app-chat')}")
     check("root@" not in policy, "the admin group gives nothing on the VPN")
     check("__" not in policy, "no placeholder is left")
 
-    status, messages, _, reloaded = run(groups, policy)
-    check((status, messages, reloaded) == (0, "", False), f"a second run changes nothing: {messages}")
+    status, messages, again, reloaded = run(groups, policy)
+    check((status, messages, again) == (0, "", policy), f"a second run changes nothing: {messages}")
+    check(reloaded, "  but reloads Headscale, which may have missed the first")
 
 
 def check_lost_household():
@@ -72,14 +73,12 @@ def check_lost_household():
     for left in ([], ["admin"]):
         status, messages, kept, _ = run({"household": left, "app-immich": ["zoe"]}, policy)
         seen = members(kept, "household")
-        check(
-            seen == ["stack@", "admin@", "alice@"], f"a household left with {left} keeps its people on the VPN: {seen}"
-        )
+        check(seen == ["admin@", "alice@"], f"a household left with {left} keeps its people on the VPN: {seen}")
         check(status == 0 and "alice@" in messages, f"  the hook names them: {messages}")
         check(members(kept, "apps") == ["zoe@"], f"  and follows the other groups: {members(kept, 'apps')}")
 
     status, messages, policy, _ = run({"household": ["admin"]}, first_policy())
-    check(members(policy, "household") == ["stack@", "admin@"], f"a new install starts with LLDAP's admin: {messages}")
+    check(members(policy, "household") == ["admin@"], f"a new install starts with LLDAP's admin: {messages}")
     check("WARNING" not in messages, f"  which is nothing to warn about: {messages}")
 
 
@@ -92,6 +91,9 @@ def check_failures():
         (status, policy, reloaded) == (1, current, False), f"so it does when Headscale refuses the new one: {messages}"
     )
     check("unknown name" in messages, f"  which says why: {messages}")
+    _, _, valid, _ = run(groups, current)
+    status, messages, _, reloaded = run(groups, valid, refused=("exec",))
+    check((status, reloaded) == (1, False), f"a current policy become invalid fails the hook too: {messages}")
     status, messages, _, _ = run(groups, current, refused=("kill",))
     check(status == 1, f"a reload that fails fails the hook: {messages}")
 

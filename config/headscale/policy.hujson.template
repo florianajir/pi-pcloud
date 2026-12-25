@@ -3,8 +3,7 @@
   // by username, which an address could not replace: two accounts may share one,
   // and headscale then stops at its next start.
   "groups": {
-    // `stack` owns the devices of `make headscale-register`.
-    "group:household": ["stack@", __HOUSEHOLD__],
+    "group:household": [__HOUSEHOLD__],
     // Every member of an app- group.
     "group:apps": [__APPS__],
     "group:app-chat": [__APP_CHAT__],
@@ -25,12 +24,14 @@
   // Whoever is in no group reaches nothing.
   "grants": [
     {
-      // Each destination by name: with "*", the others would see the household's
-      // devices and the exit node in their app. Headplane's agent opens nothing
-      // itself: a destination, it sees the devices it tells Headplane about.
-      "src": ["group:household", "tag:router"],
+      // `stack` owns the devices of `make headscale-register`. Each destination
+      // by name: with "*", the others would see the household's devices and the
+      // exit node in their app. Headplane's agent opens nothing itself: a
+      // destination, it sees the devices it tells Headplane about.
+      "src": ["group:household", "stack@", "tag:router"],
       "dst": [
-        "group:household", "tag:router", "tag:headplane-agent", "__HOST_LAN_SUBNET__", "autogroup:internet"
+        "group:household", "stack@", "tag:router", "tag:headplane-agent",
+        "__HOST_LAN_SUBNET__", "autogroup:internet"
       ],
       "ip": ["*"]
     },
