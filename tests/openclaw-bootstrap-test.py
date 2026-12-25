@@ -214,6 +214,32 @@ def check_people():
     check(admins == ["alice", "operator"], f"its Control UI admits every administrator all the same: {admins}")
 
 
+def check_render_retried():
+    """Someone leaves the household, and the run that takes it in fails to render the config."""
+    bootstrap = load_script("openclaw-bootstrap.py")
+    users = [{"id": "alice", "email": "", "displayName": "", "groups": [{"displayName": "household"}]}]
+    rendered = []
+
+    def refused():
+        raise SystemExit(1)
+
+    with (
+        tempfile.TemporaryDirectory() as work,
+        mock.patch.multiple(
+            bootstrap,
+            assistant_data_dir=lambda: Path(work),
+            fix_ownership=lambda _path: None,
+            lldap_users=lambda: users,
+            render_config=refused,
+        ),
+    ):
+        status, _ = exit_and_stderr(bootstrap.sync_from_lldap)
+        check(status == 1, "a config that cannot be rendered fails the run")
+        bootstrap.render_config = lambda: rendered.append("config")
+        bootstrap.sync_from_lldap()
+        check(rendered == ["config"], "  and the next run renders it, although the people did not change again")
+
+
 def check_family_room():
     """The room's steps against a Matrix that refuses one of them."""
     people = [{"id": "alice"}, {"id": "newcomer"}]
@@ -404,6 +430,7 @@ def check_room_key_backup():
 def main():
     check_family_calendar()
     check_people()
+    check_render_retried()
     check_family_room()
     check_leaving_the_family_room()
     check_departed_secrets()

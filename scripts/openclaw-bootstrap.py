@@ -428,14 +428,13 @@ def sync_from_lldap():
     admins = admins_from(users)
     people_changed = cache(PEOPLE_FILE, people)
     admins_changed = cache(ADMINS_FILE, admins)
-    if not (people_changed or admins_changed):
-        return False
+    # Even unchanged: a run that failed here left them cached beside the old config.
     render_config()
     if people_changed:
         log(f"The assistant now answers {len(people)} people")
     if admins_changed:
         log(f"The Control UI now admits {len(admins)} admins")
-    return True
+    return people_changed or admins_changed
 
 
 def delete_departed_secrets(people):

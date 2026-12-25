@@ -33,7 +33,7 @@ The public links to those files open again, under their new owner, who has to de
 | Step | How | What it closes | Check |
 |------|-----|----------------|-------|
 | 1. Sign-in | In LLDAP, remove them from every group | New sign-ins, within five minutes. Nothing already open | The hub shows them no service |
-| 2. VPN, assistant | `make people` | Their devices reach nothing. For the household, the assistant and its keys to their accounts | It ends with "LLDAP's groups are applied" |
+| 2. VPN, assistant | `make people` | Their devices reach nothing. For the household, the assistant and its keys to their accounts | It ends with "LLDAP's groups are applied", with no warning that the VPN still opens to them |
 | 3. Nextcloud | `docker exec pi-nextcloud php occ user:disable <THEIR_EMAIL>` | Sessions, app passwords, synced calendars, public links and published calendars, at once | A link they shared answers 404 |
 | 4. Immich | **Administration → Users**, delete the account. If they left shared links, tick **Queue user and assets for immediate deletion** | Sessions, API keys and shared albums, at once | A link they shared no longer opens |
 | 5. Chat | In the room `#admins:chat.<HOST_NAME>`: `!admin users deactivate @<USERNAME>:chat.<HOST_NAME>` | Sessions, and every room, which they leave. Their messages stay | The command answers that the user has been deactivated |
@@ -41,6 +41,7 @@ The public links to those files open again, under their new owner, who has to de
 | 7. Second factor | `docker exec pi-authelia authelia storage user totp delete <USERNAME>`, then `docker exec pi-authelia authelia storage user webauthn delete <USERNAME> --all` | Their authenticator app and security keys, which would serve the next account of that name | The first command fails when they had no authenticator app |
 | 8. Accounts | `docker exec pi-nextcloud php occ user:delete <THEIR_EMAIL>`, then delete the account in LLDAP | Their Nextcloud data, and the session still open on the sign-in page, within five minutes | LLDAP no longer lists them |
 
+- **When only LLDAP's `admin` is left in `household`**, step 2 takes the group for one emptied by mistake: the VPN stays open to its last members, and a warning names them. If they did leave, delete `config/headscale/policy.hujson`, then run `make people` again.
 - **Immich keeps the account seven days before it removes it**, and until then the links it shared stay open. No administrator can list or delete them, hence the immediate deletion, which cannot be undone.
 - **What can be undone.** Until step 8, put the groups back and run `make people`, then `occ user:enable` for Nextcloud and **Restore** for Immich, within the seven days: the sessions, app passwords, API keys and links they had work again. Tuwunel has no command to undo a deactivation.
 - **Someone who leaves the household** has an account in every service they used, not only in these three: go through [the list](SECURITY.md#per-service-protection), and [Vaultwarden's sessions](SECURITY.md#vaultwarden). Two things are left to do for [the assistant](AI.md#when-someone-leaves-the-household). If they knew `PASSWORD`, [rotate it](CONFIGURATION.md#changing-passwords).
