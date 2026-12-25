@@ -8,8 +8,7 @@ view_global_statistics: with it Paperless counts every document while the
 account can open none (src/documents/permissions.py). Through Django's shell,
 as no command creates an account with a permission: a release that renames
 either fails here. The token goes to the file scripts/homepage-pre-start.sh
-creates for both, and manage.py, ten seconds on a Pi, runs only when the stored
-token stops answering.
+creates for both.
 
 config/openclaw/plugins/paperless searches the documents with the token of the
 person who asks, so Paperless's own permissions decide what they see: all of
@@ -21,6 +20,9 @@ as `drf_create_token` does, but in one manage.py start for everyone rather than
 one per person. It never replaces one: an app the person signed in with keeps
 working, and a token they regenerate in Paperless reaches the assistant on the
 next run.
+
+manage.py takes about ten seconds on a Pi, so each stored token is tried first,
+and Django starts only for those that are missing or refused.
 
 An account exists only after its owner's first sign-in, so openclaw-paperless.timer also
 runs this every morning. After openclaw-bootstrap.py, which caches the people,
@@ -110,6 +112,21 @@ def account_tokens(people):
     return tokens
 
 
+def token_is_theirs(person, token):
+    """Whether Paperless takes the token, and for this person's account. It
+    refuses this page to an account nobody has given a permission yet, whose
+    token is then read again through Django."""
+    if not token:
+        return False
+    try:
+        settings = pilib.docker_curl_json(
+            "-H", f"Authorization: Token {token}", "http://paperless:8000/api/ui_settings/"
+        )
+        return settings["user"]["username"] == person["id"]
+    except (pilib.CurlError, KeyError, TypeError):
+        return False
+
+
 def write_token(person, token_file, token):
     if pilib.read_stripped(token_file) == token:
         log_debug(f"{person['agent']}'s Paperless token is in place")
@@ -170,8 +187,12 @@ def main():
         return
     # A timer's run that lands on a start's would otherwise write the same file twice.
     with directory_lock(token_dir):
-        tokens = account_tokens(people)
-        for person in people:
+        waiting = [p for p in people if not token_is_theirs(p, pilib.read_stripped(token_dir / p["agent"]))]
+        if not waiting:
+            log_debug("everyone's Paperless token is in place")
+            return
+        tokens = account_tokens(waiting)
+        for person in waiting:
             token = tokens.get(person["id"])
             if token is None:
                 log_debug(f"{person['agent']} has no Paperless account yet")
