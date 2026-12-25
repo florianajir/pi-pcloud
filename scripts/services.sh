@@ -12,6 +12,8 @@
 #   list               List optional services and whether each is enabled
 #   enable <service>   Add to COMPOSE_PROFILES, start it, run its init hooks
 #   disable <service>  Remove from COMPOSE_PROFILES, stop and remove it
+#   prune              Stop and remove what COMPOSE_PROFILES no longer selects;
+#                      every start ends with it (scripts/stack-up.sh)
 #   config             Interactive picker (scripts/services-picker.py)
 #   pick               Same picker, printing the chosen COMPOSE_PROFILES value
 #                      instead of applying it (used by install.sh)
@@ -210,6 +212,15 @@ sync_assistant_memory() {
     fi
 }
 
+# Their containers only: `rm` without -v keeps every volume.
+# Usage: remove_services <services>
+remove_services() {
+    # shellcheck disable=SC2086 # service names, split on purpose
+    run_compose_quiet stop $1
+    # shellcheck disable=SC2086 # service names, split on purpose
+    run_compose_quiet rm -f $1
+}
+
 # The services whose hooks re-run though they neither start nor stop: the
 # enabled ones whose pi-pcloud.reconfigure-on label names one of $1, the
 # services that do. OpenClaw's pre-start renders maigret's tool only while
@@ -295,10 +306,7 @@ apply_selection() {
 
     if [ -n "$newly_off" ]; then
         echo "🛑 Stopping and removing$newly_off..."
-        # shellcheck disable=SC2086 # service names, split on purpose
-        run_compose_quiet stop $newly_off
-        # shellcheck disable=SC2086 # service names, split on purpose
-        run_compose_quiet rm -f $newly_off
+        remove_services "$newly_off"
     fi
 }
 
@@ -794,6 +802,47 @@ cmd_disable() {
     report_selection "$svc disabled"
 }
 
+# A service taken out of COMPOSE_PROFILES by hand keeps its containers: to
+# compose, a profile that is off makes no orphan. The start that calls this has
+# just run every hook for the new selection; only the removal is left.
+cmd_prune() {
+    present="$(compose_containers '{{.Label "com.docker.compose.service"}}')" ||
+        die "docker did not list the containers; nothing was removed"
+    selected="$(selected_services)" && [ -n "$selected" ] ||
+        die "docker compose did not list the selected services; nothing was removed"
+    # Usually nothing, known without rendering the project again.
+    leftover="$(printf '%s\n' "$present" | grep . | grep -vxF "$selected")" || return 0
+
+    # Read again, for a service enabled while the start ran.
+    new_profiles="$(get_env_value_clean COMPOSE_PROFILES)"
+    new_enabled="$(services_for_profiles "$new_profiles")" ||
+        die "docker compose refuses COMPOSE_PROFILES=$new_profiles; nothing was removed"
+    known="$(known_profiles)"
+    newly_off="$(optional_only_in "$leftover" "$new_enabled")"
+    [ -n "$newly_off" ] || return 0
+
+    # A lost line or a typo would stop services in use. Split as compose does, on
+    # commas alone: to it, "kavita openclaw" is one profile that selects nothing.
+    names="$(printf '%s\n' "$new_profiles" | tr ',' '\n' |
+        sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep .)" || true
+    unknown="$(printf '%s\n' "$names" | grep -vxF "$known" | paste -sd, -)"
+    if [ -z "$names" ] || [ -n "$unknown" ]; then
+        log_warn "COMPOSE_PROFILES is empty or names unknown services${unknown:+ ($unknown)}, so what it leaves out stays:$newly_off (make disable <name> removes one)"
+        return 0
+    fi
+
+    sync_assistant_memory "$newly_off"
+
+    # The renders and the sync took a while: a `make enable` may have run meanwhile.
+    if [ "$(get_env_value_clean COMPOSE_PROFILES)" != "$new_profiles" ]; then
+        log "COMPOSE_PROFILES has just changed; the next start removes what it leaves out"
+        return 0
+    fi
+
+    log "Removing$newly_off: no longer in COMPOSE_PROFILES (the data stays)"
+    remove_services "$newly_off"
+}
+
 # Print the COMPOSE_PROFILES value the user picks, and nothing else, so
 # install.sh can offer the same screen while owning its own .env writing.
 cmd_pick() {
@@ -836,7 +885,7 @@ cmd_config() {
 # --- Main ---
 
 usage() {
-    echo "Usage: services.sh {list|enable <service>|disable <service>|config|pick|names}" >&2
+    echo "Usage: services.sh {list|enable <service>|disable <service>|prune|config|pick|names}" >&2
 }
 
 cmd="${1:-}"
@@ -845,6 +894,7 @@ case "$cmd" in
     list) cmd_list ;;
     enable) cmd_enable "${1:-}" ;;
     disable) cmd_disable "${1:-}" ;;
+    prune) cmd_prune ;;
     config) cmd_config ;;
     pick) cmd_pick ;;
     names) cmd_names ;;

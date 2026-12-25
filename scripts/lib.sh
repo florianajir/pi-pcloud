@@ -146,7 +146,7 @@ confirm_or_abort() {
 # surrounding quotes — what Compose, systemd and run-if-enabled.sh all do to a
 # value, and what get_env_value deliberately does not. Reading a list verbatim
 # and writing it back is how a CR or a quote ends up *mid*-value, where it
-# matches no profile at all while --remove-orphans deletes the containers.
+# matches no profile at all and its service never starts.
 unquote_env_value() {
     local value=""
     value="$(printf '%s' "$1" | tr -d '\r')"
@@ -607,6 +607,17 @@ compose() {
     (cd "$PROJECT_DIR" && docker compose "$@")
 }
 
+# Every container of the project, stopped ones and disabled services' included.
+# Not `compose ps`, which loads the whole project first. The working_dir label
+# spares knowing the project's name; oneoff=False drops `compose run` containers.
+# Usage: compose_containers <docker ps format>
+compose_containers() {
+    docker ps -a \
+        --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
+        --filter label=com.docker.compose.oneoff=False \
+        --format "$1"
+}
+
 # The render as JSON. It holds .env values: pipe it straight into a jq that keeps
 # names and paths. --no-env-resolution, or compose inlines each env_file as well.
 compose_render() {
@@ -646,7 +657,7 @@ resolve_compose_profiles() {
     [ -z "${COMPOSE_PROFILES+x}" ] || return 0
     # Compose, systemd and run-if-enabled.sh all strip quotes and CR;
     # get_env_value reads verbatim. Left in, `"kavita"` would match no
-    # profile while --remove-orphans deleted the optional containers.
+    # profile, and no optional service would start.
     COMPOSE_PROFILES="$(get_env_value_clean COMPOSE_PROFILES)"
     export COMPOSE_PROFILES
 }

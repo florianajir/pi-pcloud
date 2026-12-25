@@ -54,7 +54,12 @@ case "${1:-}" in
 esac
 # A selection compose refuses, for the case that checks it is put back.
 [ "${COMPOSE_PROFILES-}" != refused ] || exit 1
+# Another terminal's `make enable`, once prune has read the line.
+if [ "${1:-}" = --profiles ] && [ -n "${ENABLED_MEANWHILE:-}" ]; then
+    printf 'COMPOSE_PROFILES=%s\n' "$ENABLED_MEANWHILE" >"$ENV_FILE"
+fi
 awk -v mode="${1:-}" -v selection="${COMPOSE_PROFILES-all}" '
+    BEGIN { gsub(/[ \t]*,[ \t]*/, ",", selection) }
     function flush() {
         if (svc == "") return
         if (mode == "--profiles") {
@@ -395,6 +400,78 @@ run_rc openclaw enable parakeet
 contains "enable parakeet with the assistant on re-renders its config" "$out" "openclaw-pre-start.py"
 run_rc openclaw enable piper
 contains "enable piper with the assistant on re-renders its config" "$out" "openclaw-pre-start.py"
+
+# --- prune: what a hand-edited COMPOSE_PROFILES leaves behind -----------------
+#
+# stack-up.sh ends every start on it. The containers are what `docker ps` lists,
+# the start's selection what SELECTED_SERVICES holds, unset for a run by hand.
+
+# prune <selection> <service...> : with a container for each service.
+prune() {
+    _selection="$1"
+    shift
+    RAM_STUB_PS="$(printf '%s\n' "$@")"
+    export RAM_STUB_PS
+    run_rc "$_selection" prune
+    unset RAM_STUB_PS
+}
+
+prune openclaw traefik forgejo kavita openclaw
+ok       "prune succeeds"                      "$rc" 0
+contains "  naming what it removes"            "$out" "Removing forgejo kavita:"
+ok "  the assistant's memory synced first, no hook run again" \
+    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
+    "openclaw-sync.py,docker compose stop forgejo kavita,docker compose rm -f forgejo kavita"
+
+prune kavita forgejo kavita
+ok "a Forgejo the assistant does not use goes without a sync" \
+    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: //p' | paste -sd, -)" \
+    "docker compose stop forgejo,docker compose rm -f forgejo"
+
+prune kapowarr gluetun kapowarr qbittorrent
+contains "a dependency an enabled service still starts stays" "$out" "docker compose stop qbittorrent"
+prune kavita gluetun kavita qbittorrent
+contains "  and goes with the last one"        "$out" "docker compose stop gluetun qbittorrent"
+
+prune "openclaw, kavita" kavita openclaw forgejo
+ok "spaces around a name are no typo" \
+    "$(printf '%s\n' "$out" | sed -n 's/^DRY-RUN: docker compose stop //p')" forgejo
+
+prune kavita traefik kavita "" unknown
+ok       "a container of no known service stays" "$rc:$out" "0:"
+
+# Everything below would stop services people use if it removed anything.
+for selection in "" " " "," "kavitta,openclaw" "openclaw kavita" "openclaw,kavita # a selection"; do
+    prune "$selection" kavita openclaw
+    ok       "COMPOSE_PROFILES=[$selection] is no failure" "$rc" 0
+    contains "  names what stays"              "$out" "what it leaves out stays: kavita"
+    lacks    "  and removes nothing"           "$out" "docker compose"
+done
+
+prune refused kavita
+ok       "a selection compose refuses fails"   "$rc" 1
+lacks    "  removing nothing"                  "$out" "docker compose stop"
+
+run_rc openclaw prune
+ok       "so does a daemon that lists nothing" "$rc" 1
+lacks    "  removing nothing"                  "$out" "docker compose stop"
+
+# `make enable kavita` while a start that did not select it yet still runs.
+export SELECTED_SERVICES="traefik openclaw"
+prune openclaw,kavita kavita openclaw
+ok       "a service enabled during the start stays" "$rc:$out" "0:"
+# Each render costs a start seconds on a Pi: this one would fail.
+prune refused traefik openclaw
+ok       "nothing left over renders nothing"   "$rc:$out" "0:"
+unset SELECTED_SERVICES
+
+# The same while prune itself works, which takes it seconds.
+export ENABLED_MEANWHILE="openclaw,kavita"
+prune openclaw kavita n8n openclaw
+ok       "a line that changes during the removal is no failure" "$rc" 0
+contains "  leaves the rest to the next start" "$out" "the next start removes what it leaves out"
+lacks    "  and removes nothing"               "$out" "docker compose"
+unset ENABLED_MEANWHILE
 
 # --- list ------------------------------------------------------------------
 

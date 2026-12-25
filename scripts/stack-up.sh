@@ -41,15 +41,9 @@ case "$HEALTH_INTERVAL" in '' | *[!0-9]*) HEALTH_INTERVAL=5 ;; esac
 # In lib.sh, because changed-services.sh has to resolve the same selection.
 resolve_compose_profiles
 
-# The services this selection actually runs. `docker ps -a` below lists the
-# containers of *disabled* ones too: compose leaves them behind when a profile
-# stops selecting them - a profile-disabled service is not an orphan, so
-# --remove-orphans does not touch it - and they sit `exited` forever. A service
-# that is off is not a service that is unhealthy.
-#
-# Measured on the first deploy of the health report, 2026-09-15: kapowarr had
-# been disabled for months and its stopped container was named in the warning
-# on every single start.
+# The services this selection actually runs. The health report also sees those
+# just taken out of it, whose containers stay until the end of the start: a
+# service that is off is not a service that is unhealthy.
 #
 # Empty means "could not ask", not "nothing runs", so the filter is skipped
 # rather than applied - reporting a container that turns out to be disabled is
@@ -102,31 +96,23 @@ print_compose_progress() {
 # up-and-healthy. A container with no healthcheck counts as ready once it is
 # running, which is the rule `compose up --wait` applies too.
 #
-# `docker ps` filtered on compose's labels, not `compose ps`: this is polled,
-# and every `compose ps` loads the whole project first. The working_dir label,
-# as in ram-usage.sh, so nothing here has to know which project name is in
-# force; oneoff=False drops `compose run` containers, as `compose ps` does.
 # The health is the suffix .Status carries, `(healthy)`, `(unhealthy)` or
 # `(health: starting)`.
 #
-# `-a` is load-bearing: a bare `ps` lists only what is running, so a container
-# that started and died is not reported as unhealthy - it is not reported at
-# all, and the loop below would call the stack healthy. That is the one failure
-# this exists to name.
+# compose_containers lists the stopped ones too, which is load-bearing: from a
+# list of what is running, a container that started and died would be missing
+# rather than unhealthy, and the loop below would call the stack healthy. That is
+# the one failure this exists to name.
 #
-# The state comes out with the name because the loop needs it: `-a` also lists
-# containers that are never going to move again, and those must not be waited
-# on. See await_healthy.
+# The state comes out with the name because the loop needs it: some of those are
+# never going to move again, and must not be waited on. See await_healthy.
 #
 # A daemon that could not be answered is not a healthy stack either, and right
 # after `up` neither is one that lists no container at all, so both are named
 # rather than dropped: an empty list here reads as "everything is fine", and the
 # bootstraps would then run into a daemon that is not answering.
 unready_services() {
-    if ! _ps="$(docker ps -a \
-        --filter "label=com.docker.compose.project.working_dir=$PROJECT_DIR" \
-        --filter label=com.docker.compose.oneoff=False \
-        --format '{{.Label "com.docker.compose.service"}} {{.State}} {{.Status}}' 2>/dev/null)" ||
+    if ! _ps="$(compose_containers '{{.Label "com.docker.compose.service"}} {{.State}} {{.Status}}' 2>/dev/null)" ||
         [ -z "$_ps" ]; then
         printf 'docker-ps-unavailable unknown\n'
         return 0
@@ -190,5 +176,13 @@ await_healthy || true
 
 log "Running bootstraps..."
 run_script run-hooks.sh post-start
+
+# After the bootstraps, so what used a service has dropped it before it goes.
+# Never fatal either, nor unbounded: a stop waits for the service's grace period,
+# 30 minutes for Tuwunel, and the daemon finishes one whose client is gone.
+# --foreground kills prune alone: the memory sync it may be in ends by itself,
+# rather than half-way through a commit.
+timeout --foreground 300 /bin/sh "$SCRIPT_DIR/services.sh" prune ||
+    log_warn "could not remove what COMPOSE_PROFILES no longer selects; the next start tries again"
 
 log "Stack is up ($(($(date +%s) - STARTED))s)"

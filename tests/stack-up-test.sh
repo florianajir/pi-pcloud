@@ -137,7 +137,8 @@ contains "the unit starts the stack through stack-up.sh" \
 # --- a sandbox that runs the real script ------------------------------------
 
 mkdir -p "$WORK/scripts" "$WORK/bin"
-cp "$SCRIPT" "$HOOKS" "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/run-if-enabled.sh" "$WORK/scripts/"
+cp "$SCRIPT" "$HOOKS" "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/run-if-enabled.sh" \
+    "$REPO_DIR/scripts/services.sh" "$WORK/scripts/"
 
 write_stubs
 
@@ -148,24 +149,34 @@ write_stubs
 # list, and no announcement: await_healthy polls it, an unparseable
 # "DOCKER ps ..." line reads as a container that is not running, and the script
 # would then wait out its whole health budget on every single run of this file.
-# Its arguments are kept, for the filter assertion below.
+# Its arguments are kept, for the filter assertion below. services.sh asks for
+# the service names alone, which another control file lists.
+#
+# Nor is `compose config`, which gives the selection: every word of "DOCKER
+# compose config --services" would be a service name.
 cat >"$WORK/bin/docker" <<STUB
 #!/bin/sh
-if [ "\$1" = ps ]; then
-    printf '%s\n' "\$*" >"$WORK/ps-args"
-    if [ -f "$WORK/unhealthy" ]; then
-        cat "$WORK/unhealthy"
-    else
-        echo "traefik running Up 5 minutes (healthy)"
-    fi
-    exit 0
-fi
-# The selection the health report filters by. Announcing this call instead
-# would make every word of "DOCKER compose config --services" a service name.
-if [ "\$1" = compose ] && [ "\$2" = config ]; then
-    printf 'traefik\nkavita\nagentgateway\n'
-    exit 0
-fi
+case "\$*" in
+    "ps "*.State*)
+        printf '%s\n' "\$*" >"$WORK/ps-args"
+        cat "$WORK/unhealthy" 2>/dev/null || echo "traefik running Up 5 minutes (healthy)"
+        exit 0
+        ;;
+    "ps "*)
+        cat "$WORK/containers" 2>/dev/null || echo traefik
+        exit 0
+        ;;
+    "compose config "*)
+        [ ! -f "$WORK/fail-config" ] || exit 1
+        printf 'traefik\nkavita\nagentgateway\nopenclaw\n'
+        case "\$*" in *--profiles) echo forgejo ;; esac
+        exit 0
+        ;;
+    "compose stop "* | "compose rm "*)
+        echo "\$*" >>"$WORK/removed"
+        [ ! -f "$WORK/fail-stop" ] || exit 1
+        ;;
+esac
 echo "DOCKER \$*"
 if [ "\$1" = compose ] && [ "\$2" = up ] && [ -f "$WORK/fail-up" ]; then
     cat "$WORK/fail-up"
@@ -233,7 +244,7 @@ contains "core hooks run with no line"        "$out" "HOOK ntfy-pre-start.sh"
 lacks    "no line selects no optional service" "$out" "HOOK prowlarr-pre-start.sh"
 
 # A verbatim .env read hands back the quotes; unstripped, the selection matches
-# nothing while --remove-orphans deletes the containers.
+# nothing.
 out="$(run '"qbittorrent"')"
 contains "a quoted value is unquoted"         "$out" "HOOK qbittorrent-pre-start.sh"
 lacks    "and still gates the others"         "$out" "HOOK prowlarr-pre-start.sh"
@@ -276,10 +287,8 @@ lacks    "a healthy one is not"                           "$warned" "traefik"
 contains "the bootstraps still run"                       "$out" "HOOK homepage-widgets-bootstrap.sh"
 rm -f "$WORK/unhealthy"
 
-# A service the current profiles do not select is not a service that is down.
-# Compose leaves its container behind when a profile stops selecting it, so it
-# sits `exited` and would otherwise be named on every single start - which is
-# what kapowarr, disabled for months, did on the first real deploy.
+# A service the current profiles do not select is not a service that is down,
+# although its container stays until the end of the start.
 printf 'kapowarr exited Exited (0) 3 months ago\n' >"$WORK/unhealthy"
 HEALTH_TIMEOUT=2 HEALTH_INTERVAL=1 run_rc all
 lacks    "a disabled service's stopped container is not reported" "$out" "still not healthy"
@@ -328,8 +337,40 @@ contains "and leaves one-off containers out"               "$ps_args" "label=com
 # one stack-up.sh made.
 printf '#!/bin/sh\necho "SELECTED=[$SELECTED_SERVICES]"\n' >"$WORK/scripts/homepage-widgets-bootstrap.sh"
 out="$(run all)"
-contains "the hooks are handed the selection"              "$out" "SELECTED=[traefik kavita agentgateway ]"
+contains "the hooks are handed the selection"              "$out" "SELECTED=[traefik kavita agentgateway openclaw ]"
 printf '#!/bin/sh\necho "HOOK homepage-widgets-bootstrap.sh"\n' >"$WORK/scripts/homepage-widgets-bootstrap.sh"
+
+# --- a service taken out of COMPOSE_PROFILES by hand -------------------------
+#
+# Compose keeps its container, so the start removes it. tests/services-test.sh
+# covers what is removed and what is not; here, when, and that no failure of it
+# reaches systemd, which would answer with `docker compose down`.
+
+printf '#!/bin/sh\nexec "$@"\n' >"$WORK/bin/sudo"
+chmod +x "$WORK/bin/sudo"
+printf 'print("sync", file=open("%s/removed", "a"))\n' "$WORK" >"$WORK/scripts/openclaw-sync.py"
+printf 'traefik\nkavita\nforgejo\n' >"$WORK/containers"
+
+run_rc kavita,agentgateway,openclaw
+ok       "a start with a deselected service succeeds" "$rc" 0
+ok       "  removes its container alone, the assistant's memory synced first" \
+    "$(paste -sd, "$WORK/removed")" "sync,compose stop forgejo,compose rm -f forgejo"
+ok       "  naming it, once the bootstraps are done" \
+    "$(printf '%s\n' "$out" | grep -oE 'HOOK homepage-widgets|Removing [a-z]+|Stack is up' | paste -sd, -)" \
+    "HOOK homepage-widgets,Removing forgejo,Stack is up"
+
+rm -f "$WORK/removed"
+: >"$WORK/fail-stop"
+run_rc kavita,agentgateway,openclaw
+ok       "a removal that fails does not fail the start" "$rc" 0
+contains "  it warns instead"             "$out" "could not remove what COMPOSE_PROFILES no longer selects"
+rm -f "$WORK/removed" "$WORK/fail-stop"
+
+: >"$WORK/fail-config"
+run_rc kavita,agentgateway,openclaw
+ok       "nor does a selection compose cannot list" "$rc" 0
+check    "  which removes nothing"        test ! -e "$WORK/removed"
+rm -f "$WORK/fail-config" "$WORK/containers"
 
 # --- failure semantics ------------------------------------------------------
 #
