@@ -51,7 +51,7 @@ if (navigator.clipboard) {
     const [copy, copied] = button.children;
     button.hidden = false;
     button.addEventListener('click', async () => {
-      await navigator.clipboard.writeText(document.getElementById(button.dataset.copy).textContent);
+      await navigator.clipboard.writeText(button.previousElementSibling.textContent);
       copy.hidden = true;
       copied.hidden = false;
       setTimeout(() => {

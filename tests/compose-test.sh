@@ -453,7 +453,7 @@ reports "an exception no rule uses any more" \
     "$(authelia_tree "s/^    - domain: 'hub\\./    - domain: 'chat./")" '^ACCESS OPEN_TO_ANY_ACCOUNT lists hub'
 reports "a misspelt group" "$(authelia_tree "s/'group:household'/'group:houshold'/")" '^ACCESS houshold is neither'
 
-hub_tree="$(fixture_tree)"
+hub_tree="$(authelia_tree "")"
 mkdir -p "$hub_tree/config/hub"
 printf '%s' '[{"host": "photos", "profiles": ["photos"]}, {"host": "chat", "profiles": ["chat"]},
   {"host": "music", "profiles": ["music"]}, {"host": "gone", "profiles": ["gone"]}]' >"$hub_tree/config/hub/services.json"
@@ -464,11 +464,12 @@ hub_out="$(printf '%s' '{"services": {
   "player": {"image": "x:1", "profiles": ["music", "all"], "labels": {"traefik.http.routers.c.rule": "Host(`music.pi.lan`)"}}}}' \
     | python3 "$TESTS_DIR/compose-invariants.py" "$hub_tree" | grep '^HUB ' || true)"
 rm -rf "$hub_tree"
-ok "a hub entry without a router, with another profile, or left out of the label is reported" "$hub_out" \
+ok "a hub entry without a router or with another profile, a stale label and an unlisted app- group are reported" "$hub_out" \
     "HUB services.json shows chat for chat, which are not the profiles of chat
 HUB services.json links to gone.<HOST_NAME>, which no router serves
-HUB the pi-pcloud.reconfigure-on label names more than services.json shows: disk
-HUB the pi-pcloud.reconfigure-on label does not name player"
+HUB the pi-pcloud.reconfigure-on label must read: photos player
+HUB services.json does not list what Authelia opens to app-immich
+HUB services.json does not list what Authelia opens to app-nextcloud"
 
 redis_out="$(printf '%s' '{"services": {"cache-user": {"image": "x:1", "volumes": [
   {"type": "bind", "source": "/srv/redis/redis-password", "target": "/run/x"}]}}}' \

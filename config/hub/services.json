@@ -10,8 +10,7 @@
     "app": {
       "name": "Immich",
       "ios": "https://apps.apple.com/app/id1613945652",
-      "android": "https://play.google.com/store/apps/details?id=app.alextran.immich",
-      "server": "https://immich.<HOST_NAME>"
+      "android": "https://play.google.com/store/apps/details?id=app.alextran.immich"
     }
   },
   {
@@ -25,8 +24,7 @@
     "app": {
       "name": "Nextcloud",
       "ios": "https://apps.apple.com/app/id1125420102",
-      "android": "https://play.google.com/store/apps/details?id=com.nextcloud.client",
-      "server": "https://nextcloud.<HOST_NAME>"
+      "android": "https://play.google.com/store/apps/details?id=com.nextcloud.client"
     }
   },
   {
@@ -57,7 +55,6 @@
       "name": "Bitwarden",
       "ios": "https://apps.apple.com/app/id1137397744",
       "android": "https://play.google.com/store/apps/details?id=com.x8bit.bitwarden",
-      "server": "https://vault.<HOST_NAME>",
       "where": {
         "en": "Under “Logging in on”, choose “Self-hosted”, then paste this address:",
         "fr": "Sous «\u00a0Se connecter sur\u00a0», choisissez «\u00a0Auto-hébergé\u00a0», puis collez cette adresse\u00a0:"
@@ -101,8 +98,7 @@
     },
     "app": {
       "name": "Audiobookshelf",
-      "android": "https://play.google.com/store/apps/details?id=com.audiobookshelf.app",
-      "server": "https://audiobooks.<HOST_NAME>"
+      "android": "https://play.google.com/store/apps/details?id=com.audiobookshelf.app"
     }
   },
   {

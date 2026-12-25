@@ -9,7 +9,7 @@
 {{- $profiles := splitList "," (nospace (env "COMPOSE_PROFILES")) -}}
 {{- $services := list -}}
 {{- range mustFromJson (readFile "services.json") -}}
-  {{- $runs := or (not .profiles) (has "all" $profiles) -}}
+  {{- $runs := has "all" $profiles -}}
   {{- range .profiles }}{{ if has . $profiles }}{{ $runs = true }}{{ end }}{{ end -}}
   {{- if and $runs (or (has "household" $groups) (has (print "app-" .host) $groups)) -}}
     {{- $services = append $services . -}}
@@ -17,12 +17,17 @@
 {{- end -}}
 {{- define "address" -}}
 <p class="address">
-  <code id="{{html .id}}">{{html .value}}</code>
-  <button type="button" data-copy="{{html .id}}" hidden>
+  <code>{{html .value}}</code>
+  <button type="button" data-copy hidden>
     <span>{{if .fr}}Copier<span class="unseen"> l'adresse</span>{{else}}Copy<span class="unseen"> the address</span>{{end}}</span>
     <span hidden>{{if .fr}}Copié{{else}}Copied{{end}}</span>
   </button>
 </p>
+{{- end -}}
+{{- define "last steps" -}}
+        <li>{{if .fr}}Collez cette adresse&nbsp;:{{else}}Paste this address:{{end}}
+          {{template "address" .}}</li>
+        <li>{{if .fr}}Identifiez-vous avec le même compte que sur cette page, puis revenez ici.{{else}}Sign in with the account you used for this page, then come back here.{{end}}</li>
 {{- end -}}
 <!doctype html>
 <html lang="{{$lang}}">
@@ -76,9 +81,7 @@
         <li>{{if $fr}}Installez <a href="https://apps.apple.com/app/id1470499037">Tailscale depuis l'App Store</a>, puis ouvrez-le. Acceptez l'ajout d'une configuration VPN.{{else}}Install <a href="https://apps.apple.com/app/id1470499037">Tailscale from the App Store</a>, then open it. Allow it to add a VPN configuration.{{end}}</li>
         <li>{{if $fr}}Touchez l'icône de compte en haut à droite, puis «&nbsp;<span lang="en">Log in…</span>&nbsp;».{{else}}Tap the account icon at the top right, then “Log in…”.{{end}}</li>
         <li>{{if $fr}}Touchez le menu en haut à droite, puis «&nbsp;<span lang="en">Use custom coordination server</span>&nbsp;».{{else}}Tap the menu at the top right, then “Use custom coordination server”.{{end}}</li>
-        <li>{{if $fr}}Collez cette adresse&nbsp;:{{else}}Paste this address:{{end}}
-          {{template "address" set $server "id" "vpn-iphone"}}</li>
-        <li>{{if $fr}}Identifiez-vous avec le même compte que sur cette page, puis revenez ici.{{else}}Sign in with the account you used for this page, then come back here.{{end}}</li>
+        {{template "last steps" $server}}
       </ol>
       {{- end}}
       {{- if not $iphone}}
@@ -87,9 +90,7 @@
         <li>{{if $fr}}Installez <a href="https://play.google.com/store/apps/details?id=com.tailscale.ipn">Tailscale depuis Google Play</a>, puis ouvrez-le.{{else}}Install <a href="https://play.google.com/store/apps/details?id=com.tailscale.ipn">Tailscale from Google Play</a>, then open it.{{end}}</li>
         <li>{{if $fr}}Touchez les réglages en haut à droite, puis «&nbsp;<span lang="en">Accounts</span>&nbsp;».{{else}}Tap the settings at the top right, then “Accounts”.{{end}}</li>
         <li>{{if $fr}}Touchez les trois points en haut à droite, puis «&nbsp;<span lang="en">Use an alternate server</span>&nbsp;».{{else}}Tap the three dots at the top right, then “Use an alternate server”.{{end}}</li>
-        <li>{{if $fr}}Collez cette adresse&nbsp;:{{else}}Paste this address:{{end}}
-          {{template "address" set $server "id" "vpn-android"}}</li>
-        <li>{{if $fr}}Identifiez-vous avec le même compte que sur cette page, puis revenez ici.{{else}}Sign in with the account you used for this page, then come back here.{{end}}</li>
+        {{template "last steps" $server}}
       </ol>
       {{- end}}
     </details>
@@ -98,8 +99,9 @@
     <h2>{{if $fr}}Vos services{{else}}Your services{{end}}</h2>
     <ul>
     {{- range $services}}
+      {{- $url := print "https://" .host "." $host}}
       <li>
-        <h3><a href="https://{{html .host}}.{{html $host}}">{{html (get .name $lang)}}</a></h3>
+        <h3><a href="{{html $url}}">{{html (get .name $lang)}}</a></h3>
         <p>{{html (get .about $lang)}}</p>
         {{- with .app}}
         {{- $ios := and (not $android) (get . "ios")}}
@@ -117,10 +119,9 @@
             {{- end}}
             <li>
               {{- if hasKey . "where"}}{{html (get .where $lang)}}
-              {{- else if $open}}{{if $fr}}Si l'application demande un serveur, collez cette adresse&nbsp;:{{else}}If the app asks for a server, paste this address:{{end}}
-              {{- else}}{{if $fr}}Quand l'application demande un serveur, collez cette adresse&nbsp;:{{else}}When the app asks for a server, paste this address:{{end}}
+              {{- else}}{{if $fr}}Si l'application demande un serveur, collez cette adresse&nbsp;:{{else}}If the app asks for a server, paste this address:{{end}}
               {{- end}}
-              {{template "address" dict "fr" $fr "id" (print "app-" (lower (replace " " "-" .name))) "value" (replace "<HOST_NAME>" $host .server)}}</li>
+              {{template "address" dict "fr" $fr "value" (replace "<HOST_NAME>" $host (default $url (get . "server")))}}</li>
           </ol>
         </details>
         {{- end}}

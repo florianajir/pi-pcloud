@@ -1,5 +1,4 @@
 :root {
-  color-scheme: light dark;
   --page: #f4f6f8;
   --card: #ffffff;
   --text: #17202b;
@@ -26,8 +25,6 @@
 }
 
 * { box-sizing: border-box; }
-
-[hidden] { display: none !important; }
 
 body {
   max-width: 44rem;
@@ -82,6 +79,6 @@ ul > li > details { margin-top: .25rem; }
 ul h3 a { display: block; padding: .25rem 0; }
 
 .address { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .375rem 0 0; }
-.address code { padding: .5rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--page); color: var(--text); font-size: .9375rem; -webkit-user-select: all; user-select: all; }
+.address code { padding: .5rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--page); font-size: .9375rem; -webkit-user-select: all; user-select: all; }
 
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

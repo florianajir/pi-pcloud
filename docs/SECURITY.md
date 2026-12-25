@@ -230,7 +230,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | `household` | Everyone who lives in the household, administrators included: the `household` row and every other client |
 | `app-immich`, `app-nextcloud`, `app-chat` | Someone outside it who gets one service, named after its host |
 
-An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule without a group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/compose-invariants.py`), which refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
+An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule without a group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
 
 **The family assistant is for `household` alone**: its members get an agent, an invitation to the family room and the Family calendar. Leaving the group takes effect at the next start, except in the family room, where the Matrix server's administrator has to remove them ([AI](AI.md#when-someone-leaves-the-household)).
 

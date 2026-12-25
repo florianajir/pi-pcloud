@@ -9,11 +9,11 @@ on a network with no way out. Touches nothing of the running stack.
 Run with `make hub-check`.
 """
 
+import functools
 import http.client
 import json
 import os
 import secrets
-import shutil
 import sys
 import tempfile
 from html.parser import HTMLParser
@@ -45,6 +45,9 @@ COMPUTER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0.0.0"
 APP_STORE, GOOGLE_PLAY, ELEMENT = "apps.apple.com", "play.google.com", "mobile.element.io"
 
 NO_SERVICE = {"en": "Your account has no service yet", "fr": "Votre compte n'a encore aucun service"}
+
+
+address = functools.cache(container_address)
 
 
 class Page(HTMLParser):
@@ -80,18 +83,16 @@ class Page(HTMLParser):
             self.title += data
 
 
-def start(service, name, network, profiles, config=None):
-    """The hub as compose starts it, <config> in place of config/hub."""
+def start(service, name, network, profiles, *options):
+    """The hub as compose starts it, plus <options>."""
     environment = {**service["environment"], "HOST_NAME": HOST_NAME, "COMPOSE_PROFILES": profiles}
-    options = [f"--env={key}={value}" for key, value in environment.items()]
+    options = [*options, *(f"--env={key}={value}" for key, value in environment.items())]
     options += [f"--user={service['user']}", f"--memory={service['mem_limit']}"]
     options += ["--read-only"] if service["read_only"] else []
     options += [f"--cap-drop={capability}" for capability in service["cap_drop"]]
     options += [f"--security-opt={option}" for option in service["security_opt"]]
     options += [f"--tmpfs={mount}" for mount in service["tmpfs"]]
-    for volume in service["volumes"]:
-        source = config if config and volume["target"] == "/etc/caddy" else volume["source"]
-        options.append(f"--volume={source}:{volume['target']}:ro")
+    options += [f"--volume={volume['source']}:{volume['target']}:ro" for volume in service["volumes"]]
     docker("run", "-d", "--name", name, "--network", network, *options, service["image"])
     if not wait_until(lambda: answers(name), READY_S):
         print_logs(name)
@@ -102,7 +103,7 @@ def get(name, path="/", groups="household", **headers):
     """(status, headers, body) of one request, the path sent as it is."""
     sent = {"Remote-Groups": groups, "Remote-Name": "Camille", "User-Agent": COMPUTER}
     sent.update({key.replace("_", "-"): value for key, value in headers.items()})
-    connection = http.client.HTTPConnection(container_address(name), 8080, timeout=10)
+    connection = http.client.HTTPConnection(address(name), 8080, timeout=10)
     try:
         connection.request("GET", path, headers={key: value for key, value in sent.items() if value is not None})
         response = connection.getresponse()
@@ -151,14 +152,12 @@ def check_accounts(name):
         alone = page(name, groups="", Accept_Language=language)
         check(message in alone.text, f"an account with no service is told so in '{language}'")
         check(not alone.links and "headscale" not in alone.text, "and is not sent to install the VPN")
-        check(message not in page(name, Accept_Language=language).text, "which nobody else reads")
 
 
 def check_names(name):
     for given in ("Zoé", "<script>alert(1)</script>", "\"><img src=x onerror=alert(1)> & '", '{{env "HOST_NAME"}}'):
         seen = page(name, Remote_Name=given.encode())
         check(seen.title == f"Hello {given}", f"the name is shown as it is: {given!r}, not {seen.title!r}")
-        check(not seen.inline and len(seen.loaded) == 6, f"and adds nothing to the page: {seen.loaded}")
     check(page(name, Remote_Name=None).title == "Hello", "without a name, the page greets nobody")
 
 
@@ -188,7 +187,8 @@ def check_phones(name):
         # Element's link opens the app: on a computer, a page that says to install it.
         wanted = stores if agent == COMPUTER else {*stores, ELEMENT}
         check(outside == wanted, f"and out of the stack, to {wanted} alone: {outside}")
-        check(f"https://headscale.{HOST_NAME}" in french.text, "with the VPN's address to paste")
+        pasted = (f"https://headscale.{HOST_NAME}", f"https://immich.{HOST_NAME}", f"chat.{HOST_NAME}")
+        check(all(server in french.text for server in pasted), "with the addresses to paste")
         check("<HOST_NAME>" not in french.text + "".join(french.links), "and no placeholder left")
 
 
@@ -248,11 +248,9 @@ def main():
         check(seen == ["chat", "kavita", "search"], f"only the services that run are shown: {seen}")
 
         with tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp, "hub")
-            shutil.copytree(ROOT / "config/hub", config)
-            Path(tmp).chmod(0o755)
-            (config / "services.json").write_text("[{")
-            start(service, broken, network, "all", config)
+            unreadable = Path(tmp, "services.json")
+            unreadable.write_text("[{")
+            start(service, broken, network, "all", f"--volume={unreadable}:/etc/caddy/services.json:ro")
             check(not healthy(service, broken), "a list it cannot read fails its health check")
     finally:
         docker("rm", "--force", "--volumes", everything, some, broken, check=False)

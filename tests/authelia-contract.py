@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from testlib import (
     AUTHELIA_TEMPLATE,
+    OPEN_TO_ANY_ACCOUNT,
     ROOT,
     authelia_access,
     check,
@@ -51,8 +52,6 @@ OPEN, REFUSED, SECOND_FACTOR = "opens", "is refused", "asks for a second factor"
 # Everything not named here belongs to the household.
 ADMIN_CLIENTS = {"agentgateway", "beszel", "dockhand", "grafana", "headplane"}
 ADMIN_HOSTS = {"backrest", "grafana", "headscale", "lldap", "maigret", "openclaw", "pihole", "traefik", "vault"}
-# Any account, with its password alone: the hub tells each one what it opens.
-ANY_ACCOUNT_HOSTS = {"hub"}
 # What someone outside the household can be given, as OIDC clients.
 OFFERED = {"app-chat": "tuwunel", "app-immich": "immich", "app-nextcloud": "nextcloud"}
 GROUPS = ("admin", "household", *OFFERED)
@@ -172,7 +171,7 @@ def check_access(session, group, access):
         for host in sorted(rule["hosts"]):
             found = session.open_host(host, "/admin" if rule["paths"] else "/")
             opens_to = {"admin"} if host in ADMIN_HOSTS else {"household"}
-            wanted = OPEN if host in ANY_ACCOUNT_HOSTS else expected(group, opens_to)
+            wanted = OPEN if host in OPEN_TO_ANY_ACCOUNT else expected(group, opens_to)
             check(found == wanted, f"opening {host} from {group or 'no group'}: it {found}, expected: it {wanted}")
 
 

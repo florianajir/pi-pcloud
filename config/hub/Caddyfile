@@ -1,6 +1,5 @@
 {
 	admin off
-	auto_https off
 	persist_config off
 }
 
@@ -16,6 +15,7 @@
 	}
 
 	handle_path /icons/* {
+		header Cache-Control "private, max-age=86400"
 		root /srv/icons
 		file_server
 	}
@@ -26,7 +26,6 @@
 		root /etc/caddy/site
 		templates {
 			root /etc/caddy
-			mime text/html
 		}
 		# A range is cut from the template before it is filled in, which can leave
 		# its source in the answer.

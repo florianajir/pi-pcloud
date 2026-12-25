@@ -120,6 +120,13 @@ def authelia_clients(repo):
     return re.findall(r"^\s*- client_id:\s*([a-z0-9-]+)\s*$", template.read_text(encoding="utf-8"), re.MULTILINE)
 
 
+# Hosts whose Authelia rule names no group, so any signed-in account opens them,
+# and why. The portal is the only other one, by its bypass.
+OPEN_TO_ANY_ACCOUNT = {
+    "hub": "it shows each account its own services, and one without any whom to ask",
+}
+
+
 def authelia_access(repo):
     """Who Authelia's template lets in where, or None without a template: its
     access_control `rules` in order, its OIDC `policies` and its `clients`."""
