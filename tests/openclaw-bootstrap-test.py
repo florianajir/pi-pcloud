@@ -52,7 +52,7 @@ def run_main(reindex_status, refused=(), rooms=True, nextcloud=True):
             "ensure_household_rules": step("rules"),
             "ensure_nextcloud_app_passwords": step("nextcloud"),
             "ensure_family_calendar": step("calendar"),
-            "ensure_assistant_rooms": step("rooms", {} if rooms else None),
+            "ensure_assistant_rooms": step("rooms", ({}, rooms)),
             "sync_from_lldap": step("people", False),
             "ensure_family_room": step("family room", False),
             **{name: lambda *_args: False for name in ("ensure_plugins", "ensure_bot_account")},
@@ -249,24 +249,34 @@ def check_app_passwords():
 
 
 def check_room_key_backup():
-    def run(healthy=True, status=None, bootstrap_status=0):
+    def run(*statuses, healthy=True, bootstrap_status=0):
+        """The gateway gives `statuses` in turn, then repeats the last."""
+        statuses = list(statuses)
+
         def docker(*args, **_kwargs):
-            return answer(bootstrap_status) if args[-1] == "bootstrap" else status
+            if args[-1] == "bootstrap":
+                return answer(bootstrap_status)
+            return statuses.pop(0) if len(statuses) > 1 else statuses[0]
 
         with mock.patch.object(bootstrap.pilib, "wait_for_health", lambda _name: healthy):
-            failures, _ = failures_of(("ensure_room_key_backup",), docker=docker, docker_inspect=lambda *_args: "today")
+            failures, _ = failures_of(
+                ("ensure_room_key_backup",),
+                docker=docker,
+                docker_inspect=lambda *_args: "today",
+                ROOM_KEY_STATUS_INTERVAL=0,
+            )
         return failures
 
-    missing = answer(stdout="Backup: missing")
-    check(not run(status=answer(stdout="Backup: active")), "a backup in place fails nothing")
-    check(not run(status=missing), "nor does one just created")
-    for name, case in {
-        "a backup that cannot be created": {"status": missing, "bootstrap_status": 1},
-        "a status the command does not give": {"status": answer(returncode=1)},
-        "a status it no longer spells that way": {"status": answer(stdout="Key backup: none")},
-        "a gateway that is not healthy": {"healthy": False},
+    active, missing, refused = answer(stdout="Backup: active"), answer(stdout="Backup: missing"), answer(returncode=1)
+    check(not run(active), "a backup in place fails nothing")
+    check(not run(missing), "nor does one just created")
+    check(not run(refused, refused, active), "nor does a bot that takes a moment to log in")
+    for name, failures in {
+        "a backup that cannot be created": run(missing, bootstrap_status=1),
+        "a status the gateway never gives": run(refused),
+        "a status it no longer spells that way": run(answer(stdout="Key backup: none")),
+        "a gateway that is not healthy": run(active, healthy=False),
     }.items():
-        failures = run(**case)
         check(len(failures) == 1, f"{name} is a failure: {failures}")
 
 

@@ -4,6 +4,7 @@ with the assistant - where the morning photos go, and what
 openclaw-bootstrap.py lists first in the bot's m.direct - against a stand-in
 Matrix server. And what the hooks learn when that server refuses the bot."""
 
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -60,19 +61,28 @@ def check_refusals():
         ):
             return openclaw_lib.ensure_assistant_rooms(SERVER, PEOPLE)
 
-    check(set(rooms() or {}) == {ALICE, BOB}, "the bot lists the conversations it found")
-    check(rooms(token="") is None, "a bot that cannot sign in is not one without conversations")
-    check(rooms(direct_status=403) is None, "nor is one Matrix does not let list them")
+    found, listed = rooms()
+    check(set(found) == {ALICE, BOB} and listed, f"the bot lists the conversations it found: {found}, {listed}")
+    check(rooms(token="") == ({}, False), "a bot that cannot sign in is not one without conversations")
+    check(rooms(direct_status=403) == (found, False), "one Matrix does not let list them still names them")
 
-    with mock.patch.multiple(
-        morning_photos,
-        assistant_data_dir=lambda: Path("/nonexistent"),
-        get_env_value=lambda _key: "",
-        has_secret_file=lambda _path: True,
-        ensure_assistant_rooms=lambda *_args: None,
+    created = []
+    people = [{"id": "alice", "agent": "alice"}, {"id": "bob", "agent": "bob"}]
+    with (
+        tempfile.TemporaryDirectory() as work,
+        mock.patch.multiple(
+            morning_photos,
+            assistant_data_dir=lambda: Path(work),
+            get_env_value=lambda _key: "test.local",
+            has_secret_file=lambda _path: True,
+            ensure_assistant_rooms=lambda *_args: ({ALICE: "!alice-dm"}, False),
+            create_job=lambda agent, *_args: created.append(agent) or "job",
+            fix_ownership=lambda _path: None,
+        ),
     ):
-        done = morning_photos.ensure_morning_photos([{"id": "alice", "agent": "alice"}], Path("/nonexistent"))
-    check(done is False, "and the morning photos are then left to the next run, as a failure")
+        done = morning_photos.ensure_morning_photos(people, Path(work))
+    check(created == ["alice"], f"the morning photos go to the conversations found all the same: {created}")
+    check(done is False, "  and the hook then fails, for the next run to retry")
 
 
 def main():

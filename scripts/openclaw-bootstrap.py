@@ -303,6 +303,23 @@ def ensure_bot_account(server_name, password):
 
 # The gateway start for which the room-key backup was last found on the server.
 ROOM_KEY_BACKUP_FILE = "room-key-backup-checked"
+# `matrix verify` goes through the gateway, and needs the bot's device logged
+# in, which the container's health check does not wait for.
+ROOM_KEY_STATUS_TRIES = 5
+ROOM_KEY_STATUS_INTERVAL = 10
+
+
+def room_key_backup_missing(verify):
+    """Whether the homeserver has no backup; None when the gateway does not say."""
+    for attempt in range(ROOM_KEY_STATUS_TRIES):
+        if attempt:
+            time.sleep(ROOM_KEY_STATUS_INTERVAL)
+        status = docker(*verify, "status", timeout=180)
+        if "Backup: missing" in status.stdout:
+            return True
+        if status.returncode == 0 and "Backup:" in status.stdout:
+            return False
+    return None
 
 
 def ensure_room_key_backup():
@@ -319,20 +336,16 @@ def ensure_room_key_backup():
     if started and read_stripped(marker) == started:
         log_debug("The room-key backup was already confirmed for this gateway start")
         return
-    # The CLI fails against a gateway still starting.
-    if not pilib.wait_for_health(CONTAINER):
-        fail(f"{CONTAINER} is not healthy, so the bot's room-key backup cannot be checked")
+    verify = ["exec", CONTAINER, "node", "openclaw.mjs", "matrix", "verify"]
+    missing = room_key_backup_missing(verify) if pilib.wait_for_health(CONTAINER) else None
+    if missing is None:
+        fail("could not tell whether the bot's room keys are backed up; run `openclaw matrix verify status` by hand")
         return
-    openclaw = ["exec", CONTAINER, "node", "openclaw.mjs", "matrix", "verify"]
-    status = docker(*openclaw, "status", timeout=180)
-    if "Backup: missing" in status.stdout:
-        if docker(*openclaw, "bootstrap", timeout=300).returncode != 0:
+    if missing:
+        if docker(*verify, "bootstrap", timeout=300).returncode != 0:
             fail("could not create the bot's room-key backup; run `openclaw matrix verify bootstrap` by hand")
             return
         log("Created the bot's server-side room-key backup")
-    elif status.returncode != 0 or "Backup:" not in status.stdout:
-        fail("could not tell whether the bot's room keys are backed up; run `openclaw matrix verify status` by hand")
-        return
     if started:
         pilib.write_file_atomic(marker, started + "\n")
         fix_ownership(marker)
@@ -897,7 +910,7 @@ def main():
     if pilib.service_enabled("nextcloud") and pilib.container_is_running(NEXTCLOUD):
         ensure_nextcloud_app_passwords(people)
         ensure_family_calendar(people)
-    if ensure_assistant_rooms(server_name, people) is None:
+    if not ensure_assistant_rooms(server_name, people)[1]:
         fail("a message to a person may not reach their conversation with the assistant")
     if not restart:
         # Needs the device logged in, which a restart just undid; the next

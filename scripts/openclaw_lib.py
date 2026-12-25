@@ -177,16 +177,16 @@ def assistant_rooms(token: str, bot_id: str, people: list, server_name: str, map
     }
 
 
-def ensure_assistant_rooms(server_name: str, people: list) -> dict | None:
+def ensure_assistant_rooms(server_name: str, people: list) -> tuple[dict, bool]:
     """Puts each person's conversation with the assistant first in the bot's
-    m.direct, and returns them as assistant_rooms does. OpenClaw sends anything
-    addressed to a person - a reminder from someone else - to the first room
-    listed there, and the weekly check's room, also a direct room with the bot,
-    could be that one. None when Matrix refuses the bot."""
+    m.direct, and returns them as assistant_rooms does, with whether Matrix
+    accepted all of it. OpenClaw sends anything addressed to a person - a
+    reminder from someone else - to the first room listed there, and the weekly
+    check's room, also a direct room with the bot, could be that one."""
     bot_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
     token = matrix_login(bot_id, assistant_matrix_password(), "pi-pcloud-rooms")
     if not token:
-        return None
+        return {}, False
     try:
         direct_path = f"/_matrix/client/v3/user/{quote(bot_id, safe='')}/account_data/m.direct"
         status, direct = matrix_api(token, "GET", direct_path)
@@ -199,8 +199,8 @@ def ensure_assistant_rooms(server_name: str, people: list) -> dict | None:
             status, _ = matrix_api(token, "PUT", direct_path, wanted)
             if status != 200:
                 log_warn(f"updating the bot's m.direct answered {status}")
-                return None
+                return rooms, False
             log(f"Listed {len(rooms)} people's conversation with the assistant first in the bot's m.direct")
-        return rooms
+        return rooms, True
     finally:
         matrix_logout(token)
