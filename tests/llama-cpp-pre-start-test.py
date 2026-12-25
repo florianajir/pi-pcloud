@@ -8,6 +8,7 @@ instead of the volume."""
 import hashlib
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from typing import ClassVar
@@ -30,12 +31,12 @@ esac
 class ModelHost(JsonStub):
     """Serves `files` by path, ranges included, and records each request. A path
     in `cut` closes the connection after that many bytes, one in `refused` gets
-    that status, one in `oversized` is said to have more bytes than any disk."""
+    that status, one in `oversized` is said to have that many bytes."""
 
     files: ClassVar = {}
     cut: ClassVar = {}
     refused: ClassVar = {}
-    oversized: ClassVar = set()
+    oversized: ClassVar = {}
     requests: ClassVar = []
 
     def do_GET(self):
@@ -56,7 +57,7 @@ class ModelHost(JsonStub):
             self.end_headers()
             return
         self.send_response(206 if wanted else 200)
-        self.send_header("Content-Length", str(1 << 60 if self.path in self.oversized else len(content) - start))
+        self.send_header("Content-Length", str(self.oversized.get(self.path, len(content) - start)))
         if wanted:
             self.send_header("Content-Range", f"bytes {start}-{len(content) - 1}/{len(content)}")
         self.end_headers()
@@ -152,11 +153,13 @@ def check_starts(install):
     (install.volume / "weights.gguf").write_bytes(weights[:-1])
     ModelHost.refused[path] = 403
     status, log, _, _ = install.start()
-    check(status != 0 and "keeps" not in log, f"a model cut short is not kept as a usable one: {status} {log}")
-    check("weights" not in install.models(), "  nor holds the room its replacement needs")
+    check(
+        status == 0 and "WARNING" in log and "weights" in install.models(),
+        f"a model cut short does not stop the whole start while the host refuses: {status} {log}",
+    )
     del ModelHost.refused[path]
     status, _, requests, _ = install.start()
-    check(status == 0 and len(requests) == 1, f"a model cut short is downloaded again: {status} {requests}")
+    check(status == 0 and len(requests) == 1, f"  and is downloaded again as soon as it can be: {status} {requests}")
     check(install.models()["weights"] == weights, "  whole")
 
 
@@ -223,24 +226,13 @@ def check_upgrade(install):
     check(status == 0 and install.models() == {"weights": old}, f"  or fills the disk: {status} {log}")
     check(install.leftovers() == [], f"  which it gives back: {install.leftovers()}")
 
-    ModelHost.oversized.add(path)
+    # It would fit, but leave the databases beside it less than 1 GB.
+    ModelHost.oversized[path] = shutil.disk_usage(install.volume).free - 500_000_000
     status, log, _, _ = install.start()
-    check(status == 0 and install.models() == {"weights": old}, f"  or has no room: {status} {log}")
-    check(install.leftovers() == [], f"  of which it writes nothing: {install.leftovers()}")
+    check(status == 0 and "does not fit" in log, f"  or takes the room of the other services: {status} {log}")
+    check(install.models() == {"weights": old}, "  the old model still there")
+    check(install.leftovers() == [], f"  and nothing written: {install.leftovers()}")
     ModelHost.oversized.clear()
-
-    record = install.volume / "weights.gguf.checked"
-    kept_record = record.read_bytes()
-    ModelHost.refused[path] = 403
-    record.unlink()
-    status, _, _, _ = install.start()
-    check(status == 0, f"an old model that was never checked is kept too: {status}")
-    record.write_bytes(kept_record)
-    (install.volume / "weights.gguf").write_bytes(old[:100])
-    status, log, _, _ = install.start()
-    check(status != 0 and "keeps" not in log, f"but not one cut short: {status} {log}")
-    (install.volume / "weights.gguf").write_bytes(old)
-    del ModelHost.refused[path]
 
     newer = b"revision-3" * 1000
     ModelHost.cut[path] = 4000
@@ -280,7 +272,7 @@ def check_upgrade(install):
     status, _, requests, _ = install.start()
     check(status != 0 and install.models() == {}, f"  and with no model to keep, the hook fails: {status}")
     check(len(requests) == 1, f"  after a single download: {requests}")
-    ModelHost.oversized.add(path)
+    ModelHost.oversized[path] = 1 << 60
     status, _, _, _ = install.start()
     check(status != 0 and install.models() == {}, f"  as it does with no room for one: {status}")
 

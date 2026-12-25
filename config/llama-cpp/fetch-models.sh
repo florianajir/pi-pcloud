@@ -57,13 +57,6 @@ is_remembered() {
     [ -f "$1" ] && [ "$(cat "$1.checked" 2>/dev/null)" = "$(stat -c "$2 %s" "$1")" ]
 }
 
-# Whatever revision it is of, a file cut short since its record was written serves
-# nobody.
-is_usable() {
-    [ -f "$1" ] || return 1
-    [ ! -s "$1.checked" ] || [ "$(cut -d' ' -f2 "$1.checked")" = "$(stat -c %s "$1")" ]
-}
-
 fetch() {
     local dest="$MODELS_DIR/$1" sha256="$2" url="$3" failed=0 status="" other="" room="" resumed=""
     # Named after its checksum, so that a partial of another revision is never
@@ -82,12 +75,11 @@ fetch() {
     fi
 
     log "Downloading $1"
-    # A damaged model must not hold the room its replacement needs.
-    is_usable "$dest" || rm -f "$dest" "$dest.checked"
     [ ! -s "$part" ] || resumed=1
-    # The databases are on the same disk: curl starts nothing larger than what is
-    # free (+ 1, because it reads 0 as no limit).
-    room="$(($(stat -f -c '%a * %S' "$MODELS_DIR") + 1))"
+    # The databases are on the same disk: curl starts nothing that would leave them
+    # less than 1 GB. It reads 0 as no limit.
+    room="$(($(stat -f -c '%a * %S' "$MODELS_DIR") - 1000000000))"
+    [ "$room" -gt 0 ] || room=1
     # No progress meter: this runs from systemd, where it would be thousands of
     # journald lines. The two log lines around it are the progress report.
     status="$(curl -fL --retry 3 --retry-delay 2 --no-progress-meter --continue-at - \
@@ -116,18 +108,19 @@ fetch() {
                 return
             fi
             ;;
-        # Larger than what is free, or the disk filled up meanwhile.
+        # Larger than that room, or the disk filled up meanwhile.
         63 | 23)
-            log "ERROR: could not store $1 in the $((room / 1000000)) MB that were free"
+            log "ERROR: $1 does not fit on the disk, 1 GB of which is left to the other services"
             rm -f "$part"
             ;;
     esac
-    # This hook blocks the whole start, and the model already there still answers.
+    # Even a damaged one: this hook blocks the whole start, for a file that stops
+    # llama-cpp alone.
     if [ -f "$dest" ]; then
         printf '%s ' "$1"
         return 0
     fi
-    log "ERROR: there is no usable $1"
+    log "ERROR: $1 is missing and could not be downloaded"
     return 1
 }
 
