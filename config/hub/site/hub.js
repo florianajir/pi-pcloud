@@ -6,6 +6,7 @@ if (connection) {
   const again = document.getElementById('check');
   const join = document.getElementById('join');
   let known;
+  let latest = 0;
 
   const show = (state) => {
     for (const message of connection.querySelectorAll('[data-state]')) {
@@ -15,11 +16,14 @@ if (connection) {
 
   // Traefik answers /inside only to an address it would let into a service.
   const check = async () => {
+    const asked = ++latest;
     let state = 'outside';
     try {
       const answer = await fetch('/inside', { cache: 'no-store', signal: AbortSignal.timeout?.(5000) });
       if (answer.status === 204) state = 'inside';
     } catch { /* No answer at all: not inside. */ }
+    // One sent before the VPN was on can time out after a newer one succeeded.
+    if (asked !== latest) return;
     show(state);
     // Only on a change, so that it never closes steps someone has just opened.
     if (state !== known) {

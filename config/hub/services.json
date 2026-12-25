@@ -66,8 +66,8 @@
     "profiles": ["paperless"],
     "name": {"en": "Documents", "fr": "Documents"},
     "about": {
-      "en": "Letters, bills and scans, found again by any word in them.",
-      "fr": "Courriers, factures et scans, à retrouver par n'importe quel mot."
+      "en": "Letters, bills and scans, found again by any word in them. After your first sign-in, ask for access.",
+      "fr": "Courriers, factures et scans, à retrouver par n'importe quel mot. Après votre première connexion, demandez l'accès."
     }
   },
   {
