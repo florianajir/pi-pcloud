@@ -106,8 +106,8 @@
     "profiles": ["navidrome"],
     "name": {"en": "Music", "fr": "Musique"},
     "about": {
-      "en": "Listen to the music library. It needs an account of its own: ask for yours.",
-      "fr": "Écouter la musique du serveur. Il faut un compte à part\u00a0: demandez le vôtre."
+      "en": "Listen to the music library.",
+      "fr": "Écouter la musique du serveur."
     }
   },
   {

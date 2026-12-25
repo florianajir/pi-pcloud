@@ -599,6 +599,28 @@ __OIDC_PRIVATE_KEY__
         token_endpoint_auth_method: client_secret_basic
         userinfo_signed_response_alg: none
 
+      - client_id: navidrome
+        client_name: Navidrome
+        client_secret: '{{ secret "/config/secrets/oidc_navidrome_secret_hash" }}'
+        public: false
+        authorization_policy: household
+        consent_mode: implicit
+        # The plugin's file name, then the provider id navidrome-bootstrap.py sets.
+        redirect_uris:
+          - 'https://music.__HOST_NAME__/auth/plugin/oidc-login/authelia/callback'
+        require_pkce: true
+        pkce_challenge_method: 'S256'
+        # No `groups`: the plugin reads no role, and never creates an admin.
+        scopes:
+          - openid
+          - profile
+          - email
+        response_types:
+          - code
+        grant_types:
+          - authorization_code
+        token_endpoint_auth_method: client_secret_basic
+
       - client_id: freshrss
         client_name: FreshRSS
         client_secret: '{{ secret "/config/secrets/oidc_freshrss_secret_hash" }}'
