@@ -94,8 +94,8 @@ HOST_ONLY='api-keys.sh authelia-ntfy-watch.sh changed-services.sh check-env.sh
 check-secrets.sh configure-kernel-params.sh configure-swap.sh doctor.sh
 headscale-nodes.sh image-staleness.py install-system.sh lint.sh pg-major-upgrade.sh pi-pcloud
 preflight.sh pull-images.sh ram-usage.sh recovery-kit.sh rotate-password.sh
-rotate-secret.sh sarif-merge.py services.sh services-picker.py uninstall.sh
-update.sh wan-allowlist-sync.sh openclaw-sync.py uptime-kuma-watchdog.sh
+rotate-secret.sh sarif-merge.py services.sh services-catalogue.py services-picker.py
+uninstall.sh update.sh wan-allowlist-sync.sh openclaw-sync.py uptime-kuma-watchdog.sh
 bind-sources.py update-check.py'
 
 # config/ files a container reads only while it initialises for the first time,

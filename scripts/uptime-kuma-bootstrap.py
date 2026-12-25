@@ -37,10 +37,8 @@ Uses direct Socket.IO calls for Uptime Kuma 2.x compatibility.
 """
 
 import contextlib
-import glob
 import json
 import os
-import re
 import socket as pysocket
 import sys
 import threading
@@ -197,7 +195,7 @@ GROUPS = [
             "pi-maigret",
             "pi-system-tools",
         ],
-        # Any container found in compose/*.yaml but absent from every list above
+        # Any container compose declares but absent from every list above
         # lands here, so a newly added service is still monitored (quietly).
         "fallback": True,
     },
@@ -336,47 +334,6 @@ def read_env_file(path):
                     v = v[1:-1]
                 values[k.strip()] = v
     return values
-
-
-def container_services_from_compose(project_dir):
-    """Map container_name -> its compose service, in compose/*.yaml order.
-
-    compose.yaml itself declares no service: it is `include:` plus the networks
-    and volumes. A stateful line parse (kept dependency-free): inside the
-    top-level `services:` block, a two-space-indented `name:` line selects the
-    current service and every container_name line attaches to it. Other
-    top-level blocks (x-* anchors, volumes, networks) are skipped so their
-    two-space keys cannot be mistaken for services.
-    """
-    paths = sorted(glob.glob(os.path.join(project_dir, "compose", "*.yaml")))
-    if not paths:
-        log_error(f"no compose/*.yaml under {project_dir}")
-        return {}
-    containers = {}
-    for compose_path in paths:
-        in_services = False
-        current = None
-        with open(compose_path) as f:
-            for line in f:
-                if re.match(r"^services:\s*$", line):
-                    in_services = True
-                    current = None
-                    continue
-                if re.match(r"^[A-Za-z0-9_-]+:", line):  # another top-level block
-                    in_services = False
-                    current = None
-                    continue
-                if not in_services:
-                    continue
-                # An anchor or a comment may follow the service's key.
-                match = re.match(r"^  ([A-Za-z0-9_-]+):\s*(&\S+\s*)?(#.*)?$", line)
-                if match:
-                    current = match.group(1)
-                    continue
-                match = re.match(r"^\s+container_name:\s*(\S+)", line)
-                if match and current:
-                    containers[match.group(1)] = current
-    return containers
 
 
 def parse_enabled_services(raw):
@@ -1201,9 +1158,10 @@ def main():
 
         container_map = build_container_map()
         default_group = fallback_group()
-        container_services = container_services_from_compose(project_dir)
+        # Each container and its compose service, read on the host by the wrapper.
+        container_services = json.loads(env("CONTAINER_SERVICES") or "{}")
         if not container_services:
-            api.refused("No container names found in compose/*.yaml; no container is monitored")
+            api.refused("CONTAINER_SERVICES names no container; no container is monitored")
         else:
             log_debug(f"Found {len(container_services)} containers to monitor")
 

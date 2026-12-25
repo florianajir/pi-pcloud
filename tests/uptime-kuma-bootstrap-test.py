@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""scripts/uptime-kuma-bootstrap.py: which compose service each container is
-filed under (a container it cannot place gets no monitor), which login path it
-takes on the events Uptime Kuma announces, what a monitor takes from its group,
-which service pauses it, that a second run changes none, and that it fails, once
-every other step has run, when Uptime Kuma refuses one."""
+"""scripts/uptime-kuma-bootstrap.py: which login path it takes on the events
+Uptime Kuma announces, what a monitor takes from its group, which service pauses
+it, that a second run changes none, and that it fails, once every other step has
+run, when Uptime Kuma refuses one."""
 
+import json
 import os
 import sys
 import tempfile
 import types
 from pathlib import Path
 
-from testlib import ROOT, check, exit_and_stderr, finish, load_script, rendered_compose
+from testlib import check, exit_and_stderr, finish, load_script
 
 
 class FakeClient:
@@ -28,49 +28,6 @@ socketio = types.ModuleType("socketio")
 socketio.Client = FakeClient
 sys.modules["socketio"] = socketio
 bootstrap = load_script("uptime-kuma-bootstrap.py")
-
-COMPOSE = """\
-x-defaults: &defaults
-  restart: unless-stopped
-  lookalike:
-    container_name: pi-lookalike
-
-services:
-  plain:
-    container_name: pi-plain
-  anchored: &anchored
-    <<: *defaults
-    container_name: pi-anchored
-  commented:  # a note
-    container_name: pi-commented  # another
-  nameless:
-    image: example/nameless:1
-
-volumes:
-  data:
-"""
-
-
-def check_container_services():
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "compose").mkdir()
-        (Path(tmp) / "compose" / "compose-core.yaml").write_text(COMPOSE, encoding="utf-8")
-        found = bootstrap.container_services_from_compose(tmp)
-    check(found.get("pi-plain") == "plain", f"a plain service key: {found}")
-    check(found.get("pi-anchored") == "anchored", f"a key carrying an anchor: {found}")
-    check(found.get("pi-commented") == "commented", f"a key followed by a comment: {found}")
-    check("pi-lookalike" not in found, f"a key under an x- block is no service: {found}")
-    check(list(found) == ["pi-plain", "pi-anchored", "pi-commented"], f"in file order: {list(found)}")
-
-
-def check_container_services_of_the_stack():
-    """The line parser finds the containers compose renders."""
-    services = rendered_compose("all")["services"]
-    rendered = {spec["container_name"]: name for name, spec in services.items() if "container_name" in spec}
-    parsed = bootstrap.container_services_from_compose(str(ROOT))
-    check(bool(rendered), "the render names containers")
-    differing = sorted(parsed.items() ^ rendered.items())
-    check(not differing, f"the parser and the render disagree on: {differing}")
 
 
 def announced_by(*events):
@@ -181,28 +138,21 @@ class FakeKuma(bootstrap.UptimeKumaBootstrap):
 SETTINGS = ("disableAuth", "keepDataPeriodDays")
 GENERAL = {"entryPage": "dashboard"}
 REFUSAL = {"ok": False, "msg": "refused by Kuma"}
-KUMA_COMPOSE = """\
-services:
-  traefik:
-    container_name: pi-traefik
-  kavita:
-    container_name: pi-kavita
-"""
+CONTAINERS = {"pi-traefik": "traefik", "pi-kavita": "kavita"}
 
 
-def run_kuma(refuses=None, answer=REFUSAL, monitors=(), compose=KUMA_COMPOSE, resolver="192.0.2.53", **variables):
+def run_kuma(refuses=None, answer=REFUSAL, monitors=(), resolver="192.0.2.53", **variables):
     """main() against a FakeKuma: (exit status, its log, that Uptime Kuma)."""
     kuma = FakeKuma(refuses, answer, monitors)
     bootstrap.UptimeKumaBootstrap = lambda _: kuma
     bootstrap.resolve_container_ip = lambda _: resolver
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp)
-        (project / "compose").mkdir()
-        (project / "compose" / "compose-core.yaml").write_text(compose, encoding="utf-8")
         (project / "config" / "ntfy").mkdir(parents=True)
         (project / "config" / "ntfy" / "ntfy.env").write_text("UPTIME_KUMA_ADMIN_PASSWORD=pw\n", encoding="utf-8")
         os.environ.update({
             "PROJECT_DIR": tmp, "ADMIN_USER": "admin", "HOST_NAME": "test.local",
+            "CONTAINER_SERVICES": json.dumps(CONTAINERS),
             "ENABLED_SERVICES": "traefik,authelia,pihole,gluetun,system-tools,kavita", **variables,
         })  # fmt: skip
         status, logged = exit_and_stderr(bootstrap.main)
@@ -331,15 +281,15 @@ def check_what_is_missing():
     for why, named, arguments in (
         ("a Pi-hole that does not resolve", "pi-pihole did not resolve", {"resolver": ""}),
         ("no HOST_NAME", "HOST_NAME is not set", {"HOST_NAME": ""}),
-        ("no container in the compose files", "No container names found", {"compose": "services:\n"}),
+        ("no container handed over", "CONTAINER_SERVICES names no container", {"CONTAINER_SERVICES": ""}),
     ):
         status, logged, calls = run_main(**arguments)
         check(status == 1 and named in logged, f"{why} leaves monitors out, and fails: exit {status}, {logged}")
         check(calls[-1] == "saveStatusPage", f"  once the other steps have run: {calls[-1]}")
 
-    unmapped = KUMA_COMPOSE + "  novel:\n    container_name: pi-novel\n"
+    unmapped = json.dumps({**CONTAINERS, "pi-novel": "novel"})
     for why, arguments in (
-        ("a container mapped to no group", {"compose": unmapped}),
+        ("a container mapped to no group", {"CONTAINER_SERVICES": unmapped}),
         ("an unknown list of services", {"ENABLED_SERVICES": ""}),
     ):
         status, logged, _ = run_main(**arguments)
@@ -347,8 +297,6 @@ def check_what_is_missing():
 
 
 def main():
-    check_container_services()
-    check_container_services_of_the_stack()
     check_login_wait()
     check_login_paths()
     check_members()

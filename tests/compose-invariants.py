@@ -481,8 +481,8 @@ def layout_drift(repo_dir):
     # services.sh writes a full selection as "all" and changed-services.sh maps
     # files against the `all` render, so a profile list without it is a service
     # neither can see. Read from the files: the `all` render cannot show it.
-    # Flow style only, since services.sh's compose_rows reads the list off the
-    # `profiles:` line itself.
+    # Flow style only, since services.sh names, for completion, reads the list off
+    # the `profiles:` line itself.
     for name in sorted(present):
         text = Path(repo_dir, "compose", name).read_text()
         for match in re.finditer(r"^[ \t]+profiles:(.*)$", text, re.M):
