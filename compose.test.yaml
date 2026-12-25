@@ -71,6 +71,7 @@ services:
   agentgateway: *trust-ci-ca
   forgejo: *trust-ci-ca
   kavita: *trust-ci-ca
+  navidrome: *trust-ci-ca
   homepage: *trust-ci-ca
   dockhand: *trust-ci-ca
   immich-server: *trust-ci-ca

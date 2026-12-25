@@ -10,7 +10,8 @@ Usage: first-accounts.py create   before the hooks: those two accounts, an
                                   Authelia signs people in to these services,
                                   asks LLDAP's admin for a second factor, which
                                   opens Dockhand, refuses Beszel and Dockhand
-                                  to who is no admin, tells the hub who asks,
+                                  to who is no admin, finds or creates their
+                                  account in Navidrome, tells the hub who asks,
                                   and lets a device join the VPN
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
@@ -57,6 +58,7 @@ HOMEPAGE = f"https://homepage.{HOST_NAME}"
 HUB = f"https://hub.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
 LLDAP = f"https://lldap.{HOST_NAME}"
+NAVIDROME = f"https://music.{HOST_NAME}"
 OPEN_WEBUI = f"https://ai.{HOST_NAME}"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
 TIMEOUT_S = 60
@@ -114,7 +116,8 @@ class Browser:
         """(the address it ends on, the page)."""
         try:
             with self.opener.open(request, data, TIMEOUT_S) as response:
-                return response.url, response.read().decode()
+                self.page = response.read().decode()
+                return response.url, self.page
         except urllib.error.HTTPError as error:
             # Without the query, where Kavita takes its key.
             address = error.url.partition("?")[0]
@@ -344,6 +347,24 @@ def check_kavita():
     check(seen == wanted, f"and shows it every library: {seen}")
 
 
+def navidrome_account(username):
+    """(name, whether an admin) of the account Navidrome opens for <username>."""
+    browser = Browser(username)
+    browser.sign_in(f"{NAVIDROME}/auth/plugin/oidc-login/authelia/login")
+    # A refusal ends on the same page, without the session.
+    settings = json.loads(json.loads(re.search(r'__APP_CONFIG__ = (".+")', browser.page)[1]))
+    session = settings.get("session") or {}
+    return session.get("username"), session.get("isAdmin")
+
+
+def check_navidrome():
+    seen = navidrome_account(pilib.LLDAP_ADMIN)
+    wanted = (pilib.get_env_value("ADMIN_USER"), True)
+    check(seen == wanted, f"Navidrome opens the account that has the name of who signs in: {seen}")
+    seen = navidrome_account("visitor")
+    check(seen == ("visitor", False), f"and creates one for who has none, no admin: {seen}")
+
+
 def check_lldap():
     browser = Browser(pilib.LLDAP_ADMIN)
     browser.first_factor()
@@ -465,6 +486,7 @@ def main():
         "check": (
             check_open_webui,
             check_kavita,
+            check_navidrome,
             check_lldap,
             check_admins_only,
             check_dockhand,

@@ -902,6 +902,9 @@ services:
       # Trackhop makes each person's playlists; the M3U files yubal writes would
       # come back as duplicates owned by the admin.
       - ND_AUTOIMPORTPLAYLISTS=false
+      # Leaves Authelia's button alone on the sign-in page, and only while
+      # Navidrome runs the plugin navidrome-bootstrap.py installs.
+      - ND_HIDEPASSWORDLOGIN=true
       # ExtAuth stays off: Traefik forwards a client's own Remote-User header,
       # and Navidrome would trust it from the proxy's address.
     volumes:
@@ -919,8 +922,8 @@ services:
       - "homepage.description=Music streaming, web player and Subsonic apps"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
-      # No authelia@docker: own accounts, and Subsonic apps cannot pass the
-      # portal. Navidrome has no OIDC.
+      # No authelia@docker: it speaks OIDC, and Subsonic apps cannot pass the
+      # portal.
       - "traefik.http.routers.navidrome.rule=Host(`music.${HOST_NAME:-pi.lan}`)"
       - "traefik.http.routers.navidrome.entrypoints=websecure"
       - "traefik.http.routers.navidrome.middlewares=frame-deny@docker,lan@docker"
@@ -930,7 +933,7 @@ services:
       <<: *healthcheck-default
       test: ["CMD", "curl", "-fsS", "http://localhost:4533/ping"]
     cpu_shares: *cpu-prio-normal
-    # Idle RSS is ~15 MB, ~60 MB after scanning 200 tracks and ~75 MB while
+    # Idle RSS is ~25 MB, ~60 MB after scanning 200 tracks and ~75 MB while
     # transcoding; the headroom is for a larger library and cover resizing.
     mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize

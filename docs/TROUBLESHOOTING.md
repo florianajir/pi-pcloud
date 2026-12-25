@@ -211,6 +211,10 @@ docker exec pi-qbittorrent curl -sS -H "Referer: http://127.0.0.1:8080" \
 
 **The start log says `Navidrome already has an admin, but <user> cannot sign in with PASSWORD`.** Someone completed Navidrome's first-run page before `scripts/navidrome-bootstrap.py` ran, or the admin's password was changed in Navidrome. Sign in with the account that exists and give `ADMIN_USER` admin rights and `PASSWORD` as its password, creating it if needed; the next start finds it.
 
+**Navidrome shows no password form.** Expected: the web player signs in through Authelia. When Authelia is down, or to use another account, open `https://music.<HOST_NAME>/app/#/login?password`.
+
+**Signing in to Navidrome through SSO opens an empty account.** The person's own account has another username than in LLDAP, so Navidrome created a second one. As its admin, under **Users**, delete the empty account and give the old one their LLDAP username; their next sign-in opens it. Their apps then need the new username. Never rename the account of `ADMIN_USER`, which the hooks sign in with: if your LLDAP username is another one, make the new account an admin instead.
+
 **The start log warns `Cannot point <person> at Lidarr … is their 'API and command line' unticked?`** That person's Trackhop refuses commands, so the hook cannot save Lidarr's key there. Tick their **API and command line** permission in Trackhop, then `make enable trackhop` re-runs the hook.
 
 **Lidarr imports nothing into `download/music/`.** The same ownership problem as for audiobooks above, and the same fix while Navidrome, which binds the folder, is enabled; otherwise `sudo chown 1000:1000` it.
