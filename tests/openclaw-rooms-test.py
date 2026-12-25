@@ -120,6 +120,7 @@ def check_departed_jobs():
         ("so does someone who had stopped theirs", run([alice], 1, not_found), (True, ["bob-job"], left)),
         ("a job that stays is recorded, for the next run", run([alice], 1, refused), (False, ["bob-job"], given)),
         ("an empty list deletes nothing", run([]), (True, [], given)),
+        ("nor does LLDAP's administrator alone", run([{"id": "admin", "agent": "admin"}]), (True, [], given)),
         ("nor does a list without a change", run([alice, bob]), (True, [], given)),
     ):
         check(result == expected, f"{name}: {result}")

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Who scripts/immich-server-bootstrap.py mints an Immich key for: one person
-left without a key fails the hook, and does not keep the next from theirs. And
-whose key it deletes: that of whoever the assistant no longer answers."""
+left without a key fails the hook, and does not keep the next from theirs."""
 
 import hashlib
 import subprocess
@@ -70,17 +69,6 @@ def main():
         pilib.wait_for_health = lambda _name: False
         status, messages = exit_and_stderr(bootstrap.main)
         check((status, messages) == (0, ""), f"nothing is left to do once everyone has theirs: {status} {messages}")
-
-        (key_dir / "bob").write_text("key", encoding="utf-8")
-        pilib.container_is_running = lambda _name: False
-        for people, left in (([], ["alice", "bob"]), ([alice], ["alice"])):
-            bootstrap.assistant_people = lambda people=people: people
-            status, messages = exit_and_stderr(bootstrap.main)
-            kept = sorted(file.name for file in key_dir.iterdir())
-            check(
-                status == 0 and kept == left,
-                f"a list of {len(people)} leaves the keys of {left}, Immich running or not: {kept} {status} {messages}",
-            )
     finish()
 
 

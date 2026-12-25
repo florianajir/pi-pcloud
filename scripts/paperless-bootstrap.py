@@ -35,7 +35,7 @@ import re
 import subprocess
 
 import pilib
-from openclaw_lib import assistant_people, assistant_secret_dir, delete_departed_secrets, hand_to_gateway
+from openclaw_lib import assistant_people, assistant_secret_dir, hand_to_gateway
 from pilib import (
     die,
     directory_lock,
@@ -187,7 +187,6 @@ def main():
         return
     # A timer's run that lands on a start's would otherwise write the same file twice.
     with directory_lock(token_dir):
-        delete_departed_secrets(token_dir, people, "Paperless token")
         waiting = [p for p in people if not token_is_theirs(p, pilib.read_stripped(token_dir / p["agent"]))]
         if not waiting:
             log_debug("everyone's Paperless token is in place")

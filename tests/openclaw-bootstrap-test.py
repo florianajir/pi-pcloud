@@ -55,6 +55,7 @@ def run_main(reindex_status, refused=(), rooms=True, nextcloud=True):
             "ensure_family_calendar": step("calendar"),
             "ensure_assistant_rooms": step("rooms", ({}, rooms)),
             "sync_from_lldap": step("people", False),
+            "delete_departed_secrets": step("departed"),
             "ensure_family_room": step("family room", False),
             **{name: lambda *_args: False for name in ("ensure_plugins", "ensure_bot_account")},
             "runs_stale_config": lambda: False,
@@ -301,14 +302,11 @@ def check_leaving_the_family_room():
         failures, warnings = room.start("alice")
         named = len(warnings) == 1 and f"`!admin users force-leave-room {bob} {room.ID}`" in warnings[0]
         check(named and not failures, f"the {start} start says how to remove a member who left: {warnings} {failures}")
-    check(room.state["invited"] == [alice, bob] and not room.saves, f"  and records nothing meanwhile: {room.state}")
-
+    check(room.saves == 1, f"  and records it once: {room.state}")
     room.members[bob] = "leave"
-    check(room.start("alice") == ([], []), "nothing is said of someone who left the room too")
-    check(room.state["invited"] == [alice], f"  whose invitation is forgotten: {room.state}")
+    check(room.start("alice") == ([], []), "nothing more is said once they are out of the room")
     room.start("alice", "bob")
-    check(room.members[bob] == "invite" and bob in room.state["invited"], "someone who returns is invited again")
-
+    check(room.members[bob] == "invite", f"someone who returns is invited again: {room.state}")
     _, warnings = room.start("alice")
     check(
         len(warnings) == 1 and f"`!admin users reject-invites {bob}`" in warnings[0],
@@ -317,10 +315,43 @@ def check_leaving_the_family_room():
 
     room = FamilyRoom([alice, bob], {alice: "leave", bob: "join"})
     check(room.start("alice", "bob") == ([], []) and not room.sign_ins, "a member who left the room alone stays out")
-    check(room.start() == ([], []) and not room.sign_ins, "an empty list says nothing of anyone")
-    room.silent = bob
+    for people in ((), ("admin",)):
+        room.start(*people)
+        check(not room.state.get("departed"), f"a list of {people} makes nobody leave: {room.state}")
+    room = FamilyRoom([alice, bob], {alice: "join", bob: "join"}, silent=bob)
     failures, _ = room.start("alice")
-    check(len(failures) == 1 and bob in room.state["invited"], f"Matrix not answering is a failure: {failures}")
+    check(len(failures) == 1 and room.state["departed"] == [bob], f"Matrix not answering is a failure: {failures}")
+
+    room = FamilyRoom([], {alice: "leave", bob: "join"})
+    room.start("alice", "bob")
+    check(room.members[alice] == "leave", "a state file written again by hand invites back nobody who left the room")
+
+
+def check_departed_secrets():
+    with tempfile.TemporaryDirectory() as work:
+        dirs = {plugin: Path(work) / plugin for plugin in bootstrap.PER_PERSON_DIRS}
+
+        def kept(*uids):
+            failures_of(
+                ("delete_departed_secrets", [{"id": uid, "agent": uid} for uid in uids]),
+                assistant_secret_dir=lambda plugin: dirs[plugin] if dirs[plugin].is_dir() else None,
+            )
+            return {name: {file.name for file in path.iterdir()} for name, path in dirs.items() if path.is_dir()}
+
+        everyone = {"alice", "bob", ".bob.x1y2z3", "family"}
+        dirs["nextcloud"].mkdir()
+        dirs["immich"].mkdir()
+        for name in everyone:
+            for plugin in ("nextcloud", "immich"):
+                (dirs[plugin] / name).write_text("key", encoding="utf-8")
+        for people in ((), ("admin",)):
+            left = kept(*people)
+            check(left == {"nextcloud": everyone, "immich": everyone}, f"a list of {people} deletes no key: {left}")
+        left = kept("alice")
+        check(
+            left == {"nextcloud": {"alice", "family"}, "immich": {"alice", "family"}},
+            f"someone who left loses their keys, copies included, and nobody else does: {left}",
+        )
 
 
 def check_app_passwords():
@@ -333,38 +364,7 @@ def check_app_passwords():
         asked.append(args[-1])
         return answer(1)
 
-    with tempfile.TemporaryDirectory() as work:
-        token_dir = Path(work)
-
-        def run(people, occ):
-            return failures_of(
-                ("ensure_nextcloud_app_passwords", people),
-                assistant_data_dir=lambda: token_dir,
-                assistant_secret_dir=lambda _plugin: token_dir,
-                store_app_password=lambda agent, _account: (token_dir / agent).write_text("new", encoding="utf-8"),
-                occ=occ,
-            )[0]
-
-        def kept():
-            return {file.name: file.read_text(encoding="utf-8") for file in token_dir.iterdir()}
-
-        before = dict.fromkeys(("alice", "bob", "family"), "old")
-        for name, secret in {**before, ".bob.x1y2z3": "old"}.items():
-            (token_dir / name).write_text(secret, encoding="utf-8")
-        run([], occ)
-        check(kept().keys() == {*before, ".bob.x1y2z3"}, f"an empty list deletes no app password: {kept()}")
-        run(people[:1], occ)
-        check(
-            kept() == {"alice": "old", "family": "old"},
-            f"someone who left loses theirs, copies included, and nobody else does: {kept()}",
-        )
-        run(people[:2], lambda *_args: answer())
-        check(kept() == {**before, "bob": "new"}, f"someone who returns gets a new one: {kept()}")
-
-    with tempfile.TemporaryDirectory() as work:
-        failures, _ = failures_of(
-            ("ensure_nextcloud_app_passwords", people), occ=occ, assistant_secret_dir=lambda _plugin: Path(work)
-        )
+    failures, _ = failures_of(("ensure_nextcloud_app_passwords", people), occ=occ)
     check(len(failures) == 2, f"each app password Nextcloud refuses is a failure, no account yet is not: {failures}")
     check(asked == ["alice@example.com", "bob@example.com"], f"  and one refused does not stop the next: {asked}")
 
@@ -406,10 +406,12 @@ def main():
     check_people()
     check_family_room()
     check_leaving_the_family_room()
+    check_departed_secrets()
     check_app_passwords()
     check_room_key_backup()
     everything = [
-        "people", "family room", "stop", "reindex", "docker start", "rules", "nextcloud", "calendar", "rooms"
+        "people", "departed", "family room", "stop", "reindex", "docker start", "rules", "nextcloud", "calendar",
+        "rooms",
     ]  # fmt: skip
     status, steps, recorded = run_main(reindex_status=0)
     check(status == 0 and recorded, f"a rebuilt index is recorded and succeeds: exit {status}, recorded {recorded}")

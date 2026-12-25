@@ -50,6 +50,7 @@ from openclaw_lib import (
     MATRIX_PASSWORD,
     OPENCLAW_ENV_FILE,
     assistant_people,
+    is_lost_list,
     matrix_account_exists,
     matrix_api,
     matrix_login,
@@ -388,11 +389,9 @@ def check_person(person: Person, previous: dict, false_sites: set[str], now: str
 
 
 def drop_departed_records(watch_dir, everyone: list[Person]) -> None:
-    """Deletes the record of whoever is no longer to be checked; an empty list
-    deletes nothing. `everyone` includes those whose Matrix account does not
-    answer this time: without their record, all of it would be news next week."""
-    if not everyone:
-        return
+    """Deletes the record of whoever is no longer to be checked. `everyone`
+    includes those whose Matrix account does not answer this time: without their
+    record, all of it would be news next week."""
     kept = {ROOMS, FALSE_POSITIVES} | {f"{person.agent}.json" for person in everyone}
     for stale in watch_dir.glob("*.json"):
         if stale.name not in kept:
@@ -403,8 +402,9 @@ def drop_departed_records(watch_dir, everyone: list[Person]) -> None:
 def run(dry_run: bool) -> None:
     server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
     watch_dir = resolve_data_location_path() / "maigret" / "watch"
-    everyone = household(assistant_people())
-    if not dry_run:
+    people = assistant_people()
+    everyone = household(people)
+    if not (dry_run or is_lost_list(people)):
         drop_departed_records(watch_dir, everyone)
     checked = [p for p in everyone if matrix_account_exists(f"@{p.uid}:{server_name}")]
     if not checked:

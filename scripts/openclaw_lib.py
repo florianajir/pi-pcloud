@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from pilib import (
+    LLDAP_ADMIN,
     PROJECT_DIR,
     CurlError,
     bearer_api,
@@ -116,6 +117,10 @@ def assistant_data_dir() -> Path:
     return resolve_data_location_path() / "openclaw"
 
 
+# The plugins that act as the person, each with a directory of one key per person.
+PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
+
+
 def assistant_secret_dir(plugin: str):
     """Where openclaw-pre-start.py keeps the per-person secrets one of the
     assistant's plugins reads, or None when this run cannot look inside: the
@@ -125,25 +130,18 @@ def assistant_secret_dir(plugin: str):
     return path if os.access(path, os.R_OK | os.X_OK) else None
 
 
-def delete_departed_secrets(secret_dir: Path, people: list, what: str) -> None:
-    """Deletes the secrets of whoever the assistant no longer answers, leftover
-    temporary copies included. Each file is its secret's only live copy: what
-    stays listed in the service opens nothing. An empty list deletes nothing,
-    so a list lost by mistake does not cost everyone theirs."""
-    if not people:
-        return
-    kept = {FAMILY_AGENT, *(person["agent"] for person in people)}
-    for path in sorted(secret_dir.iterdir()):
-        if path.name not in kept:
-            path.unlink()
-            log(f"Deleted {path.name}'s {what}: the assistant no longer answers them")
-
-
 def assistant_people() -> list:
     """The people the assistant answers, as openclaw-bootstrap.py caches them
     from LLDAP: none before its first run."""
     people = read_json(assistant_data_dir() / PEOPLE_FILE, [])
     return sorted(people, key=lambda person: person["id"])
+
+
+def is_lost_list(people: list) -> bool:
+    """Whether the list is what a household nobody filled gives: no one, or
+    LLDAP's own administrator, whom lldap-bootstrap.py adds to an empty one.
+    Nobody is taken to have left on the strength of such a list."""
+    return all(person["id"] == LLDAP_ADMIN for person in people)
 
 
 # The assistant's own Matrix account, which openclaw-bootstrap.py creates.

@@ -239,18 +239,20 @@ The list is read from LLDAP at post-start and cached in `${DATA_LOCATION}/opencl
 Removing someone from `household` takes effect at the next start:
 
 - **The assistant** stops answering them, in direct chats and in the family room. Their reminders stay scheduled but are skipped.
-- **The Family calendar** is no longer shared with them. The events they added stay.
+- **The Family calendar** is no longer shared with them. The events they added stay, and so does a calendar of theirs [shown to the room](#the-family-calendar), until they stop sharing it.
 - **Their Nextcloud app password, Immich key and Paperless token** are deleted. Each file is the only live copy: the names left in their Nextcloud and Immich settings open nothing. The Paperless token is the account's own, and still works in the apps they signed in with.
 - **Their morning photos** are deleted, and so is the record of [the weekly check](#the-weekly-check), at its next run.
 
-Someone who returns gets all of it again at the next start, except that record. A list that comes back empty deletes nothing.
+Someone who returns gets all of it again at the next start, except that record. A group left empty, to which the next start adds LLDAP's `admin` account, deletes nothing of anyone's.
 
 Two things are left to you:
 
 - **The family room.** They stay in it, and read what is written there, until the Matrix server's administrator removes them: every member is an administrator there, and the bot is not. At each start until then, the bootstrap logs the command to send in Tuwunel's admin room: `!admin users force-leave-room @<UID>:chat.<HOST_NAME> <ROOM_ID>`, or `!admin users reject-invites @<UID>:chat.<HOST_NAME>` for an invitation they had not accepted.
-- **Their conversations and notes**, which stay in case they return. Delete them before giving their username to someone else, who would inherit them. `<directory>` is the prefix of [the volumes' names](BACKUP.md#7-put-back-the-volume-held-state) and `<AGENT>` their agent id:
+- **Their conversations, notes and reminders**, which stay in case they return. Delete them, after a start without them, before anyone else takes their username or one that reduces to the same agent id: that person would inherit them. `<AGENT>` is their agent id, `<ID>` each job the first command lists, and `<directory>` the prefix of [the volumes' names](BACKUP.md#7-put-back-the-volume-held-state):
 
   ```bash
+  docker exec pi-openclaw node openclaw.mjs automations list --all --agent <AGENT>
+  docker exec pi-openclaw node openclaw.mjs automations rm <ID>
   docker run --rm -v <directory>_openclaw_state:/state -w /state alpine:3.25 \
       rm -rf agents/<AGENT> workspaces/<AGENT> sync/memory/<AGENT>.git
   ```
