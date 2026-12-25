@@ -145,7 +145,7 @@ SKIP_DIRS = {".git", "data", "node_modules", "__pycache__"}
 
 # The words a run-hooks.sh gate may carry besides profiles and rotate-secret.sh's
 # targets. Its header says when each runs.
-HOOK_MARKS = {"@enable", "@change", "@tailnet"}
+HOOK_MARKS = {"@enable", "@change", "@tailnet", "@people"}
 
 # How a hook's source names each credential it can copy, by rotate-secret.sh
 # target. None: only the hooks of the service it belongs to read it.
@@ -1017,6 +1017,19 @@ def rotation_mark_gaps(repo_dir, targets):
     return messages
 
 
+def people_mark_gaps(repo_dir):
+    """Every hook that asks LLDAP who is who carries @people.
+
+    Without it `make people` leaves open what that hook closes, and still says
+    that the groups are applied.
+    """
+    return [
+        f"{script} reads LLDAP: its run-hooks.sh gate must carry @people"
+        for words, script in hook_entries(repo_dir)
+        if "@people" not in words and re.search(r"\blldap_graphql\(", hook_code(repo_dir, script))
+    ]
+
+
 def optional_containers_asked_about(code, services):
     """The services a profile starts whose container a hook's source asks about."""
     constants = dict(CONTAINER_CONSTANT.findall(code))
@@ -1319,6 +1332,7 @@ def main():
     for message in [
         *gate_gaps(repo_dir, services, targets),
         *rotation_mark_gaps(repo_dir, targets),
+        *people_mark_gaps(repo_dir),
         *reconfigure_gaps(repo_dir, services),
         *redis_dependency_gaps(services),
     ]:

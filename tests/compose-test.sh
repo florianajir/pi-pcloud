@@ -499,6 +499,17 @@ ok "a hook reading a rotated credential without its mark is reported, a wrapped 
     "$unmarked_out" "GATE shelfmark-pre-start.sh reads the ntfy credential: its run-hooks.sh gate must carry @ntfy
 GATE uptime-kuma-bootstrap.sh reads the ntfy credential: its run-hooks.sh gate must carry @ntfy"
 
+# A hook that reads LLDAP without the mark is one `make people` never runs.
+unmarked="$(fixture_tree)"
+cp "$REPO_DIR/scripts/headscale-policy-bootstrap.py" "$REPO_DIR/scripts/nextcloud-groups-bootstrap.py" \
+    "$unmarked/scripts/"
+sed -i 's/^@people:\(headscale-\)/\1/; s/,@people:/:/' "$unmarked/scripts/run-hooks.sh"
+unmarked_out="$(tree_findings "$unmarked" | grep '^GATE .* must carry @people' || true)"
+rm -rf "$unmarked"
+ok "a hook reading LLDAP without the @people mark is reported" \
+    "$unmarked_out" "GATE headscale-policy-bootstrap.py reads LLDAP: its run-hooks.sh gate must carry @people
+GATE nextcloud-groups-bootstrap.py reads LLDAP: its run-hooks.sh gate must carry @people"
+
 # A hook that asks whether another service is enabled, in either language, keeps
 # its last answer unless its service's label names that one. One that asks its
 # container alone gets the wrong answer on a disable; no profile starts Postgres.

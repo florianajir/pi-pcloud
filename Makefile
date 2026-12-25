@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check hub-check maigret-check qbittorrent-check kapowarr-check gluetun-check headscale-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check hub-check maigret-check qbittorrent-check kapowarr-check gluetun-check headscale-check speech-check agentgateway-check openclaw-check lint services enable disable config people headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -238,6 +238,9 @@ pg-upgrade: ## to=<image> | Migrate Postgres to a new major (dump/restore, old d
 		echo "❌ Target image missing (use: make pg-upgrade to=<image>)"; exit 1; \
 	fi
 	@sh scripts/pg-major-upgrade.sh --to "$(to)" --apply
+
+people: ## Apply LLDAP's groups now, after adding, moving or removing someone (VPN, Nextcloud's families, assistant)
+	@$(SUDO) sh scripts/lldap-people.sh
 
 headscale-register: ## <key> | Register a headscale node
 	@sh scripts/headscale-nodes.sh register "$(HEADSCALE_KEY)"
