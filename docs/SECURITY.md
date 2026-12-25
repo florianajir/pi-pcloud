@@ -10,7 +10,7 @@ A request meets five layers, in this order:
 4. **SSO**: Authelia, as forward-auth or as an OIDC provider.
 5. **LLDAP**: one directory of users and groups behind both.
 
-The deliberate exceptions to layer 2 — the Authelia portal, Headscale, and the public share and addon paths of a few services — are listed in [Per-service protection](#per-service-protection), each with its reason.
+The deliberate exceptions to layer 2 — the Authelia portal, the hub, Headscale, and the public share and addon paths of a few services — are listed in [Per-service protection](#per-service-protection), each with its reason.
 
 ## How a login works
 
@@ -104,6 +104,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 | Service | `lan` | `authelia` | Own login | Notes |
 |---------|:-----:|:----------:|-----------|-------|
 | Authelia portal (`auth.`) | — | — | — | Public: a device signs in here before it is on the tailnet, and OIDC clients call its endpoints server-side. `rate-limit-portal` caps floods; Authelia's `regulation` handles guessing ([below](#the-middleware-chain)) |
+| Hub (`hub.`) | `/inside` only | ✓ | — | Public, with one factor and for any account: it tells people how to join the VPN, and shows links alone, the services staying behind `lan`. Its template escapes every header it prints and only leaves Caddy filled in, `services.json` sits outside what it serves, `Content-Security-Policy` allows nothing from another site, and `no-store` keeps the page out of caches. `hub-inside` answers an empty 204 without a sign-in, to the addresses `lan` admits. Runs as uid 1000 with a read-only root filesystem, no capabilities and `no-new-privileges` |
 | Headscale | — | — | OIDC | Public: VPN clients register from anywhere. Bare `/` redirects to `/admin`, Headplane's router |
 | Headplane (`headscale.…/admin`) | ✓ | admin | OIDC, admin_only | Tailnet devices resolve `headscale.<HOST_NAME>` through public DNS, so a remote request arrives from the internet and `lan` refuses it ([why](TAILSCALE.md#remote-networks-numbered-like-yours)). Its two static WebAssembly files are served without the allowlist (`headplane-wasm`) |
 | Nextcloud | ✓ | — | OIDC | `nextcloud-public`, without the allowlist, opens only what a public share loads: `/s/`, `/public.php`, the public preview, the CalDAV paths `/remote.php/dav/calendars/` and `/remote.php/dav/public-calendars/`, and static asset directories — never `/ocs/` or an app's API. Avatars are limited to `/avatar/guest/`: any other avatar path tells an existing account from an unknown one. The `admin` group can delete or move anything in the library tree through the read-write `files_external` mounts ([Architecture](ARCHITECTURE.md#nextclouds-external-storage)) |
@@ -196,7 +197,7 @@ Every `websecure` request passes the entrypoint's middlewares (`compress`, `secu
 |------------|----------------|---------|-----------|
 | `rate-limit-auth` | 10/s, 20 | `lldap` (before forward-auth), `aiostreams-public`, `aiometadata-public` | Credential stuffing on LLDAP; the upstream fan-out of a stream or addon request |
 | `rate-limit-burst` | 100/s, 200 | `immich-public`, `aiostreams-catalog`, `aiometadata-art` | Pages that pull hundreds of locally cached images or catalogues at once |
-| `rate-limit-portal` | 20/s, 200 | `authelia` | One portal load fires up to 60 requests at once, and a browser restoring several tabs multiplies that. Caps floods, not guesses |
+| `rate-limit-portal` | 20/s, 200 | `authelia`, `hub` | One portal load fires up to 60 requests at once, and a browser restoring several tabs multiplies that. Caps floods, not guesses |
 | `immich-share-limit` | 30/min, 20, per IPv6 `/64` | `immich-share-auth` | Share-password guessing; the `/64` bucket stops a client that picks a fresh address per request |
 
 AIOStreams also limits its Stremio surfaces itself; `STREMIO_CATALOG_RATE_LIMIT_MAX_REQUESTS` and `STREMIO_STREAM_RATE_LIMIT_MAX_REQUESTS` are raised in `compose/compose-media.yaml`.
@@ -213,6 +214,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 |--------|---------|--------|
 | `auth.*` | — | bypass (the portal itself) |
 | `uptime.*`, `homepage.*`, `qbittorrent.*`, `prowlarr.*`, `kapowarr.*`, `lidarr.*`, `ytdl.*`, `stremthru.*`, `changes.*` | `household` group | one_factor |
+| `hub.*` | any account | one_factor |
 | `headscale.*`, path `/admin` | `admin` group | two_factor |
 | `vault.*`, path `/admin` | `admin` group | two_factor |
 | `backrest.*`, `pihole.*`, `traefik.*`, `lldap.*`, `grafana.*`, `maigret.*`, `openclaw.*` | `admin` group | two_factor |
@@ -228,7 +230,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | `household` | Everyone who lives in the household, administrators included: the `household` row and every other client |
 | `app-immich`, `app-nextcloud`, `app-chat` | Someone outside it who gets one service, named after its host |
 
-An account in no group opens nothing that asks Authelia. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
+An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule without a group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
 
 **The family assistant is for `household` alone**: its members get an agent, an invitation to the family room and the Family calendar. Leaving the group takes effect at the next start, except in the family room, where the Matrix server's administrator has to remove them ([AI](AI.md#when-someone-leaves-the-household)).
 

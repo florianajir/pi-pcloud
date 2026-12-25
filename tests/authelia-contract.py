@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from testlib import (
     AUTHELIA_TEMPLATE,
+    OPEN_TO_ANY_ACCOUNT,
     ROOT,
     authelia_access,
     check,
@@ -169,7 +170,8 @@ def check_access(session, group, access):
             continue
         for host in sorted(rule["hosts"]):
             found = session.open_host(host, "/admin" if rule["paths"] else "/")
-            wanted = expected(group, {"admin"} if host in ADMIN_HOSTS else {"household"})
+            opens_to = {"admin"} if host in ADMIN_HOSTS else {"household"}
+            wanted = OPEN if host in OPEN_TO_ANY_ACCOUNT else expected(group, opens_to)
             check(found == wanted, f"opening {host} from {group or 'no group'}: it {found}, expected: it {wanted}")
 
 

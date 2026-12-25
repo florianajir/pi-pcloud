@@ -187,6 +187,7 @@ GROUPS = [
         "resend": 0,
         "containers": [
             "pi-homepage",
+            "pi-hub",
             "pi-beszel",
             "pi-beszel-agent",
             "pi-dockhand",

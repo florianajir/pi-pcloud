@@ -530,6 +530,67 @@ services:
     mem_limit: 192m
     oom_score_adj: *oom-score-deprioritize
 
+  # The page each person starts from: their services, their apps, the VPN.
+  hub:
+    <<: *service-defaults
+    image: caddy:2.11.9-alpine
+    container_name: pi-hub
+    # It serves files and the headers Traefik adds: nothing to write, no privilege.
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      # Caddy logs an error at each start when it cannot lock its storage.
+      - /data:uid=1000,gid=1000,mode=0700
+    networks:
+      - frontend
+    expose:
+      - 8080
+    environment:
+      - HOST_NAME=${HOST_NAME:-pi.lan}
+      # The page leaves out the services that do not run.
+      - COMPOSE_PROFILES=${COMPOSE_PROFILES:-}
+    volumes:
+      - ./config/hub:/etc/caddy:ro
+      - ./config/homepage/icons:/srv/icons:ro
+    labels:
+      - "homepage.group=Dashboard"
+      - "homepage.name=Hub"
+      - "homepage.icon=/icons/logo.png"
+      - "homepage.href=https://hub.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Each person's services, apps and VPN setup"
+      # The services config/hub/services.json lists.
+      - "pi-pcloud.reconfigure-on=immich-server nextcloud tuwunel vaultwarden paperless kavita shelfmark audiobookshelf navidrome open-webui searxng freshrss"
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # No lan@docker: it opens without the VPN, which it explains how to join.
+      - "traefik.http.routers.hub.rule=Host(`hub.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.hub.entrypoints=websecure"
+      - "traefik.http.routers.hub.middlewares=frame-deny@docker,rate-limit-portal@docker,hub-tcp@docker,authelia@docker"
+      - "traefik.http.routers.hub.tls=true"
+      # Whether the services would open from here: the page asks, and lan@docker
+      # answers. No authelia@docker, whose headers Caddy ignores on this path.
+      - "traefik.http.routers.hub-inside.rule=Host(`hub.${HOST_NAME:-pi.lan}`) && Path(`/inside`)"
+      - "traefik.http.routers.hub-inside.entrypoints=websecure"
+      - "traefik.http.routers.hub-inside.middlewares=frame-deny@docker,hub-tcp@docker,hub-reconnect@docker,lan@docker"
+      - "traefik.http.routers.hub-inside.tls=true"
+      # A browser keeps the connection it opened before the VPN was on, and with
+      # it the refusal. This closes it after each answer, over TCP only: HTTP/3
+      # ignores the header.
+      - "traefik.http.middlewares.hub-reconnect.headers.customresponseheaders.Connection=close"
+      - "traefik.http.middlewares.hub-tcp.headers.customresponseheaders.Alt-Svc=clear"
+      - "traefik.http.services.hub.loadbalancer.server.port=8080"
+    healthcheck:
+      <<: *healthcheck-default
+      # The page itself, so that a template or a list Caddy cannot read shows.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+    cpu_shares: *cpu-prio-normal
+    mem_limit: 64m
+    oom_score_adj: *oom-score-deprioritize
+
   backrest:
     <<: *service-defaults
     build:

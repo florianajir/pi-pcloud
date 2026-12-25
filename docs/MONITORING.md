@@ -93,7 +93,7 @@ The group sets the check interval, the retry budget, the ntfy priority and wheth
 | **External Chain** | route checks, TLS certificate | 120 s | 3 × 60 s | 4 | each monitor | every 30 min |
 | **Personal Data** | immich, immich-machine-learning, nextcloud, vaultwarden, kavita, audiobookshelf, navidrome, freshrss, trilium, forgejo, paperless, tuwunel, element, livekit, changedetection, backrest, backup freshness | 120 s | 3 × 60 s | 3 | each monitor | every 30 min |
 | **Media & Downloads** | qbittorrent, aiostreams, aiometadata, stremthru, prowlarr, kapowarr, lidarr, trackhop, yubal, digarr, shelfmark, route qbittorrent | 300 s | 2 × 120 s | 2 | the group | never |
-| **Tools & Observability** | homepage, beszel, beszel-agent, dockhand, prometheus, grafana, maigret, system-tools | 300 s | 2 × 120 s | 2 | the group | never |
+| **Tools & Observability** | homepage, hub, beszel, beszel-agent, dockhand, prometheus, grafana, maigret, system-tools | 300 s | 2 × 120 s | 2 | the group | never |
 | **Automation & AI** | n8n, n8n-runners, open-webui, llama-cpp, piper, parakeet, searxng, agentgateway, openclaw, route llm | 300 s | 2 × 120 s | 2 | the group | never |
 
 All notifications publish to `monitoring` and differ only by priority, which drives do-not-disturb on the phone. A container in `compose/*.yaml` but in no list above is monitored under **Tools & Observability**. `ntfy` sits in **Core** because it delivers every other alert.

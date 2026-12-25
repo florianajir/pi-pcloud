@@ -16,6 +16,7 @@ a shell variable.
 import difflib
 import fnmatch
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -23,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from testlib import AUTHELIA_TEMPLATE, authelia_access, authelia_clients, labels_of
+from testlib import AUTHELIA_TEMPLATE, OPEN_TO_ANY_ACCOUNT, authelia_access, authelia_clients, labels_of
 
 # The pre-start step itself, so BIND judges a render by the rules that apply it.
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
@@ -1181,6 +1182,12 @@ def unreachable_issuer(repo_dir, services, host_name):
     return messages
 
 
+def named_groups(access):
+    """Every group Authelia's template opens something to."""
+    policies = (policy["rules"] for policy in access["policies"].values())
+    return set().union(*(rule["groups"] for rule in access["rules"]), *itertools.chain(*policies))
+
+
 def ungrouped_access(access, routed_hosts):
     """Where Authelia's template lets in an account no group names. A misspelt
     group counts: it closes its service without a word, where Authelia refuses
@@ -1189,19 +1196,50 @@ def ungrouped_access(access, routed_hosts):
     defaults = {"access_control": access["default"], **{name: policy["default"] for name, policy in policies.items()}}
     messages = [f"{name} does not deny by default" for name, default in defaults.items() if default != "deny"]
     named = [(name, groups) for name, policy in policies.items() for groups in policy["rules"]]
+    unused = set(OPEN_TO_ANY_ACCOUNT)
     for rule in access["rules"]:
-        if rule["policy"] != "bypass":
+        if rule["policy"] == "one_factor" and not rule["groups"] and rule["hosts"] <= set(OPEN_TO_ANY_ACCOUNT):
+            unused -= rule["hosts"]
+        elif rule["policy"] != "bypass":
             named.append((f"the rule for {', '.join(sorted(rule['hosts']))}", rule["groups"]))
         elif rule["hosts"] != {"auth"}:
             messages.append(f"{', '.join(sorted(rule['hosts']))} bypasses Authelia, which only the portal may")
+    messages += [f"OPEN_TO_ANY_ACCOUNT lists {host}, which no rule opens to every account" for host in sorted(unused)]
     messages += [f"{name} names no group, so it opens to every account" for name, groups in named if not groups]
     for client, spec in access["clients"].items():
         if spec["policy"] not in access["policies"]:
             messages.append(f"the {client} client uses {spec['policy']}, which names no group: use household, "
                             "admin_only or a policy of its own")  # fmt: skip
     offered = {f"app-{host}" for host in routed_hosts}
-    for group in sorted(set().union(*(groups for _, groups in named)) - {"admin", "household"} - offered):
+    for group in sorted(named_groups(access) - {"admin", "household"} - offered):
         messages.append(f"{group} is neither admin, household nor app-<host> for a host Traefik routes")
+    return messages
+
+
+def hub_gaps(repo_dir, services, routers, access):
+    """The hub's list against the services it links to. It shows one only while
+    a profile starting it is selected, and follows make enable and disable only
+    for those its reconfigure-on label names."""
+    if "hub" not in services:
+        return []
+    messages = []
+    shown = set()
+    entries = json.loads(Path(repo_dir, "config/hub/services.json").read_text(encoding="utf-8"))
+    for entry in entries:
+        host, profiles = entry["host"], {*entry["profiles"], "all"}
+        serving = {spec["_service"] for spec in routers.values() if f"Host(`{host}." in spec.get("rule", "")}
+        followed = {name for name in serving if set(services[name]["profiles"]) == profiles}
+        shown |= followed
+        if not serving:
+            messages.append(f"services.json links to {host}.<HOST_NAME>, which no router serves")
+        elif not followed:
+            messages.append(f"services.json shows {host} for {', '.join(entry['profiles'])}, which are not the "
+                            f"profiles of {' or '.join(sorted(serving))}")  # fmt: skip
+    if shown != set(services["hub"]["reconfigure_on"]):
+        messages.append(f"the pi-pcloud.reconfigure-on label must read: {' '.join(sorted(shown))}")
+    opened = {group for group in named_groups(access or {"rules": [], "policies": {}}) if group.startswith("app-")}
+    for group in sorted(opened - {f"app-{entry['host']}" for entry in entries}):
+        messages.append(f"services.json does not list what Authelia opens to {group}")
     return messages
 
 
@@ -1427,6 +1465,8 @@ def main():
                                    "but no authelia@docker router serves that host")
     for message in ungrouped_access(access, routed_hosts) if access else []:
         report("ACCESS", message)
+    for message in hub_gaps(repo_dir, services, routers, access):
+        report("HUB", message)
 
     # Only the traefik.* labels are kept, so any at all is one too many.
     if services.get("authelia", {}).get("labels"):

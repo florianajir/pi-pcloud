@@ -9,8 +9,8 @@ Usage: first-accounts.py create   before the hooks: those two accounts, an
        first-accounts.py check    after them: what they then set up, and that
                                   Authelia signs people in to these services,
                                   asks LLDAP's admin for a second factor, which
-                                  opens Dockhand, and refuses Beszel and
-                                  Dockhand to who is no admin
+                                  opens Dockhand, refuses Beszel and Dockhand
+                                  to who is no admin, and tells the hub who asks
        first-accounts.py check-nextcloud   after them too: which LLDAP groups
                                   Nextcloud follows. Apart, since a pull request
                                   boots it without the services above
@@ -53,6 +53,7 @@ AUTHELIA = f"https://auth.{HOST_NAME}"
 BESZEL = f"https://beszel.{HOST_NAME}"
 DOCKHAND = f"https://dockhand.{HOST_NAME}"
 HOMEPAGE = f"https://homepage.{HOST_NAME}"
+HUB = f"https://hub.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
 LLDAP = f"https://lldap.{HOST_NAME}"
 NEXTCLOUD = f"https://nextcloud.{HOST_NAME}"
@@ -400,6 +401,25 @@ def check_homepage():
     check(seen == "tailscale", f"Homepage's Headscale tile shows the Pi's node: {seen}")
 
 
+def check_hub():
+    """The page Caddy fills in from what Authelia says of who asks."""
+    browser = Browser("visitor")
+    url, _ = browser.open(urllib.request.Request(HUB, headers={"Accept": "text/html"}))
+    check(url.startswith(AUTHELIA), f"The hub sends who is not signed in to the portal: {url}")
+    browser.first_factor()
+    _, page = browser.open(HUB)
+    check(f'href="{KAVITA}"' in page, "and shows its services to someone of the household")
+
+    create_lldap_account(pilib, "pi-lldap", "guest", PASSWORD, displayName="Zoé")
+    guest = Browser("guest")
+    guest.first_factor()
+    # Forged, they would open the page to anyone: Traefik drops them.
+    guest.opener.addheaders += [("Remote-Groups", "household"), ("Remote-Name", "Forged")]
+    _, page = guest.open(HUB)
+    check("Your account has no service yet" in page, "and tells someone in no group whom to ask, whatever they claim")
+    check("<h1>Hello Zoé</h1>" in page, "by the name LLDAP has")
+
+
 def check_nextcloud():
     # Mounted by compose.test.yaml. Nextcloud trusts the authorities of its own list only.
     docker("exec", "pi-nextcloud", "php", "occ", "security:certificates:import", "/ci-tls/ca-cert.pem")
@@ -413,7 +433,9 @@ def check_nextcloud():
 def main():
     commands = {
         "create": (create,),
-        "check": (check_open_webui, check_kavita, check_lldap, check_admins_only, check_dockhand, check_homepage),
+        "check": (
+            check_open_webui, check_kavita, check_lldap, check_admins_only, check_dockhand, check_homepage, check_hub,
+        ),
         "check-nextcloud": (check_nextcloud,),
     }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:

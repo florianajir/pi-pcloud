@@ -19,7 +19,7 @@ The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node
    tailscale up --login-server https://headscale.<HOST_NAME>
    ```
 
-   On mobile, set the login server in the app's account settings.
+   On a phone, open `https://hub.<HOST_NAME>`: it gives the steps for iPhone or Android, with the address to paste.
 3. Open the URL it prints: it leads to Authelia, and signing in registers the device.
 
 If the browser flow is not practical, register the node key on the Pi instead:

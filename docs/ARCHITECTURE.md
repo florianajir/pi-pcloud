@@ -44,7 +44,7 @@ flowchart LR
   Tailscale <--> Headscale
 ```
 
-Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for the public routers listed in Security (the Authelia portal, Headscale, share links, the Stremio addons). Behind that sits forward-auth to Authelia, the service's own OIDC login, or its own accounts where its clients cannot pass a portal. The rules per service are in [Security](SECURITY.md#per-service-protection).
+Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for the public routers listed in Security (the Authelia portal, the hub, Headscale, share links, the Stremio addons). Behind that sits forward-auth to Authelia, the service's own OIDC login, or its own accounts where its clients cannot pass a portal. The rules per service are in [Security](SECURITY.md#per-service-protection).
 
 ## What each service is for
 
@@ -99,6 +99,7 @@ Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for 
 | **OpenClaw** | The family assistant, `@assistant` in the chat: one agent per member of the `household` group plus a family-room agent, through agentgateway's `/assistant/v1`. No tool that executes or fetches, no network out ([AI](AI.md#the-family-assistant-openclaw)) | family members; admins in its Control UI |
 | **llama.cpp / Piper / Parakeet / system-tools** | Local inference, text-to-speech, speech-to-text, and the host-status tool | Agentgateway, Open WebUI, OpenClaw |
 | **Homepage** | Dashboard with live widgets | users |
+| **Hub** | The page each person starts from: their services, the apps, joining the VPN ([below](#the-hub)) | everyone with an account |
 | **Beszel** | Hardware metrics and threshold alerts | admins |
 | **beszel-agent** | Host-side collector; opens a WebSocket *to* the Beszel hub through Traefik | Beszel only |
 | **Uptime Kuma** | Service and route monitoring | users |
@@ -286,6 +287,17 @@ Their documents then belong to their Paperless account; Nextcloud's `Paperless` 
 
 - **FreshRSS** keeps subscriptions, articles and read state in Postgres, over the internal `rss` network; `${DATA_LOCATION}/freshrss` holds only its config files and caches. It is on `frontend` too, because fetching arbitrary feeds is its job. The image's cron refreshes feeds twice an hour (`CRON_MIN=13,43`), and `scripts/freshrss-bootstrap.sh` switches WebSub off, since a hub's callback cannot pass `lan@docker`. The Debian image is used rather than `-alpine` because only it ships `mod_auth_openidc`, which runs the OIDC sign-in and hands FreshRSS the `preferred_username`, so every LLDAP account gets its own reading list. `/api/greader.php` stays outside that gate for reader apps, with `PASSWORD` as the API password.
 - **changedetection.io** has no database: the watch list, the settings and the snapshot history are files under `${DATA_LOCATION}/changedetection`, so Backrest's read-only mount of that directory is its whole backup. It sits on `frontend` only, and `ALLOW_IANA_RESTRICTED_ADDRESSES=false` refuses a watch whose host resolves to a private, loopback or link-local address ([Security](SECURITY.md#changedetectionio-fetches-whatever-it-is-told-to)). `scripts/changedetection-bootstrap.sh` sets the ntfy `watches` topic as the default notification, appending only, so a hand-edited list keeps its entries. Only the plain HTTP fetcher runs: no headless browser container is deployed, so pages that render their content in JavaScript cannot be watched.
+
+### The hub
+
+`https://hub.<HOST_NAME>` is one page, for someone who has never seen the stack. Caddy's published image fills in `config/hub/site/index.html` with the name and groups Authelia sends: there is no code, account or data behind it.
+
+- **The list is `config/hub/services.json`**: host, name and description in English and French, app, address to paste. It holds what people use day to day; administration stays on Homepage. A service shows for `household` or `app-<host>`, and only while one of the `profiles` that start it is selected. The `hub` service names them all in its `pi-pcloud.reconfigure-on` label, so `make enable` and `make disable` update the page.
+- **It opens without the VPN**, since it explains how to join it, and to any account: without a service, it says whom to ask. No other access rule names no group ([Security](SECURITY.md#access-control-policies)).
+- **"Connected" means that `/inside` answered**, a path on a router of its own behind `lan`. So it is true at home too, without the VPN. Traefik closes the connection after each answer and keeps this host off HTTP/3: a browser would otherwise go on using the one it opened before the VPN was on, and stay refused.
+- **The language is the browser's**, English unless French comes first. A phone sees the steps and the store of its own system, a computer both.
+
+After editing the list or the page, `make hub-check` reads it as each kind of account.
 
 ## Rationing CPU and memory
 

@@ -266,7 +266,7 @@ if [ -z "$REAL_DOCKER" ]; then
 else
     real "real: ntfy.env's readers are left to up -d" "ntfy" scripts/ntfy-pre-start.sh
     real "real: config/headscale's readers"      "headplane headscale" scripts/headscale-pre-start.sh
-    real "real: config/homepage's"               "grafana homepage system-tools" \
+    real "real: config/homepage's"               "grafana homepage hub system-tools" \
         scripts/homepage-pre-start.sh
     real "real: gluetun's network namespace"     "gluetun kapowarr qbittorrent" config/gluetun/x.conf
     # Immich's, Paperless's and maigret's scripts import it too, on the host:

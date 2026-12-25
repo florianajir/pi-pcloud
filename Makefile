@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check maigret-check qbittorrent-check kapowarr-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check hub-check maigret-check qbittorrent-check kapowarr-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -194,6 +194,9 @@ kapowarr-check: ## [image=<ref>] | Run Kapowarr's hook against the pinned image,
 
 authelia-check: ## [image=<ref>] | Sign in to every OIDC client and open every gated host with one account per LLDAP group, against the pinned Authelia and LLDAP: each group opens what it should, and nothing else
 	@AUTHELIA_CONTRACT_IMAGE="$(image)" python3 tests/authelia-contract.py
+
+hub-check: ## [image=<ref>] | Read the hub's page from the pinned Caddy as each kind of account, in both languages: the right services, everything escaped, its list and its template never served
+	@HUB_CONTRACT_IMAGE="$(image)" python3 tests/hub-contract.py
 
 gluetun-check: ## [image=<ref>] | Check the VPN gateway's config against the pinned image, with a throwaway VPN server: traffic leaves by the tunnel, nothing leaves once it is cut, who reaches which port, the HTTP proxy and the public IP
 	@GLUETUN_CONTRACT_IMAGE="$(image)" python3 tests/gluetun-contract.py

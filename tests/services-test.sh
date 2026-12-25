@@ -337,11 +337,17 @@ ok "disable agentgateway takes it back before the gateway stops" "$(recreates)" 
 # The label names the service that starts, whichever profile starts it, and a
 # second run of the same command reaches the same dependents.
 run_rc n8n enable open-webui
-contains "enable open-webui reaches n8n through the gateway it starts" "$out" "docker compose up -d n8n"
+contains "enable open-webui reaches n8n through the gateway it starts" "$out" "docker compose up -d hub n8n"
 run_rc n8n,open-webui enable open-webui
-contains "  and again on a second run"         "$out" "docker compose up -d n8n"
+contains "  and again on a second run"         "$out" "docker compose up -d hub n8n"
 run_rc n8n,open-webui,openclaw enable open-webui
 lacks    "  but not when the gateway already ran" "$out" "n8n-pre-start.sh"
+
+# The hub shows what runs, and is no optional service itself.
+run_rc n8n enable kavita
+contains "enable kavita puts it on the hub's page"  "$out" "COMPOSE_PROFILES=n8n,kavita docker compose up -d hub"
+run_rc n8n,kavita disable kavita
+contains "disable kavita takes it off"              "$out" "COMPOSE_PROFILES=n8n docker compose up -d hub"
 
 # The assistant's tools follow maigret through openclaw's pi-pcloud.reconfigure-on
 # label: its config is re-rendered, and its bootstrap restarts the gateway onto
