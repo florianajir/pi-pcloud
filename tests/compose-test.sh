@@ -489,15 +489,19 @@ ok "a hook gate with an unknown @ word is reported" \
         | grep -c '^GATE homepage-widgets-bootstrap.sh gates on @chnage, which is not one of ' || true)" 1
 rm -rf "$marked"
 
-# A hook that reads a rotated credential without its mark keeps the old one.
+# A hook that reads a rotated credential without its mark keeps the old one, and
+# one that reads LLDAP's people is left out of `make people`.
 unmarked="$(fixture_tree)"
-cp "$REPO_DIR/scripts/shelfmark-pre-start.sh" "$REPO_DIR/scripts/uptime-kuma-bootstrap.py" "$unmarked/scripts/"
-sed -i 's/,@ntfy\([,:]\)/\1/' "$unmarked/scripts/run-hooks.sh"
+cp "$REPO_DIR/scripts/shelfmark-pre-start.sh" "$REPO_DIR/scripts/uptime-kuma-bootstrap.py" \
+    "$REPO_DIR/scripts/headscale-policy-bootstrap.py" "$REPO_DIR/scripts/paperless-bootstrap.py" "$unmarked/scripts/"
+sed -i 's/,@ntfy\([,:]\)/\1/; s/^@people://; s/,@people:/:/' "$unmarked/scripts/run-hooks.sh"
 unmarked_out="$(tree_findings "$unmarked" | grep '^GATE .* must carry ' || true)"
 rm -rf "$unmarked"
-ok "a hook reading a rotated credential without its mark is reported, a wrapped .py included" \
-    "$unmarked_out" "GATE shelfmark-pre-start.sh reads the ntfy credential: its run-hooks.sh gate must carry @ntfy
-GATE uptime-kuma-bootstrap.sh reads the ntfy credential: its run-hooks.sh gate must carry @ntfy"
+ok "a hook without the mark of what it reads is reported, a wrapped .py included" \
+    "$unmarked_out" "GATE shelfmark-pre-start.sh reads what @ntfy is for: its run-hooks.sh gate must carry it
+GATE headscale-policy-bootstrap.py reads what @people is for: its run-hooks.sh gate must carry it
+GATE uptime-kuma-bootstrap.sh reads what @ntfy is for: its run-hooks.sh gate must carry it
+GATE paperless-bootstrap.py reads what @people is for: its run-hooks.sh gate must carry it"
 
 # A hook that asks whether another service is enabled, in either language, keeps
 # its last answer unless its service's label names that one. One that asks its

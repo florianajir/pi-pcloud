@@ -60,7 +60,7 @@ def household(members: list[str], current_policy: str) -> str:
     if set(members) <= {LLDAP_ADMIN} and current not in ("", names([LLDAP_ADMIN])):
         log_warn(
             f"LLDAP's {HOUSEHOLD_GROUP} group has nobody left but {LLDAP_ADMIN}: the VPN still opens to {current}. "
-            f"If they did leave, delete {POLICY_FILE.relative_to(PROJECT_DIR)}, then run this hook again"
+            f"If they did leave, delete {POLICY_FILE.relative_to(PROJECT_DIR)}, then run `make people`"
         )
         return current
     return names(members)

@@ -44,7 +44,8 @@ h2 { margin: 0 0 .5rem; font-size: 1.25rem; }
 h3 { margin: 0; font-size: 1.125rem; }
 p { margin: 0 0 .75rem; }
 
-section { margin-top: 1.75rem; }
+section, footer { margin-top: 1.75rem; }
+footer a { display: inline-block; padding: .625rem 0; }
 
 a { color: var(--link); }
 

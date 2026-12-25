@@ -232,18 +232,18 @@ The skills in `config/openclaw/skills/` teach procedures and hold no rule: an ag
 
 Every member of LLDAP's `household` group, and no other account, gets an agent and a workspace of its own (`MEMORY.md`, `memory/`), bound to that person's Matrix ID. An administrator outside the group opens the Control UI but has no assistant. That list is also the DM allowlist, and `agents.ownership: explicit` makes anything unbound fail closed. A shared agent would leak between people: OpenClaw injects `MEMORY.md` into every DM session, and its trust model treats anyone who may DM a gateway as able to steer it. For the same reason, memory search does not recall across conversations (`rememberAcrossConversations: false`).
 
-The list is read from LLDAP at post-start and cached in `${DATA_LOCATION}/openclaw/people.json`, so someone added to the group gets an assistant at the next `make update` or reboot. An agent id keeps only `a-z`, `0-9`, `_` and `-`: of two uids that reduce to the same id (`jean.dupont`, `jean_dupont`), the second in alphabetical order is left out, with a warning in the bootstrap's log.
+The list is read from LLDAP at post-start and cached in `${DATA_LOCATION}/openclaw/people.json`, so someone added to the group gets an assistant at the next start, or at once with [`make people`](PEOPLE.md). An agent id keeps only `a-z`, `0-9`, `_` and `-`: of two uids that reduce to the same id (`jean.dupont`, `jean_dupont`), the second in alphabetical order is left out, with a warning in the bootstrap's log.
 
 ### When someone leaves the household
 
-Removing someone from `household` takes effect at the next start:
+Removing someone from `household` takes effect at the next start, or at once with [`make people`](PEOPLE.md#removing-someone):
 
 - **The assistant** stops answering them, in direct chats and in the family room. Their reminders stay scheduled but are skipped.
 - **The Family calendar** is no longer shared with them. The events they added stay, and so does a calendar of theirs [shown to the room](#the-family-calendar), until they stop sharing it.
 - **Their Nextcloud app password, Immich key and Paperless token** are deleted. Each file is the only live copy: the names left in their Nextcloud and Immich settings open nothing. The Paperless token is the account's own, and still works in the apps they signed in with.
 - **Their morning photos** are deleted, and so is the record of [the weekly check](#the-weekly-check), at its next run.
 
-Someone who returns gets all of it again at the next start, except that record. A group left empty, to which the next start adds LLDAP's `admin` account, deletes nothing of anyone's.
+Someone who returns gets all of it again the same way, except that record. A group left empty, to which the next start adds LLDAP's `admin` account, deletes nothing of anyone's.
 
 Two things are left to you:
 

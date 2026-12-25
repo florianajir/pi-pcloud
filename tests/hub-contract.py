@@ -16,6 +16,7 @@ import os
 import secrets
 import sys
 import tempfile
+from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -44,6 +45,7 @@ ANDROID = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/14
 COMPUTER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0.0.0"
 APP_STORE, GOOGLE_PLAY, ELEMENT = "apps.apple.com", "play.google.com", "mobile.element.io"
 
+ABOUT = "/about.html"
 NO_SERVICE = {"en": "Your account has no service yet", "fr": "Votre compte n'a encore aucun service"}
 
 
@@ -57,7 +59,7 @@ class Page(HTMLParser):
         super().__init__()
         self.lang, self.title, self.text = "", "", ""
         self.services, self.links, self.loaded, self.inline = [], [], [], []
-        self.open_tags = []
+        self.open_tags, self.tags = [], Counter()
         self.feed(text)
 
     def handle_starttag(self, tag, attrs):
@@ -72,6 +74,7 @@ class Page(HTMLParser):
             self.loaded.append(attributes.get("src") or attributes.get("href") or "")
         self.inline += [name for name in attributes if name == "style" or name.startswith("on")]
         self.open_tags.append(tag)
+        self.tags[tag] += 1
 
     def handle_endtag(self, tag):
         while self.open_tags.pop() != tag:
@@ -151,7 +154,7 @@ def check_accounts(name):
     for language, message in NO_SERVICE.items():
         alone = page(name, groups="", Accept_Language=language)
         check(message in alone.text, f"an account with no service is told so in '{language}'")
-        check(not alone.links and "headscale" not in alone.text, "and is not sent to install the VPN")
+        check(alone.links == [ABOUT] and "headscale" not in alone.text, "and is not sent to install the VPN")
 
 
 def check_names(name):
@@ -183,7 +186,8 @@ def check_phones(name):
     for agent, stores in ((IPHONE, {APP_STORE}), (ANDROID, {GOOGLE_PLAY}), (COMPUTER, {APP_STORE, GOOGLE_PLAY})):
         french, english = (page(name, User_Agent=agent, Accept_Language=language) for language in ("fr", "en"))
         check(french.links == english.links, f"both languages lead to the same places: {agent}")
-        outside = {urlsplit(link).netloc for link in french.links} - {f"{host}.{HOST_NAME}" for host in HOSTS}
+        check(ABOUT in french.links, "and to what people should know")
+        outside = {urlsplit(link).netloc for link in french.links} - {"", *(f"{host}.{HOST_NAME}" for host in HOSTS)}
         # Element's link opens the app: on a computer, a page that says to install it.
         wanted = stores if agent == COMPUTER else {*stores, ELEMENT}
         check(outside == wanted, f"and out of the stack, to {wanted} alone: {outside}")
@@ -192,19 +196,27 @@ def check_phones(name):
         check("<HOST_NAME>" not in french.text + "".join(french.links), "and no placeholder left")
 
 
-def check_served(name):
-    status, headers, body = get(name)
-    check(status == 200 and "{{" not in body, f"the page is filled in: {status}")
-    # Cut from the template itself, a range would end in the middle of its source.
-    partial = get(name, Range="bytes=0-200")
-    check((partial[0], partial[2]) == (200, body), f"and served whole to who asks for a part: {partial[0]}")
+def check_about(name):
+    french, english = (page(name, path=ABOUT, Accept_Language=language) for language in ("fr", "en"))
+    check(french.tags == english.tags, f"both languages say as much: {french.tags} {english.tags}")
+    check((french.title, english.title) == ("Bon à savoir", "Good to know"), "each in its own words")
+    check(english.links == ["/"], f"and the page leads back to the hub alone: {english.links}")
 
-    found = Page(body)
-    check(not found.inline, f"nothing the policy refuses is written inline: {found.inline}")
-    manifest = json.loads(get(name, "/manifest.webmanifest")[2])
-    for path in (*found.loaded, *(icon["src"] for icon in manifest["icons"])):
+
+def check_served(name):
+    loaded = [icon["src"] for icon in json.loads(get(name, "/manifest.webmanifest")[2])["icons"]]
+    for path in ("/", ABOUT):
+        status, _, body = get(name, path)
+        check(status == 200 and "{{" not in body, f"{path} is filled in: {status}")
+        # Cut from the template itself, a range would end in the middle of its source.
+        partial = get(name, path, Range="bytes=0-200")
+        check((partial[0], partial[2]) == (200, body), f"and served whole to who asks for a part: {partial[0]}")
+        found = Page(body)
+        check(not found.inline, f"nothing the policy refuses is written inline: {found.inline}")
+        loaded += found.loaded
+    for path in dict.fromkeys(loaded):
         ours = path.startswith("/") and not path.startswith("//")
-        check(ours and get(name, path)[0] == 200, f"what the page loads is served here: {path}")
+        check(ours and get(name, path)[0] == 200, f"what the pages load is served here: {path}")
 
     status, _, body = get(name, "/inside")
     check((status, body) == (204, ""), f"/inside answers nothing but its status: {status}")
@@ -240,6 +252,7 @@ def main():
         check_names(everything)
         check_languages(everything)
         check_phones(everything)
+        check_about(everything)
         check_served(everything)
 
         # openclaw starts the chat and the search engine too.

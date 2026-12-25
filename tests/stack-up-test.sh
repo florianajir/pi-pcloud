@@ -138,7 +138,7 @@ contains "the unit starts the stack through stack-up.sh" \
 
 mkdir -p "$WORK/scripts" "$WORK/bin"
 cp "$SCRIPT" "$HOOKS" "$REPO_DIR/scripts/lib.sh" "$REPO_DIR/scripts/run-if-enabled.sh" \
-    "$REPO_DIR/scripts/services.sh" "$WORK/scripts/"
+    "$REPO_DIR/scripts/services.sh" "$REPO_DIR/scripts/lldap-people.sh" "$WORK/scripts/"
 
 write_stubs
 
@@ -170,6 +170,10 @@ case "\$*" in
         [ ! -f "$WORK/fail-config" ] || exit 1
         printf 'traefik\nkavita\nagentgateway\nopenclaw\n'
         case "\$*" in *--profiles) echo forgejo ;; esac
+        exit 0
+        ;;
+    "inspect "*" pi-lldap")
+        echo "\${LLDAP_HEALTH-healthy}"
         exit 0
         ;;
     "compose stop "* | "compose rm "*)
@@ -482,6 +486,33 @@ lacks    "and so is a hook's duration"           "$out" "qbittorrent-pre-start.s
 LOG_LEVEL=debug run_hooks qbittorrent pre-start
 contains "LOG_LEVEL=debug shows the skip"        "$out" "prowlarr-pre-start.sh skipped (prowlarr disabled)"
 contains "  and the duration"                    "$out" "qbittorrent-pre-start.sh took"
+
+# --- make people ------------------------------------------------------------
+
+# people [LLDAP's health] : the output in $out, the hooks that ran in $hooks.
+people() {
+    printf 'COMPOSE_PROFILES=all\n' >"$WORK/.env"
+    out="$(LLDAP_HEALTH="${1-healthy}" sh "$WORK/scripts/lldap-people.sh" 2>&1)" && rc=0 || rc=$?
+    hooks="$(printf '%s\n' "$out" | sed -n 's/^HOOK //p')"
+}
+
+people
+ok       "make people runs the hooks marked @people, in their order" \
+    "$hooks" "$(hook_entries | sed -n 's/.*@people.*://p')"
+contains "  the one that closes the VPN among them" "$hooks" "headscale-policy-bootstrap.py"
+ok       "  and succeeds"                        "$rc" 0
+contains "  saying so"                           "$out" "LLDAP's groups are applied"
+
+printf 'raise SystemExit(1)\n' >"$WORK/scripts/headscale-policy-bootstrap.py"
+people
+ok       "make people fails with a hook"         "$rc" 1
+contains "  and names it"                        "$out" "in part only, see the errors above: headscale-policy-bootstrap.py failed"
+contains "  after the ones that follow it"       "$hooks" "openclaw-bootstrap.py"
+write_stubs
+
+people unhealthy
+ok       "without LLDAP, it stops before any hook waits for it" "$rc:$hooks" "1:"
+contains "  and says why"                        "$out" "LLDAP is not running, or not healthy yet"
 
 # --- the roles a later enable needs are read from one list -------------------
 #

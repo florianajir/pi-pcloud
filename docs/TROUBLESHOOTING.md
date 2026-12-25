@@ -102,6 +102,21 @@ Uptime Kuma's `dns resolution` monitor watches this chain ([Monitoring](MONITORI
 
 **Services unreachable from the VPN.** On the device: a `100.64.x.x` address (`tailscale ip`), DNS accepted (`tailscale dns status`), and `nslookup nextcloud.<HOST_NAME>` returning the Pi's LAN IP. `headscale.<HOST_NAME>` returns your public address, on purpose.
 
+**A device joins the VPN and reaches nothing.** `tailscale status` on it lists no other device, not even the Pi. Its owner is in no LLDAP group that opens [something](TAILSCALE.md#who-reaches-what), or joined one since the last start: the sign-in reads the groups at once, the VPN at each start. Check their groups in LLDAP, then run `make people`; the Pi shows up a few seconds later.
+
+**Headscale restarts in a loop on `multiple users found`.** Two of its accounts share a name the policy uses, for example one made with `headscale users create alice` and the one alice's own sign-in made, so it refuses the policy. While it runs, `make people` fails with the same message and leaves the VPN as it was; its next start fails. To start it without naming anyone, on the Pi:
+
+```bash
+rm config/headscale/policy.hujson
+sudo sh scripts/headscale-pre-start.sh
+docker compose restart headscale
+docker compose exec headscale headscale users list      # each name must show once
+docker compose exec headscale headscale users destroy --identifier <ID>
+make people                                             # the VPN opens again
+```
+
+Destroy the account without an email address, the one nobody signs in to. Headscale keeps an account that still has devices: [delete them](TAILSCALE.md#managing-users-and-devices) first.
+
 **A device online in the tailnet that nothing reaches.** Either it relays through the embedded DERP region and cannot look that region's name up, or its LAN reuses `HOST_LAN_SUBNET` ([Tailscale → Remote networks numbered like yours](TAILSCALE.md#remote-networks-numbered-like-yours)). On the device, `tailscale dns status` must list `headscale.<HOST_NAME>` among the split DNS routes, to `1.1.1.1` and `9.9.9.9`; `nslookup headscale.<HOST_NAME>` must return the public address, `tailscale netcheck` must list the embedded region with a latency, and `tailscale ping <pi-tailnet-ip>` must answer. On the Pi, `docker compose exec headscale headscale nodes list-routes` must show `<HOST_LAN_IP>/32` approved and serving. A Linux client gets that route only with `--accept-routes`.
 
 **Connections relay instead of going direct.** Forward `41641/udp` (WireGuard) and `3478/udp` (STUN) on your router. Without them traffic still flows, through the embedded relay.

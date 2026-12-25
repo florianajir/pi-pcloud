@@ -157,6 +157,7 @@ The download services (qBittorrent, Prowlarr, Kapowarr, Lidarr, Shelfmark and th
 | Follow logs | `make logs` |
 | Health at a glance | `make status`, `make doctor` |
 | Turn a service on/off | `make enable <service>` / `make disable <service>` |
+| Apply LLDAP's groups, after [adding or removing someone](docs/PEOPLE.md) | `make people` |
 | Update to the latest release | `make update` |
 | Update the images only | `make update-images` |
 
@@ -166,7 +167,7 @@ Full list: [Commands reference](docs/COMMANDS.md).
 
 Everything lives in **[docs/](docs/README.md)** — start there. The pages people open first:
 
-[Installation](docs/INSTALLATION.md) · [Configuration](docs/CONFIGURATION.md) · [Commands](docs/COMMANDS.md) · [Backups & restore](docs/BACKUP.md) · [Security](docs/SECURITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+[Installation](docs/INSTALLATION.md) · [People](docs/PEOPLE.md) · [Configuration](docs/CONFIGURATION.md) · [Commands](docs/COMMANDS.md) · [Backups & restore](docs/BACKUP.md) · [Security](docs/SECURITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ## Contributing
 

@@ -290,12 +290,13 @@ disable` and `make config` run its entries gated on the services they toggle,
 in the same order. A core service's hook that writes something for every
 optional service carries `@enable` in its gate when an enabled service reads it
 at start (an OIDC client secret), `@change` when it follows any enable or
-disable (a widget key, a monitor). A hook that copies a credential
+disable (a widget key, a monitor). One that reads LLDAP's accounts or groups
+carries `@people` beside its service, and `make people` runs it. A hook that copies a credential
 `make rotate-secret` rotates, to where a service reads it, carries `@<target>`
 beside its service (`shelfmark,@ntfy,@qbittorrent:shelfmark-pre-start.sh`): the
 rotation re-runs it, then recreates the services loading an env file that changed.
 `tests/compose-invariants.py` reports a missing mark; for a credential new to
-rotation, add how a hook names it to `CREDENTIAL_READS` there.
+rotation, add how a hook names it to `MARKED_READS` there.
 
 The `<service>-` prefix (`<service>_` for a Python module) is not cosmetic:
 `scripts/changed-services.sh` reads it to decide which containers `make update`

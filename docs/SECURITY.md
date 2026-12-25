@@ -233,12 +233,12 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 
 An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule without a group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
 
-**The family assistant is for `household` alone**: its members get an agent, an invitation to the family room and the Family calendar. Leaving the group takes effect at the next start, except in the family room, where the Matrix server's administrator has to remove them ([AI](AI.md#when-someone-leaves-the-household)).
+**The family assistant is for `household` alone**: its members get an agent, an invitation to the family room and the Family calendar. Leaving the group takes effect at the next start or [`make people`](PEOPLE.md), except in the family room, where the Matrix server's administrator has to remove them ([AI](AI.md#when-someone-leaves-the-household)).
 
-**Leaving a group does not end what is already open:**
+**Leaving a group does not end what is already open.** [People](PEOPLE.md#removing-someone) has the steps that do:
 
 - **An OIDC service** keeps the person signed in: Authelia checks the policy at the sign-in alone, and a refresh token still works afterwards. The service's own session and app passwords live on too, until they are removed there.
-- **On the VPN**, their devices keep their access until the next start, then reach nothing, though they stay registered. `household` left with LLDAP's `admin` alone is the exception: its last members [keep theirs](TAILSCALE.md#who-reaches-what).
+- **On the VPN**, their devices keep their access until the next start or `make people`, then reach nothing, though they stay registered. `household` left with LLDAP's `admin` alone is the exception: its last members [keep theirs](TAILSCALE.md#who-reaches-what).
 - **Behind forward-auth**, it takes up to five minutes, the time Authelia keeps a person's groups.
 - **Public links stay public**: Immich and Nextcloud shares, and Stremio add-on addresses.
 
@@ -253,7 +253,7 @@ Three consequences of the groups:
 Several families can share one install. Everyone belongs to exactly one: `household`, or a `family-<name>` group that you create in LLDAP, next to the `app-` groups that open services to its members.
 
 - **In Nextcloud, people find and share with their own family alone.** The share dialog, the contacts menu and the address book show nobody else, and Nextcloud refuses to share a file or a calendar with another family.
-- **The families are copied from LLDAP** at each start (`scripts/nextcloud-groups-bootstrap.py`) and at each person's sign-in, which undoes a change made to them in Nextcloud. Any other group is managed there by hand, and lets its members find each other too. Nobody leaves a group because LLDAP does not answer, or has lost its `household` group.
+- **The families are copied from LLDAP** at each start and each `make people` (`scripts/nextcloud-groups-bootstrap.py`), and at each person's sign-in, which undoes a change made to them in Nextcloud. Any other group is managed there by hand, and lets its members find each other too. Nobody leaves a group because LLDAP does not answer, or has lost its `household` group.
 - **Outside the household, an account has 50 GB in Nextcloud, and as much in Immich.** The household has no limit. Both services read it at every sign-in, over a quota set there by hand. `$outsiders_gib` in `config/authelia/configuration.yml.template` changes it for both.
 - **In the chat, a search finds only people one shares a room with.**
 

@@ -41,6 +41,8 @@
 #   @change    after any service is enabled or disabled: its widget key, its
 #              monitor
 #   @tailnet   once headscale-nodes.sh has enrolled the Pi again, as a new node
+#   @people    after a change to LLDAP's accounts or groups (make people): the
+#              hook reads them, or the assistant's people, taken from them
 #   @<target>  once rotate-secret.sh has rotated that target: the hook copies
 #              the credential where a consumer reads it
 #
@@ -153,14 +155,14 @@ n8n,n8n-runners:n8n-pre-start.sh
 # crash-loop until the hook has created its role.
 POST_START_HOOKS='
 @enable:postgres-bootstrap.sh
-lldap-bootstrap.py
+@people:lldap-bootstrap.py
 headscale-init.sh
-headscale-policy-bootstrap.py
+@people:headscale-policy-bootstrap.py
 @tailnet:tailscale-post-start.sh
 beszel,beszel-agent,@ntfy,@s3-keys:beszel-agent-bootstrap.py
 dockhand,@ntfy:dockhand-oidc-bootstrap.py
 nextcloud:nextcloud-oidc-bootstrap.sh
-nextcloud:nextcloud-groups-bootstrap.py
+nextcloud,@people:nextcloud-groups-bootstrap.py
 forgejo:forgejo-oidc-bootstrap.sh
 pihole-bootstrap.sh
 qbittorrent,@ntfy:qbittorrent-bootstrap.sh
@@ -177,10 +179,10 @@ trackhop:trackhop-bootstrap.py
 digarr:digarr-bootstrap.py
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
-openclaw:openclaw-bootstrap.py
-immich-server:immich-server-bootstrap.py
-openclaw:openclaw-morning-photos-bootstrap.py
-paperless:paperless-bootstrap.py
+openclaw,@people:openclaw-bootstrap.py
+immich-server,@people:immich-server-bootstrap.py
+openclaw,@people:openclaw-morning-photos-bootstrap.py
+paperless,@people:paperless-bootstrap.py
 changedetection,@ntfy:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n,n8n-runners:n8n-bootstrap.py
