@@ -180,7 +180,9 @@ run_script run-hooks.sh post-start
 # After the bootstraps, so what used a service has dropped it before it goes.
 # Never fatal either, nor unbounded: a stop waits for the service's grace period,
 # 30 minutes for Tuwunel, and the daemon finishes one whose client is gone.
-timeout 300 /bin/sh "$SCRIPT_DIR/services.sh" prune ||
+# --foreground kills prune alone: the memory sync it may be in ends by itself,
+# rather than half-way through a commit.
+timeout --foreground 300 /bin/sh "$SCRIPT_DIR/services.sh" prune ||
     log_warn "could not remove what COMPOSE_PROFILES no longer selects; the next start tries again"
 
 log "Stack is up ($(($(date +%s) - STARTED))s)"
