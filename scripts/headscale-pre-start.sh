@@ -1,6 +1,6 @@
 #!/bin/sh
-# Render Headscale's policy and config from their templates, and create the
-# secrets Headplane mounts.
+# Render Headscale's config from its template, write the policy it needs to start
+# when there is none, and create the secrets Headplane mounts.
 
 set -eu
 
@@ -56,15 +56,19 @@ main() {
         OIDC_HEADSCALE_SECRET=$(cat "$OIDC_SECRET_FILE")
     fi
 
-    UPDATED_POLICY=$(render_template "$POLICY_TEMPLATE_FILE" __HOST_LAN_SUBNET__ "$HOST_LAN_SUBNET")
-
-    if [ -f "$POLICY_FILE" ] && [ "$UPDATED_POLICY" = "$(cat "$POLICY_FILE")" ]; then
-        log_debug "Policy already up to date"
+    # Nobody in its groups: LLDAP is not up yet to name them, so
+    # headscale-policy-bootstrap.py renders every later one.
+    if [ -f "$POLICY_FILE" ]; then
+        log_debug "Headscale has a policy"
     else
-        write_file_atomic "$POLICY_FILE" printf '%s\n' "$UPDATED_POLICY" ||
+        FIRST_POLICY=$(render_template "$POLICY_TEMPLATE_FILE" \
+            __HOST_LAN_SUBNET__ "$HOST_LAN_SUBNET" \
+            __HOST_LAN_IP__ "$(get_env_value HOST_LAN_IP)" \
+            __HOUSEHOLD__ "" __APPS__ "" __APP_CHAT__ "")
+        write_file_atomic "$POLICY_FILE" printf '%s\n' "$FIRST_POLICY" ||
             die "could not write $POLICY_FILE"
         fix_ownership "$POLICY_FILE"
-        log "Rendered policy to $POLICY_FILE"
+        log "Wrote a first policy to $POLICY_FILE"
     fi
 
     # Authelia has this client as confidential (public: false, hashed secret), so

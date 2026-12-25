@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests for scripts/headscale-init.sh against a stand-in for docker: it creates
-# EMAIL's user only when Headscale says there is none, enrols the Pi with that
+# the stack's user only when Headscale says there is none, enrols the Pi with that
 # user's id, and mints Headplane's key after. Run with `make test`.
 set -eu
 
@@ -15,7 +15,6 @@ trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/scripts" "$WORK/bin"
 cp "$REPO_DIR/scripts/headscale-init.sh" "$REPO_DIR/scripts/lib.sh" "$WORK/scripts/"
-printf 'EMAIL=me@example.test\n' >"$WORK/.env"
 
 # Headscale's answers, on one line each: how it spaces them is not the hook's to know.
 cat >"$WORK/bin/docker" <<'STUB'
@@ -36,7 +35,7 @@ case "$*" in
             echo '{"error":"user not found"}'
             exit 1
         fi
-        echo '{"user":{"id":7,"name":"me@example.test"},"id":1,"key":"one-time"}'
+        echo '{"user":{"id":7,"name":"stack"},"id":1,"key":"one-time"}'
         ;;
     "exec pi-headscale headscale apikeys create "*) echo '"minted"' ;;
     "exec pi-tailscale tailscale status --peers=false") [ -e "$WORK/enrolled" ] ;;
@@ -61,23 +60,23 @@ run_hook() {
     log="$(cat "$WORK/log")"
 }
 
-OTHERS='{"id":1,"name":"xme@example.test"},{"id":2,"name":"me@example.test.org"}'
+OTHERS='{"id":1,"name":"xstack"},{"id":2,"name":"stacks"}'
 
 run_hook null
 ok "a first start succeeds" "$rc" 0
-contains "  and creates the user" "$calls" "users create me@example.test"
+contains "  and creates the user" "$calls" "users create stack"
 contains "  whose id the Pi enrols with" "$calls" "preauthkeys create --user 7 "
 ok "  on the key's stdin" "$(cat "$WORK/enrolled")" one-time
 ok "  before Headplane has a key to enrol its agent with" \
     "$(printf '%s\n' "$calls" | grep -oE 'sh -c|apikeys create|restart pi-headplane' | tr '\n' ' ')" \
     "sh -c apikeys create restart pi-headplane "
 
-run_hook "[$OTHERS,{\"id\":35,\"name\":\"me@example.test\"},{\"id\":4,\"name\":\"last\"}]"
+run_hook "[$OTHERS,{\"id\":35,\"name\":\"stack\"},{\"id\":4,\"name\":\"last\"}]"
 lacks "a user that is there is not created again" "$calls" "users create"
 contains "  and is told from the ones named nearly the same" "$calls" "preauthkeys create --user 35 "
 
 run_hook "[$OTHERS]"
-contains "which do not pass for it either" "$calls" "users create me@example.test"
+contains "which do not pass for it either" "$calls" "users create stack"
 
 run_hook null FAIL_LIST=1
 ok "users that cannot be listed fail the hook" "$rc" 1

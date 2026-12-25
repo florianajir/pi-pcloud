@@ -1,7 +1,7 @@
 #!/bin/sh
 # `make headscale-register <key>` and `make headscale-reset`.
 #
-#   headscale-nodes.sh register <key>   register a device under EMAIL's user
+#   headscale-nodes.sh register <key>   register a device under the stack's user
 #   headscale-nodes.sh reset            delete every node and preauth key,
 #                                       after a typed "yes", then enrol the Pi
 #
@@ -13,19 +13,13 @@ set -eu
 . "$(dirname "$0")/lib.sh"
 
 register() {
-    local key="$1" user=""
+    local key="$1"
     echo "🔐 Registering headscale node..."
-    require_env_file
     if [ -z "$key" ]; then
         echo "❌ Key missing (use: make headscale-register <key>)"
         exit 1
     fi
-    user="${EMAIL:-$(get_env_value EMAIL)}"
-    if [ -z "$user" ]; then
-        echo "❌ EMAIL not set in .env"
-        exit 1
-    fi
-    compose run --rm headscale nodes register --key "$key" --user "$user"
+    compose exec -T headscale headscale auth register --auth-id "$key" --user "$HEADSCALE_USER"
 }
 
 # Fails when the listing does: piped straight into jq, a headscale that is down

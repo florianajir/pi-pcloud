@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check hub-check maigret-check qbittorrent-check kapowarr-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check hub-check maigret-check qbittorrent-check kapowarr-check gluetun-check headscale-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -130,6 +130,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/backrest-pre-start-test.sh
 	@sh tests/headscale-pre-start-test.sh
 	@sh tests/headscale-init-test.sh
+	@python3 tests/headscale-policy-bootstrap-test.py
 	@sh tests/postgres-bootstrap-test.sh
 	@sh tests/pihole-bootstrap-test.sh
 	@sh tests/prowlarr-bootstrap-test.sh
@@ -201,6 +202,9 @@ hub-check: ## [image=<ref>] | Read the hub's page from the pinned Caddy as each 
 
 gluetun-check: ## [image=<ref>] | Check the VPN gateway's config against the pinned image, with a throwaway VPN server: traffic leaves by the tunnel, nothing leaves once it is cut, who reaches which port, the HTTP proxy and the public IP
 	@GLUETUN_CONTRACT_IMAGE="$(image)" python3 tests/gluetun-contract.py
+
+headscale-check: ## [image=<ref>] | Check who reaches what on the VPN, with the pinned Headscale and Tailscale: the services alone from an app- group, the LAN and the exit node from the household, nothing from neither
+	@HEADSCALE_CONTRACT_IMAGE="$(image)" python3 tests/headscale-contract.py
 
 speech-check: ## Build the Piper and Parakeet images and have Parakeet transcribe what Piper says, in WAV and Opus, with no way out to the internet
 	@python3 tests/speech-contract.py

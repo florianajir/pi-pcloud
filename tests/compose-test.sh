@@ -452,6 +452,8 @@ reports "the hub's exception taken by another host" \
 reports "an exception no rule uses any more" \
     "$(authelia_tree "s/^    - domain: 'hub\\./    - domain: 'chat./")" '^ACCESS OPEN_TO_ANY_ACCOUNT lists hub'
 reports "a misspelt group" "$(authelia_tree "s/'group:household'/'group:houshold'/")" '^ACCESS houshold is neither'
+reports "a group the VPN leaves out" \
+    "$(authelia_tree "s/, 'group:app-immich', /, /")" '^ACCESS app-immich cannot join the VPN'
 
 hub_tree="$(authelia_tree "")"
 mkdir -p "$hub_tree/config/hub"

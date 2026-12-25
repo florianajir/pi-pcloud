@@ -144,11 +144,8 @@ contains "  by name" "$out" "Key missing"
 ok "  before docker is called" "$calls" ""
 
 run sh "$APP/scripts/headscale-nodes.sh" register abc123
-ok "a key registers the node under EMAIL" "$calls" \
-    "docker compose run --rm headscale nodes register --key abc123 --user ops@example.test"
-
-run env EMAIL=other@example.test sh "$APP/scripts/headscale-nodes.sh" register abc123
-contains "an exported EMAIL wins over .env" "$calls" "--user other@example.test"
+ok "a key registers the node under the stack's account" "$calls" \
+    "docker compose exec -T headscale headscale auth register --auth-id abc123 --user stack"
 
 # --- headscale-reset --------------------------------------------------------------
 
