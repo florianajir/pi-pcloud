@@ -20,7 +20,7 @@ unset PROJECT_DIR ENV_FILE
 # What the services keep under DATA_LOCATION, split by who filled it: the stack
 # wrote the state and goes with it, a person filled the media libraries.
 STATE_PATHS='nextcloud-config nextcloud-themes n8n lldap authelia-config
-openclaw/secrets openclaw/forgejo-provisioned'
+headplane-secrets openclaw/secrets openclaw/forgejo-provisioned'
 # A marker that outlives its account stops the assistant's hooks from creating
 # it again. These two describe Tuwunel's volume, which `down -v` leaves while no
 # selected service uses it.

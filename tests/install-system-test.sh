@@ -253,6 +253,7 @@ volumes="$(grep -n 'docker compose down -v' "$CALLS" | head -n1 | cut -d: -f1)"
 ok "the stack stops before its volumes go" "$([ "${first_stop:-0}" -gt 0 ] && [ "$first_stop" -lt "${volumes:-0}" ] && echo yes)" yes
 ok "the state directories go" "$(removed "$APP/./data/lldap")" yes
 ok "  Nextcloud's config.php with them" "$(removed "$APP/./data/nextcloud-config")" yes
+ok "  and what signs Headplane's sessions" "$(removed "$APP/./data/headplane-secrets")" yes
 contains "  the versioned Postgres cluster too" "$(cat "$REMOVED")" "$APP/./data/postgres18"
 ok "  and the assistant's accounts, but not those in the volume of a disabled chat" \
     "$(assistant_removed)" "forgejo-provisioned secrets "
