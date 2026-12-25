@@ -1,6 +1,6 @@
 {{- /* Text/template escapes nothing: every value goes through `html`. */ -}}
-{{- $fr := hasSuffix "fr" (regexFind "(^|[,\\s])(fr|en)\\b" (lower (.Req.Header.Get "Accept-Language"))) -}}
-{{- $lang := ternary "fr" "en" $fr -}}
+{{- $lang := lower (placeholder "lang") -}}
+{{- $fr := eq $lang "fr" -}}
 {{- $host := env "HOST_NAME" -}}
 {{- $agent := .Req.Header.Get "User-Agent" -}}
 {{- $iphone := regexMatch "iPhone|iPad" $agent -}}
@@ -132,5 +132,8 @@
   </section>
 {{- end}}
 </main>
+<footer>
+  <a href="/about.html">{{if $fr}}Bon à savoir&nbsp;: qui voit quoi, le VPN, les sauvegardes, partir{{else}}Good to know: who sees what, the VPN, backups, leaving{{end}}</a>
+</footer>
 </body>
 </html>

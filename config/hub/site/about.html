@@ -1,0 +1,79 @@
+{{- $lang := lower (placeholder "lang") -}}
+{{- $fr := eq $lang "fr" -}}
+<!doctype html>
+<html lang="{{$lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{if $fr}}Bon à savoir{{else}}Good to know{{end}} · Pi Pcloud</title>
+  <link rel="stylesheet" href="/hub.css">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+</head>
+<body>
+<header>
+  <img src="/icons/android-chrome-192x192.png" alt="" width="48" height="48">
+  <h1>{{if $fr}}Bon à savoir{{else}}Good to know{{end}}</h1>
+</header>
+<main>
+{{- if $fr}}
+  <section>
+    <h2>Qui peut voir quoi</h2>
+    <p>Ce serveur est un ordinateur installé chez quelqu'un. La personne qui s'en occupe peut techniquement ouvrir vos fichiers, votre agenda et vos photos. Dans Messages, elle ne peut pas lire une conversation chiffrée&nbsp;: seuls ses participants le peuvent.</p>
+    <p>Les autres ne voient vos fichiers, vos photos et vos messages que si vous les partagez avec eux. Ils peuvent voir votre nom et votre adresse e-mail, par exemple en partageant un album.</p>
+    <p>Toute personne qui a un lien de partage peut l'ouvrir.</p>
+  </section>
+  <section>
+    <h2>Le VPN</h2>
+    <p>Tant qu'il est activé, le nom de chaque site que votre téléphone ouvre passe par le serveur. Celui-ci bloque des publicités et garde la liste de ces noms, que la personne qui s'en occupe peut lire. Ce que vous lisez ou écrivez sur ces sites n'y passe pas.</p>
+    <p><strong>Internet ne marche plus&nbsp;?</strong> Coupez le VPN&nbsp;: le serveur est peut-être en panne. Faites de même si votre imprimante ou votre télévision ne répond plus.</p>
+    <p>Vous pouvez ne l'activer que pour ouvrir vos services. Loin de la maison où se trouve le serveur, vos photos ne se sauvegardent que lorsqu'il est activé.</p>
+  </section>
+  <section>
+    <h2>Aucune garantie</h2>
+    <p>Un ordinateur à la maison peut tomber en panne, être éteint ou perdre des données. <strong>Gardez toujours une autre copie de ce qui compte pour vous</strong>, à commencer par vos photos.</p>
+    <p>Ce que vous supprimez peut rester environ quatre mois dans les sauvegardes du serveur.</p>
+  </section>
+  <section>
+    <h2>Partir</h2>
+    <p>Dites-le à la personne qui vous a donné l'adresse de ce site. Avant qu'elle ferme votre compte&nbsp;:</p>
+    <ol>
+      <li>Téléchargez vos fichiers et vos photos&nbsp;: ensuite, vous ne pourrez plus vous connecter.</li>
+      <li>Supprimez les liens que vous avez partagés depuis Photos.</li>
+    </ol>
+    <p>Vos fichiers et vos photos sont ensuite supprimés. Les messages que vous avez envoyés restent chez ceux qui les ont reçus.</p>
+  </section>
+{{- else}}
+  <section>
+    <h2>Who can see what</h2>
+    <p>This server is a computer in someone's home. The person who runs it can technically open your files, your calendar and your photos. In Messages, they cannot read an encrypted conversation: only the people in it can.</p>
+    <p>Other people see your files, photos and messages only if you share them. They can see your name and email address, for example when they share an album.</p>
+    <p>A share link opens for anyone who has it.</p>
+  </section>
+  <section>
+    <h2>The VPN</h2>
+    <p>While it is on, the name of every site your phone opens goes through the server. It blocks some ads and keeps a list of those names, which the person who runs it can read. What you read or type on those sites does not go through it.</p>
+    <p><strong>The internet stopped working?</strong> Turn the VPN off: the server may be down. Do the same if your printer or your television stops answering.</p>
+    <p>You can turn it on only to open your services. Away from the house where the server is, your photos are backed up only while it is on.</p>
+  </section>
+  <section>
+    <h2>No guarantee</h2>
+    <p>A computer at home can break down, be switched off or lose data. <strong>Always keep another copy of what matters to you</strong>, starting with your photos.</p>
+    <p>What you delete can stay in the server's backups for about four months.</p>
+  </section>
+  <section>
+    <h2>Leaving</h2>
+    <p>Tell the person who gave you this site's address. Before they close your account:</p>
+    <ol>
+      <li>Download your files and your photos: afterwards, you can no longer sign in.</li>
+      <li>Delete the links you shared from Photos.</li>
+    </ol>
+    <p>Your files and photos are then deleted. The messages you sent stay with the people who received them.</p>
+  </section>
+{{- end}}
+</main>
+<footer>
+  <a href="/">{{if $fr}}Retour à mes services{{else}}Back to my services{{end}}</a>
+</footer>
+</body>
+</html>

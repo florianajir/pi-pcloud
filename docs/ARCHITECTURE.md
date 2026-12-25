@@ -295,9 +295,10 @@ Their documents then belong to their Paperless account; Nextcloud's `Paperless` 
 - **The list is `config/hub/services.json`**: host, name and description in English and French, app, address to paste. It holds what people use day to day; administration stays on Homepage. A service shows for `household` or `app-<host>`, and only while one of the `profiles` that start it is selected. The `hub` service names them all in its `pi-pcloud.reconfigure-on` label, so `make enable` and `make disable` update the page.
 - **It opens without the VPN**, since it explains how to join it, and to any account: without a service, it says whom to ask. No other access rule names no group ([Security](SECURITY.md#access-control-policies)).
 - **"Connected" means that `/inside` answered**, a path on a router of its own behind `lan`. So it is true at home too, without the VPN. Traefik closes the connection after each answer and keeps this host off HTTP/3: a browser would otherwise go on using the one it opened before the VPN was on, and stay refused.
+- **Every account gets a link to `about.html`**, what people should know: who can see their data, what the VPN sends through the Pi, backups, no guarantee, how to leave. It is the same on every install.
 - **The language is the browser's**, English unless French comes first. A phone sees the steps and the store of its own system, a computer both.
 
-After editing the list or the page, `make hub-check` reads it as each kind of account.
+After editing the list or a page, `make hub-check` reads them as each kind of account.
 
 ## Rationing CPU and memory
 

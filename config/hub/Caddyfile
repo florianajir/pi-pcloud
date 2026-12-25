@@ -4,6 +4,12 @@
 }
 
 :8080 {
+	# The pages' language: the first of the two the browser asks for.
+	map {http.request.header.Accept-Language} {lang} {
+		~(?i)(^|[,\s])(fr|en)\b ${2}
+		default en
+	}
+
 	header {
 		Cache-Control no-store
 		Content-Security-Policy "default-src 'none'; connect-src 'self'; img-src 'self'; manifest-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
