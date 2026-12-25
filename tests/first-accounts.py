@@ -11,8 +11,9 @@ Usage: first-accounts.py create   before the hooks: those two accounts, an
                                   asks LLDAP's admin for a second factor, which
                                   opens Dockhand, refuses Beszel and Dockhand
                                   to who is no admin, finds or creates their
-                                  account in Navidrome, tells the hub who asks,
-                                  and lets a device join the VPN
+                                  account in Navidrome, makes EMAIL Yuvomi's
+                                  administrator, tells the hub who asks, and
+                                  lets a device join the VPN
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
@@ -60,6 +61,7 @@ KAVITA = f"https://kavita.{HOST_NAME}"
 LLDAP = f"https://lldap.{HOST_NAME}"
 NAVIDROME = f"https://music.{HOST_NAME}"
 OPEN_WEBUI = f"https://ai.{HOST_NAME}"
+YUVOMI = f"https://planner.{HOST_NAME}"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
 TIMEOUT_S = 60
 
@@ -441,6 +443,18 @@ def check_hub():
     check("<h1>Hello Zoé</h1>" in page, "by the name LLDAP has")
 
 
+def check_yuvomi():
+    """It links the account its hook creates to EMAIL's first sign-in, by the address."""
+    for username, name, role in ((EMAIL, pilib.get_env_value("ADMIN_USER"), "admin"), ("visitor", "visitor", "member")):
+        browser = Browser(username)
+        browser.sign_in(f"{YUVOMI}/api/v1/auth/oidc/start")
+        account = browser.json(f"{YUVOMI}/api/v1/auth/me")["user"]
+        seen = (account["username"], account["role"])
+        check(seen == (name, role), f"Yuvomi signs {name} in as {role}: {seen}")
+    offered = browser.json(f"{YUVOMI}/api/v1/auth/oidc/config")["password_login_enabled"]
+    check(offered is False, f"and takes no password once its administrator is linked: {offered}")
+
+
 def check_vpn():
     """A device LLDAP's admin joins from: Headscale has to name the account as
     LLDAP does, since that is how the policy names the household."""
@@ -492,6 +506,7 @@ def main():
             check_dockhand,
             check_homepage,
             check_hub,
+            check_yuvomi,
             check_vpn,
         ),
     }

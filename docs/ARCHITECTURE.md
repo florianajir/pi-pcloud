@@ -63,6 +63,7 @@ Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for 
 | **Headplane** | Web UI for Headscale | admins |
 | **Tailscale** | The Pi's own tailnet node; advertises the LAN and an exit node | tailnet devices |
 | **Nextcloud** | Files, sharing, collaboration; also mounts the libraries ([below](#nextclouds-external-storage)) | users |
+| **Yuvomi** | The household's organiser: shopping lists, meals, chores, budget, and a calendar in sync with Nextcloud's ([below](#the-household-organiser)) | users |
 | **Immich** | Photo and video library | users |
 | **immich-machine-learning** | Immich's ML worker: faces, OCR, multilingual CLIP search (`config/immich-server/config.yaml`) | Immich only |
 | **Paperless-ngx** | Document archive: OCR in `DEFAULT_LANGUAGE` plus English, full-text search, originals filed as `<year>/<correspondent>/<title>`; Celery's broker on Redis database 2 | users, its mobile apps, the assistant |
@@ -282,6 +283,16 @@ jq --arg who Alice '.name += " (" + $who + ")" | (.nodes[].credentials | objects
 ```
 
 Their documents then belong to their Paperless account; Nextcloud's `Paperless` folder is mounted for the `admin` group only.
+
+### The household organiser
+
+Yuvomi (`https://planner.<HOST_NAME>`) holds one household: whoever signs in shares its lists, meals, chores and budget with everyone else in it, so its sign-in is for the `household` group alone. It keeps everything in an encrypted SQLite database of its own.
+
+- **Its first administrator is `EMAIL`'s account.** Yuvomi reads no role from Authelia, and makes an administrator of whoever opens its setup page first, so `scripts/yuvomi-bootstrap.py` creates that account, with a random password it does not keep. Yuvomi links it to the first sign-in through Authelia with that address, then closes password sign-in. Everyone else gets a member's account, which an administrator can promote under **Settings → Household → Members**.
+- **Its calendar and Nextcloud's go both ways, over CalDAV, every 15 minutes**, once an administrator has connected them ([Installation](INSTALLATION.md#9-the-other-one-time-steps)). An event created in Yuvomi goes to Nextcloud only when that calendar is its target, chosen in the event or as each person's default.
+- **Everyone in Yuvomi sees what it syncs**, an event marked private in the connected account's own calendar included.
+- **Reminders set in Nextcloud stay there**: Yuvomi has its own, and neither shows nor changes the others.
+- **No add-on module can be installed from its settings**: one runs in everyone's browser, with their session. `MODULES_ALLOW_WEB_INSTALL` stays at upstream's default, off.
 
 ### Feeds and watched pages
 

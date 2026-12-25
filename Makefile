@@ -161,6 +161,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/beszel-agent-bootstrap-test.py
 	@python3 tests/dockhand-oidc-bootstrap-test.py
 	@python3 tests/trilium-bootstrap-test.py
+	@python3 tests/yuvomi-bootstrap-test.py
 	@python3 tests/paperless-bootstrap-test.py
 	@python3 tests/service-not-ready-test.py
 	@python3 tests/immich-server-bootstrap-test.py

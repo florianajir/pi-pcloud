@@ -44,7 +44,7 @@ The public links to those files open again, under their new owner, who has to de
 - **When only LLDAP's `admin` is left in `household`**, step 2 takes the group for one emptied by mistake: the VPN stays open to its last members, and a warning names them. If they did leave, delete `config/headscale/policy.hujson`, then run `make people` again.
 - **Immich keeps the account seven days before it removes it**, and until then the links it shared stay open. No administrator can list or delete them, hence the immediate deletion, which cannot be undone.
 - **What can be undone.** Until step 8, put the groups back and run `make people`, then `occ user:enable` for Nextcloud and **Restore** for Immich, within the seven days: the sessions, app passwords, API keys and links they had work again. Tuwunel has no command to undo a deactivation.
-- **Someone who leaves the household** has an account in every service they used, not only in these three: go through [the list](SECURITY.md#per-service-protection), and [Vaultwarden's sessions](SECURITY.md#vaultwarden). Two things are left to do for [the assistant](AI.md#when-someone-leaves-the-household). If they knew `PASSWORD`, [rotate it](CONFIGURATION.md#changing-passwords).
+- **Someone who leaves the household** has an account in every service they used, not only in these three: go through [the list](SECURITY.md#per-service-protection), and [Vaultwarden's sessions](SECURITY.md#vaultwarden). Yuvomi ends a session only after 90 days without a visit: remove them in its **Settings → Household → Members**, which closes theirs at once and keeps what they added to the shared lists. Two things are left to do for [the assistant](AI.md#when-someone-leaves-the-household). If they knew `PASSWORD`, [rotate it](CONFIGURATION.md#changing-passwords).
 - **Backups keep what was deleted** for about four months, the time the [last monthly snapshot](BACKUP.md#what-is-backed-up) takes to go.
 
 ## Never give a username to someone else
@@ -57,6 +57,7 @@ The services recognise people by it, not by their address or their password. Som
 | Chat | The same account and its rooms. Refused if it was deactivated |
 | VPN | The same Headscale account: the devices the first person left there get the second one's access |
 | Sign-in page | The first person's second factor, unless step 7 deleted it. A session the first one left open there signs in as the second |
+| Yuvomi | The first person's account, unless an administrator removed it |
 | Assistant | The first person's [conversations, notes and reminders](AI.md#when-someone-leaves-the-household) |
 
 Nextcloud goes by the email address instead: the same address gets the same account.

@@ -135,7 +135,7 @@ def run(dockhand, *args, secret="client-secret", ntfy="ntfy-password", **setting
     """The hook, started with <args>: (its status, its stdout, its stderr, the writes it made)."""
     known = SETTINGS | settings
     hook.docker_curl_status, hook.docker = dockhand.call, dockhand.docker
-    hook.get_env_value = lambda key: known.get(key, "")
+    hook.get_env_value = hook.pilib.get_env_value = lambda key: known.get(key, "")
     hook.pilib.get_oidc_secret = lambda _client: client_secret(secret)
     hook.pilib.read_env_value_from_file = lambda _path, key: "monitoring" if key.endswith("_TOPIC") else ntfy
     dockhand.writes.clear()

@@ -27,6 +27,7 @@ from pilib import (
     log,
     log_debug,
     log_warn,
+    required,
     wait_for_health,
 )
 
@@ -44,10 +45,6 @@ CHANNEL = {"type": "apprise", "name": "Dockhand ntfy", "enabled": True}
 # No container_unhealthy: Uptime Kuma's docker monitors already alert on it, after a
 # retry budget and grouped by tier, while Dockhand pushes on the first failed probe.
 EVENTS = ["container_oom"]
-
-
-def required(key: str) -> str:
-    return get_env_value(key) or die(f"{key} is not set in .env")
 
 
 # --- Dockhand's API and database ---
