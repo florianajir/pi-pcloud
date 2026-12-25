@@ -68,6 +68,8 @@ IPv6 timing out from **outside** while IPv4 works is the router's IPv6 firewall:
 
 **Nextcloud returns 502.** Its PHP workers are segfaulting (`docker logs pi-nextcloud | grep 'Segmentation fault'`), and `docker restart pi-nextcloud` clears it. `config/nextcloud/zz-opcache-jit.ini` turns the opcache JIT off to prevent this; `docker exec pi-nextcloud php -i | grep '^opcache.jit =>'` should report `disable`.
 
+**Forgejo answers 500 to someone who signs in.** Either it is LLDAP's own `admin` account, a name Forgejo reserves: use your personal one. Or nobody of the `admin` group has opened it yet. Forgejo makes its first account an administrator, whoever it is, then refuses to demote its only one when LLDAP says otherwise ([forgejo#15068](https://codeberg.org/forgejo/forgejo/issues/15068)). Sign in once with a personal account of that group: the others then can, and that first person loses the role at their next sign-in.
+
 **Nothing resolves from outside.** `ddns-updater` publishes the public records: `nslookup auth.<HOST_NAME> 1.1.1.1` should return your public IP. If it does not, read `docker compose logs ddns-updater` (`CLOUDFLARE_ZONE_ID`, the token's rights). If it does, check that the router forwards `443`, then `docker compose logs traefik`.
 
 **Forgot or leaked the admin password.** Editing `PASSWORD` in `.env` alone does not change the LLDAP admin account: follow [Configuration → Changing passwords](CONFIGURATION.md#changing-passwords).

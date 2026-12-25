@@ -2,7 +2,8 @@
 """Two families on the running stack: ann and ben of the household, cleo and dan
 of another. In Nextcloud each finds and shares with their own alone, only the
 second has a limited space, the household keeps its calendar and its albums, and
-nobody finds a stranger in the chat.
+nobody finds a stranger in the chat. Forgejo opens to who signs in, never to a
+password.
 
 They sign in through Authelia, with the browser of tests/first-accounts.py, so it
 only runs on CI's stack.
@@ -31,6 +32,7 @@ IMMICH = f"https://immich.{first_accounts.HOST_NAME}"
 # The hook's provider is the only one, so the first.
 NEXTCLOUD_SIGN_IN = f"https://nextcloud.{first_accounts.HOST_NAME}/index.php/apps/user_oidc/login/1"
 CHAT = f"chat.{first_accounts.HOST_NAME}"
+FORGEJO = f"https://git.{first_accounts.HOST_NAME}"
 
 
 def email_of(name):
@@ -200,6 +202,31 @@ def check_chat():
     check((status, seen) == (200, (200, [ben])), f"and ann's finds ben, once they share a room: {status} {seen}")
 
 
+def check_forgejo():
+    _, page = Browser().open(f"{FORGEJO}/user/login")
+    offered = ("/user/oauth2/authelia" in page, 'type="password"' in page)
+    check(offered == (True, False), f"Forgejo's page offers Authelia, and no password: {offered}")
+
+    # Of `admin`, as Forgejo's first account has to be (codeberg.org/forgejo/forgejo/issues/15068).
+    # Not LLDAP's own `admin`: Forgejo reserves the name.
+    create_lldap_account(pilib, "pi-lldap", "ada", PASSWORD, "household", "admin")
+    ada = Browser("ada")
+    ada.sign_in(f"{FORGEJO}/user/oauth2/authelia")
+    # Who has no session is sent back to the sign-in page.
+    url, _ = ada.open(f"{FORGEJO}/user/settings")
+    check(url == f"{FORGEJO}/user/settings", f"and opens an account for ada through Authelia: {url}")
+
+    forgejo = ("exec", "-u", "git", "pi-forgejo", "forgejo", "admin", "user")
+    docker(*forgejo, "change-password", "--username", "ada", "--password", PASSWORD, "--must-change-password=false")
+    made = docker(*forgejo, "generate-access-token", "--username", "ada", "--scopes", "read:user", "--raw").stdout
+    seen = []
+    for secret in (PASSWORD, made.strip()):
+        basic = base64.b64encode(f"ada:{secret}".encode()).decode()
+        headers = [f"Authorization: Basic {basic}"]
+        seen.append(pilib.docker_curl_status("GET", "http://forgejo:3000/api/v1/user", headers)[0])
+    check(seen == [401, 200], f"a password set on it opens nothing, and a token does: {seen}")
+
+
 def check_move():
     """dan joins the household in LLDAP, and does not sign in again. Last: the
     checks above have him in the other family."""
@@ -222,6 +249,7 @@ def main():
     check_family_calendar()
     check_immich()
     check_chat()
+    check_forgejo()
     check_move()
     finish()
 
