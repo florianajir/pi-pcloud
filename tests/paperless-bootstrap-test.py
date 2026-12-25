@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """paperless-bootstrap.py starts Django only for the people whose stored token
-is missing, refused, or someone else's."""
+is missing, refused, or someone else's, and deletes the token of whoever the
+assistant no longer answers."""
 
 import tempfile
 from pathlib import Path
@@ -63,6 +64,10 @@ def main():
     swapped = {"alice": BOB, "bob": BOB}
     check(run(swapped, api, both) == (["alice"], both), "a token that opens someone else's account is replaced")
     check(run({"alice": ALICE}, api, {"alice": ALICE}) == (["bob"], {"alice": ALICE}), "no account, no file")
+    three = {**both, "carol": NEW}
+    check(run(three, api, three) == (None, both), "someone who left loses their token, and nobody else does")
+    hook.assistant_people = list
+    check(run(three, api, three) == (None, three), "an empty list deletes nothing")
     finish()
 
 

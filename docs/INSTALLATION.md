@@ -87,8 +87,8 @@ docker exec pi-authelia authelia storage user totp generate admin
 Then, in LLDAP:
 
 - Create users under **Admin → Users**.
-- Add everyone who lives in the household to the **`household` group**, administrators included: it opens every service but the admin tools. Like `admin`, it exists from the first start, with LLDAP's `admin` account in it.
-- For someone outside the household, use `app-immich`, `app-nextcloud` or `app-chat` instead, each of which opens that service alone. With the assistant enabled, they [join the family room too](SECURITY.md#access-control-policies). An account in no group opens nothing.
+- Add everyone who lives in the household to the **`household` group**, administrators included: it opens every service but the admin tools, and the family assistant answers its members alone. Like `admin`, it exists from the first start, with LLDAP's `admin` account in it.
+- For someone outside the household, use `app-immich`, `app-nextcloud` or `app-chat` instead, each of which opens that service alone. An account in no group opens nothing.
 - Add your admin accounts to the **`admin` group**, too. It opens the admin tools, with 2FA ([Security](SECURITY.md#access-control-policies)), and makes an account a Nextcloud, Immich and Paperless-ngx administrator.
 - Leave the built-in `lldap_*` groups to the accounts that administer the directory. They are filtered out of the `groups` claim, and `lldap_strict_readonly` grants read access to every user record.
 

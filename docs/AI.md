@@ -188,7 +188,7 @@ An update can be one-way: a gateway may refuse to start on a database a newer ve
 
 ## The family assistant (OpenClaw)
 
-`@assistant:chat.<HOST_NAME>` is a bot account on the stack's Matrix server, driven by [OpenClaw](https://github.com/openclaw/openclaw). Anyone in LLDAP can open a direct chat with it from Element, encrypted or not, and mention it in the family room the bootstrap creates. It sets the reminders people ask for; its other background features — the heartbeat, triggers and memory consolidation ("dreaming") — are off.
+`@assistant:chat.<HOST_NAME>` is a bot account on the stack's Matrix server, driven by [OpenClaw](https://github.com/openclaw/openclaw). The members of LLDAP's `household` group, and nobody else, can talk to it from Element, in a direct chat, encrypted or not, or by mentioning it in the family room the bootstrap creates. It sets the reminders people ask for; its other background features — the heartbeat, triggers and memory consolidation ("dreaming") — are off.
 
 | What it does | Tools | Needs |
 |--------------|-------|-------|
@@ -230,19 +230,42 @@ The skills in `config/openclaw/skills/` teach procedures and hold no rule: an ag
 
 ### One agent per person
 
-Every LLDAP account except the service accounts (groups `lldap_strict_readonly` and `lldap_password_manager`) gets an agent and a workspace of its own (`MEMORY.md`, `memory/`), bound to that person's Matrix ID. That list is also the DM allowlist, and `agents.ownership: explicit` makes anything unbound fail closed. A shared agent would leak between people: OpenClaw injects `MEMORY.md` into every DM session, and its trust model treats anyone who may DM a gateway as able to steer it. For the same reason, memory search does not recall across conversations (`rememberAcrossConversations: false`).
+Every member of LLDAP's `household` group, and no other account, gets an agent and a workspace of its own (`MEMORY.md`, `memory/`), bound to that person's Matrix ID. An administrator outside the group opens the Control UI but has no assistant. That list is also the DM allowlist, and `agents.ownership: explicit` makes anything unbound fail closed. A shared agent would leak between people: OpenClaw injects `MEMORY.md` into every DM session, and its trust model treats anyone who may DM a gateway as able to steer it. For the same reason, memory search does not recall across conversations (`rememberAcrossConversations: false`).
 
-The list is read from LLDAP at post-start and cached in `${DATA_LOCATION}/openclaw/people.json`, so a new account gets an assistant at the next `make update` or reboot. An agent id keeps only `a-z`, `0-9`, `_` and `-`: of two uids that reduce to the same id (`jean.dupont`, `jean_dupont`), the second in alphabetical order is left out, with a warning in the bootstrap's log.
+The list is read from LLDAP at post-start and cached in `${DATA_LOCATION}/openclaw/people.json`, so someone added to the group gets an assistant at the next `make update` or reboot. An agent id keeps only `a-z`, `0-9`, `_` and `-`: of two uids that reduce to the same id (`jean.dupont`, `jean_dupont`), the second in alphabetical order is left out, with a warning in the bootstrap's log.
+
+### When someone leaves the household
+
+Removing someone from `household` takes effect at the next start:
+
+- **The assistant** stops answering them, in direct chats and in the family room. Their reminders stay scheduled but are skipped.
+- **The Family calendar** is no longer shared with them. The events they added stay.
+- **Their Nextcloud app password, Immich key and Paperless token** are deleted. Each file is the only live copy: the names left in their Nextcloud and Immich settings open nothing. The Paperless token is the account's own, and still works in the apps they signed in with.
+- **Their morning photos** are deleted, and so is the record of [the weekly check](#the-weekly-check), at its next run.
+
+Someone who returns gets all of it again at the next start, except that record. A list that comes back empty deletes nothing.
+
+Two things are left to you:
+
+- **The family room.** They stay in it, and read what is written there, until the Matrix server's administrator removes them: every member is an administrator there, and the bot is not. At each start until then, the bootstrap logs the command to send in Tuwunel's admin room: `!admin users force-leave-room @<UID>:chat.<HOST_NAME> <ROOM_ID>`, or `!admin users reject-invites @<UID>:chat.<HOST_NAME>` for an invitation they had not accepted.
+- **Their conversations and notes**, which stay in case they return. Delete them before giving their username to someone else, who would inherit them. `<directory>` is the prefix of [the volumes' names](BACKUP.md#7-put-back-the-volume-held-state) and `<AGENT>` their agent id:
+
+  ```bash
+  docker run --rm -v <directory>_openclaw_state:/state -w /state alpine:3.25 \
+      rm -rf agents/<AGENT> workspaces/<AGENT> sync/memory/<AGENT>.git
+  ```
+
+  With Forgejo, delete their branch of `assistant-memory` too. The branch protection refuses it: remove the `*` rule under **Settings → Branches**, delete the branch, then delete `${DATA_LOCATION}/openclaw/forgejo-provisioned`, and the next sync puts the rule back.
 
 ### The family room
 
 The bootstrap creates one encrypted room, **Family**, bound to an agent of its own (`family`) whose workspace is the household's shared memory. Members can rename it; the binding uses the room ID recorded in `${DATA_LOCATION}/openclaw/family-room.json`.
 
 - **Power.** Room version 11, because from 12 on the creator — the bot — holds power nobody can take back. Everyone who joins is an administrator, and the bot lowers itself to an ordinary member who may pin, so the delete action the Matrix plugin gives the agent cannot redact anyone else's message.
-- **Invites.** A Matrix account exists after its owner's first SSO sign-in; the bootstrap invites each person at the next start, and any member can invite them earlier. Someone who leaves is not invited back.
+- **Invites.** A Matrix account exists after its owner's first SSO sign-in; the bootstrap invites each person at the next start, and any member can invite them earlier. Someone who leaves the room is not invited back, unless they [leave the household](#when-someone-leaves-the-household) and return.
 - **A mention opens a thread**: Element's mention pill (type `@Ass` and pick it), a message that starts with "Assistant", or `@room`. The answer comes in a thread on that message, or in the thread the mention was made in (a command such as `//new` opens one too, without a mention), and the assistant then reads every message added there without another mention, until a week passes without one. Each is a model turn; the assistant may stay silent when people talk to each other. Everything else in the room is ignored, a reply outside a thread included.
 - **`config/openclaw/plugins/room-threads` decides what is ignored.** The Matrix plugin's own setting for threads, `requireMentionInBotThreads`, covers only those the bot started. So the room lets every message in (`requireMention: false`) and the plugin stops, before the model, the ones that neither mention the assistant, nor are a command, nor belong to a thread it answers in. It gives the next mention the last 20 messages it stopped, from the room or from that thread, kept in memory and lost on restart; the open threads survive one. The gateway marks every message of the room as read, and keeps every photo sent there [for a week](#photos-and-documents), mention or not.
-- **Who.** The room's `users` list is the LLDAP accounts, which is also what lets them run commands there. Each thread has one session, shared by everyone in it.
+- **Who.** The room's `users` list is the household, which is also what lets them run commands there. The assistant ignores anyone else a member invites, but they read the room. Each thread has one session, shared by everyone in it.
 - **Memory.** OpenClaw never injects `MEMORY.md` into a room session, so the room's prompt has the agent keep lasting facts about the household in `USER.md`, which is injected, and other notes in `memory/`. Each person's agent searches the family workspace's `MEMORY.md`, `USER.md` and `memory/` read-only, which makes them a path for text planted in the family agent's notes into a private agent's context; the family agent sees no DM.
 - **Calendar.** While Nextcloud runs, the room reads and adds to [the Family calendar](#the-family-calendar), not to anyone's own.
 
@@ -325,10 +348,10 @@ Each person's agent works in that person's own Nextcloud through this stack's pl
 
 #### The Family calendar
 
-The bootstrap creates a Nextcloud account for the family room's agent, `family-assistant` ("Family assistant"), and a **Family** calendar in it, shared read-write with every person in LLDAP who has signed in to Nextcloud. It appears in their Nextcloud and in the CalDAV apps synced with it, where it is named "Family (Family assistant)", and their own assistant sees it like any shared calendar.
+The bootstrap creates a Nextcloud account for the family room's agent, `family-assistant` ("Family assistant"), and a **Family** calendar in it, shared read-write with every member of the household who has signed in to Nextcloud. It appears in their Nextcloud and in the CalDAV apps synced with it, where it is named "Family (Family assistant)", and their own assistant sees it like any shared calendar.
 
 - **Why an account of its own.** The room reads every reply, and its memory is shared: with the members' app passwords, anyone in the room could ask what another member has planned, and each password opens a whole Nextcloud.
-- **The sharing follows LLDAP**, at every start: a new person gets the calendar once they have signed in to Nextcloud, and someone removed from LLDAP loses it, since their Nextcloud sessions and app passwords outlive the account. Events they added stay. A member who removes the calendar from their list gets it back at the next start.
+- **The sharing follows LLDAP's `household` group**, at every start: a new member gets the calendar once they have signed in to Nextcloud, and someone who leaves loses it, since their Nextcloud sessions and app passwords outlive that. Events they added stay. A member who removes the calendar from their list gets it back at the next start.
 - **Showing the room a personal calendar** is the member's choice: in Nextcloud Calendar, share it with "Family assistant". Everyone in the room can then ask about it. Nextcloud never shows the room an event marked private; one marked confidential shows as "Busy" in a read-only share, but in full in a share that allows editing, which also lets the room add events. The Family calendar is the room's own, so there it reads every event in full, one marked private included, which Nextcloud hides from everyone else, its author too.
 - **Nobody signs in to the account**: Nextcloud generates its password and shows it to no one. The agent's app password sits beside the others, in `secrets/nextcloud/family`; delete that file and restart the stack for a new one.
 

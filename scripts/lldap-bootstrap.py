@@ -13,6 +13,7 @@ import re
 
 from pilib import (
     ADMIN_GROUP,
+    HOUSEHOLD_GROUP,
     LLDAP_ADMIN,
     PROJECT_DIR,
     CurlError,
@@ -25,7 +26,7 @@ from pilib import (
 )
 
 CONTAINER = "pi-lldap"
-NEVER_EMPTY = (ADMIN_GROUP, "household")
+NEVER_EMPTY = (ADMIN_GROUP, HOUSEHOLD_GROUP)
 AUTHELIA_TEMPLATE = PROJECT_DIR / "config/authelia/configuration.yml.template"
 READ_GROUPS = "{ groups { id displayName users { id } } }"
 CREATE_GROUP = "mutation($name: String!) { createGroup(name: $name) { id users { id } } }"

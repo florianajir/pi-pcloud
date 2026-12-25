@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from unittest import mock
+from urllib.parse import unquote
 
 from testlib import check, exit_and_stderr, finish, load_script
 
@@ -194,6 +195,23 @@ def check_people():
     check(len(failures) == 1 and "LLDAP" in failures[0], f"LLDAP not answering is a failure: {failures}")
     check(changed is False, "  and restarts nothing: the cached people stay")
 
+    accounts = {
+        "alice": ["household", "admin"],
+        "bob": ["household", "app-immich"],
+        "guest": ["app-immich", "app-chat"],
+        "operator": ["admin", "lldap_admin"],
+        "nobody": [],
+        "authelia": ["lldap_strict_readonly"],
+    }
+    users = [
+        {"id": uid, "email": "", "displayName": "", "groups": [{"displayName": group} for group in groups]}
+        for uid, groups in accounts.items()
+    ]
+    answered = {person["id"]: person["admin"] for person in bootstrap.people_from(users)}
+    check(answered == {"alice": True, "bob": False}, f"the assistant answers the household alone: {answered}")
+    admins = bootstrap.admins_from(users)
+    check(admins == ["alice", "operator"], f"its Control UI admits every administrator all the same: {admins}")
+
 
 def check_family_room():
     """The room's steps against a Matrix that refuses one of them."""
@@ -233,6 +251,78 @@ def check_family_room():
         check(len(failures) == 1, f"{name} is a failure: {failures}")
 
 
+class FamilyRoom:
+    """The room's members, {user ID: membership}, against its steps for a
+    household that changes; `silent` is the account Matrix does not answer for."""
+
+    ID = "!family:chat.test.local"
+
+    def __init__(self, invited, members, silent=""):
+        self.state = {"room_id": self.ID, "invited": invited, "bot_demoted": True}
+        self.members, self.silent, self.sign_ins, self.saves = members, silent, 0, 0
+
+    def matrix_api(self, _token, method, path, body=None):
+        if method == "POST" and path.endswith("/invite"):
+            self.members[body["user_id"]] = "invite"
+            return 200, {}
+        user_id = unquote(path.rsplit("/", 1)[-1])
+        if user_id == self.silent:
+            return 0, {}
+        membership = self.members.get(user_id)
+        return (200, {"membership": membership}) if membership else (404, {})
+
+    def matrix_login(self, *_args):
+        self.sign_ins += 1
+        return "token"
+
+    def save(self, state):
+        self.state, self.saves = dict(state), self.saves + 1
+
+    def start(self, *uids):
+        """One start with these people: (failures, warnings)."""
+        warnings = []
+        failures, _ = failures_of(
+            ("ensure_family_room", "chat.test.local", "unused", [{"id": uid} for uid in uids]),
+            matrix_api=self.matrix_api,
+            matrix_account_exists=lambda _user_id: True,
+            matrix_login=self.matrix_login,
+            matrix_logout=lambda _token: None,
+            family_room_state=lambda: dict(self.state),
+            save_family_room_state=self.save,
+            log_warn=warnings.append,
+        )
+        return failures, warnings
+
+
+def check_leaving_the_family_room():
+    alice, bob = "@alice:chat.test.local", "@bob:chat.test.local"
+    room = FamilyRoom([alice, bob], {alice: "join", bob: "join"})
+    for start in ("first", "next"):
+        failures, warnings = room.start("alice")
+        named = len(warnings) == 1 and f"`!admin users force-leave-room {bob} {room.ID}`" in warnings[0]
+        check(named and not failures, f"the {start} start says how to remove a member who left: {warnings} {failures}")
+    check(room.state["invited"] == [alice, bob] and not room.saves, f"  and records nothing meanwhile: {room.state}")
+
+    room.members[bob] = "leave"
+    check(room.start("alice") == ([], []), "nothing is said of someone who left the room too")
+    check(room.state["invited"] == [alice], f"  whose invitation is forgotten: {room.state}")
+    room.start("alice", "bob")
+    check(room.members[bob] == "invite" and bob in room.state["invited"], "someone who returns is invited again")
+
+    _, warnings = room.start("alice")
+    check(
+        len(warnings) == 1 and f"`!admin users reject-invites {bob}`" in warnings[0],
+        f"an invitation not accepted yet can still be: {warnings}",
+    )
+
+    room = FamilyRoom([alice, bob], {alice: "leave", bob: "join"})
+    check(room.start("alice", "bob") == ([], []) and not room.sign_ins, "a member who left the room alone stays out")
+    check(room.start() == ([], []) and not room.sign_ins, "an empty list says nothing of anyone")
+    room.silent = bob
+    failures, _ = room.start("alice")
+    check(len(failures) == 1 and bob in room.state["invited"], f"Matrix not answering is a failure: {failures}")
+
+
 def check_app_passwords():
     people = [{"agent": name, "email": f"{name}@example.com"} for name in ("alice", "bob", "newcomer")]
     asked = []
@@ -243,7 +333,38 @@ def check_app_passwords():
         asked.append(args[-1])
         return answer(1)
 
-    failures, _ = failures_of(("ensure_nextcloud_app_passwords", people), occ=occ)
+    with tempfile.TemporaryDirectory() as work:
+        token_dir = Path(work)
+
+        def run(people, occ):
+            return failures_of(
+                ("ensure_nextcloud_app_passwords", people),
+                assistant_data_dir=lambda: token_dir,
+                assistant_secret_dir=lambda _plugin: token_dir,
+                store_app_password=lambda agent, _account: (token_dir / agent).write_text("new", encoding="utf-8"),
+                occ=occ,
+            )[0]
+
+        def kept():
+            return {file.name: file.read_text(encoding="utf-8") for file in token_dir.iterdir()}
+
+        before = dict.fromkeys(("alice", "bob", "family"), "old")
+        for name, secret in {**before, ".bob.x1y2z3": "old"}.items():
+            (token_dir / name).write_text(secret, encoding="utf-8")
+        run([], occ)
+        check(kept().keys() == {*before, ".bob.x1y2z3"}, f"an empty list deletes no app password: {kept()}")
+        run(people[:1], occ)
+        check(
+            kept() == {"alice": "old", "family": "old"},
+            f"someone who left loses theirs, copies included, and nobody else does: {kept()}",
+        )
+        run(people[:2], lambda *_args: answer())
+        check(kept() == {**before, "bob": "new"}, f"someone who returns gets a new one: {kept()}")
+
+    with tempfile.TemporaryDirectory() as work:
+        failures, _ = failures_of(
+            ("ensure_nextcloud_app_passwords", people), occ=occ, assistant_secret_dir=lambda _plugin: Path(work)
+        )
     check(len(failures) == 2, f"each app password Nextcloud refuses is a failure, no account yet is not: {failures}")
     check(asked == ["alice@example.com", "bob@example.com"], f"  and one refused does not stop the next: {asked}")
 
@@ -284,6 +405,7 @@ def main():
     check_family_calendar()
     check_people()
     check_family_room()
+    check_leaving_the_family_room()
     check_app_passwords()
     check_room_key_backup()
     everything = [

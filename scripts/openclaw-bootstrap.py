@@ -12,19 +12,20 @@
 2. The bot's Matrix account, @assistant, created through Tuwunel's
    shared-secret endpoint (scripts/tuwunel-pre-start.sh) - registration stays
    off for everyone else - and a server-side backup of its room keys.
-3. The people it answers: every LLDAP account but the service accounts,
-   cached for openclaw-pre-start.py, which renders one agent per person; and
-   LLDAP's admin group, the accounts its Control UI admits.
+3. The people it answers: LLDAP's household group, cached for
+   openclaw-pre-start.py, which renders one agent per person; and its admin
+   group, the accounts its Control UI admits.
 4. The family room: one encrypted room, created by the bot, where a shared
    family agent answers whoever mentions it; every person is invited once
-   their Matrix account exists.
+   their Matrix account exists, and whoever left the household is reported.
 5. The household rules (config/openclaw/household/AGENTS.md): a read-only copy
    in every workspace, which the gateway injects into each agent's prompt; and
    every agent's memory index, rebuilt with the gateway stopped when its
    scope changed.
 6. Its Nextcloud side, when Nextcloud runs: an app password per person, which
-   the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with, and an
-   account for the family room's agent, whose Family calendar everyone shares.
+   the nextcloud plugin (config/openclaw/plugins/nextcloud) acts with and which
+   goes when they leave the household, and an account for the family room's
+   agent, whose Family calendar everyone shares.
 7. Each person's conversation with the assistant, first in the bot's
    m.direct, which is where OpenClaw sends anything addressed to them.
 
@@ -66,6 +67,7 @@ from openclaw_lib import (
     assistant_matrix_password,
     assistant_people,
     assistant_secret_dir,
+    delete_departed_secrets,
     ensure_assistant_rooms,
     gateway_image_and_volume,
     hand_to_gateway,
@@ -76,6 +78,7 @@ from openclaw_lib import (
 )
 from pilib import (
     ADMIN_GROUP,
+    HOUSEHOLD_GROUP,
     CurlError,
     die,
     docker,
@@ -98,9 +101,6 @@ from pilib import (
 CONTAINER = "pi-openclaw"
 MATRIX_PLUGIN = "@openclaw/matrix"
 SEARXNG_PLUGIN = "@openclaw/searxng-plugin"
-# LLDAP's own groups for bind and password-manager accounts: a service, not a
-# person, and nobody the assistant should answer.
-SERVICE_GROUPS = {"lldap_strict_readonly", "lldap_password_manager"}
 # The shared-secret registration MAC covers the account's admin flag, spelled
 # as one of two fixed words (Synapse's protocol, which Tuwunel implements).
 REGISTER_AS_USER = b"notadmin"
@@ -373,7 +373,7 @@ def people_from(users):
     agents = {FAMILY_AGENT}
     for user in sorted(users, key=lambda user: user["id"].lower()):
         groups = group_names(user)
-        if groups & SERVICE_GROUPS:
+        if HOUSEHOLD_GROUP not in groups:
             continue
         uid = user["id"].lower()
         agent = agent_id(uid)
@@ -399,8 +399,7 @@ def people_from(users):
 
 def admins_from(users):
     """Everyone Authelia lets through to the Control UI - its rule names the
-    admin group - including the service accounts and agent-id clashes the
-    people list leaves out."""
+    admin group - including those the people list leaves out."""
     return sorted(user["id"].lower() for user in users if ADMIN_GROUP in group_names(user))
 
 
@@ -512,29 +511,54 @@ def demote_bot(token, room_id, bot_id):
     return matrix_api(token, "PUT", path, levels)[0] == 200
 
 
-def invite(token, room_id, user_id):
-    """Invites anyone who never had a membership in the room: someone who left
-    stays out until a member invites them back."""
+def room_membership(token, room_id, user_id):
+    """The person's membership in the room, "leave" when they never had one, or
+    "" when Matrix did not say."""
     room = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}"
-    if matrix_api(token, "GET", f"{room}/state/m.room.member/{quote(user_id, safe='')}")[0] == 200:
+    status, member = matrix_api(token, "GET", f"{room}/state/m.room.member/{quote(user_id, safe='')}")
+    if status == 404:
+        return "leave"
+    return member.get("membership", "") if status == 200 else ""
+
+
+def invite(token, room_id, user_id):
+    if room_membership(token, room_id, user_id) in ("join", "invite", "ban"):
         return True
-    return matrix_api(token, "POST", f"{room}/invite", {"user_id": user_id})[0] == 200
+    path = f"/_matrix/client/v3/rooms/{quote(room_id, safe='')}/invite"
+    return matrix_api(token, "POST", path, {"user_id": user_id})[0] == 200
+
+
+def is_out_of_room(token, room_id, user_id):
+    """Whether someone who left the household is out of the family room too. The
+    bot cannot remove them: every member is an administrator there, and it is
+    not. A warning at each start until the server's administrator does."""
+    membership = room_membership(token, room_id, user_id)
+    if not membership:
+        fail(f"could not tell whether {user_id} is still in the family room")
+        return False
+    command = {
+        "join": f"!admin users force-leave-room {user_id} {room_id}",
+        "invite": f"!admin users reject-invites {user_id}",
+    }.get(membership)
+    if command:
+        log_warn(f"{user_id} left the household but not the family room; send `{command}` in Tuwunel's admin room")
+    return not command
 
 
 def ensure_family_room(server_name, password, people):
     """Creates the room once and invites each person whose Matrix account
-    exists. Signs in only when there is something to do. Returns whether the
-    room was just created, which the gateway needs a restart to bind."""
+    exists, once: someone who leaves the room stays out until a member invites
+    them back, or until they leave the household and return. Signs in only when
+    there is something to do. Returns whether the room was just created, which
+    the gateway needs a restart to bind."""
     if not people:
         return False
     state = family_room_state()
     invited = set(state.get("invited", []))
-    pending = [
-        user_id
-        for user_id in (f"@{person['id']}:{server_name}" for person in people)
-        if user_id not in invited and matrix_account_exists(user_id)
-    ]
-    if state.get("room_id") and state.get("bot_demoted") and not pending:
+    household = {f"@{person['id']}:{server_name}" for person in people}
+    pending = sorted(user_id for user_id in household - invited if matrix_account_exists(user_id))
+    departed = sorted(invited - household)
+    if state.get("room_id") and state.get("bot_demoted") and not pending and not departed:
         return False
 
     bot_id = f"@{ASSISTANT_BOT_LOCALPART}:{server_name}"
@@ -549,11 +573,11 @@ def ensure_family_room(server_name, password, people):
             if not room_id:
                 return False
             # Saved before anything else can fail: one room, ever.
-            state = {"room_id": room_id, "invited": sorted(pending), "bot_demoted": False}
+            state = {"room_id": room_id, "invited": pending, "bot_demoted": False}
             save_family_room_state(state)
             created = True
             log(f"Created the family room {room_id}, inviting {len(pending)} people")
-            pending = []
+            invited, pending, departed = set(pending), [], []
         if not state.get("bot_demoted"):
             state["bot_demoted"] = demote_bot(token, state["room_id"], bot_id)
             if not state["bot_demoted"]:
@@ -564,8 +588,11 @@ def ensure_family_room(server_name, password, people):
                 log(f"Invited {user_id} to the family room")
             else:
                 fail(f"could not invite {user_id} to the family room")
-        state["invited"] = sorted(invited | set(state.get("invited", [])))
-        save_family_room_state(state)
+        # Forgotten once out, so that someone who returns is invited again.
+        invited -= {user_id for user_id in departed if is_out_of_room(token, state["room_id"], user_id)}
+        state["invited"] = sorted(invited)
+        if state != family_room_state():
+            save_family_room_state(state)
     finally:
         matrix_logout(token)
     if created:
@@ -748,7 +775,11 @@ def ensure_nextcloud_app_passwords(people):
     Nextcloud account does not exist yet - it is created at their first sign-in
     - gets one at the first start after that. A lost file means a new password;
     the old one stays listed in their settings until they revoke it."""
-    token_dir = assistant_data_dir() / "secrets" / "nextcloud"
+    token_dir = assistant_secret_dir("nextcloud")
+    if token_dir is None:
+        log_debug("This run cannot read the assistant's Nextcloud app passwords; leaving them as they are")
+        return
+    delete_departed_secrets(token_dir, people, "Nextcloud app password")
     for person in people:
         account = person.get("email")
         if not account or has_secret_file(token_dir / person["agent"]):
@@ -811,8 +842,8 @@ def share_requests(add, remove):
 
 
 def ensure_family_calendar(people):
-    """The family room's calendar, shared read-write with the people in LLDAP
-    only: one removed from it keeps their Nextcloud sessions and app passwords."""
+    """The family room's calendar, shared read-write with the household only:
+    someone who leaves it keeps their Nextcloud account."""
     if not people or not family_room_state().get("room_id"):
         return
     token_dir = assistant_secret_dir("nextcloud")

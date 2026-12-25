@@ -17,13 +17,13 @@ person's documents with their own token.
 One agent per person. The upstream trust model treats everyone allowed to DM a
 gateway as able to steer it, and a shared agent injects the same MEMORY.md into
 every DM session - measured: one person's notes were in another's context. So
-each LLDAP account gets an agent of its own, with its own workspace, bound to
+each member of the household gets an agent of its own, with its own workspace, bound to
 that person's Matrix ID, and `ownership: explicit` makes anything unbound fail
 closed rather than land on a default agent.
 
 Plus one shared agent for the family room openclaw-bootstrap.py creates: what
 is said there is shared by nature, so its workspace is the family's memory. It
-answers only when mentioned, and only the people in LLDAP.
+answers only when mentioned, and only the household.
 
 The people list is not read here: at pre-start LLDAP is not running yet. It is
 cached in DATA_LOCATION/openclaw/people.json by scripts/openclaw-bootstrap.py,

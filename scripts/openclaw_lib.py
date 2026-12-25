@@ -125,6 +125,20 @@ def assistant_secret_dir(plugin: str):
     return path if os.access(path, os.R_OK | os.X_OK) else None
 
 
+def delete_departed_secrets(secret_dir: Path, people: list, what: str) -> None:
+    """Deletes the secrets of whoever the assistant no longer answers, leftover
+    temporary copies included. Each file is its secret's only live copy: what
+    stays listed in the service opens nothing. An empty list deletes nothing,
+    so a list lost by mistake does not cost everyone theirs."""
+    if not people:
+        return
+    kept = {FAMILY_AGENT, *(person["agent"] for person in people)}
+    for path in sorted(secret_dir.iterdir()):
+        if path.name not in kept:
+            path.unlink()
+            log(f"Deleted {path.name}'s {what}: the assistant no longer answers them")
+
+
 def assistant_people() -> list:
     """The people the assistant answers, as openclaw-bootstrap.py caches them
     from LLDAP: none before its first run."""

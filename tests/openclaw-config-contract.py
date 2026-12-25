@@ -14,7 +14,8 @@ offline. It passes when it is valid and doctor would neither drop nor change
 anything render_config() sets; what doctor only adds - migration markers,
 plugins it enables anyway - is printed, not failed. This only reports: the
 read-only config is a security boundary, and a migration can change behaviour,
-so a person carries it over.
+so a person carries it over. And each lets nobody but its people message the
+assistant, or command it in the family room.
 
 Then one agent turn runs a tool loop against tests/openclaw-fake-upstream.mjs,
 a stand-in for agentgateway's Gemini route. Gemini refuses a tool loop whose
@@ -328,6 +329,26 @@ def check(name, image, config):
     if not passed:
         write_summary(image, lines)
     return passed
+
+
+def check_who_is_let_in(name, config, people):
+    """True when the people listed, and nobody else, may message the assistant
+    and command it in the family room."""
+    matrix, dm = config["channels"]["matrix"], config["channels"]["matrix"]["dm"]
+    listed = pre_start.matrix_ids(people, "chat.test.local")
+    routed = [binding["match"]["peer"] for binding in config.get("bindings", [])]
+    let_in = {
+        "in a direct chat": dm["allowFrom"],
+        "as the owner of a command": [user.removeprefix("matrix:") for user in config["commands"]["ownerAllowFrom"]],
+        "to an agent of their own": [peer["id"] for peer in routed if peer["kind"] == "direct"],
+        **{f"in the room {room}": rules["users"] for room, rules in matrix.get("groups", {}).items()},
+    }
+    wrong = [f"{where}: {users}" for where, users in let_in.items() if users != listed]
+    if dm["policy"] != "allowlist" or matrix["groupPolicy"] != ("allowlist" if matrix.get("groups") else "disabled"):
+        wrong.append(f"by policy: {dm['policy']} for direct chats, {matrix['groupPolicy']} for rooms")
+    lines = [f"{'FAIL' if wrong else 'PASS'} {name}: only its people are let in", *(f"  {line}" for line in wrong)]
+    print("\n".join(lines), flush=True)
+    return not wrong
 
 
 def image_modules_in_plugins():
@@ -1372,11 +1393,11 @@ def check_search_reply(image):
     return False
 
 
-def check_morning_photos_command(image):
-    """True when every flag openclaw-morning-photos-bootstrap.py creates a job with is
-    one the pinned image's `automations add` takes: CI's boot has no
+def check_morning_photos_command(image, command):
+    """True when every flag openclaw-morning-photos-bootstrap.py creates or
+    deletes a job with is one the pinned image's command takes: CI's boot has no
     conversation with the assistant, so it never creates one."""
-    command = morning_photos.morning_photos_command("alice", "!room:chat.test.local", "UTC")
+    name = f"the morning photos' {' '.join(command[2:4])}"
     flags = [arg for arg in command if arg.startswith("--")]
     result = subprocess.run(
         ["docker", "run", "--rm", *docker_args(), image, *command[1:4], "--help"],
@@ -1387,10 +1408,10 @@ def check_morning_photos_command(image):
     known = set(re.findall(r"(--[a-z][a-z-]*)", result.stdout))
     missing = [flag for flag in flags if flag not in known]
     if result.returncode == 0 and not missing:
-        print(f"PASS the morning photos' automations add ({len(flags)} flags)", flush=True)
+        print(f"PASS {name} ({len(flags)} flags)", flush=True)
         return True
     detail = f"exit {result.returncode}: {result.stderr.strip()[-300:]}" if result.returncode else ", ".join(missing)
-    lines = ["FAIL the morning photos' automations add", f"  {detail}"]
+    lines = [f"FAIL {name}", f"  {detail}"]
     print("\n".join(lines), flush=True)
     write_summary(image, lines)
     return False
@@ -1676,11 +1697,12 @@ def main():
     ensure_image(image)
     print(f"checking against {image}; doctor takes about a minute per config", flush=True)
     imports_ok = check_image_imports(image)
-    failed = [
-        name
+    configs = {
+        name: (pre_start.render_config(people, "test.local", "UTC", family_room, **options), people)
         for name, (people, family_room, options) in FIXTURES.items()
-        if not check(name, image, pre_start.render_config(people, "test.local", "UTC", family_room, **options))
-    ]
+    }
+    let_in = [check_who_is_let_in(name, *rendered) for name, rendered in configs.items()]
+    failed = [name for name, (config, _) in configs.items() if not check(name, image, config)]
     people, family_room, _ = FIXTURES["household with a family room"]
     config, agent = pre_start.render_config(people, "test.local", "UTC", family_room), people[0]["agent"]
     turn = agent_turn(image, config, agent)
@@ -1689,11 +1711,18 @@ def main():
     guard_passed = check_guard_rules(image) and check_reminder_guard(image)
     threads_passed = check_room_threads(image)
     status_passed = check_system_status(image)
-    immich_passed = check_immich(image) and check_search_reply(image) and check_morning_photos_command(image)
+    immich_passed = check_immich(image) and check_search_reply(image)
+    commands = (
+        morning_photos.morning_photos_command("alice", "!room:chat.test.local", "UTC"),
+        morning_photos.delete_job_command("job"),
+    )
+    morning_photos_commands = [check_morning_photos_command(image, command) for command in commands]
     paperless_passed = check_paperless(image)
     voice_passed = check_voice_replies(image)
     if failed:
         sys.exit(f"openclaw-config-contract: {len(failed)} of {len(FIXTURES)} configs need render_config() changes")
+    if not all(let_in):
+        sys.exit("openclaw-config-contract: someone off the household's list could use the assistant")
     if not tool_loop_passed:
         sys.exit("openclaw-config-contract: tool loops would fail on their second request")
     if not policy_passed:
@@ -1706,6 +1735,8 @@ def main():
         sys.exit("openclaw-config-contract: system_status gives an agent the wrong topics or none by default")
     if not immich_passed:
         sys.exit("openclaw-config-contract: the person's photos would reach the wrong person, or no one")
+    if not all(morning_photos_commands):
+        sys.exit("openclaw-config-contract: nobody's morning photos would be created, or deleted")
     if not paperless_passed:
         sys.exit("openclaw-config-contract: an agent could read documents with the wrong token, or none")
     if not voice_passed:

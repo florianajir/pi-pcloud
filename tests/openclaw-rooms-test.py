@@ -2,8 +2,11 @@
 """Which room openclaw_lib.assistant_rooms takes for each person's conversation
 with the assistant - where the morning photos go, and what
 openclaw-bootstrap.py lists first in the bot's m.direct - against a stand-in
-Matrix server. And what the hooks learn when that server refuses the bot."""
+Matrix server. What the hooks learn when that server refuses the bot. And whose
+morning photos are deleted."""
 
+import json
+import subprocess
 import tempfile
 from pathlib import Path
 from unittest import mock
@@ -85,8 +88,46 @@ def check_refusals():
     check(done is False, "  and the hook then fails, for the next run to retry")
 
 
+def check_departed_jobs():
+    not_found = json.dumps({"ok": False, "error": {"message": "Automation not found: bob-job. Run it again."}})
+    refused = json.dumps({"ok": False, "error": {"message": "gateway closed"}})
+    given = {"alice": "alice-job", "bob": "bob-job"}
+
+    def run(people, returncode=0, stdout='{"ok": true, "removed": true}'):
+        """(whether it went well, the jobs deleted, what stays recorded)"""
+        asked = []
+
+        def docker(*args, **_kwargs):
+            asked.append(args[args.index("rm") + 1])
+            return subprocess.CompletedProcess(args, returncode, stdout, "refused")
+
+        with (
+            tempfile.TemporaryDirectory() as work,
+            mock.patch.multiple(
+                morning_photos, assistant_data_dir=lambda: Path(work), fix_ownership=lambda _path: None
+            ),
+            mock.patch.object(morning_photos.pilib, "docker", docker),
+        ):
+            state_file = Path(work) / morning_photos.STATE_FILE
+            state_file.write_text(json.dumps(given), encoding="utf-8")
+            done = morning_photos.delete_departed_jobs(people)
+            return done, asked, json.loads(state_file.read_text(encoding="utf-8"))
+
+    alice, bob = {"id": "alice", "agent": "alice"}, {"id": "bob", "agent": "bob"}
+    left = {"alice": "alice-job"}
+    for name, result, expected in (
+        ("someone who left loses their job, and nobody else does", run([alice]), (True, ["bob-job"], left)),
+        ("so does someone who had stopped theirs", run([alice], 1, not_found), (True, ["bob-job"], left)),
+        ("a job that stays is recorded, for the next run", run([alice], 1, refused), (False, ["bob-job"], given)),
+        ("an empty list deletes nothing", run([]), (True, [], given)),
+        ("nor does a list without a change", run([alice, bob]), (True, [], given)),
+    ):
+        check(result == expected, f"{name}: {result}")
+
+
 def main():
     check_refusals()
+    check_departed_jobs()
     openclaw_lib.matrix_api = fake_matrix_api
     mapped = {ALICE: ["!alice-weekly"], BOB: ["!bob-weekly-gone", "!bob-dm"]}
     rooms = openclaw_lib.assistant_rooms("token", BOT, PEOPLE, SERVER, mapped)
