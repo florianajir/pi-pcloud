@@ -216,7 +216,7 @@ An agent gets a service's tools once that service runs and, for Nextcloud, Immic
 | Per-person keys for Nextcloud, Immich and Paperless-ngx | `scripts/openclaw-bootstrap.py`, `scripts/immich-server-bootstrap.py`, `scripts/paperless-bootstrap.py`; the last two also every morning by `openclaw-immich.timer` and `openclaw-paperless.timer` |
 | The morning photos' jobs | `scripts/openclaw-morning-photos-bootstrap.py` |
 
-The gateway reads its config only at start: compose mounts `openclaw.json` as a single file, which a re-render replaces and such a mount never follows. The bootstrap restarts the gateway whenever the config it runs is not the one last rendered.
+The gateway reads its config only at start: compose mounts `openclaw.json` as a single file, which a re-render replaces and such a mount never follows. The bootstrap restarts the gateway whenever the config it runs is not the one last rendered. When LLDAP, Matrix or Nextcloud refuses one of its steps, it keeps what is in place, runs the other steps and fails; the next start retries.
 
 A conversation is one session. It starts over after an hour without a message (`session.reset`) or on `/new`, which keeps each request small on a per-minute token quota. A Matrix thread is a session of its own, so a side question leaves the main conversation as it was; it is one subject, so it lasts a week without a message (`session.resetByType.thread`). Before a reset, the `session-memory` hook saves the last exchanges to a dated note in the agent's `memory/`, where memory search finds them again. **In Element, type `//new`**: Element takes a typed `/new` for one of its own commands, and `//` sends the rest as text. The same goes for every OpenClaw command (`//context detail` lists what is injected into the prompt).
 
@@ -379,7 +379,7 @@ When Paperless-ngx runs, `paperless_search` finds a person's documents by the wo
 
 ### The weekly check
 
-`maigret-watch.timer` checks the email address of everyone the assistant answers every Sunday at 10:00 (up to an hour later) and tells each person what is new, in a message from `@assistant`. It runs while both `maigret` and `openclaw` are enabled; `python3 scripts/maigret-watch.py --dry-run` prints the messages instead of sending them, though it still queries both sources.
+`maigret-watch.timer` checks the email address of everyone the assistant answers every Sunday at 10:00 (up to an hour later) and tells each person what is new, in a message from `@assistant`. It runs while both `maigret` and `openclaw` are enabled; `python3 scripts/maigret-watch.py --dry-run` prints the messages instead of sending them, though it still queries both sources. Its unit fails when Matrix refuses the bot or a message; that news waits for the next run.
 
 - **Data breaches**, from [XposedOrNot](https://xposedornot.com)'s free API: those that exposed the address, with the year and what each exposed. The address itself goes to XposedOrNot, which offers no hash-prefix search for emails, and every message credits it, as its terms ask.
 - **Accounts**: maigret searches the part before the `@` (without a `+tag`) on the 500 most visited sites, after a made-up name; a site that claims the made-up name is ignored until it has claimed none for 60 days.

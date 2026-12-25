@@ -668,6 +668,10 @@ services:
       - TUWUNEL_LOG_COLORS=false
       # Upstream's 24 MiB refuses many of the videos a phone records.
       - TUWUNEL_MAX_REQUEST_SIZE=100 MiB
+      # The assistant's gateway and hooks sign the same bot in at every start.
+      # The default refuses its right password after 5, then takes one every
+      # five and a half minutes.
+      - TUWUNEL_RATE_LIMITING__LOGIN__ACCOUNT__BURST_COUNT=20
       # The default (128 + 64 per core) would outgrow mem_limit.
       - TUWUNEL_DB_CACHE_CAPACITY_MB=128
       # Uploads in their own volume, so backrest never reads the live RocksDB.

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """The parts of scripts/maigret-watch.py that decide what a person is told:
 reading XposedOrNot's answer and maigret's report, keeping the history, and
-what the message contains. No XposedOrNot, maigret or Matrix is needed: those
-calls are not exercised here."""
+what the message contains. And how a run whose news Matrix refuses ends. No
+XposedOrNot, maigret or Matrix is needed: stand-ins answer for them."""
 
 import json
+import tempfile
+from pathlib import Path
+from unittest import mock
 
-from testlib import check, finish, load_script
+from testlib import check, exit_and_stderr, finish, load_script
 
 watch = load_script("maigret-watch.py")
 
@@ -138,9 +141,63 @@ def test_message():
     check("and 5 more" in text, "the message says how many were left out")
 
 
+def test_delivery():
+    """A whole run with a breach to tell alice and bob about, bob's messages
+    being refused, or his conversation, or the bot's own sign-in."""
+    everyone = [watch.Person(uid=uid, agent=uid, name=uid, email=f"@{uid}") for uid in ("alice", "bob")]
+
+    def run(token="token", refused="", left=""):
+        def matrix_api(_token, method, path, body=None):
+            if path.endswith("/createRoom"):
+                uid = body["invite"][0].split(":")[0][1:]
+                return (403, {"errcode": "M_FORBIDDEN"}) if refused == f"room {uid}" else (200, {"room_id": f"!{uid}"})
+            if "/state/m.room.member/" in path:
+                return 200, {"membership": "leave" if left and left in path else "join"}
+            return (403, {"errcode": "M_FORBIDDEN"}) if refused == "message bob" and "bob" in path else (200, {})
+
+        with (
+            tempfile.TemporaryDirectory() as work,
+            mock.patch.multiple(
+                watch,
+                XON_SPACING_S=0,
+                household=lambda _people: everyone,
+                assistant_people=list,
+                matrix_account_exists=lambda _user_id: True,
+                get_env_value=lambda _key: "test.local",
+                read_env_value_from_file=lambda *_args: "unused",
+                resolve_data_location_path=lambda: Path(work),
+                fix_ownership=lambda _path: None,
+                breaches_of=lambda _email: {"Leak": {"name": "Leak"}},
+                message=lambda *_args, **_kwargs: ("news", "<p>news</p>"),
+                matrix_login=lambda *_args: token,
+                matrix_logout=lambda _token: None,
+                matrix_api=matrix_api,
+            ),
+        ):
+            watch_dir = Path(work) / "maigret" / "watch"
+            if left:
+                watch_dir.mkdir(parents=True)
+                (watch_dir / watch.ROOMS).write_text(json.dumps({left: {"room_id": f"!{left}"}}), encoding="utf-8")
+            status, stderr = exit_and_stderr(lambda: watch.run(dry_run=False))
+            told = {uid for uid, room in watch.read_json(watch_dir / watch.ROOMS, {}).items() if "told_until" in room}
+            recorded = (watch_dir / "alice.json").exists()
+        return status, told, recorded, stderr
+
+    status, told, _, stderr = run()
+    check(status == 0 and told == {"alice", "bob"}, f"everyone gets their news: exit {status}, {told}, {stderr}")
+    status, told, _, stderr = run(left="bob")
+    check(status == 0 and told == {"alice"}, f"someone who left is not a failure: exit {status}, {told}, {stderr}")
+    for refused in ("message bob", "room bob"):
+        status, told, _, stderr = run(refused=refused)
+        check(status == 1 and told == {"alice"}, f"{refused} refused fails the run, alice told: exit {status}, {told}")
+        check("ERROR" in stderr and "bob" in stderr and "403" in stderr, f"  and says so: {stderr}")
+    status, told, recorded, _ = run(token="")
+    check(status == 1 and not told and recorded, f"a bot that cannot sign in too, its findings kept: exit {status}")
+
+
 def main():
     for test in (test_household, test_parse_breaches, test_claimed_accounts, test_merge_and_news,
-                 test_false_positive_memory, test_message):  # fmt: skip
+                 test_false_positive_memory, test_message, test_delivery):  # fmt: skip
         test()
     finish()
 

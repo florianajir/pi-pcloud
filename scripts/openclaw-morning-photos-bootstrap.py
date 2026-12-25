@@ -85,6 +85,8 @@ def ensure_morning_photos(people, key_dir):
     if not waiting:
         return True
     rooms = ensure_assistant_rooms(server_name, waiting)
+    if rooms is None:
+        return False
     ok = True
     created = False
     for person in waiting:
