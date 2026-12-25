@@ -1,5 +1,6 @@
 #!/bin/sh
-# Render Headscale's policy and config from their templates.
+# Render Headscale's policy and config from their templates, and create the
+# secrets Headplane mounts.
 
 set -eu
 
@@ -10,19 +11,27 @@ POLICY_FILE="$PROJECT_DIR/config/headscale/policy.hujson"
 CONFIG_TEMPLATE_FILE="$PROJECT_DIR/config/headscale/config.yaml.template"
 CONFIG_FILE="$PROJECT_DIR/config/headscale/config.yaml"
 
-main() {
-    # headplane binds both files, and `docker compose up` refuses to start it
-    # without them, but headscale-init.sh writes them only once headscale runs.
-    HEADPLANE_CONFIG="$PROJECT_DIR/config/headplane/config.yaml"
-    HEADPLANE_API_KEY_FILE="$PROJECT_DIR/config/headplane/headscale_api_key"
-    if [ ! -e "$HEADPLANE_CONFIG" ]; then
-        touch "$HEADPLANE_CONFIG"
-        log "Created placeholder $HEADPLANE_CONFIG (will be populated by headscale-init.sh)"
-    fi
+# `docker compose up` refuses to start Headplane without either file.
+ensure_headplane_secrets() {
+    local key_dir="$PROJECT_DIR/config/headplane"
+    local secret_dir=""
+    secret_dir="$(resolve_data_location_path)/headplane-secrets"
 
-    # headscale-init.sh mints the real key over this placeholder.
-    ensure_secret_file "$HEADPLANE_API_KEY_FILE" "the Headplane API key file" 600 \
+    # headscale-init.sh mints the real key over this placeholder, once Headscale runs.
+    mkdir -p "$key_dir"
+    ensure_secret_file "$key_dir/headscale_api_key" "the Headplane API key file" 600 \
         printf 'pending-headscale-api-key\n'
+    fix_ownership "$key_dir"
+
+    mkdir -p "$secret_dir"
+    safe_chmod 700 "$secret_dir"
+    # Headplane takes exactly 32 characters, half of what generate_secret makes.
+    ensure_secret_file "$secret_dir/cookie_secret" "Headplane's cookie secret" 600 openssl rand -hex 16
+    fix_ownership "$secret_dir"
+}
+
+main() {
+    ensure_headplane_secrets
 
     if [ ! -f "$POLICY_TEMPLATE_FILE" ]; then
         die "policy template not found at $POLICY_TEMPLATE_FILE"

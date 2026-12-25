@@ -20,7 +20,7 @@ unset PROJECT_DIR ENV_FILE
 # What the services keep under DATA_LOCATION, split by who filled it: the stack
 # wrote the state and goes with it, a person filled the media libraries.
 STATE_PATHS='nextcloud-config nextcloud-themes n8n lldap authelia-config
-openclaw/secrets openclaw/forgejo-provisioned'
+headplane-secrets openclaw/secrets openclaw/forgejo-provisioned'
 # A marker that outlives its account stops the assistant's hooks from creating
 # it again. These two describe Tuwunel's volume, which `down -v` leaves while no
 # selected service uses it.
@@ -30,7 +30,7 @@ fi
 MEDIA_DIRS='nextcloud immich comics manga download'
 # The two API keys only open the Headscale whose volume goes: kept, they would
 # stop the next install from minting its own.
-GENERATED_CONFIGS='headplane/config.yaml headplane/headscale_api_key
+GENERATED_CONFIGS='headplane/headscale_api_key
 homepage/secrets/headscale_api_key headscale/config.yaml
 headscale/policy.hujson ntfy/ntfy.env beszel-agent/agent.env'
 

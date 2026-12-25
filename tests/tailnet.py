@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The tailnet on the running stack, once its hooks have run: the Pi's node is
 online with its routes approved, the exit node's IPv6 rules match the IPv4 ones,
-Homepage's tile asks for that node, Headplane works with the config and the API
-key it was given, and the policy stays valid when two accounts share an address.
+Homepage's tile asks for that node, Headplane works with the API key it was
+given, and the policy stays valid when two accounts share an address.
 
 CI runs it after each pass of the hooks: the second must add nothing. Then with
 --after-reset, once `make headscale-reset` has enrolled both nodes a second time.
@@ -145,7 +145,7 @@ def main():
         # Last of CI's three runs: the second sees tailscaled's own chains.
         check_ipv6_rules(node, from_nothing=after_reset)
         check_homepage_tile(node)
-    # Headplane enrols its agent itself, with the API key and the config from the hook.
+    # Headplane enrols its agent itself, with the API key from the hook.
     online_node("headplane-agent")
     if not after_reset:
         check_enrolled_once()

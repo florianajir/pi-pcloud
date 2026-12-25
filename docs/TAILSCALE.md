@@ -8,7 +8,7 @@ Headscale is a self-hosted Tailscale control plane: the official Tailscale clien
 | **headplane** | `https://headscale.<HOST_NAME>/admin` | Admin web UI: LAN-only, `admin` group, 2FA, and out of reach through the tailnet from outside ([why](#remote-networks-numbered-like-yours)). The bare `https://headscale.<HOST_NAME>/` redirects here |
 | **tailscale** | The Pi's own node, on the host network | WireGuard on `41641/udp` |
 
-The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --accept-routes`, so the exit node and LAN access need nothing more on the Pi. On each start, `scripts/headscale-init.sh` does whatever is missing: it creates the Headscale user named after `EMAIL`, enrols the Pi with a 30-minute preauth key tagged `tag:router`, and provisions Headplane's config and API key, which Headplane also enrols its own agent with. It renews that API key on the first start within 30 days of its expiry. The policy's `autoApprovers` approve `tag:router`'s LAN route and exit node.
+The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --accept-routes`, so the exit node and LAN access need nothing more on the Pi. On each start, `scripts/headscale-init.sh` does whatever is missing: it creates the Headscale user named after `EMAIL`, enrols the Pi with a 30-minute preauth key tagged `tag:router`, and mints Headplane's API key, which Headplane also enrols its own agent with. It renews that API key on the first start within 30 days of its expiry. The policy's `autoApprovers` approve `tag:router`'s LAN route and exit node.
 
 ## Connecting a device
 

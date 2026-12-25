@@ -240,10 +240,10 @@ services:
     expose:
       - 3000
     volumes:
-      - <<: *generated-file
-        source: ./config/headplane/config.yaml
-        target: /etc/headplane/config.yaml
       - ./config/headscale:/etc/headscale:ro
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/headplane-secrets/cookie_secret
+        target: /run/secrets/headplane_cookie_secret
       - <<: *generated-file
         source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_headplane_secret.txt
         target: /run/secrets/oidc_headplane_secret
@@ -254,8 +254,13 @@ services:
       - headplane_data:/var/lib/headplane
     environment:
       - NODE_OPTIONS=--max-old-space-size=160
+      - HEADPLANE_SERVER__BASE_URL=https://headscale.${HOST_NAME:-pi.lan}
+      - HEADPLANE_SERVER__COOKIE_SECRET_PATH=/run/secrets/headplane_cookie_secret
       - HEADPLANE_HEADSCALE__URL=https://headscale.${HOST_NAME:-pi.lan}
+      - HEADPLANE_HEADSCALE__CONFIG_PATH=/etc/headscale/config.yaml
       - HEADPLANE_HEADSCALE__API_KEY_PATH=/run/secrets/headplane_headscale_api_key
+      - HEADPLANE_INTEGRATION__AGENT__ENABLED=true
+      - HEADPLANE_INTEGRATION__DOCKER__ENABLED=true
       - HEADPLANE_OIDC__ISSUER=https://auth.${HOST_NAME:-pi.lan}
       - HEADPLANE_OIDC__CLIENT_ID=headplane
       - HEADPLANE_OIDC__CLIENT_SECRET_PATH=/run/secrets/oidc_headplane_secret

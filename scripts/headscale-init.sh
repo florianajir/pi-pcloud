@@ -1,7 +1,7 @@
 #!/bin/sh
 # Post-start hook for Headscale, the Pi's Tailscale node and Headplane. Does what
 # is missing: creates EMAIL's Headscale user, enrols the Pi with a one-time
-# preauthkey, and writes Headplane's API key and config.
+# preauthkey, and writes Headplane's API key.
 
 set -eu
 
@@ -10,7 +10,7 @@ set -eu
 MAX_RETRIES=60
 RETRY_INTERVAL=2
 HEADSCALE_BIN="headscale"
-HEADPLANE_CHANGED=0
+HEADPLANE_KEY_CHANGED=0
 # Expired only once Headplane has restarted onto the key that replaces it.
 HEADPLANE_REPLACED_KEY_ID=""
 
@@ -18,18 +18,21 @@ check_headscale_ready() {
     docker exec pi-headscale "$HEADSCALE_BIN" users list >/dev/null 2>&1
 }
 
-user_exists() {
-    docker exec pi-headscale "$HEADSCALE_BIN" users list --output json 2>/dev/null | \
-        grep -q "\"name\": \"${HEADSCALE_USER}\""
-}
-
+# The id of EMAIL's Headscale user, or nothing when it has none yet. Fails when
+# the users cannot be listed, which must not pass for a missing one.
 get_user_id() {
-    docker exec pi-headscale "$HEADSCALE_BIN" users list --output json 2>/dev/null | \
-        grep "\"name\": \"${HEADSCALE_USER}\"" -B 1 | grep '"id"' | sed 's/[^0-9]*\([0-9]\+\).*/\1/' | head -1
+    local users=""
+    users="$(docker exec pi-headscale "$HEADSCALE_BIN" users list --output json 2>/dev/null)" && [ -n "$users" ] || {
+        log_error "could not list Headscale's users"
+        return 1
+    }
+    printf '%s' "$users" | jq -r --arg name "$HEADSCALE_USER" 'first(.[]? | select(.name == $name).id)'
 }
 
-create_user() {
-    if user_exists; then
+ensure_user() {
+    local user_id=""
+    user_id="$(get_user_id)" || return 1
+    if [ -n "$user_id" ]; then
         log_debug "User '${HEADSCALE_USER}' already exists"
     else
         log "Creating user '${HEADSCALE_USER}'..."
@@ -42,7 +45,7 @@ create_preauthkey() {
     local user_id="$1"
     log "Creating one-time preauthkey (expires in 30m) with tag:router..."
     docker exec pi-headscale "$HEADSCALE_BIN" preauthkeys create --user "$user_id" --expiration 30m --tags tag:router --output json 2>/dev/null | \
-        grep -o '"key": *"[^"]*"' | sed 's/"key": *"\([^"]*\)"/\1/'
+        jq -r '.key // empty'
 }
 
 ensure_headplane_api_key() {
@@ -90,34 +93,8 @@ ensure_headplane_api_key() {
     fix_ownership "$key_file"
     # Only now: a failed renewal leaves Headplane on the old key.
     HEADPLANE_REPLACED_KEY_ID="$replaced_key_id"
-    HEADPLANE_CHANGED=1
+    HEADPLANE_KEY_CHANGED=1
     log "Stored Headplane's Headscale API key at $key_file"
-}
-
-init_headplane_config() {
-    local config_dir="$PROJECT_DIR/config/headplane"
-    local template="$config_dir/config.yaml.template"
-    local config="$config_dir/config.yaml"
-
-    if [ -f "$config" ] && [ -s "$config" ]; then
-        log_debug "Headplane config already exists, skipping"
-        return 0
-    fi
-
-    log "Initializing Headplane config from template..."
-    COOKIE_SECRET=$(openssl rand -hex 16)
-    HEADSCALE_URL="https://headscale.${HOST_NAME}"
-
-    write_file_atomic "$config" render_template "$template" \
-        __COOKIE_SECRET__ "$COOKIE_SECRET" \
-        __HEADSCALE_URL__ "$HEADSCALE_URL" || {
-        log_error "could not write $config"
-        return 1
-    }
-    fix_ownership "$config"
-
-    HEADPLANE_CHANGED=1
-    log "Headplane config written to $config"
 }
 
 connect_tailscale_if_needed() {
@@ -162,12 +139,9 @@ main() {
     local key_failed=0
     log_debug "=== Headscale Auto-Init ==="
 
-    HOST_NAME="$(get_env_value HOST_NAME)"
-    EMAIL="$(get_env_value EMAIL)"
-    HOST_NAME="${HOST_NAME:-pi.lan}"
-    HEADSCALE_USER="${EMAIL}"
+    HEADSCALE_USER="$(get_env_value EMAIL)"
     if [ -z "$HEADSCALE_USER" ]; then
-        die "HEADSCALE_USER (EMAIL) is not set."
+        die "EMAIL is not set in .env"
     fi
 
     if ! wait_for_container "pi-headscale" "$MAX_RETRIES" "$RETRY_INTERVAL"; then
@@ -177,26 +151,25 @@ main() {
     wait_until Headscale "$MAX_RETRIES" "$RETRY_INTERVAL" check_headscale_ready ||
         die "Failed to connect to Headscale"
 
-    create_user
+    ensure_user
 
     if ! wait_for_container "pi-tailscale" "$MAX_RETRIES" "$RETRY_INTERVAL"; then
         die "Tailscale container did not become ready"
     fi
 
-    # Before Headplane, whose agent enrols itself: the first node gets 100.64.0.1,
-    # the DNS server config.yaml.template gives every client.
+    # Before Headplane gets its key, which its agent enrols itself with: the first
+    # node gets 100.64.0.1, the DNS server config.yaml.template gives every client.
     connect_tailscale_if_needed
 
     ensure_headplane_api_key || key_failed=1
-    init_headplane_config || log_warn "the Headplane UI may need manual setup"
 
-    if [ "$HEADPLANE_CHANGED" -eq 1 ]; then
-        log "Restarting Headplane container to apply its config and Headscale API key..."
+    if [ "$HEADPLANE_KEY_CHANGED" -eq 1 ]; then
+        log "Restarting Headplane container to apply its Headscale API key..."
         if docker restart pi-headplane >/dev/null 2>&1; then
             log "Headplane restarted"
             [ -z "$HEADPLANE_REPLACED_KEY_ID" ] || expire_headscale_api_key "$HEADPLANE_REPLACED_KEY_ID"
         else
-            log_warn "could not restart Headplane; it applies the change on its next start, and a replaced key lapses on its own"
+            log_warn "could not restart Headplane; it reads the new key on its next start, and a replaced one lapses on its own"
         fi
     fi
 
