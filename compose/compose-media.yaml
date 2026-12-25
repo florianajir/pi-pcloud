@@ -691,7 +691,7 @@ services:
   shelfmark:
     <<: *service-defaults
     # -lite: no Chromium and no unrar. docs/ARCHITECTURE.md.
-    image: ghcr.io/calibrain/shelfmark-lite:v1.9.0@sha256:ca79511f02d4fa2764e929b52e90a26c37e3e6faa38e52ba156b93422ae70ad9
+    image: ghcr.io/calibrain/shelfmark-lite:v1.9.1@sha256:3c48526d7db3e028130854b0d77fb16102e64afd873a90ce308c0319312c0701
     container_name: pi-shelfmark
     profiles: ["shelfmark", "all"]
     # The image's own non-root mode: no gosu, no chown at start.
