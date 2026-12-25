@@ -180,7 +180,7 @@ def roots_of(*paths: Path) -> set[PurePosixPath]:
 
 
 def main() -> None:
-    render = compose("config", "--format", "json")
+    render = compose("config", "--format", "json", "--no-env-resolution")
     if render.returncode != 0:
         die("docker compose could not render the project (`docker compose config --quiet` says why)")
     # The selected services only: compose applies the COMPOSE_PROFILES that

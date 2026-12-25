@@ -30,19 +30,12 @@ print(",".join(str(net) for net in kept))
 }
 
 main() {
-    local data_location allow_ip_ranges user config_dir config_file
+    local allow_ip_ranges user config_dir config_file
 
     ensure_env_secrets "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD ||
         die "could not generate the qBittorrent WebUI password"
 
-    data_location="$(get_env_value DATA_LOCATION)"
-    data_location="${data_location:-./data}"
-    case "$data_location" in
-        /*) : ;;
-        *) data_location="$PROJECT_DIR/$data_location" ;;
-    esac
-
-    config_dir="$data_location/qbittorrent/qBittorrent"
+    config_dir="$(resolve_data_location_path)/qbittorrent/qBittorrent"
     config_file="$config_dir/qBittorrent.conf"
 
     # -s, not -f: an empty file left by a failed render would be accepted forever,
@@ -66,10 +59,9 @@ main() {
 
     # qBittorrent writes the WebUI password hash back into this file, so it must
     # not be world-readable.
-    sed \
-        -e "s|__ALLOW_IP_RANGES__|$(sed_escape "$allow_ip_ranges_ini")|g" \
-        -e "s|__USER__|$(sed_escape "$user")|g" \
-        "$QB_CONFIG_TEMPLATE" | write_secret_file "$config_file" ||
+    render_template "$QB_CONFIG_TEMPLATE" \
+        __ALLOW_IP_RANGES__ "$allow_ip_ranges_ini" \
+        __USER__ "$user" | write_secret_file "$config_file" ||
         die "could not render $config_file"
     fix_ownership "$config_file"
 

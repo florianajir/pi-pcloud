@@ -25,7 +25,7 @@ cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 printf '%s' "$*" | tr '\n' ' ' | cut -c1-60 >>"$WORK/calls"
 case "$*" in
-    "compose config --format json")
+    "compose config --format json --no-env-resolution")
         printf '{"services":{"ntfy":{"image":"ntfy-stub"}}}\n' ;;
     *pi-backrest:local*)
         while IFS= read -r stored && IFS= read -r plain; do

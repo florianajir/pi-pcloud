@@ -121,9 +121,8 @@ sync_appsettings() {
     }
 
     log "Configured Kavita OIDC client (authority=$authority); restarting to apply"
-    (cd "$PROJECT_DIR" && docker compose restart kavita >/dev/null) || {
+    compose restart kavita >/dev/null ||
         die "Failed to restart Kavita after OIDC configuration"
-    }
 
     wait_for_http_endpoint "$KAVITA_URL_DOCKER/api/health" "Kavita HTTP API" "$MAX_RETRIES" "$RETRY_INTERVAL" || true
 }
