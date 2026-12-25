@@ -47,6 +47,7 @@ from openclaw_lib import (
     MATRIX_PASSWORD,
     OPENCLAW_ENV_FILE,
     OPENCLAW_STATE_DIR,
+    PER_PERSON_DIRS,
     assistant_data_dir,
     assistant_people,
     hand_to_gateway,
@@ -72,7 +73,6 @@ HOUSEHOLD_PLUGINS = "/opt/household-plugins"
 NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
 PAPERLESS_TOKENS = "/run/paperless-tokens"
-PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
 FAMILY_WORKSPACE = f"{OPENCLAW_STATE_DIR}/workspaces/{FAMILY_AGENT}"
 # A message that starts with the bot's name wakes it, besides Element's
 # mention pill: OpenClaw would otherwise derive a pattern from the agent's

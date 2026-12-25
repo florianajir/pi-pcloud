@@ -22,7 +22,13 @@ import json
 import subprocess
 
 import pilib
-from openclaw_lib import assistant_data_dir, assistant_people, assistant_secret_dir, ensure_assistant_rooms
+from openclaw_lib import (
+    assistant_data_dir,
+    assistant_people,
+    assistant_secret_dir,
+    ensure_assistant_rooms,
+    is_lost_list,
+)
 from pilib import (
     die,
     directory_lock,
@@ -101,10 +107,10 @@ def record(state_file, given):
 
 def delete_departed_jobs(people):
     """False when the job of someone the assistant no longer answers could not
-    be deleted. An empty list deletes nothing, as in delete_departed_secrets."""
+    be deleted."""
     state_file = assistant_data_dir() / STATE_FILE
     given = read_json(state_file, {})
-    departed = given.keys() - {person["agent"] for person in people} if people else set()
+    departed = set() if is_lost_list(people) else given.keys() - {person["agent"] for person in people}
     deleted = {agent for agent in sorted(departed) if delete_job(agent, given[agent])}
     if deleted:
         record(state_file, {agent: job_id for agent, job_id in given.items() if agent not in deleted})

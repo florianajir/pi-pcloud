@@ -143,14 +143,31 @@ def test_message():
 
 def test_departed_records():
     print("whose record is deleted")
-    everyone = ("alice.json", "bob.json", watch.ROOMS, watch.FALSE_POSITIVES)
-    with tempfile.TemporaryDirectory() as directory:
-        for name in everyone:
-            (Path(directory) / name).write_text("{}", encoding="utf-8")
-        for people, kept in (([], set(everyone)), ([person()], set(everyone) - {"bob.json"})):
-            watch.drop_departed_records(Path(directory), people)
-            left = {file.name for file in Path(directory).iterdir()}
-            check(left == kept, f"a list of {len(people)} keeps {sorted(kept)}: {sorted(left)}")
+    records = {"alice.json", "bob.json", watch.ROOMS, watch.FALSE_POSITIVES}
+
+    def left_after(uid, **options):
+        """The files left by a run for this one person, who has no Matrix account."""
+        with (
+            tempfile.TemporaryDirectory() as work,
+            mock.patch.multiple(
+                watch,
+                assistant_people=lambda: [{"id": uid, "agent": uid, "email": f"{uid}@example.org"}],
+                matrix_account_exists=lambda _user_id: False,
+                get_env_value=lambda _key: "test.local",
+                resolve_data_location_path=lambda: Path(work),
+            ),
+        ):
+            watch_dir = Path(work) / "maigret" / "watch"
+            watch_dir.mkdir(parents=True)
+            for name in records:
+                (watch_dir / name).write_text("{}", encoding="utf-8")
+            watch.run(**{"dry_run": False, **options})
+            return {file.name for file in watch_dir.iterdir()}
+
+    left = left_after("alice")
+    check(left == records - {"bob.json"}, f"that of someone who left the household, nobody else's: {sorted(left)}")
+    check(left_after("admin") == records, "nobody's when LLDAP's administrator is all that is left of it")
+    check(left_after("alice", dry_run=True) == records, "nobody's in a dry run")
 
 
 def test_delivery():
