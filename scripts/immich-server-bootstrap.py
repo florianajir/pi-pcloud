@@ -22,7 +22,7 @@ import json
 import secrets
 
 import pilib
-from openclaw_lib import assistant_people, assistant_secret_dir, hand_to_gateway
+from openclaw_lib import assistant_people, assistant_secret_dir, delete_departed_secrets, hand_to_gateway
 from pilib import (
     die,
     directory_lock,
@@ -105,11 +105,14 @@ def main():
     if not service_enabled("openclaw"):
         log_debug("the assistant is off; no Immich key to mint")
         return
-    people = [person for person in assistant_people() if person.get("email")]
+    everyone = assistant_people()
     key_dir = assistant_secret_dir("immich")
-    if not people or key_dir is None:
+    if not everyone or key_dir is None:
         log_debug("no one to mint an Immich key for, or the key directory is not readable by this user")
         return
+    with directory_lock(key_dir):
+        delete_departed_secrets(key_dir, everyone, "Immich key")
+    people = [person for person in everyone if person.get("email")]
     if not pilib.container_is_running(CONTAINER):
         log_debug(f"{CONTAINER} is not running; no Immich key to mint")
         return

@@ -141,6 +141,18 @@ def test_message():
     check("and 5 more" in text, "the message says how many were left out")
 
 
+def test_departed_records():
+    print("whose record is deleted")
+    everyone = ("alice.json", "bob.json", watch.ROOMS, watch.FALSE_POSITIVES)
+    with tempfile.TemporaryDirectory() as directory:
+        for name in everyone:
+            (Path(directory) / name).write_text("{}", encoding="utf-8")
+        for people, kept in (([], set(everyone)), ([person()], set(everyone) - {"bob.json"})):
+            watch.drop_departed_records(Path(directory), people)
+            left = {file.name for file in Path(directory).iterdir()}
+            check(left == kept, f"a list of {len(people)} keeps {sorted(kept)}: {sorted(left)}")
+
+
 def test_delivery():
     """A whole run with a breach to tell alice and bob about, bob's messages
     being refused, or his conversation, or the bot's own sign-in."""
@@ -197,7 +209,7 @@ def test_delivery():
 
 def main():
     for test in (test_household, test_parse_breaches, test_claimed_accounts, test_merge_and_news,
-                 test_false_positive_memory, test_message, test_delivery):  # fmt: skip
+                 test_false_positive_memory, test_message, test_departed_records, test_delivery):  # fmt: skip
         test()
     finish()
 

@@ -3,8 +3,8 @@
 a direct message from @assistant.
 
 Everyone the assistant answers is checked: openclaw-bootstrap.py's cache of
-LLDAP's people, service accounts already left out. Only those with an email
-in LLDAP and a Matrix account: the report is only ever delivered there.
+LLDAP's household. Only those with an email in LLDAP and a Matrix account: the
+report is only ever delivered there.
 
 Each run, for each person:
 1. Breaches: XposedOrNot's free API lists the known data breaches that
@@ -20,7 +20,7 @@ Each run, for each person:
    and each account with when it was first seen. An item is news once, the
    first time it is seen. An account missing from a run is not reported lost:
    a site that failed this time looks the same. Accounts unseen for STALE_DAYS
-   are forgotten, and so is everything about someone who is no longer checked.
+   are forgotten, and so is the record of someone who left the household.
 4. What a person has not been told yet is sent to them as a notice from
    @assistant, in a direct conversation of its own: a script cannot write into
    the encrypted one they talk to the assistant in.
@@ -387,15 +387,30 @@ def check_person(person: Person, previous: dict, false_sites: set[str], now: str
     return record
 
 
+def drop_departed_records(watch_dir, everyone: list[Person]) -> None:
+    """Deletes the record of whoever is no longer to be checked; an empty list
+    deletes nothing. `everyone` includes those whose Matrix account does not
+    answer this time: without their record, all of it would be news next week."""
+    if not everyone:
+        return
+    kept = {ROOMS, FALSE_POSITIVES} | {f"{person.agent}.json" for person in everyone}
+    for stale in watch_dir.glob("*.json"):
+        if stale.name not in kept:
+            stale.unlink()
+            log(f"Deleted {stale.stem}'s record: they are no longer checked")
+
+
 def run(dry_run: bool) -> None:
     server_name = f"chat.{get_env_value('HOST_NAME') or 'pi.lan'}"
+    watch_dir = resolve_data_location_path() / "maigret" / "watch"
     everyone = household(assistant_people())
+    if not dry_run:
+        drop_departed_records(watch_dir, everyone)
     checked = [p for p in everyone if matrix_account_exists(f"@{p.uid}:{server_name}")]
     if not checked:
         log("Nobody with an email address has signed in to the chat yet; nothing to check")
         return
 
-    watch_dir = resolve_data_location_path() / "maigret" / "watch"
     now = now_iso()
     history = read_json(watch_dir / FALSE_POSITIVES, {})
     if any(person.username for person in checked):
@@ -430,13 +445,6 @@ def run(dry_run: bool) -> None:
     for person in checked:
         write_json(watch_dir / f"{person.agent}.json", records[person.uid])
     write_json(watch_dir / FALSE_POSITIVES, history)
-    # Only the records of people gone from LLDAP go: a person whose Matrix
-    # account failed to answer this time keeps their record, or everything in
-    # it would come back as news next week.
-    kept = {ROOMS, FALSE_POSITIVES} | {f"{person.agent}.json" for person in everyone}
-    for stale in watch_dir.glob("*.json"):
-        if stale.name not in kept:
-            stale.unlink()
 
     told = refused = 0
     if posts:

@@ -634,6 +634,9 @@ LLDAP = "http://lldap:17170"
 LLDAP_ADMIN = "admin"
 # The stack's administrators, as Authelia's rules and the OIDC clients name them.
 ADMIN_GROUP = "admin"
+# The people who live here: what the services are open to, and who the assistant
+# answers.
+HOUSEHOLD_GROUP = "household"
 
 
 def lldap_sign_in() -> str:

@@ -46,8 +46,8 @@ from openclaw_lib import (
     FAMILY_AGENT,
     FAMILY_ROOM_FILE,
     OPENCLAW_UID,
-    PEOPLE_FILE,
     assistant_data_dir,
+    assistant_people,
     gateway_image_and_volume,
     hand_to_gateway,
 )
@@ -565,10 +565,7 @@ def main():
     owner = ensure_forgejo(data_dir, token_file, host_name)
     if not owner:
         return
-    try:
-        people = json.loads((data_dir / PEOPLE_FILE).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        people = []
+    people = assistant_people()
     if (data_dir / FAMILY_ROOM_FILE).is_file():
         people.append(FAMILY)
 
