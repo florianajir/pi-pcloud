@@ -381,9 +381,9 @@ lacks    "another service's change leaves the tools alone" "$out" "openclaw-boot
 
 # Nextcloud's tools follow it too, its Family calendar once it can hold one.
 run_rc openclaw enable nextcloud
-ok "enable nextcloud with the assistant on sets it up after Nextcloud's own bootstrap" \
-    "$(ran "$out" | grep -E '^(nextcloud-oidc|openclaw)-bootstrap\.' | paste -sd, -)" \
-    "nextcloud-oidc-bootstrap.sh,openclaw-bootstrap.py"
+ok "enable nextcloud with the assistant on sets it up after Nextcloud's own bootstraps" \
+    "$(ran "$out" | grep -E '^(nextcloud-(oidc|groups)|openclaw)-bootstrap\.' | paste -sd, -)" \
+    "nextcloud-oidc-bootstrap.sh,nextcloud-groups-bootstrap.py,openclaw-bootstrap.py"
 
 # Voice notes follow parakeet the same way, and spoken replies piper.
 run_rc openclaw enable parakeet

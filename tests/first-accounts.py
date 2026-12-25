@@ -11,12 +11,10 @@ Usage: first-accounts.py create   before the hooks: those two accounts, an
                                   asks LLDAP's admin for a second factor, which
                                   opens Dockhand, refuses Beszel and Dockhand
                                   to who is no admin, and tells the hub who asks
-       first-accounts.py check-nextcloud   after them too: which LLDAP groups
-                                  Nextcloud follows. Apart, since a pull request
-                                  boots it without the services above
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
+tests/families.py signs in to Nextcloud and Immich with the same browser.
 """
 
 import base64
@@ -56,7 +54,6 @@ HOMEPAGE = f"https://homepage.{HOST_NAME}"
 HUB = f"https://hub.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
 LLDAP = f"https://lldap.{HOST_NAME}"
-NEXTCLOUD = f"https://nextcloud.{HOST_NAME}"
 OPEN_WEBUI = f"https://ai.{HOST_NAME}"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
 TIMEOUT_S = 60
@@ -354,7 +351,7 @@ def check_lldap():
 
 def create_account(name):
     """Someone of the household who is no administrator."""
-    create_lldap_account(pilib, "pi-lldap", name, PASSWORD, group="household")
+    create_lldap_account(pilib, "pi-lldap", name, PASSWORD, "household")
 
 
 def dockhand_login_url(browser):
@@ -420,14 +417,12 @@ def check_hub():
     check("<h1>Hello Zoé</h1>" in page, "by the name LLDAP has")
 
 
-def check_nextcloud():
-    # Mounted by compose.test.yaml. Nextcloud trusts the authorities of its own list only.
-    docker("exec", "pi-nextcloud", "php", "occ", "security:certificates:import", "/ci-tls/ca-cert.pem")
-
-    # LLDAP's admin, in `household` too. The hook's provider is the only one, so the first.
-    Browser().sign_in(f"{NEXTCLOUD}/index.php/apps/user_oidc/login/1")
-    account = json.loads(docker("exec", "pi-nextcloud", "php", "occ", "user:info", EMAIL, "--output=json").stdout)
-    check(account["groups"] == ["admin"], f"Nextcloud follows LLDAP's `admin` group alone: {account['groups']}")
+def browse_through_traefik():
+    """Every name leads to Traefik, on CI's stack alone."""
+    if not CI_AUTHORITY.exists():
+        sys.exit(f"{SUITE}: no {CI_AUTHORITY}: this is not CI's stack")
+    traefik, resolve = pilib.docker_dns_address("traefik"), socket.getaddrinfo
+    socket.getaddrinfo = lambda _host, *args: resolve(traefik, *args)
 
 
 def main():
@@ -436,17 +431,10 @@ def main():
         "check": (
             check_open_webui, check_kavita, check_lldap, check_admins_only, check_dockhand, check_homepage, check_hub,
         ),
-        "check-nextcloud": (check_nextcloud,),
     }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(f"usage: {SUITE}.py <{'|'.join(commands)}>")
-    if not CI_AUTHORITY.exists():
-        sys.exit(f"{SUITE}: no {CI_AUTHORITY}: this is not CI's stack")
-
-    # Every name leads to Traefik.
-    traefik, resolve = pilib.docker_dns_address("traefik"), socket.getaddrinfo
-    socket.getaddrinfo = lambda _host, *args: resolve(traefik, *args)
-
+    browse_through_traefik()
     for step in commands[sys.argv[1]]:
         step()
     finish()

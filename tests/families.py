@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Two families on the running stack: ann and ben of the household, cleo and dan
+of another. In Nextcloud each finds and shares with their own alone, only the
+second has a limited space, the household keeps its calendar and its albums, and
+nobody finds a stranger in the chat.
+
+They sign in through Authelia, with the browser of tests/first-accounts.py, so it
+only runs on CI's stack.
+"""
+
+import base64
+import hashlib
+import hmac
+import importlib
+import json
+import sys
+from urllib.parse import quote, unquote
+
+from testlib import check, create_lldap_account, docker, exit_and_stderr, finish, load_script, outsiders_gib
+
+first_accounts = importlib.import_module("first-accounts")
+assistant = load_script("openclaw-bootstrap.py")
+matrix = load_script("openclaw_lib.py")
+lldap_bootstrap = load_script("lldap-bootstrap.py")
+pilib = first_accounts.pilib
+Browser, PASSWORD = first_accounts.Browser, first_accounts.PASSWORD
+
+HOUSEHOLD, OTHERS = ("ann", "ben"), ("cleo", "dan")
+FAMILY = "family-test"
+IMMICH = f"https://immich.{first_accounts.HOST_NAME}"
+# The hook's provider is the only one, so the first.
+NEXTCLOUD_SIGN_IN = f"https://nextcloud.{first_accounts.HOST_NAME}/index.php/apps/user_oidc/login/1"
+CHAT = f"chat.{first_accounts.HOST_NAME}"
+
+
+def email_of(name):
+    return f"{name}@example.com"
+
+
+def lldap(query, **variables):
+    return pilib.lldap_graphql(pilib.lldap_sign_in(), query, **variables)
+
+
+def create_people():
+    lldap(lldap_bootstrap.CREATE_GROUP, name=FAMILY)
+    for name in HOUSEHOLD:
+        create_lldap_account(pilib, "pi-lldap", name, PASSWORD, "household")
+    for name in OTHERS:
+        create_lldap_account(pilib, "pi-lldap", name, PASSWORD, FAMILY, "app-nextcloud", "app-immich")
+
+
+def occ(*args):
+    return docker("exec", "pi-nextcloud", "php", "occ", *args).stdout
+
+
+def nextcloud_account(email):
+    return json.loads(occ("user:info", email, "--output=json"))
+
+
+class NextcloudAccount:
+    """What someone does in Nextcloud, by the calls its pages make."""
+
+    def __init__(self, name):
+        self.uid = email_of(name)
+        credentials = f"{self.uid}:{assistant.mint_app_password(self.uid)}"
+        self.headers = [
+            f"Authorization: Basic {base64.b64encode(credentials.encode()).decode()}",
+            "Content-Type: application/json",
+            "OCS-APIRequest: true",
+            "Depth: 1",
+        ]
+
+    def ask(self, method, path, body=None):
+        return pilib.docker_curl_status(method, f"http://nextcloud{path}", self.headers, body)
+
+    def answer(self, method, path, body=None):
+        status, answer = self.ask(method, path, body)
+        if status not in (200, 207):
+            sys.exit(f"families: Nextcloud answered {status} to {self.uid}'s {method} {path}: {answer[:500]}")
+        return answer
+
+    def people_seen(self):
+        """{where Nextcloud lists people: the accounts it shows}"""
+        search = "/ocs/v2.php/apps/files_sharing/api/v1/sharees?search=example.com&itemType=file&perPage=50&format=json"
+        found = json.loads(self.answer("GET", search))["ocs"]["data"]
+        menu = json.loads(self.answer("POST", "/index.php/contactsmenu/contacts", '{"filter": ""}'))
+        book = f"/remote.php/dav/addressbooks/users/{self.uid}/z-server-generated--system/"
+        # Each card is <backend>:<account>.vcf.
+        cards = unquote(self.answer("PROPFIND", book)).split(".vcf<")[:-1]
+        return {
+            "the share dialog": {user["value"]["shareWith"] for user in found["users"] + found["exact"]["users"]},
+            "the contacts menu": {contact["uid"] for contact in menu["contacts"]},
+            "the address book": {card.rpartition(":")[2] for card in cards},
+        }
+
+    def share_a_file_with(self, name):
+        """Nextcloud's status."""
+        path = "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json"
+        return self.ask("POST", path, json.dumps({"path": "/list.txt", "shareType": 0, "shareWith": email_of(name)}))[0]
+
+
+def check_nextcloud_groups():
+    """LLDAP's admin has an account that occ made: until the sign-in, its one group
+    is what nextcloud-groups-bootstrap.py copied."""
+    seen = nextcloud_account(first_accounts.EMAIL)["groups"]
+    check(seen == ["household"], f"Nextcloud's hook copies LLDAP's household: {seen}")
+    Browser().sign_in(NEXTCLOUD_SIGN_IN)
+    seen = sorted(nextcloud_account(first_accounts.EMAIL)["groups"])
+    check(seen == ["admin", "household"], f"and a sign-in brings both of LLDAP's groups: {seen}")
+
+
+def check_nextcloud():
+    for name in (*HOUSEHOLD, *OTHERS):
+        Browser(name).sign_in(NEXTCLOUD_SIGN_IN)
+    # Nextcloud fills it from its own background jobs otherwise.
+    occ("dav:sync-system-addressbook")
+
+    for (name, mate), strangers in ((HOUSEHOLD, OTHERS), (OTHERS, HOUSEHOLD)):
+        account = NextcloudAccount(name)
+        for place, seen in account.people_seen().items():
+            check(email_of(mate) in seen, f"{place} shows {name} their own family: {sorted(seen)}")
+            check(seen.isdisjoint(map(email_of, strangers)), f"{place} shows {name} the other family: {sorted(seen)}")
+
+        status, _ = account.ask("PUT", f"/remote.php/dav/files/{account.uid}/list.txt", "bread")
+        check(status == 201, f"{name} writes a file: {status}")
+        status = account.share_a_file_with(strangers[0])
+        check(status == 403, f"Nextcloud refuses {name} to share it with the other family: {status}")
+        status = account.share_a_file_with(mate)
+        check(status == 200, f"and lets them share it with their own: {status}")
+
+    for name, wanted in ((HOUSEHOLD[0], "none"), (OTHERS[0], f"{outsiders_gib()} GB")):
+        seen = nextcloud_account(email_of(name))["quota"]
+        check(seen == wanted, f"Nextcloud gives {name} a quota of {wanted}: {seen}")
+
+
+def check_family_calendar():
+    """As openclaw-bootstrap.py shares it, with someone who has just joined."""
+    secret = assistant.mint_app_password(assistant.FAMILY_NEXTCLOUD_ACCOUNT)
+    ann = email_of("ann")
+    [body] = assistant.share_requests([ann], [])
+    status, _ = assistant.family_calendar(secret, "POST", body)
+    _, shares = assistant.read_family_shares(secret)
+    check((status, shares.get(ann)) == (200, True), f"the Family calendar is shared with ann: {status} {shares}")
+
+
+def sign_in_to_immich(name):
+    """As its web page does."""
+    browser = Browser(name)
+    asked = {"redirectUri": f"{IMMICH}/auth/login"}
+    browser.sign_in(browser.json(f"{IMMICH}/api/oauth/authorize", asked)["url"])
+    returned = next(url for url in reversed(browser.redirects.seen) if url.startswith(asked["redirectUri"]))
+    browser.json(f"{IMMICH}/api/oauth/callback", {"url": returned})
+    return browser
+
+
+def check_immich():
+    browsers = {name: sign_in_to_immich(name) for name in ("ann", "ben", "cleo")}
+    accounts = {name: browser.json(f"{IMMICH}/api/users/me") for name, browser in browsers.items()}
+    for name, wanted in (("ann", None), ("cleo", outsiders_gib() * 1024**3)):
+        seen = accounts[name]["quotaSizeInBytes"]
+        check(seen == wanted, f"Immich gives {name} a quota of {wanted}: {seen}")
+
+    shared_with = [{"userId": accounts["ben"]["id"], "role": "editor"}]
+    album = browsers["ann"].json(f"{IMMICH}/api/albums", {"albumName": "Garden", "albumUsers": shared_with})
+    seen = [entry["id"] for entry in browsers["ben"].json(f"{IMMICH}/api/albums")]
+    check(seen == [album["id"]], f"ben sees the album ann shares with him: {seen}")
+
+
+def matrix_token(name):
+    """A new account's: a first sign-in through Authelia would need Tuwunel to
+    trust CI's certificate, so by the endpoint the assistant's bot is created with."""
+    register = f"{matrix.TUWUNEL}/_synapse/admin/v1/register"
+    key = pilib.read_stripped(pilib.resolve_data_location_path() / "tuwunel-secrets/registration_shared_secret")
+    nonce = pilib.docker_curl_json(register)["nonce"]
+    signed = "\0".join((nonce, name, PASSWORD, "notadmin"))
+    mac = hmac.new(key.encode(), signed.encode(), hashlib.sha1).hexdigest()
+    account = {"nonce": nonce, "username": name, "password": PASSWORD, "admin": False, "mac": mac}
+    pilib.docker_curl_json("-H", "Content-Type: application/json", register, body=json.dumps(account))
+    return matrix.matrix_login(f"@{name}:{CHAT}", PASSWORD, "families")
+
+
+def check_chat():
+    tokens = {name: matrix_token(name) for name in ("ann", "ben", "cleo")}
+
+    def people_found(name, searched):
+        body = {"search_term": searched, "limit": 10}
+        status, found = matrix.matrix_api(tokens[name], "POST", "/_matrix/client/v3/user_directory/search", body)
+        return status, [user["user_id"] for user in found.get("results", [])]
+
+    for name, stranger in (("ann", "cleo"), ("cleo", "ann")):
+        seen = people_found(name, stranger)
+        check(seen == (200, []), f"{name}'s search for {stranger} finds nobody in the chat: {seen}")
+
+    ben = f"@ben:{CHAT}"
+    room = {"preset": "private_chat", "invite": [ben]}
+    _, created = matrix.matrix_api(tokens["ann"], "POST", "/_matrix/client/v3/createRoom", room)
+    joined = f"/_matrix/client/v3/join/{quote(created['room_id'], safe='')}"
+    status, _ = matrix.matrix_api(tokens["ben"], "POST", joined, {})
+    seen = people_found("ann", "ben")
+    check((status, seen) == (200, (200, [ben])), f"and ann's finds ben, once they share a room: {status} {seen}")
+
+
+def check_move():
+    """dan joins the household in LLDAP, and does not sign in again. Last: the
+    checks above have him in the other family."""
+    ids = {group["displayName"]: group["id"] for group in lldap(lldap_bootstrap.READ_GROUPS)["groups"]}
+    leave = "mutation($user: String!, $group: Int!) { removeUserFromGroup(userId: $user, groupId: $group) { ok } }"
+    lldap(leave, user="dan", group=ids[FAMILY])
+    lldap(lldap_bootstrap.ADD_MEMBER, user="dan", group=ids["household"])
+    status, messages = exit_and_stderr(load_script("nextcloud-groups-bootstrap.py").main)
+    seen = nextcloud_account(email_of("dan"))["groups"]
+    check((status, seen) == (0, ["household"]), f"Nextcloud's hook moves dan to the household: {seen} {messages}")
+
+
+def main():
+    first_accounts.browse_through_traefik()
+    # Mounted by compose.test.yaml. Nextcloud trusts the authorities of its own list only.
+    occ("security:certificates:import", "/ci-tls/ca-cert.pem")
+    create_people()
+    check_nextcloud_groups()
+    check_nextcloud()
+    check_family_calendar()
+    check_immich()
+    check_chat()
+    check_move()
+    finish()
+
+
+if __name__ == "__main__":
+    main()

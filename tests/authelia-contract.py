@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Who opens what: one account per LLDAP group, against every OIDC client and
-every gated host of Authelia's template.
+every gated host of Authelia's template, and the quota Immich and Nextcloud read.
 
 Boots the pinned LLDAP and Authelia on a network with no way out, with the
 configuration authelia-pre-start.sh renders and the groups lldap-bootstrap.py
@@ -37,6 +37,7 @@ from testlib import (
     finish,
     healthy,
     load_script,
+    outsiders_gib,
     print_logs,
     rendered_compose,
     run_sh,
@@ -95,13 +96,13 @@ class Session:
     def __init__(self, address, username, password):
         self.address, self.cookie = address, ""
         body = {"username": username, "password": password, "keepMeLoggedIn": False}
-        status, headers = self.ask("/api/firstfactor", body)
+        status, headers, _ = self.ask("/api/firstfactor", json.dumps(body))
         if status != 200:
             sys.exit(f"authelia-contract: {username} could not sign in to the portal: {status}")
         self.cookie = headers["Set-Cookie"].partition(";")[0]
 
     def ask(self, path, body=None, **headers):
-        """(status, headers) of one call, redirects not followed. Traefik's headers, as it is not there."""
+        """(status, headers, body) of one call, redirects not followed. Traefik's headers, as it is not there."""
         sent = {
             "X-Forwarded-Proto": "https",
             "X-Forwarded-Host": urlsplit(PORTAL).netloc,
@@ -112,15 +113,15 @@ class Session:
         }
         connection = http.client.HTTPConnection(self.address, 9091, timeout=10)
         try:
-            connection.request("GET" if body is None else "POST", path, body and json.dumps(body), sent)
+            connection.request("GET" if body is None else "POST", path, body, sent)
             response = connection.getresponse()
-            response.read()
-            return response.status, response.headers
+            return response.status, response.headers, response.read()
         finally:
             connection.close()
 
-    def sign_in_to(self, client_id, redirect_uri):
-        challenge = hashlib.sha256(secrets.token_bytes(32)).digest()
+    def authorize(self, client_id, redirect_uri, verifier, **asked):
+        """(status, the address it sends the browser to)."""
+        challenge = hashlib.sha256(verifier.encode()).digest()
         query = {
             "client_id": client_id,
             "redirect_uri": redirect_uri,
@@ -130,9 +131,13 @@ class Session:
             "nonce": secrets.token_hex(8),
             "code_challenge_method": "S256",
             "code_challenge": base64.urlsafe_b64encode(challenge).rstrip(b"=").decode(),
+            **asked,
         }
-        status, headers = self.ask(f"/api/oidc/authorization?{urlencode(query)}")
-        location = headers["Location"] or ""
+        status, headers, _ = self.ask(f"/api/oidc/authorization?{urlencode(query)}")
+        return status, headers["Location"] or ""
+
+    def sign_in_to(self, client_id, redirect_uri):
+        status, location = self.authorize(client_id, redirect_uri, secrets.token_urlsafe(32))
         if location.startswith(f"{PORTAL}/"):
             return SECOND_FACTOR
         answer = parse_qs(urlsplit(location).query)
@@ -143,9 +148,28 @@ class Session:
         [error] = answer["error"]
         return REFUSED if error == "access_denied" else error
 
+    def claims_for(self, client_id, redirect_uri, client_secret, **asked):
+        """What the client reads after a sign-in: the claims of the ID token, and UserInfo's."""
+        verifier = secrets.token_urlsafe(32)
+        _, location = self.authorize(client_id, redirect_uri, verifier, **asked)
+        exchange = {
+            "grant_type": "authorization_code",
+            "code": parse_qs(urlsplit(location).query)["code"][0],
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+            "client_id": client_id,
+            "client_secret": client_secret,
+        }
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        tokens = json.loads(self.ask("/api/oidc/token", urlencode(exchange), **form)[2])
+        bearer = {"Authorization": f"Bearer {tokens['access_token']}"}
+        payload = tokens["id_token"].split(".")[1]
+        id_token = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        return id_token, json.loads(self.ask("/api/oidc/userinfo", **bearer)[2])
+
     def open_host(self, host, path):
         asked = {"X-Forwarded-Method": "GET", "X-Forwarded-Host": f"{host}.{HOST_NAME}", "X-Forwarded-URI": path}
-        status, headers = self.ask("/api/authz/forward-auth", **asked)
+        status, headers, _ = self.ask("/api/authz/forward-auth", **asked)
         if (headers["Location"] or "").startswith(f"{PORTAL}/"):
             return SECOND_FACTOR
         return {200: OPEN, 403: REFUSED}.get(status, f"answers {status}")
@@ -173,6 +197,32 @@ def check_access(session, group, access):
             opens_to = {"admin"} if host in ADMIN_HOSTS else {"household"}
             wanted = OPEN if host in OPEN_TO_ANY_ACCOUNT else expected(group, opens_to)
             check(found == wanted, f"opening {host} from {group or 'no group'}: it {found}, expected: it {wanted}")
+
+
+def quota_claims(session, client, access, pilib):
+    """What <client> reads at a sign-in, asking as it does: Immich for the scopes
+    of its configuration, then UserInfo; Nextcloud's user_oidc for those of its
+    hook, and by name for the claims it wants in the ID token."""
+    redirect_uri = access["clients"][client]["redirect_uri"].replace("__HOST_NAME__", HOST_NAME)
+    client_secret = pilib.get_oidc_secret(client)
+    if client == "immich":
+        settings = (ROOT / "config/immich-server/oauth-config.yaml.template").read_text()
+        scope = re.search(r"^  scope: '(.+)'$", settings, re.MULTILINE)[1]
+        return session.claims_for(client, redirect_uri, client_secret, scope=scope)[1]
+    scope = re.search(r'--scope="(.+)"', (ROOT / "scripts/nextcloud-oidc-bootstrap.sh").read_text())[1]
+    wanted = json.dumps({"id_token": dict.fromkeys(("email", "name", "quota", "groups"))})
+    return session.claims_for(client, redirect_uri, client_secret, scope=scope, claims=wanted)[0]
+
+
+def check_quotas(session, group, access, pilib):
+    """The space each service gives, in the unit it reads: a limit, but for the household."""
+    limit = outsiders_gib()
+    quotas = {"immich": ("immich_quota", limit, -1), "nextcloud": ("quota", f"{limit} GB", "none")}
+    for client, (claim, outsiders, household) in quotas.items():
+        if group == "household" or OFFERED.get(group) == client:
+            found = quota_claims(session, client, access, pilib).get(claim)
+            wanted = household if group == "household" else outsiders
+            check(found == wanted, f"{client} reads a quota of {found!r} for {group}, expected: {wanted!r}")
 
 
 def load_bootstrap(project, network, lldap):
@@ -247,12 +297,14 @@ def main():
             # `admin` is the name of LLDAP's own account, in both groups.
             accounts["admin"] = "manager"
             for group, name in accounts.items():
-                create_lldap_account(pilib, directory, name, password, group)
+                create_lldap_account(pilib, directory, name, password, *filter(None, [group]))
 
             if not wait_healthy(authelia, portal):
                 return
             for group, name in accounts.items():
-                check_access(Session(container_address(portal), name, password), group, access)
+                session = Session(container_address(portal), name, password)
+                check_access(session, group, access)
+                check_quotas(session, group, access, pilib)
     finally:
         docker("rm", "--force", "--volumes", directory, portal, check=False)
         docker("network", "rm", network, check=False)

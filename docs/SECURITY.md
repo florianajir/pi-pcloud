@@ -54,7 +54,7 @@ sequenceDiagram
 
 Authorization-code flow: the service redirects to Authelia, which authenticates against LLDAP (or reuses the portal session) and redirects back with a code; the service exchanges it server-to-server for an ID token signed RS256 with `oidc_private_key.pem`. That exchange is container-to-container, which is why the Authelia router carries no IP allowlist ([below](#the-middleware-chain)).
 
-**Groups travel in the `groups` claim, served from UserInfo.** The clients that request the `groups` scope map the LLDAP `admin` group onto their own roles. Every client but one reads claims from the UserInfo endpoint or the claims parameter. digarr reads the ID token alone, so it has the template's only `claims_policies` entry; give no other client that `id_token` override, which Authelia documents as a break-glass measure for clients with a bug.
+**Groups travel in the `groups` claim, served from UserInfo.** The clients that request the `groups` scope map the LLDAP `admin` group onto their own roles. Every client but one reads claims from the UserInfo endpoint or the claims parameter. digarr reads the ID token alone, so its `claims_policies` entry puts them there; give no other client that `id_token` override, which Authelia documents as a break-glass measure for clients with a bug.
 
 **Signing out goes through the portal.** Authelia implements no OIDC logout and publishes no `end_session_endpoint`, so a client that signs out to its own root lands on a live portal session and is signed straight back in. Five clients send the browser to Authelia's portal logout instead, with an `rd` back to their login page, which ends the SSO session for every service at once:
 
@@ -74,8 +74,8 @@ Signing out of any other client leaves the portal session standing, so the next 
 
 | Client | Scopes | Auth method | PKCE | Policy | Notes |
 |--------|--------|-------------|:----:|--------|-------|
-| `nextcloud` | openid profile email groups offline_access | client_secret_post | — | nextcloud | Group provisioning, for [`admin`](#access-control-policies) alone (`--group-whitelist-regex`) |
-| `immich` | openid profile email groups | client_secret_post | — | immich | `roleClaim: groups` ([roles](#access-control-policies)). Also the mobile-app callback |
+| `nextcloud` | openid profile email groups quotas offline_access | client_secret_post | — | nextcloud | Group provisioning, for `admin` and the [families](#keeping-families-apart) alone (`--group-whitelist-regex`). It asks for `quota` by name, through the claims parameter |
+| `immich` | openid profile email groups quotas | client_secret_post | — | immich | `roleClaim: groups` ([roles](#access-control-policies)). `quotas` carries [`immich_quota`](#keeping-families-apart). Also the mobile-app callback |
 | `beszel` | openid profile email | client_secret_basic | S256 | **admin_only** | |
 | `dockhand` | openid profile email groups | client_secret_post | — | **admin_only** | |
 | `headplane` | openid profile email offline_access | client_secret_basic | — | **admin_only** | |
@@ -229,6 +229,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | `admin` | Your administrators: the `admin` rows above and the `admin_only` clients, and nothing else |
 | `household` | Everyone who lives in the household, administrators included: the `household` row and every other client |
 | `app-immich`, `app-nextcloud`, `app-chat` | Someone outside it who gets one service, named after its host |
+| `family-<name>` | The people of one family outside the household. You create it; it opens nothing, and [keeps them apart](#keeping-families-apart) from the others |
 
 An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule without a group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
 
@@ -243,8 +244,29 @@ An account in no group opens nothing that asks Authelia but the hub, which tells
 Three consequences of the groups:
 
 - **LLDAP's own `lldap_*` groups never reach a client.** They are the directory's permission model, not application roles, so `groups_filter` is `(&(member={dn})(!(cn=lldap_*)))`. Keep regular accounts out of `lldap_strict_readonly`, which grants read access to the whole directory.
-- **`admin` is Nextcloud's superuser group.** Group provisioning maps it onto Nextcloud's built-in `admin`, so making someone admin anywhere makes them a Nextcloud server administrator, with write access to the library tree. No other LLDAP group reaches Nextcloud, whose own groups are managed there by hand.
+- **`admin` is Nextcloud's superuser group.** Group provisioning maps it onto Nextcloud's built-in `admin`, so making someone admin anywhere makes them a Nextcloud server administrator, with write access to the library tree.
 - **In Immich, any group but `admin` makes a regular user.** An Immich administrator has to be in `admin`: in `household` alone, the next sign-in demotes them.
+
+### Keeping families apart
+
+Several families can share one install. Everyone belongs to exactly one: `household`, or a `family-<name>` group that you create in LLDAP, next to the `app-` groups that open services to its members.
+
+- **In Nextcloud, people find and share with their own family alone.** The share dialog, the contacts menu and the address book show nobody else, and Nextcloud refuses to share a file or a calendar with another family.
+- **The families are copied from LLDAP** at each start (`scripts/nextcloud-groups-bootstrap.py`) and at each person's sign-in, which undoes a change made to them in Nextcloud. Any other group is managed there by hand, and lets its members find each other too. Nobody leaves a group because LLDAP does not answer, or has lost its `household` group.
+- **Outside the household, an account has 50 GB in Nextcloud, and as much in Immich.** The household has no limit. Both services read it at every sign-in, over a quota set there by hand. `$outsiders_gib` in `config/authelia/configuration.yml.template` changes it for both.
+- **In the chat, a search finds only people one shares a room with.**
+
+What two families can still see of each other:
+
+| Where | What |
+|-------|------|
+| Nextcloud | The profile page and picture of an account, to who types its exact username, an email address. A file can be sent to that address too, as a federated share (`<email>@nextcloud.<HOST_NAME>`), which the other person has to accept |
+| Nextcloud's statuses | The name, email address and message of whoever set a status, in a list the dashboard can show |
+| Nextcloud's Teams | Every account, by a search. Teams [ignores the restriction](https://github.com/nextcloud/circles/issues/381): anyone can add anyone to a team and share files with it. `docker exec pi-nextcloud php occ app:disable circles` turns Teams off, for the household too |
+| Immich | The name and email address of every account, when sharing an album. Immich has no groups, and hiding that list (`server.publicUsers`) would hide it from the household too |
+| Chat | A message or an invitation, from who types a full address (`@name:chat.<HOST_NAME>`) |
+
+People who must not know that the others exist need an instance of their own.
 
 ## Two-factor authentication
 

@@ -155,6 +155,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/lidarr-bootstrap-test.py
 	@python3 tests/trackhop-bootstrap-test.py
 	@python3 tests/lldap-bootstrap-test.py
+	@python3 tests/nextcloud-groups-bootstrap-test.py
 	@python3 tests/beszel-agent-bootstrap-test.py
 	@python3 tests/dockhand-oidc-bootstrap-test.py
 	@python3 tests/trilium-bootstrap-test.py
@@ -192,7 +193,7 @@ qbittorrent-check: ## [image=<ref>] | Run qBittorrent's two hooks against the pi
 kapowarr-check: ## [image=<ref>] | Run Kapowarr's hook against the pinned image, next to the pinned qBittorrent: root folders, settings and download client read back from its API, nothing left to change on a second run
 	@KAPOWARR_CONTRACT_IMAGE="$(image)" python3 tests/kapowarr-contract.py
 
-authelia-check: ## [image=<ref>] | Sign in to every OIDC client and open every gated host with one account per LLDAP group, against the pinned Authelia and LLDAP: each group opens what it should, and nothing else
+authelia-check: ## [image=<ref>] | Sign in to every OIDC client and open every gated host with one account per LLDAP group, against the pinned Authelia and LLDAP: each group opens what it should, and nothing else, with the right quotas
 	@AUTHELIA_CONTRACT_IMAGE="$(image)" python3 tests/authelia-contract.py
 
 hub-check: ## [image=<ref>] | Read the hub's page from the pinned Caddy as each kind of account, in both languages: the right services, everything escaped, its list and its template never served

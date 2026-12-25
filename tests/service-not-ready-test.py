@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""The post-start hooks that hand over a key, a token or a credential fail when
-their service runs without getting healthy, and leave a stopped one alone."""
+"""The post-start hooks that need their service answering fail when it runs without
+getting healthy, and leave a stopped one alone."""
 
 import tempfile
 from pathlib import Path
 
 from testlib import check, exit_and_stderr, finish, load_script
 
-NAMES = ("immich-server-bootstrap.py", "paperless-bootstrap.py", "n8n-bootstrap.py")
+NAMES = (
+    "immich-server-bootstrap.py", "paperless-bootstrap.py", "n8n-bootstrap.py", "nextcloud-groups-bootstrap.py",
+)  # fmt: skip
 HOOKS = {name: load_script(name) for name in NAMES}
 
 

@@ -766,8 +766,10 @@ def occ(*args):
 
 
 def create_family_account():
-    """Nobody signs in to it: the password occ generates is shown to no one."""
-    proc = occ("user:add", "--generate-password", "--display-name", FAMILY_ACCOUNT_NAME, FAMILY_NEXTCLOUD_ACCOUNT)
+    """Nobody signs in to it: the password occ generates is shown to no one.
+    Outside the household's group, Nextcloud would refuse to share its calendar."""
+    options = ("--generate-password", "--display-name", FAMILY_ACCOUNT_NAME, "--group", pilib.HOUSEHOLD_GROUP)
+    proc = occ("user:add", *options, FAMILY_NEXTCLOUD_ACCOUNT)
     if proc.returncode != 0:
         fail(f"could not create the Nextcloud account {FAMILY_NEXTCLOUD_ACCOUNT}")
         return False
