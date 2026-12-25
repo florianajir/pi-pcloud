@@ -1,6 +1,6 @@
 #!/bin/sh
 # Bootstrap Uptime Kuma: auto-configures admin account, ntfy notifications,
-# Docker host, and container monitors for all services in compose/*.yaml.
+# Docker host, and container monitors for every service compose declares.
 # Runs the Python bootstrap script in a throwaway container of the image
 # config/uptime-kuma builds, on the same Docker network as Uptime Kuma.
 
@@ -56,9 +56,10 @@ main() {
     [ -n "$ADMIN_USER" ] || die "ADMIN_USER is not set in .env"
     export ADMIN_USER
 
-    # Computed here because the bootstrap container has no docker CLI: monitors
-    # of profile-disabled services get paused (not deleted) by the python side.
-    # Empty (compose failure) makes it keep every monitor active instead.
+    # Both computed here because the bootstrap container has no docker CLI.
+    CONTAINER_SERVICES="$(run_script services-catalogue.py containers)"
+    # Monitors of profile-disabled services get paused (not deleted) by the python
+    # side. Empty (compose failure) makes it keep every monitor active instead.
     ENABLED_SERVICES="$(selected_services | paste -sd, -)"
     if [ -n "$ENABLED_SERVICES" ]; then
         log_debug "Enabled services: $ENABLED_SERVICES"
@@ -73,12 +74,12 @@ main() {
         --network frontend \
         -v "$PYTHON_SCRIPT:/bootstrap.py:ro" \
         -v /etc/localtime:/etc/localtime:ro \
-        -v "$PROJECT_DIR/compose:/project/compose:ro" \
         -v "$PROJECT_DIR/config/ntfy/ntfy.env:/project/config/ntfy/ntfy.env:ro" \
         -e PROJECT_DIR=/project \
         -e UPTIME_KUMA_URL=http://pi-uptime-kuma:3001 \
         -e HOST_NAME="$HOST_NAME" \
         -e ADMIN_USER \
+        -e CONTAINER_SERVICES="$CONTAINER_SERVICES" \
         -e ENABLED_SERVICES="$ENABLED_SERVICES" \
         -e LOG_LEVEL="${LOG_LEVEL:-info}" \
         -e LOG_STYLE="$LOG_STYLE" \

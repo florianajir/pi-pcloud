@@ -6,7 +6,8 @@
 # compose.yaml, with DRY_RUN=1 and a stub `docker` on PATH, so no container and
 # no host change. The real compose.yaml on purpose: the rules under test are
 # read out of it (profile lists, the pi-pcloud.* labels), so a fixture would let
-# the two drift apart.
+# the two drift apart. Two of its services get what YAML allows after a name, an
+# anchor and a comment, so that every case below meets both.
 # Run with `make test`.
 set -eu
 
@@ -22,10 +23,23 @@ cp -r "$REPO_DIR/scripts" "$WORK/scripts"
 cp "$REPO_DIR/compose.yaml" "$WORK/compose.yaml"
 cp -r "$REPO_DIR/compose" "$WORK/compose"
 
-# Enough of `docker compose config` for services.sh, answered from the same
-# compose/*.yaml the script reads: the declared profiles, and the services a
-# selection enables (a service runs when it declares no profile at all, or when
-# one of its profiles is selected — which is how gluetun follows qbittorrent).
+sed -i 's/^  kavita:$/  kavita: \&kavita/; s/^  gluetun:$/  gluetun:  # the VPN/' "$WORK"/compose/*.yaml
+ok "the copy has an anchor and a comment after a service's name" \
+    "$(cat "$WORK"/compose/*.yaml | grep -cE '^  (kavita: &kavita|gluetun:  # the VPN)$')" 2
+
+# Enough of `docker compose config` for services.sh, answered from real renders of
+# that copy: the one the catalogue asks for, and from the other the declared
+# profiles and the services a selection enables (a service runs when it declares
+# no profile at all, or when one of its profiles is selected — which is how
+# gluetun follows qbittorrent).
+RENDER="$WORK/render.json"
+export RENDER
+render() {
+    (cd "$WORK" && docker compose --env-file /dev/null --profile '*' \
+        config --format json --no-env-resolution "$@" 2>/dev/null)
+}
+render >"$RENDER"
+render --no-interpolate >"$RENDER.uninterpolated"
 mkdir -p "$WORK/bin"
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
@@ -39,6 +53,7 @@ if [ "${1:-}" = ps ]; then
     exit 0
 fi
 [ "${1:-}" = compose ] && shift || exit 1
+[ "$*" != "config --format json --no-env-resolution --no-interpolate" ] || exec cat "$RENDER.uninterpolated"
 # `up`, `stop` and `rm` are answered too, for the section that runs without
 # DRY_RUN, `up` failing for the service UP_FAILS names; everything else is a
 # command these tests never expect to reach a real daemon.
@@ -54,47 +69,16 @@ case "${1:-}" in
 esac
 # A selection compose refuses, for the case that checks it is put back.
 [ "${COMPOSE_PROFILES-}" != refused ] || exit 1
-# Another terminal's `make enable`, once prune has read the line.
-if [ "${1:-}" = --profiles ] && [ -n "${ENABLED_MEANWHILE:-}" ]; then
-    printf 'COMPOSE_PROFILES=%s\n' "$ENABLED_MEANWHILE" >"$ENV_FILE"
+if [ "${1:-}" = --profiles ]; then
+    # Another terminal's `make enable`, once prune has read the line.
+    [ -z "${ENABLED_MEANWHILE:-}" ] || printf 'COMPOSE_PROFILES=%s\n' "$ENABLED_MEANWHILE" >"$ENV_FILE"
+    exec jq -r '[.services[].profiles // [] | .[]] | unique[]' "$RENDER"
 fi
-awk -v mode="${1:-}" -v selection="${COMPOSE_PROFILES-all}" '
-    BEGIN { gsub(/[ \t]*,[ \t]*/, ",", selection) }
-    function flush() {
-        if (svc == "") return
-        if (mode == "--profiles") {
-            n = split(list, part, ",")
-            for (i = 1; i <= n; i++) if (part[i] != "") print part[i]
-        } else if (list == "") {
-            print svc
-        } else {
-            n = split(list, part, ",")
-            for (i = 1; i <= n; i++)
-                if (part[i] != "" && index("," selection ",", "," part[i] ",")) {
-                    print svc
-                    break
-                }
-        }
-        svc = ""; list = ""
-    }
-    /^services:[ \t]*$/ { in_services = 1; next }
-    /^[A-Za-z0-9_-]+:/ { flush(); in_services = 0; next }
-    !in_services { next }
-    /^  [A-Za-z0-9_-]+:[ \t]*$/ {
-        flush()
-        svc = $0
-        gsub(/[ :]/, "", svc)
-        next
-    }
-    /^[ \t]+profiles:/ {
-        list = $0
-        sub(/^[^[]*\[/, "", list)
-        sub(/\].*$/, "", list)
-        gsub(/["\t ]/, "", list)
-        next
-    }
-    END { flush() }
-' "$PROJECT_DIR"/compose/*.yaml | sort -u
+jq -r --arg selection "${COMPOSE_PROFILES-all}" '
+    [$selection | splits(" *, *")] as $selected
+    | .services | to_entries[]
+    | select(.value.profiles == null or (.value.profiles - $selected) != .value.profiles)
+    | .key' "$RENDER"
 STUB
 chmod +x "$WORK/bin/docker"
 
@@ -478,90 +462,71 @@ unset ENABLED_MEANWHILE
 run_rc all list
 contains "all lists aiostreams as enabled"    "$out" "✅ aiostreams enabled"
 
+# --- names -------------------------------------------------------------------
+
+ok "completion offers the declared profiles" \
+    "$(sh "$WORK/scripts/services.sh" names | sort)" \
+    "$(docker compose config --profiles | grep -vx all | sort)"
+
 # --- the row the picker is handed -------------------------------------------
 
-{
-    sed -n '/^compose_rows()/,/^}$/p' "$WORK/scripts/services.sh"
-    sed -n '/^observed_mib()/,/^}$/p' "$WORK/scripts/services.sh"
-    sed -n '/^config_rows()/,/^}$/p' "$WORK/scripts/services.sh"
-    sed -n '/^always_on_ram_mib()/,/^}$/p' "$WORK/scripts/services.sh"
-    sed -n '/^always_on_observed_mib()/,/^}$/p' "$WORK/scripts/services.sh"
-    # lib.sh is not sourced here, and ram-usage.sh is the only thing these reach
-    # for; it reads the cache from PROJECT_DIR, which is $WORK.
-    echo 'run_script() { sh "$PROJECT_DIR/scripts/$1" "$2"; }'
-    echo '"$@"'
-} >"$WORK/rows.sh"
-sh "$WORK/rows.sh" config_rows >"$WORK/rows.txt"
+# picker_rows <enabled> <rows-file>: the three always-on figures, on stdout.
+picker_rows() {
+    python3 "$WORK/scripts/services-catalogue.py" picker-rows "$1" "$2"
+}
+core="$(picker_rows "kavita traefik" "$WORK/rows.txt")"
 
-# Column 3 is the companion a row nests under, column 4 what it cannot run
-# without; column 5 is the mem_limit ceiling in MiB.
-ok "config_rows nests a companion under its service" \
+# The service, its section, the companion it nests under, what it cannot run
+# without, its mem_limit in MiB, what it held and its peak here, its box, its text.
+ok "a row carries what the files declare, whatever follows the service's name" \
+    "$(grep '^kavita:' "$WORK/rows.txt" | cut -d: -f1-8)" "kavita:Books:::1024:0:0:on"
+ok "  nests a companion under its service" \
     "$(grep -c '^aiometadata::aiostreams::' "$WORK/rows.txt")" 1
 ok "  and names what a service needs" \
-    "$(grep -c '^qbittorrent:Download::gluetun:' "$WORK/rows.txt")" 1
-
-# --- the memory ceilings -----------------------------------------------------
-
-ok "every optional service carries a ceiling" \
-    "$(awk -F: '$5 !~ /^[0-9]+$/ || $5 == 0 { print $1 }' "$WORK/rows.txt" | tr '\n' ' ')" ""
-ok "  and so does every always-on one" \
-    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$9 == 0 && $8 == 0 { print $4 }' \
-        | tr '\n' ' ')" ""
-
-ok "a core service is read but kept off the list" \
-    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$4 == "postgres" { print $8, $9 }')" \
-    "1536 0"
-ok "  while an optional one is on it" \
-    "$(sh "$WORK/rows.sh" compose_rows | awk -F'|' '$4 == "kavita" { print $8, $9 }')" \
-    "1024 1"
-ok "  and postgres never reaches the picker" \
+    "$(grep -c '^qbittorrent:Download::gluetun:512:0:0:off:' "$WORK/rows.txt")" 1
+ok "every ceiling is the one compose applies" \
+    "$(cut -d: -f1,5 "$WORK/rows.txt" | sort)" \
+    "$(jq -r '.services | to_entries[] | select(.value.profiles)
+        | "\(.key):\(.value.mem_limit | tonumber / 1048576)"' "$RENDER" | sort)"
+ok "a core service never reaches the picker" \
     "$(grep -c '^postgres:' "$WORK/rows.txt")" 0
+
+# The picker lists none of the always-on services, so their ceilings have to
+# reach it another way or every total it prints is short by a third.
+ok "  but its ceiling reaches the totals" "$core" \
+    "$(jq '[.services[] | select(.profiles == null) | .mem_limit | tonumber] | add / 1048576' "$RENDER") 0 0"
 
 # --- the measured columns beside them ----------------------------------------
 #
 # A ceiling is all there is to say about a service until this host has run it
-# once. ram-usage.sh files what it saw; config_rows joins it back on, so the
+# once. ram-usage.sh files what it saw; picker-rows joins it back on, so the
 # picker can put a number beside a box that is currently unticked - which is
 # the only box anyone needs a number for.
-
-ok "an unmeasured host reports zeroes, not blanks" \
-    "$(awk -F: '$6 !~ /^[0-9]+$/ || $7 !~ /^[0-9]+$/ { print $1 }' "$WORK/rows.txt" \
-        | tr '\n' ' ')" ""
 
 cat >"$WORK/.ram-observed" <<'OBS'
 # service held peak updated-epoch
 kavita 330 1024 1700000000
 freshrss 94 213 1700000000
-OBS
-sh "$WORK/rows.sh" config_rows >"$WORK/rows-observed.txt"
-ok "a measured service carries what it held and its peak" \
-    "$(awk -F: '$1 == "kavita" { print $5, $6, $7 }' "$WORK/rows-observed.txt")" \
-    "1024 330 1024"
-ok "  and an unmeasured one still carries only its ceiling" \
-    "$(awk -F: '$1 == "kapowarr" { print $5, $6, $7 }' "$WORK/rows-observed.txt")" \
-    "512 0 0"
-
-# The picker draws two header lines over two different populations, so the
-# always-on floor has to be handed over measured as well as declared.
-ok "the always-on floor has a measured half" \
-    "$(sh "$WORK/rows.sh" always_on_observed_mib)" "0 0"
-cat >>"$WORK/.ram-observed" <<'OBS'
 postgres 977 1100 1700000000
 OBS
-ok "  counting the core services and nothing else" \
-    "$(sh "$WORK/rows.sh" always_on_observed_mib)" "977 1100"
-rm -f "$WORK/.ram-observed"
+core="$(picker_rows "" "$WORK/rows.txt")"
+ok "a measured service carries what it held and its peak" \
+    "$(awk -F: '$1 == "kavita" { print $5, $6, $7 }' "$WORK/rows.txt")" \
+    "1024 330 1024"
+ok "  and an unmeasured one still carries only its ceiling" \
+    "$(awk -F: '$1 == "kapowarr" { print $5, $6, $7 }' "$WORK/rows.txt")" \
+    "512 0 0"
+# The picker draws two header lines over two different populations, so the
+# always-on floor has to be handed over measured as well as declared.
+ok "the always-on floor counts the core services and nothing else" "${core#* }" "977 1100"
 
-# The picker lists none of the always-on services, so their ceilings have to
-# reach it another way or every total it prints is short by a third.
-base_ram="$(sh "$WORK/rows.sh" always_on_ram_mib)"
-ok "the always-on total is a number" \
-    "$(printf '%s' "$base_ram" | grep -cE '^[0-9]+$')" 1
-ok "  larger than the largest core service alone" \
-    "$([ "$base_ram" -gt 1536 ] && echo yes || echo "$base_ram")" yes
-ok "  and counting no optional service" \
-    "$([ "$base_ram" -lt "$(awk -F: '{ t += $5 } END { print t }' "$WORK/rows.txt")" ] \
-        && echo yes || echo "$base_ram")" yes
+run_rc beszel enable kavita
+contains "enabling a service this host has run says what it held" "$out" \
+    "   + kavita                     1.0G ceiling · 330M measured here"
+rm -f "$WORK/.ram-observed"
+run_rc beszel,kavita disable kavita
+contains "  and disabling one it never ran says so" "$out" \
+    "   - kavita                     1.0G ceiling · never run on this host"
 
 # --- the picker acts on those columns ----------------------------------------
 #
@@ -570,8 +535,10 @@ ok "  and counting no optional service" \
 
 cat >"$WORK/picker-test.py" <<'PYCASE'
 import importlib.util
+import os
 import sys
 
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
 spec = importlib.util.spec_from_file_location("picker", sys.argv[1])
 picker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(picker)
@@ -659,21 +626,19 @@ contains "and an unmeasured selection has no second line" "$out" "UNMEASURED:Non
 
 # --- the ceilings are reported outside the picker too ------------------------
 #
-# `make config` needs python3 and a terminal; `make services` needs neither, and
-# is the only place a host without them can see what its selection costs.
+# `make config` needs a terminal; `make services` is the only place a host without
+# one can see what its selection costs.
 
 run_rc all list
 contains "list reports the RAM ceilings"      "$out" "🧠 RAM ceilings"
 contains "  against the host RAM"             "$out" " of "
 
-run_rc beszel list
-first="$(printf '%s\n' "$out" | sed -n 's/^🧠 RAM ceilings \([0-9.]*[MG]\).*/\1/p')"
-run_rc all list
-second="$(printf '%s\n' "$out" | sed -n 's/^🧠 RAM ceilings \([0-9.]*[MG]\).*/\1/p')"
-ok "  and a smaller selection is a smaller total" \
-    "$(printf '%s\n%s\n' "$first" "$second" | sort -h | head -n1)" "$first"
-ok "  counting the ticked services' ceilings" \
-    "$([ "$first" != "$second" ] && echo yes || echo "$first = $second")" yes
+listed_ram() {
+    run_rc "$1" list
+    printf '%s\n' "$out" | sed -n 's/^🧠 RAM ceilings \([0-9.]*\)G.*/\1/p'
+}
+ok "  each service enabled adding its own, whatever follows its name" \
+    "$(awk -v core="$(listed_ram none)" -v kavita="$(listed_ram kavita)" 'BEGIN { print kavita - core }')" 1
 
 # --- and give way to what the stack actually holds ---------------------------
 #

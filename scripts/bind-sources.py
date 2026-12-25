@@ -13,7 +13,6 @@ again. Without such an owner, a new directory goes to the project owner and an
 existing one is left alone.
 """
 
-import json
 import os
 import re
 import sys
@@ -22,8 +21,7 @@ from typing import NamedTuple
 
 from pilib import (
     PROJECT_DIR,
-    compose,
-    die,
+    compose_render,
     fix_ownership,
     log,
     log_debug,
@@ -180,12 +178,9 @@ def roots_of(*paths: Path) -> set[PurePosixPath]:
 
 
 def main() -> None:
-    render = compose("config", "--format", "json", "--no-env-resolution")
-    if render.returncode != 0:
-        die("docker compose could not render the project (`docker compose config --quiet` says why)")
     # The selected services only: compose applies the COMPOSE_PROFILES that
     # stack-up.sh and services.sh export along with SELECTED_SERVICES.
-    services = json.loads(render.stdout).get("services") or {}
+    services = compose_render()
     if not ensure(bind_mounts(services), roots_of(PROJECT_DIR, resolve_data_location_path())):
         sys.exit(1)
     log_debug(f"Bind sources of {len(services)} services in place")

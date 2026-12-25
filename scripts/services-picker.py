@@ -5,10 +5,9 @@ Usage: services-picker.py <rows-file> <out-file> [ceilings] [held] [peak]
 
 The rows file holds one service per line, as
 "service:section:companion-of:needs:ram-mib:held-mib:peak-mib:state:description",
-as produced by scripts/services.sh (which owns everything else: reading
-compose/*.yaml, writing .env, running the per-service hooks). This script only
-lets the user choose, then writes the services that stay ticked to the out
-file, one per line. Exit status is 0 on confirm, 1 on cancel.
+as scripts/services-catalogue.py writes them. This script only lets the user
+choose, then writes the services that stay ticked to the out file, one per line;
+scripts/services.sh applies them. Exit status is 0 on confirm, 1 on cancel.
 
 held and peak are what scripts/ram-usage.sh last recorded for the service on
 this host, 0 for one it has never run. They are why the screen can say anything
@@ -36,6 +35,8 @@ actually run.
 import curses
 import sys
 
+from pilib import RAM_RATIO_WARN, host_memory, human_mib
+
 HELP = "space toggle · a all · n none · enter apply · q cancel"
 # Title and the count line. layout() adds one row per memory line it has
 # something to draw on: the ceilings, then what was measured here.
@@ -56,7 +57,6 @@ RAM_WIDTH = 9
 # ordinary overcommitted stack; red is past what the machine this was tuned for
 # was ever asked to carry.
 FITS_RATIO = 1.0
-OVER_RATIO = 2.5
 # A single service worth this much of the host is what to untick first, which is
 # a share rather than a fixed size: 1 GB is a rounding error on 16 GB and a
 # quarter of a 4 GB Pi. Graded on the peak once there is one - the ceiling grades
@@ -182,23 +182,9 @@ def name_column(rows):
     return max(len(("  " if row["parent"] else "") + row["service"]) for row in rows)
 
 
-def host_ram_mib():
-    """RAM of this host in MiB, 0 when it cannot be read (no /proc)."""
-    try:
-        with open("/proc/meminfo") as handle:
-            for line in handle:
-                if line.startswith("MemTotal:"):
-                    return int(line.split()[1]) // 1024
-    except (OSError, IndexError, ValueError):
-        pass
-    return 0
-
-
 def human(mib):
     """A ceiling as it is printed: "512M", "2.5G", nothing at all for none."""
-    if not mib:
-        return ""
-    return f"{mib / 1024:.1f}G" if mib >= 1024 else f"{mib}M"
+    return human_mib(mib) if mib else ""
 
 
 def ram_line(rows, view):
@@ -210,7 +196,7 @@ def ram_line(rows, view):
     ratio = total / ram
     if ratio <= FITS_RATIO:
         key, verdict = "ok", "fits even if all peak"
-    elif ratio <= OVER_RATIO:
+    elif ratio <= RAM_RATIO_WARN:
         key, verdict = "warn", "overcommitted, as designed"
     else:
         key, verdict = "over", "too much for this host"
@@ -305,7 +291,7 @@ def layout(rows, base, base_held, base_peak):
         "base": base,
         "base_held": base_held,
         "base_peak": base_peak,
-        "ram": host_ram_mib(),
+        "ram": host_memory().get("MemTotal", 0),
         "column_ram": column_ram,
         "header_ram": header_ram,
         "header_measured": header_measured,

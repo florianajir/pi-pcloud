@@ -279,6 +279,28 @@ def has_secret_file(path) -> bool:
         return True
 
 
+# --- Memory figures ---
+
+# The stack ships overcommitted on purpose (docs/ARCHITECTURE.md, "Rationing CPU
+# and memory"): a ceiling is what a service may take when it misbehaves, not what
+# it holds. So nothing warns at 1x, which any interesting selection crosses on a
+# Pi, but past more ceiling than the host the stack was tuned for ever carried.
+RAM_RATIO_WARN = 2.5
+
+
+def host_memory() -> dict[str, int]:
+    """/proc/meminfo in MiB, empty where there is none."""
+    try:
+        lines = Path("/proc/meminfo").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    return {key: int(value.split()[0]) // 1024 for key, value in (line.split(":", 1) for line in lines)}
+
+
+def human_mib(mib: int) -> str:
+    return f"{mib / 1024:.1f}G" if mib >= 1024 else f"{mib}M"
+
+
 # --- Docker ---
 
 
@@ -380,6 +402,16 @@ def compose(*args: str, check: bool = False, timeout: float | None = None) -> su
         timeout=timeout,
         check=check,
     )
+
+
+def compose_render(*flags: str) -> dict:
+    """The services compose renders for the project, by name. Mirrors lib.sh: the
+    render holds .env values, so keep names and paths of it; --no-env-resolution,
+    or compose inlines each env_file as well."""
+    render = compose("config", "--format", "json", "--no-env-resolution", *flags)
+    if render.returncode != 0:
+        die("docker compose could not render the project (`docker compose config --quiet` says why)")
+    return json.loads(render.stdout).get("services") or {}
 
 
 # --- HTTP to a compose service ---

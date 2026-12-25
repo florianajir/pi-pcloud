@@ -620,6 +620,7 @@ compose_containers() {
 
 # The render as JSON. It holds .env values: pipe it straight into a jq that keeps
 # names and paths. --no-env-resolution, or compose inlines each env_file as well.
+# Mirrored in pilib.py.
 compose_render() {
     compose config --format json --no-env-resolution 2>/dev/null
 }
