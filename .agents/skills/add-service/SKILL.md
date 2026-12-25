@@ -290,7 +290,8 @@ disable` and `make config` run its entries gated on the services they toggle,
 in the same order. A core service's hook that writes something for every
 optional service carries `@enable` in its gate when an enabled service reads it
 at start (an OIDC client secret), `@change` when it follows any enable or
-disable (a widget key, a monitor). A hook that copies a credential
+disable (a widget key, a monitor). One that reads LLDAP's accounts or groups
+carries `@people` beside its service, and `make people` runs it. A hook that copies a credential
 `make rotate-secret` rotates, to where a service reads it, carries `@<target>`
 beside its service (`shelfmark,@ntfy,@qbittorrent:shelfmark-pre-start.sh`): the
 rotation re-runs it, then recreates the services loading an env file that changed.

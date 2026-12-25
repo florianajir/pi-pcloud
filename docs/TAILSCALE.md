@@ -65,15 +65,11 @@ The DNS settings Headscale pushes: [Networking → DNS on the VPN](NETWORKING.md
 | An `app-` group | The Pi's HTTPS and the VPN's DNS server; with `app-chat`, also LiveKit's [media ports](NETWORKING.md#ports), for calls |
 | None | Nothing |
 
-`scripts/headscale-policy-bootstrap.py` copies the groups from LLDAP into Headscale's policy at each start. To apply a change at once, run it on the Pi:
-
-```bash
-sudo python3 scripts/headscale-policy-bootstrap.py
-```
+`scripts/headscale-policy-bootstrap.py` copies the groups from LLDAP into Headscale's policy at each start, and at once when you run [`make people`](PEOPLE.md).
 
 - **The VPN does not tell the services apart**, since they share port 443: Authelia does. Someone in an `app-` group therefore also reaches every host that has no `authelia` in [Security's table](SECURITY.md#per-service-protection): SearXNG, which has no sign-in, and the sign-in pages of the others.
 - **When LLDAP does not answer, the groups stay as they were.** So does the household's part of it while `household` has nobody but LLDAP's `admin`: a group emptied by mistake would otherwise lock everyone out. The hook then logs who still has access, and how to end it.
-- **A device stays registered after its owner has left every group**, and reaches nothing. Delete it in Headplane.
+- **A device stays registered after its owner has left every group**, and reaches nothing. Delete it, in Headplane or with [the command](#managing-users-and-devices).
 
 For someone outside the household, two things change on their device while the VPN is on:
 

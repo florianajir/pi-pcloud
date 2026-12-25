@@ -6,6 +6,7 @@
 |---|---|
 | **[Installation](INSTALLATION.md)** | Prerequisites, the guided installer, manual install, first login |
 | **[Configuration](CONFIGURATION.md)** | Every `.env` variable, choosing which services run, rotating passwords |
+| **[People](PEOPLE.md)** | Adding someone, closing one of their services, removing them |
 | **[Commands](COMMANDS.md)** | The `pi-pcloud` command and every `make` target |
 
 ## How it works

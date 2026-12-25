@@ -93,11 +93,7 @@ Then, in LLDAP:
 - Add your admin accounts to the **`admin` group**, too. It opens the admin tools, with 2FA ([Security](SECURITY.md#access-control-policies)), and makes an account a Nextcloud, Immich and Paperless-ngx administrator.
 - Leave the built-in `lldap_*` groups to the accounts that administer the directory. They are filtered out of the `groups` claim, and `lldap_strict_readonly` grants read access to every user record.
 
-The VPN takes in a change of group at the next start, or as soon as you run this on the Pi:
-
-```bash
-sudo python3 scripts/headscale-policy-bootstrap.py
-```
+Then run `make people`, or their devices join the VPN and reach nothing until the next start. [People](PEOPLE.md) has the steps for someone who arrives, and for someone who leaves.
 
 ### 2. Log in through the SSO portal
 
