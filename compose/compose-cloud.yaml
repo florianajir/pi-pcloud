@@ -73,6 +73,9 @@ services:
       - POSTGRES_DB=nextcloud
       - POSTGRES_USER=nextcloud
       - POSTGRES_PASSWORD=${PASSWORD}
+      # Wins over the dbpassword config.php keeps from the installation, so a
+      # rotation only has to recreate the container.
+      - NC_dbpassword=${PASSWORD}
       - REDIS_HOST=redis
       # The file variant keeps the password out of docker inspect. It must stay
       # readable by every UID: `docker exec -u www-data` re-resolves it.

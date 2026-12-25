@@ -56,6 +56,9 @@ case "$*" in
     "inspect "*" --format {{range .Config.Env}}"*) printf '%s\n' "${STUB_ENV-}" ;;
     *"--entrypoint ldapwhoami "*) [ -z "${FAIL_BIND:-}" ] ;;
     "exec pi-beszel /beszel superuser upsert "*) [ -z "${FAIL_UPSERT:-}" ] ;;
+    *" occ user:resetpassword "*) [ -z "${FAIL_RESET:-}" ] ;;
+    *" psql -v ON_ERROR_STOP=1 -U postgres -q") [ -z "${FAIL_ALTER:-}" ] ;;
+    *" psql -U nextcloud -d nextcloud "*) [ -z "${FAIL_VERIFY:-}" ] ;;
     "exec -i pi-redis valkey-cli") echo PONG ;;
     "exec pi-vaultwarden cat /run/secrets/admin_token_hash") echo "${STUB_DIGEST-}" ;;
     "exec pi-qbittorrent cat /config/qBittorrent/qBittorrent.conf") printf '%s\n' "${STUB_QB_CONF-}" ;;
@@ -662,9 +665,21 @@ printf 'ADMIN_USER=admin\nPASSWORD=old\nEMAIL=ops@example.test\n' >"$ROT/.env"
 run env COMPOSE_PROFILES= STUB_RUNNING="pi-lldap pi-postgres" sh "$ROT/scripts/rotate-password.sh" --yes
 ok "a password rotation with the optional services disabled succeeds" "$rc" 0
 contains "  reporting them as skipped" "$out" "… Skipped Navidrome"
-run env COMPOSE_PROFILES=navidrome STUB_RUNNING="pi-lldap pi-postgres" \
+# Backrest dumps every database, enabled or not, with the new PASSWORD: a role
+# that waits for its service leaves a dump that fails, and Nextcloud's fails the
+# whole S3 snapshot. FreshRSS's does wait: only its CLI can update its config.php.
+roles() { sed -n "s/^$1=\"\([^\"]*\)\".*/\1/p" "$REPO_DIR/config/postgres/init-databases.sh"; }
+own_password_roles="$(roles OWN_PASSWORD_SERVICES)"
+for role in $(roles SERVICES); do
+    case " $own_password_roles freshrss " in *" $role "*) continue ;; esac
+    contains "  and rotating the $role role all the same" "$out" "✔ Rotated + verified postgres role '$role'"
+done
+run env COMPOSE_PROFILES=nextcloud STUB_RUNNING="pi-lldap pi-postgres" \
     sh "$ROT/scripts/rotate-password.sh" --yes
 ok "  and fails when an enabled one is stopped" "$rc" 1
+contains "  whose own account keeps the old password" "$out" \
+    "✘ FAILED to rotate Nextcloud admin password (pi-nextcloud not running)"
+contains "  but whose role is rotated" "$out" "✔ Rotated + verified postgres role 'nextcloud'"
 contains "  after going through the others" "$out" "… Skipped Dockhand"
 run env COMPOSE_PROFILES= FAIL_UPSERT=1 STUB_RUNNING="pi-lldap pi-postgres pi-beszel" \
     sh "$ROT/scripts/rotate-password.sh" --yes
@@ -692,6 +707,27 @@ contains "  which it does not call rotated" "$out" "… Skipped Dockhand (no acc
 rotate_with_dockhand FAIL_DOCKHAND=1
 ok "  and fails when Dockhand keeps the old password" "$rc" 1
 contains "  saying so" "$out" "✘ FAILED to rotate Dockhand's local administrator"
+
+rotate_with_nextcloud() {
+    run env COMPOSE_PROFILES=nextcloud STUB_RUNNING="pi-lldap pi-postgres pi-nextcloud" "$@" \
+        sh "$ROT/scripts/rotate-password.sh" --yes
+}
+rotate_with_nextcloud
+ok "a password rotation with Nextcloud running succeeds" "$rc" 0
+ok "  its admin account first, then its role, then the container at once" \
+    "$(grep -v '^docker ps' "$CALLS" | sed -n -e '/occ /p' -e '/-U nextcloud /{p;n;p;}')" \
+    "docker exec -e OC_PASS pi-nextcloud php occ user:resetpassword --password-from-env ops@example.test
+docker compose exec -T -e PGPASSWORD postgres psql -U nextcloud -d nextcloud -h postgres -tAc SELECT 1;
+docker compose up -d --force-recreate --no-deps nextcloud"
+rotate_with_nextcloud FAIL_RESET=1
+ok "  and fails when Nextcloud refuses its admin's new password" "$rc" 1
+contains "  after recreating it on its role's new password" "$calls" "--no-deps nextcloud"
+rotate_with_nextcloud FAIL_ALTER=1
+ok "  or when Postgres refuses the role's" "$rc" 1
+lacks "  leaving it on the old one" "$calls" "--no-deps nextcloud"
+rotate_with_nextcloud FAIL_VERIFY=1
+ok "  or when the role's new password cannot be checked" "$rc" 1
+contains "  still recreating it, since the old one no longer works" "$calls" "--no-deps nextcloud"
 
 run env STUB_RUNNING="pi-lldap pi-authelia" sh "$ROT/scripts/rotate-password.sh" --yes --skip-postgres
 ok "an SSO password rotation succeeds" "$rc" 0
