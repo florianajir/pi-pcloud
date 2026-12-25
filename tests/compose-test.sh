@@ -88,6 +88,10 @@ none "every authelia@docker router's host has an access_control rule" AUTHELIA
 # protection that is not there.
 none "every gating access_control rule serves an authelia@docker router" AUTHRULE
 
+# An account in no group opens nothing. Whether each group opens what it should
+# is tests/authelia-contract.py's to say.
+none "every rule, policy and client of Authelia names a group that exists" ACCESS
+
 # OpenClaw believes Remote-User from one address only: a renumbered Traefik
 # would be refused as an untrusted proxy on every Control UI request.
 none "OpenClaw's trusted proxy is Traefik's openclaw_web address" OPENCLAW
@@ -412,6 +416,33 @@ reports() {
     rm -rf "$2"
     check "$1 (the checker reported nothing)" [ "$_hits" -gt 0 ]
 }
+
+# A tree whose Authelia template went through a sed expression.
+# Usage: authelia_tree <expression>
+authelia_tree() {
+    _tree="$(fixture_tree)"
+    mkdir -p "$_tree/config/authelia"
+    sed "$1" "$REPO_DIR/config/authelia/configuration.yml.template" >"$_tree/config/authelia/configuration.yml.template"
+    printf '%s\n' "$_tree"
+}
+
+reports "a rule that names no group" \
+    "$(authelia_tree "/^      subject:/{N;/household/d}")" '^ACCESS the rule for .*homepage.* names no group'
+reports "a rule written in another order" \
+    "$(authelia_tree "/^    - domain: 'headscale/i\\    - policy: one_factor\n      domain: 'grafana.__HOST_NAME__'")" \
+    '^ACCESS the rule for grafana names no group'
+reports "a second rule of a policy, for a network" \
+    "$(authelia_tree "/^      immich:/i\\          - networks: ['172.30.0.0/16']\n            policy: 'one_factor'")" \
+    '^ACCESS the household policy names no group'
+reports "a policy that names no group" \
+    "$(authelia_tree "/^      household:/,/subject/{/subject/d}")" '^ACCESS the household policy names no group'
+reports "a policy that lets in who its rules leave out" \
+    "$(authelia_tree "/^      immich:/,/rules/s/'deny'/'one_factor'/")" '^ACCESS the immich policy does not deny by default'
+reports "a client open to any account" \
+    "$(authelia_tree "/client_id: kavita/,/consent_mode/s/policy: household/policy: one_factor/")" '^ACCESS the kavita client uses one_factor'
+reports "a service that bypasses Authelia" \
+    "$(authelia_tree "s/^    - domain: 'auth\\./    - domain: 'grafana./")" '^ACCESS grafana bypasses Authelia'
+reports "a misspelt group" "$(authelia_tree "s/'group:household'/'group:houshold'/")" '^ACCESS houshold is neither'
 
 redis_out="$(printf '%s' '{"services": {"cache-user": {"image": "x:1", "volumes": [
   {"type": "bind", "source": "/srv/redis/redis-password", "target": "/run/x"}]}}}' \

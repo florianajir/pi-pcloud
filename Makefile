@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke maigret-check qbittorrent-check kapowarr-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check maigret-check qbittorrent-check kapowarr-check gluetun-check speech-check agentgateway-check openclaw-check lint services enable disable config headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -191,6 +191,9 @@ qbittorrent-check: ## [image=<ref>] | Run qBittorrent's two hooks against the pi
 
 kapowarr-check: ## [image=<ref>] | Run Kapowarr's hook against the pinned image, next to the pinned qBittorrent: root folders, settings and download client read back from its API, nothing left to change on a second run
 	@KAPOWARR_CONTRACT_IMAGE="$(image)" python3 tests/kapowarr-contract.py
+
+authelia-check: ## [image=<ref>] | Sign in to every OIDC client and open every gated host with one account per LLDAP group, against the pinned Authelia and LLDAP: each group opens what it should, and nothing else
+	@AUTHELIA_CONTRACT_IMAGE="$(image)" python3 tests/authelia-contract.py
 
 gluetun-check: ## [image=<ref>] | Check the VPN gateway's config against the pinned image, with a throwaway VPN server: traffic leaves by the tunnel, nothing leaves once it is cut, who reaches which port, the HTTP proxy and the public IP
 	@GLUETUN_CONTRACT_IMAGE="$(image)" python3 tests/gluetun-contract.py

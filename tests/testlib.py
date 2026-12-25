@@ -120,6 +120,73 @@ def authelia_clients(repo):
     return re.findall(r"^\s*- client_id:\s*([a-z0-9-]+)\s*$", template.read_text(encoding="utf-8"), re.MULTILINE)
 
 
+def authelia_access(repo):
+    """Who Authelia's template lets in where, or None without a template: its
+    access_control `rules` in order, its OIDC `policies` and its `clients`."""
+    path = Path(repo, AUTHELIA_TEMPLATE)
+    if not path.is_file():
+        return None
+    template = re.sub(r"^\s*#.*\n", "", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+
+    def section(start, indent):
+        """The lines under <start>, down to the first one indented no more than it."""
+        found = re.search(rf"^{start}:\n((?:{indent} .*\n|\n)*)", template, re.MULTILINE)
+        return found[1] if found else ""
+
+    def one(pattern, text):
+        found = re.search(pattern, text, re.MULTILINE)
+        return found[1] if found else None
+
+    def groups(text):
+        return set(re.findall(r"'group:([^']+)'", text))
+
+    control = section("access_control", " ")
+    policies = re.split(r"^      ([a-z0-9_]+):\n", section("    authorization_policies", "     "), flags=re.MULTILINE)
+    clients = re.split(r"^      - client_id: ([a-z0-9-]+)\n", template, flags=re.MULTILINE)
+    return {
+        "default": one(r"^  default_policy: '?(\w+)", control),
+        "rules": [
+            {
+                "hosts": set(re.findall(r"'([a-z0-9-]+)\.__HOST_NAME__'", rule)),
+                "paths": re.findall(r"'(\^[^']+)'", rule),
+                "groups": groups(rule),
+                "policy": one(r"^(?:      )?policy: '?(\w+)", rule),
+            }
+            for rule in re.split(r"^    - ", control, flags=re.MULTILINE)[1:]
+        ],
+        "policies": {
+            name: {
+                "default": one(r"^        default_policy: '?(\w+)", body),
+                "rules": [groups(rule) for rule in re.split(r"^          - ", body, flags=re.MULTILINE)[1:]],
+            }
+            for name, body in zip(policies[1::2], policies[2::2], strict=True)
+        },
+        "clients": {
+            client: {
+                "policy": one(r"^        authorization_policy: '?(\w+)", body),
+                "redirect_uri": one(r"^          - '(https://[^']+)'", body),
+            }
+            for client, body in zip(clients[1::2], clients[2::2], strict=True)
+        },
+    }
+
+
+def create_lldap_account(pilib, container, name, password, group=None):
+    """An account in LLDAP, member of <group> alone."""
+    token = pilib.lldap_sign_in()
+    account = {"id": name, "email": f"{name}@example.com"}
+    pilib.lldap_graphql(token, "mutation($user: CreateUserInput!) { createUser(user: $user) { id } }", user=account)
+    docker(
+        "exec", "-e", f"LLDAP_USER_PASSWORD={password}", container, "/app/lldap_set_password",
+        "--base-url", "http://localhost:17170", "--token", token, "--username", name,
+    )  # fmt: skip
+    if group:
+        listed = pilib.lldap_graphql(token, "{ groups { id displayName } }")["groups"]
+        [group_id] = [entry["id"] for entry in listed if entry["displayName"] == group]
+        add = "mutation($user: String!, $group: Int!) { addUserToGroup(userId: $user, groupId: $group) { ok } }"
+        pilib.lldap_graphql(token, add, user=name, group=group_id)
+
+
 def docker(*args, check=True):
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 

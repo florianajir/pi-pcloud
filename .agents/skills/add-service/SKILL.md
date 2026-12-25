@@ -129,6 +129,10 @@ Join `frontend` and add:
 - "traefik.http.services.<svc>.loadbalancer.server.port=<port>"
 ```
 
+Behind `authelia@docker`, add the host to a rule of `access_control` in
+`config/authelia/configuration.yml.template`: the one of the `household` group, or
+the one of `admin` for an admin tool. No rule means a bare 403.
+
 Services with their own account system (Immich, Kavita) use `lan@docker` alone —
 do not stack forward-auth on top.
 
@@ -148,7 +152,10 @@ render, and never build a custom image for it.
 
 1. Declare the client in the template by copying an existing stanza: `__HOST_NAME__`,
    `{{ secret "/config/secrets/oidc_<id>_secret_hash" }}` and the service's real
-   redirect URI.
+   redirect URI. Its `authorization_policy` is `household`, or `admin_only` for an
+   admin tool, which then joins `ADMIN_CLIENTS` in `tests/authelia-contract.py`
+   (`ADMIN_HOSTS` behind forward-auth). Never `one_factor` or `two_factor`: they
+   let in every account, and `tests/compose-invariants.py` refuses them.
 2. `scripts/authelia-pre-start.sh` reads that `client_secret` line and mints the
    plaintext secret and its PBKDF2 hash. If a non-root uid in the container reads
    the plaintext (Grafana's `$__file{}`), add the id to `WORLD_READABLE_CLIENTS`
