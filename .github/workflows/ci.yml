@@ -478,6 +478,13 @@ jobs:
           set -euo pipefail
           grep -v '^#' config/modules-load.d/pi-pcloud.conf | xargs sudo modprobe -a
 
+      # The boot below has one device on the VPN and nobody outside the household.
+      # On every run too: Dependabot bumps Headscale and Tailscale.
+      - name: Check who reaches what on the VPN
+        if: matrix.group != 'assistant'
+        timeout-minutes: 5
+        run: python3 tests/headscale-contract.py
+
       - name: Start the stack
         env:
           MIN_SERVICES: ${{ matrix.group == 'assistant' && 20 || 28 }}

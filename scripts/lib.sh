@@ -778,6 +778,12 @@ arr_api_key_from_xml() {
     grep -oE '<ApiKey>[^<]+</ApiKey>' 2>/dev/null | sed -e 's|<ApiKey>||' -e 's|</ApiKey>||' | tr -d '\r\n'
 }
 
+# The Headscale account of the devices nobody signed in from, those of `make
+# headscale-register`. The VPN's policy names it too, among the household
+# (config/headscale/policy.hujson.template), so nobody in LLDAP may be called so.
+# shellcheck disable=SC2034 # read by headscale-init.sh and headscale-nodes.sh
+HEADSCALE_USER="stack"
+
 # Mint a 1-year Headscale API key. Headscale's json output moved the key
 # between a bare string and an object across versions, hence the two parses.
 create_headscale_api_key() {

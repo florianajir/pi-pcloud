@@ -1,5 +1,5 @@
 #!/bin/sh
-# Render Headscale's policy and config from their templates, and create the
+# Render Headscale's config and policy from their templates, and create the
 # secrets Headplane mounts.
 
 set -eu
@@ -30,6 +30,32 @@ ensure_headplane_secrets() {
     fix_ownership "$secret_dir"
 }
 
+# Usage: group_members <group>
+# Its members in the current policy, as headscale-policy-bootstrap.py wrote them.
+group_members() {
+    [ -f "$POLICY_FILE" ] || return 0
+    sed -n "s/^ *\"group:$1\": \[\(.*\)\],\$/\1/p" "$POLICY_FILE"
+}
+
+# At every start, or a setting Headscale refuses would keep it down once corrected.
+# With the members it had: LLDAP is not up yet to name them.
+render_policy() {
+    local policy=""
+    policy=$(render_template "$POLICY_TEMPLATE_FILE" \
+        __HOST_LAN_SUBNET__ "$HOST_LAN_SUBNET" \
+        __HOST_LAN_IP__ "$(get_env_value HOST_LAN_IP)" \
+        __HOUSEHOLD__ "$(group_members household)" \
+        __APPS__ "$(group_members apps)" \
+        __APP_CHAT__ "$(group_members app-chat)")
+    if [ -f "$POLICY_FILE" ] && [ "$policy" = "$(cat "$POLICY_FILE")" ]; then
+        log_debug "Policy already up to date"
+        return 0
+    fi
+    write_file_atomic "$POLICY_FILE" printf '%s\n' "$policy" || die "could not write $POLICY_FILE"
+    fix_ownership "$POLICY_FILE"
+    log "Rendered policy to $POLICY_FILE"
+}
+
 main() {
     ensure_headplane_secrets
 
@@ -56,16 +82,7 @@ main() {
         OIDC_HEADSCALE_SECRET=$(cat "$OIDC_SECRET_FILE")
     fi
 
-    UPDATED_POLICY=$(render_template "$POLICY_TEMPLATE_FILE" __HOST_LAN_SUBNET__ "$HOST_LAN_SUBNET")
-
-    if [ -f "$POLICY_FILE" ] && [ "$UPDATED_POLICY" = "$(cat "$POLICY_FILE")" ]; then
-        log_debug "Policy already up to date"
-    else
-        write_file_atomic "$POLICY_FILE" printf '%s\n' "$UPDATED_POLICY" ||
-            die "could not write $POLICY_FILE"
-        fix_ownership "$POLICY_FILE"
-        log "Rendered policy to $POLICY_FILE"
-    fi
+    render_policy
 
     # Authelia has this client as confidential (public: false, hashed secret), so
     # substituting an empty string does not produce a degraded config - it

@@ -214,6 +214,13 @@ __OIDC_PRIVATE_KEY__
         rules:
           - policy: 'one_factor'
             subject: ['group:household', 'group:app-chat']
+      # Everyone a service is offered to: they reach it over the VPN, whose policy
+      # (config/headscale/policy.hujson.template) opens nothing else to them.
+      vpn:
+        default_policy: 'deny'
+        rules:
+          - policy: 'one_factor'
+            subject: ['group:household', 'group:app-chat', 'group:app-immich', 'group:app-nextcloud']
     claims_policies:
       # digarr names an account after these and never calls UserInfo, where
       # Authelia puts them by default.
@@ -370,7 +377,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Headscale
         client_secret: '{{ secret "/config/secrets/oidc_headscale_secret_hash" }}'
         public: false
-        authorization_policy: household
+        authorization_policy: vpn
         consent_mode: implicit
         redirect_uris:
           - 'https://headscale.__HOST_NAME__/oidc/callback'

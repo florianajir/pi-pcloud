@@ -1,8 +1,8 @@
 #!/bin/sh
-# Tests for the policy and the config scripts/headscale-pre-start.sh renders:
-# Headscale refuses to start on half of one, so a new policy replaces the file
-# whole, and the project owner gets it back. And for the secrets it creates for
-# Headplane. Run with `make test`.
+# Tests for the policy and the config scripts/headscale-pre-start.sh writes: the
+# first policy lets in the stack's own devices alone, each later one follows the
+# settings and keeps the members headscale-policy-bootstrap.py put in its groups.
+# And for the secrets it creates for Headplane. Run with `make test`.
 set -eu
 
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -32,12 +32,16 @@ export PATH
 # Usage: run_hook <LAN subnet>
 run_hook() {
     : >"$WORK/handed"
-    printf 'HOST_NAME=test.local\nHOST_LAN_SUBNET=%s\nDATA_LOCATION=%s\n' "$1" "$WORK/data" >"$WORK/.env"
+    printf 'HOST_NAME=test.local\nHOST_LAN_SUBNET=%s\nHOST_LAN_IP=192.0.2.30\nDATA_LOCATION=%s\n' \
+        "$1" "$WORK/data" >"$WORK/.env"
     sh "$WORK/scripts/headscale-pre-start.sh" >"$WORK/log" 2>&1 || { cat "$WORK/log"; return 1; }
 }
 
 run_hook 192.0.2.0/24
-contains "the policy names the LAN subnet" "$(cat "$POLICY")" "192.0.2.0/24"
+contains "the first policy names the LAN subnet" "$(cat "$POLICY")" "192.0.2.0/24"
+contains "  and the Pi" "$(cat "$POLICY")" "192.0.2.30/32"
+ok "  and no account but the stack's" "$(grep -o '[a-z]*@' "$POLICY" | sort -u)" "stack@"
+lacks "  and has no placeholder left" "$(cat "$POLICY")" "__"
 # lib.sh hands nothing back in a project that is root's, as this one is then.
 [ "$(id -u)" = 0 ] ||
     contains "  and goes back to the project owner" "$(cat "$WORK/handed")" "$POLICY"
@@ -45,13 +49,11 @@ contains "the policy names the LAN subnet" "$(cat "$POLICY")" "192.0.2.0/24"
 contains "the config names the host" "$(cat "$CONFIG")" "https://auth.test.local"
 contains "  with the client secret Authelia has" "$(cat "$CONFIG")" "client_secret: $AWKWARD"
 lacks "  and no placeholder left" "$(grep -v '^ *#' "$CONFIG")" "__"
-rendered="$(stat -c %i "$CONFIG")"
 
-# A second name for the first file: written in place, it would change as well.
-ln "$POLICY" "$WORK/first"
+sed -i -e 's/"group:household": \[/&"alice@", "bob.b@"/' -e 's/"group:apps": \[/&"guest@"/' "$POLICY"
+rendered="$(stat -c %i "$CONFIG" "$POLICY")"
 run_hook 192.0.2.0/24
-ok "an unchanged policy is left in place" "$(stat -c %i "$POLICY")" "$(stat -c %i "$WORK/first")"
-ok "  and so is an unchanged config" "$(stat -c %i "$CONFIG")" "$rendered"
+ok "an unchanged config and policy are left in place" "$(stat -c %i "$CONFIG" "$POLICY")" "$rendered"
 
 COOKIE="$WORK/data/headplane-secrets/cookie_secret"
 ok "Headplane's cookie secret has the length it requires" "$(tr -d '\n' <"$COOKIE" | wc -c)" 32
@@ -60,7 +62,13 @@ kept="$(sha256sum "$COOKIE")"
 
 run_hook 198.51.100.0/24
 ok "  and outlives the next start, or everyone would be signed out" "$(sha256sum "$COOKIE")" "$kept"
-contains "a new subnet reaches the policy" "$(cat "$POLICY")" "198.51.100.0/24"
-contains "  in a new file, not over the one it replaces" "$(cat "$WORK/first")" "192.0.2.0/24"
+contains "the policy follows a new LAN subnet" "$(cat "$POLICY")" "198.51.100.0/24"
+lacks "  in place of the former" "$(cat "$POLICY")" "192.0.2.0/24"
+contains "  and keeps the household" "$(cat "$POLICY")" '"group:household": ["alice@", "bob.b@"],'
+contains "  and the others" "$(cat "$POLICY")" '"group:apps": ["guest@"],'
+
+echo '{"acls": []}' >"$POLICY"
+run_hook 192.0.2.0/24
+contains "a policy of another shape is replaced" "$(cat "$POLICY")" '"group:household": [],'
 
 finish

@@ -1211,8 +1211,13 @@ def ungrouped_access(access, routed_hosts):
             messages.append(f"the {client} client uses {spec['policy']}, which names no group: use household, "
                             "admin_only or a policy of its own")  # fmt: skip
     offered = {f"app-{host}" for host in routed_hosts}
-    for group in sorted(named_groups(access) - {"admin", "household"} - offered):
+    given = named_groups(access) - {"admin", "household"}
+    for group in sorted(given - offered):
         messages.append(f"{group} is neither admin, household nor app-<host> for a host Traefik routes")
+    vpn = access["policies"].get(access["clients"].get("headscale", {}).get("policy"), {"rules": []})
+    for group in sorted(given - set().union(*vpn["rules"])):
+        messages.append(f"{group} cannot join the VPN, without which its service is out of reach away from home: "
+                        "name it in the headscale client's policy")  # fmt: skip
     return messages
 
 

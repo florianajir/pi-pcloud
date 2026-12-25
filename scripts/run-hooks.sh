@@ -135,10 +135,12 @@ aiometadata,@redis-auth:aiometadata-pre-start.sh
 n8n,n8n-runners:n8n-pre-start.sh
 '
 
-# lldap-bootstrap.py before openclaw-bootstrap.py, which caches the members of
-# the group it fills, and before nextcloud-groups-bootstrap.py, which copies that
-# group to Nextcloud for openclaw-bootstrap.py to share a calendar with its
-# members. lidarr-bootstrap.py after prowlarr-bootstrap.sh and
+# lldap-bootstrap.py before headscale-policy-bootstrap.py and
+# openclaw-bootstrap.py, which read the members of the group it fills, and before
+# nextcloud-groups-bootstrap.py, which copies that group to Nextcloud for
+# openclaw-bootstrap.py to share a calendar with its members.
+# headscale-init.sh before headscale-policy-bootstrap.py too: it creates an
+# account the policy names. lidarr-bootstrap.py after prowlarr-bootstrap.sh and
 # qbittorrent-bootstrap.sh: it registers Lidarr in the one and the other in
 # Lidarr.
 # immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
@@ -153,6 +155,7 @@ POST_START_HOOKS='
 @enable:postgres-bootstrap.sh
 lldap-bootstrap.py
 headscale-init.sh
+headscale-policy-bootstrap.py
 @tailnet:tailscale-post-start.sh
 beszel,beszel-agent,@ntfy,@s3-keys:beszel-agent-bootstrap.py
 dockhand,@ntfy:dockhand-oidc-bootstrap.py

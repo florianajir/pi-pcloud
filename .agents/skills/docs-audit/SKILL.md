@@ -28,7 +28,7 @@ Read the source, then the doc — not the other way around.
 | `docs/MONITORING.md` | `scripts/uptime-kuma-bootstrap.py` (GROUPS), `scripts/beszel-agent-bootstrap.py` (thresholds), `scripts/ntfy-pre-start.sh` (topics, accounts), `scripts/authelia-ntfy-watch.sh` |
 | `docs/BACKUP.md` | `config/backrest/config.json.template` (schedule, retention, hooks, excludes), the `backrest` volumes in `compose/compose-monitoring.yaml` (what is in a snapshot, the restore mapping), `scripts/backrest-pre-start.sh` (the dump hooks), `scripts/db-backup.sh`, `scripts/sqlite-backup.sh`, `scripts/recovery-kit.sh` |
 | `docs/EMAIL.md` | compose SMTP env per service, `config/authelia/configuration.yml.template` notifier block |
-| `docs/TAILSCALE.md` | `config/headscale/config.yaml`, tailscale service `TS_EXTRA_ARGS`, `Makefile` headscale targets, `scripts/headscale-init.sh` |
+| `docs/TAILSCALE.md` | `config/headscale/config.yaml`, tailscale service `TS_EXTRA_ARGS`, `Makefile` headscale targets, `scripts/headscale-init.sh`, `config/headscale/policy.hujson.template` |
 | systemd claims anywhere | `config/systemd/system/pi-pcloud.service`, and `scripts/stack-up.sh` for which scripts run, pre vs post |
 
 `config/headscale/config.yaml`, `config/ntfy/ntfy.env` and `config/beszel-agent/agent.env`

@@ -1,6 +1,6 @@
 # VPN (Tailscale + Headscale)
 
-Headscale is a self-hosted Tailscale control plane: the official Tailscale clients and a private WireGuard mesh, coordinated from the Pi instead of Tailscale's cloud. Logins go through Authelia, so joining the VPN means signing in with an LLDAP account.
+Headscale is a self-hosted Tailscale control plane: the official Tailscale clients and a private WireGuard mesh, coordinated from the Pi instead of Tailscale's cloud. Logins go through Authelia, so joining the VPN means signing in with an LLDAP account, whose groups decide [what it reaches](#who-reaches-what).
 
 | Component | Where | Access |
 |-----------|-------|--------|
@@ -8,7 +8,7 @@ Headscale is a self-hosted Tailscale control plane: the official Tailscale clien
 | **headplane** | `https://headscale.<HOST_NAME>/admin` | Admin web UI: LAN-only, `admin` group, 2FA, and out of reach through the tailnet from outside ([why](#remote-networks-numbered-like-yours)). The bare `https://headscale.<HOST_NAME>/` redirects here |
 | **tailscale** | The Pi's own node, on the host network | WireGuard on `41641/udp` |
 
-The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --accept-routes`, so the exit node and LAN access need nothing more on the Pi. On each start, `scripts/headscale-init.sh` does whatever is missing: it creates the Headscale user named after `EMAIL`, enrols the Pi with a 30-minute preauth key tagged `tag:router`, and mints Headplane's API key, which Headplane also enrols its own agent with. It renews that API key on the first start within 30 days of its expiry. The policy's `autoApprovers` approve `tag:router`'s LAN route and exit node.
+The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node --advertise-routes=${HOST_LAN_SUBNET},${HOST_LAN_IP}/32 --accept-routes`, so the exit node and LAN access need nothing more on the Pi. On each start, `scripts/headscale-init.sh` does whatever is missing: it creates the Headscale account `stack`, enrols the Pi with a 30-minute preauth key tagged `tag:router`, and mints Headplane's API key, which Headplane also enrols its own agent with. It renews that API key on the first start within 30 days of its expiry. The policy's `autoApprovers` approve `tag:router`'s LAN route and exit node.
 
 ## Connecting a device
 
@@ -20,13 +20,17 @@ The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node
    ```
 
    On a phone, open `https://hub.<HOST_NAME>`: it gives the steps for iPhone or Android, with the address to paste.
-3. Open the URL it prints: it leads to Authelia, and signing in registers the device.
+3. Open the URL it prints: it leads to Authelia, then asks to confirm the device.
+
+A device that joins but reaches nothing belongs to someone in no group, or put in one since the last start: [apply the groups](#who-reaches-what).
 
 If the browser flow is not practical, register the node key on the Pi instead:
 
 ```bash
 make headscale-register <key-from-the-url>
 ```
+
+The device then belongs to the account `stack` instead of a person, and reaches what the household does.
 
 ### Headless devices
 
@@ -37,14 +41,14 @@ docker compose exec headscale headscale preauthkeys create --user <user-id> --re
 tailscale up --login-server https://headscale.<HOST_NAME> --auth-key <key>
 ```
 
-A reusable key registers devices with no login at all until it expires: expire it (`headscale preauthkeys expire --id <id>`) if it leaks.
+The device gets the access of the account the key is made for; `headscale users list` gives the ids. A reusable key registers devices with no login at all until it expires: expire it (`headscale preauthkeys expire --id <id>`) if it leaks.
 
 ## What you get on the VPN
 
-- **Every service, by name, with valid TLS**, exactly as at home.
+- **Every service your groups open, by name, with valid TLS**, exactly as at home.
 - **Ad blocking everywhere.** All DNS but one name ([below](#remote-networks-numbered-like-yours)) goes through the tunnel to Pi-hole at `100.64.0.1`, the Pi's tailnet address. The client must accept DNS (`--accept-dns=true`, or "Use Tailscale DNS" in the app — the default).
 - **MagicDNS names** under `tailnet.<HOST_NAME>`.
-- **The Pi as an exit node or LAN gateway.** It advertises both and the policy approves them; enable them per client:
+- **The Pi as an exit node or LAN gateway**, for the household. It advertises both and the policy approves them; enable them per client:
 
   ```bash
   tailscale set --exit-node <pi-tailnet-ip>   # route ALL traffic through home
@@ -52,6 +56,29 @@ A reusable key registers devices with no login at all until it expires: expire i
   ```
 
 The DNS settings Headscale pushes: [Networking → DNS on the VPN](NETWORKING.md#dns-on-the-vpn).
+
+### Who reaches what
+
+| [Group](SECURITY.md#access-control-policies) of the device's owner | Reaches |
+|---|---|
+| `household` | The household's devices, the Pi, the LAN, and the internet through the exit node |
+| An `app-` group | The Pi's HTTPS and the VPN's DNS server; with `app-chat`, also LiveKit's [media ports](NETWORKING.md#ports), for calls |
+| None | Nothing |
+
+`scripts/headscale-policy-bootstrap.py` copies the groups from LLDAP into Headscale's policy at each start. To apply a change at once, run it on the Pi:
+
+```bash
+sudo python3 scripts/headscale-policy-bootstrap.py
+```
+
+- **The VPN does not tell the services apart**, since they share port 443: Authelia does. Someone in an `app-` group therefore also reaches every host that has no `authelia` in [Security's table](SECURITY.md#per-service-protection): SearXNG, which has no sign-in, and the sign-in pages of the others.
+- **When LLDAP does not answer, the groups stay as they were.** So does the household's part of it while `household` has nobody but LLDAP's `admin`: a group emptied by mistake would otherwise lock everyone out. The hook then logs who still has access, and how to end it.
+- **A device stays registered after its owner has left every group**, and reaches nothing. Delete it in Headplane.
+
+For someone outside the household, two things change on their device while the VPN is on:
+
+- **All their DNS goes through the Pi**, because Headscale has one DNS setting for every device. Pi-hole filters and logs their requests, and when the Pi is down they have no internet until they turn the VPN off.
+- **They receive the route to the whole `HOST_LAN_SUBNET`**, because the Pi's address is inside it, although nothing else in it answers. On a home network numbered like yours, their own printer or TV may become unreachable. A less common `HOST_LAN_SUBNET` avoids it.
 
 ### Remote networks numbered like yours
 
@@ -88,7 +115,7 @@ Its rules are a hardcoded copy of the IPv4 ones, and replace what `tailscaled` i
 
 ## Managing users and devices
 
-Headplane at `https://headscale.<HOST_NAME>/admin` covers day-to-day work: viewing nodes, expiring keys, approving routes. The CLI equivalents:
+Headplane at `https://headscale.<HOST_NAME>/admin` covers day-to-day work: viewing nodes, expiring keys, approving routes. Its agent reads each device's client version and system over the VPN, where it sees the household's devices only. The CLI equivalents:
 
 ```bash
 docker compose exec headscale headscale users list
@@ -97,7 +124,9 @@ docker compose exec headscale headscale nodes delete --identifier <node_id>
 make headscale-reset       # wipe ALL nodes, preauth keys and IP allocations, then enrol the Pi again — destructive
 ```
 
-The ACL policy is HuJSON, loaded from `config/headscale/policy.hujson` (`policy.mode: file`). `scripts/headscale-pre-start.sh` renders it from `config/headscale/policy.hujson.template` on every start, so edit the template, then run `make update`. Name no account there by its address: Headscale refuses to start once two accounts share it, as happens with `EMAIL` when LLDAP's `admin` joins a device. The shipped policy accepts all traffic between devices, the advertised LAN subnet included. It has no `ssh` rule, so no node accepts a Tailscale SSH session, and Headplane's browser SSH console has nothing to open: reach the Pi with plain SSH. Syntax: the [Headscale docs](https://headscale.net/).
+The policy is HuJSON, loaded from `config/headscale/policy.hujson` (`policy.mode: file`) and rendered from `config/headscale/policy.hujson.template`: `scripts/headscale-pre-start.sh` renders it before Headscale starts, with the members it already had, then `scripts/headscale-policy-bootstrap.py` puts in those of LLDAP, once Headscale has accepted the result. To change it, edit the template, then run `make update`.
+
+It names people by username (`alice@`), never by address: Headscale refuses to start on a name or an address two accounts share. That is also why no LLDAP account may be called `stack`. `make headscale-check` connects real clients under this policy and checks [who reaches what](#who-reaches-what), as CI does on every pull request. The policy has no `ssh` rule, so no node accepts a Tailscale SSH session, and Headplane's browser SSH console has nothing to open: reach the Pi with plain SSH. Syntax: the [Headscale docs](https://headscale.net/).
 
 ---
 

@@ -3,6 +3,7 @@
 online with its routes approved, the exit node's IPv6 rules match the IPv4 ones,
 Homepage's tile asks for that node, Headplane works with the API key it was
 given, and the policy stays valid when two accounts share an address.
+Who that policy lets in is headscale-contract.py's to check.
 
 CI runs it after each pass of the hooks: the second must add nothing. Then with
 --after-reset, once `make headscale-reset` has enrolled both nodes a second time.
@@ -13,7 +14,7 @@ import re
 import subprocess
 import sys
 
-from testlib import ROOT, check, docker, finish, load_script, run_sh, wait_until
+from testlib import ROOT, check, docker, finish, load_script, run_sh, shell_value, wait_until
 
 get_env_value = load_script("pilib.py").get_env_value
 
@@ -113,7 +114,7 @@ def check_enrolled_once():
 
 
 def check_shared_address():
-    """Two accounts with EMAIL for address, whatever headscale-init.sh calls its own."""
+    """Two accounts with EMAIL for address, as when LLDAP's `admin` joins a device."""
     cli = ("exec", "pi-headscale", "headscale")
     names = ("same-address-1", "same-address-2")
     for name in names:
@@ -126,7 +127,7 @@ def check_shared_address():
 
 def check_nothing_twice():
     users = [user["name"] for user in headscale("users")]
-    check(users == [get_env_value("EMAIL")], f"one user, the administrator: {users}")
+    check(users == [shell_value("lib.sh", "HEADSCALE_USER")], f"one user, the stack's own: {users}")
     api_keys = len(headscale("apikeys"))
     check(api_keys == 2, f"two API keys, Headplane's and Homepage's, not {api_keys}")
 
@@ -145,8 +146,11 @@ def main():
         # Last of CI's three runs: the second sees tailscaled's own chains.
         check_ipv6_rules(node, from_nothing=after_reset)
         check_homepage_tile(node)
-    # Headplane enrols its agent itself, with the API key from the hook.
-    online_node("headplane-agent")
+    # Headplane enrols its agent itself, with the API key from the hook and a tag
+    # of its own, which the policy has to name for the agent to see any device.
+    tags = online_node("headplane-agent").get("tags")
+    policy = (ROOT / "config/headscale/policy.hujson").read_text()
+    check(tags and all(f'"{tag}": []' in policy for tag in tags), f"the policy names its agent's tag: {tags}")
     if not after_reset:
         check_enrolled_once()
     check_shared_address()

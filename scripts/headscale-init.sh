@@ -1,6 +1,6 @@
 #!/bin/sh
 # Post-start hook for Headscale, the Pi's Tailscale node and Headplane. Does what
-# is missing: creates EMAIL's Headscale user, enrols the Pi with a one-time
+# is missing: creates the stack's Headscale user, enrols the Pi with a one-time
 # preauthkey, and writes Headplane's API key.
 
 set -eu
@@ -18,7 +18,7 @@ check_headscale_ready() {
     docker exec pi-headscale "$HEADSCALE_BIN" users list >/dev/null 2>&1
 }
 
-# The id of EMAIL's Headscale user, or nothing when it has none yet. Fails when
+# The id of the stack's Headscale user, or nothing when it has none yet. Fails when
 # the users cannot be listed, which must not pass for a missing one.
 get_user_id() {
     local users=""
@@ -138,11 +138,6 @@ connect_tailscale_if_needed() {
 main() {
     local key_failed=0
     log_debug "=== Headscale Auto-Init ==="
-
-    HEADSCALE_USER="$(get_env_value EMAIL)"
-    if [ -z "$HEADSCALE_USER" ]; then
-        die "EMAIL is not set in .env"
-    fi
 
     if ! wait_for_container "pi-headscale" "$MAX_RETRIES" "$RETRY_INTERVAL"; then
         die "Headscale container did not become ready"

@@ -10,7 +10,8 @@ Usage: first-accounts.py create   before the hooks: those two accounts, an
                                   Authelia signs people in to these services,
                                   asks LLDAP's admin for a second factor, which
                                   opens Dockhand, refuses Beszel and Dockhand
-                                  to who is no admin, and tells the hub who asks
+                                  to who is no admin, tells the hub who asks,
+                                  and lets a device join the VPN
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
@@ -41,6 +42,7 @@ from testlib import (
     load_script,
     rendered_compose,
     shell_value,
+    wait_until,
 )
 
 pilib = load_script("pilib.py")
@@ -50,6 +52,7 @@ EMAIL, PASSWORD = pilib.get_env_value("EMAIL"), pilib.get_env_value("PASSWORD")
 AUTHELIA = f"https://auth.{HOST_NAME}"
 BESZEL = f"https://beszel.{HOST_NAME}"
 DOCKHAND = f"https://dockhand.{HOST_NAME}"
+HEADSCALE = f"https://headscale.{HOST_NAME}"
 HOMEPAGE = f"https://homepage.{HOST_NAME}"
 HUB = f"https://hub.{HOST_NAME}"
 KAVITA = f"https://kavita.{HOST_NAME}"
@@ -417,6 +420,37 @@ def check_hub():
     check("<h1>Hello Zoé</h1>" in page, "by the name LLDAP has")
 
 
+def check_vpn():
+    """A device LLDAP's admin joins from: Headscale has to name the account as
+    LLDAP does, since that is how the policy names the household."""
+    device = f"{SUITE}-device"
+
+    def status():
+        return json.loads(docker("exec", device, "tailscale", "status", "--json", check=False).stdout or "{}")
+
+    docker(
+        "run", "--detach", "--name", device, "--network", "frontend",
+        "--add-host", f"headscale.{HOST_NAME}:{pilib.docker_dns_address('traefik')}",
+        "--volume", f"{CI_AUTHORITY}:/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--entrypoint", "tailscaled",
+        rendered_compose("all")["services"]["tailscale"]["image"],
+        "--tun=userspace-networking", "--state=mem:", "--no-logs-no-support",
+    )  # fmt: skip
+    try:
+        wait_until(lambda: "BackendState" in status(), TIMEOUT_S)
+        docker("exec", "--detach", device, "tailscale", "up", f"--login-server={HEADSCALE}", "--accept-dns=false")
+        wait_until(lambda: status().get("AuthURL"), TIMEOUT_S)
+        browser = Browser(pilib.LLDAP_ADMIN)
+        browser.sign_in(status()["AuthURL"])
+        # Headscale then asks which device it is about to register.
+        confirm = HiddenForm(browser.open(browser.redirects.seen[-1])[1])
+        browser.open(confirm.action, urlencode(confirm.fields).encode())
+        joined = wait_until(lambda: status().get("BackendState") == "Running", TIMEOUT_S)
+        seen = sorted(peer["HostName"] for peer in (status().get("Peer") or {}).values())
+        check(joined and "tailscale" in seen, f"a device of LLDAP's admin joins the VPN, and sees the Pi: {seen}")
+    finally:
+        docker("rm", "--force", "--volumes", device, check=False)
+
+
 def browse_through_traefik():
     """Every name leads to Traefik, on CI's stack alone."""
     if not CI_AUTHORITY.exists():
@@ -429,7 +463,14 @@ def main():
     commands = {
         "create": (create,),
         "check": (
-            check_open_webui, check_kavita, check_lldap, check_admins_only, check_dockhand, check_homepage, check_hub,
+            check_open_webui,
+            check_kavita,
+            check_lldap,
+            check_admins_only,
+            check_dockhand,
+            check_homepage,
+            check_hub,
+            check_vpn,
         ),
     }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:

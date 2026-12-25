@@ -70,7 +70,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 
 **The LDAP bind tolerates a stalled host.** `authentication_backend.ldap` sets `timeout: 15s` and pools connections (5 connections, 2 retries, `10s` to get one), because a bind that times out during a token grant reaches the client as a `500`, and for a refresh grant loses the token being rotated. The cost: with LLDAP wedged, a forward-auth request can hang about 25 s before failing, while Authelia's health check stays green. To fail fast instead, lower `timeout` and keep pooling.
 
-**Registered clients**, all confidential and `consent_mode: implicit`, in `config/authelia/configuration.yml.template`, whose comments record why each auth method, PKCE setting and scope list is what it is. Each names a policy that denies by default and lets [groups](#access-control-policies) in: `admin_only` the `admin` group with two factors, `household` the `household` group with one, and `immich`, `nextcloud` and `chat` that group or the `app-` group of the service, with one.
+**Registered clients**, all confidential and `consent_mode: implicit`, in `config/authelia/configuration.yml.template`, whose comments record why each auth method, PKCE setting and scope list is what it is. Each names a policy that denies by default and lets [groups](#access-control-policies) in: `admin_only` the `admin` group with two factors, `household` the `household` group with one, `immich`, `nextcloud` and `chat` that group or the `app-` group of the service, with one, and `vpn` that group or any `app-` group, with one.
 
 | Client | Scopes | Auth method | PKCE | Policy | Notes |
 |--------|--------|-------------|:----:|--------|-------|
@@ -79,7 +79,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 | `beszel` | openid profile email | client_secret_basic | S256 | **admin_only** | |
 | `dockhand` | openid profile email groups | client_secret_post | — | **admin_only** | |
 | `headplane` | openid profile email offline_access | client_secret_basic | — | **admin_only** | |
-| `headscale` | openid profile email | client_secret_basic | — | household | VPN device registration ([accepted risk](#accepted-risks)) |
+| `headscale` | openid profile email | client_secret_basic | — | vpn | VPN device registration ([accepted risk](#accepted-risks)); the same groups then decide [what the device reaches](TAILSCALE.md#who-reaches-what) |
 | `open-webui` | openid profile email | client_secret_basic | — | household | |
 | `agentgateway` | openid profile email | client_secret_basic | S256 | **admin_only** | Gates the UI only ([AI](AI.md#three-surfaces-three-different-gates)) |
 | `vaultwarden` | openid profile email offline_access | client_secret_basic | — | household | The master password is still required |
@@ -228,7 +228,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 |-------|-----|
 | `admin` | Your administrators: the `admin` rows above and the `admin_only` clients, and nothing else |
 | `household` | Everyone who lives in the household, administrators included: the `household` row and every other client |
-| `app-immich`, `app-nextcloud`, `app-chat` | Someone outside it who gets one service, named after its host |
+| `app-immich`, `app-nextcloud`, `app-chat` | Someone outside it who gets one service, named after its host, and the VPN to reach it, which opens neither the LAN nor anyone's device ([VPN](TAILSCALE.md#who-reaches-what)) |
 | `family-<name>` | The people of one family outside the household. You create it; it opens nothing, and [keeps them apart](#keeping-families-apart) from the others |
 
 An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule without a group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
@@ -237,7 +237,8 @@ An account in no group opens nothing that asks Authelia but the hub, which tells
 
 **Leaving a group does not end what is already open:**
 
-- **An OIDC service** keeps the person signed in: Authelia checks the policy at the sign-in alone, and a refresh token still works afterwards. The service's own session, app passwords and VPN devices live on too, until they are removed there.
+- **An OIDC service** keeps the person signed in: Authelia checks the policy at the sign-in alone, and a refresh token still works afterwards. The service's own session and app passwords live on too, until they are removed there.
+- **On the VPN**, their devices keep their access until the next start, then reach nothing, though they stay registered. `household` left with LLDAP's `admin` alone is the exception: its last members [keep theirs](TAILSCALE.md#who-reaches-what).
 - **Behind forward-auth**, it takes up to five minutes, the time Authelia keeps a person's groups.
 - **Public links stay public**: Immich and Nextcloud shares, and Stremio add-on addresses.
 
@@ -423,7 +424,7 @@ Deliberate trade-offs, written down so they are not rediscovered as findings.
 
 **Pi-hole's public upstreams see a share of normal traffic.** dnsmasq spreads queries across Unbound and the public resolvers, and `strict-order` would leave DNSSEC-bogus domains unanswered ([Networking](NETWORKING.md#the-dns-pipeline)). Both public resolvers validate DNSSEC, so the cost is privacy, not integrity.
 
-**The VPN and the download tooling are one-factor.** Anyone in `household` can join the tailnet (the shipped ACL accepts all traffic, the advertised LAN subnet included) and reach qBittorrent, Prowlarr, Kapowarr, Lidarr and yubal, where Prowlarr exposes indexer credentials and its API key. To change it, give the `headscale` client a policy of its own with `two_factor`, and move those domains to a `two_factor` rule.
+**The VPN and the download tooling are one-factor.** With a password alone, anyone in `household` can join a device to the tailnet, reach the whole LAN from it, and open qBittorrent, Prowlarr, Kapowarr, Lidarr and yubal, where Prowlarr exposes indexer credentials and its API key. To change it, set the `vpn` policy to `two_factor`, and move those domains to a `two_factor` rule.
 
 **`ALLOW_IP_RANGES` includes `172.30.0.0/16`.** Every container passes `lan`, so a compromised one reaches any `lan`-gated router through Traefik. Narrowing it means pinning addresses for Uptime Kuma's probes and the tailnet and host gateways; most services behind those routers have their own login, so the gain is judged smaller than the breakage risk. The Docker networks have no IPv6 counterpart in the list ([Configuration](CONFIGURATION.md#network)).
 

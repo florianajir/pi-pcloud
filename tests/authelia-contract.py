@@ -185,7 +185,8 @@ def check_access(session, group, access):
     """What one account gets everywhere, reported by service."""
     for client, spec in access["clients"].items():
         opens_to = {"admin"} if client in ADMIN_CLIENTS else {"household"}
-        opens_to |= {offered for offered, service in OFFERED.items() if service == client}
+        # The VPN is how they reach what they are offered.
+        opens_to |= {offered for offered, service in OFFERED.items() if client in (service, "headscale")}
         found = session.sign_in_to(client, spec["redirect_uri"].replace("__HOST_NAME__", HOST_NAME))
         wanted = expected(group, opens_to)
         check(found == wanted, f"signing in to {client} from {group or 'no group'}: it {found}, expected: it {wanted}")

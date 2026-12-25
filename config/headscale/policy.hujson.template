@@ -1,8 +1,17 @@
 {
+  // Filled from LLDAP by scripts/headscale-policy-bootstrap.py. People are named
+  // by username, which an address could not replace: two accounts may share one,
+  // and headscale then stops at its next start.
+  "groups": {
+    "group:household": [__HOUSEHOLD__],
+    // Every member of an app- group.
+    "group:apps": [__APPS__],
+    "group:app-chat": [__APP_CHAT__],
+  },
   "tagOwners": {
-    // Nobody: the key that enrols the Pi carries the tag. An address here stops
-    // headscale at its next start once two accounts share it.
-    "tag:router": []
+    // Nobody: the keys that enrol the Pi, and Headplane's agent, carry them.
+    "tag:router": [],
+    "tag:headplane-agent": []
   },
   "autoApprovers": {
     "routes": {
@@ -12,11 +21,24 @@
     // route, never the exit node.
     "exitNode": ["tag:router"]
   },
-  "acls": [
+  // Whoever is in no group reaches nothing.
+  "grants": [
     {
-      "action": "accept",
-      "src": ["*"],
-      "dst": ["*:*" ]
-    }
+      // `stack` owns the devices of `make headscale-register`. Each destination
+      // by name: with "*", the others would see the household's devices and the
+      // exit node in their app. Headplane's agent opens nothing itself: a
+      // destination, it sees the devices it tells Headplane about.
+      "src": ["group:household", "stack@", "tag:router"],
+      "dst": [
+        "group:household", "stack@", "tag:router", "tag:headplane-agent",
+        "__HOST_LAN_SUBNET__", "autogroup:internet"
+      ],
+      "ip": ["*"]
+    },
+    // The services, which Authelia tells apart, and the VPN's DNS server.
+    {"src": ["group:apps"], "dst": ["__HOST_LAN_IP__/32"], "ip": ["tcp:443", "udp:443"]},
+    {"src": ["group:apps"], "dst": ["100.64.0.1/32"], "ip": ["tcp:53", "udp:53"]},
+    // LiveKit's media, for the calls.
+    {"src": ["group:app-chat"], "dst": ["__HOST_LAN_IP__/32"], "ip": ["tcp:7881", "udp:7882"]}
   ]
 }
