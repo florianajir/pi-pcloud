@@ -136,8 +136,7 @@ none "images released together carry the same tag" SIBLING
 # out, and writers have to agree.
 none "every bind source bind-sources.py creates has one owner and is a directory" BIND
 
-# A directory no plan takes shows only on the day of a restore: the assistant's
-# room and tokens were in none.
+# A directory no plan takes shows only on the day of a restore.
 none "every data directory and volume is backed up, or listed with the reason it is not" BACKUP
 
 # Adding a Postgres-backed service means adding its role, or it silently uses
@@ -369,8 +368,6 @@ data_out="$(printf '%s' '{"services": {"x": {"image": "x:1", "volumes": [
 ok "an untracked file under DATA_LOCATION, by its /run/secrets/ target, is reported" \
     "$(printf '%s\n' "$data_out" | grep -c '^BIND x binds /srv/pi-data/x/token')" 1
 
-# The assistant's directory was missed this way: hooks write it, and its
-# container only reads it.
 uncovered="$(printf '%s' '{"services": {
   "backrest": {"image": "x:1", "volumes": [
     {"type": "bind", "source": "/srv/pi-data/kept", "target": "/userdata/kept", "read_only": true},
@@ -385,7 +382,7 @@ uncovered="$(printf '%s' '{"services": {
     {"type": "bind", "source": "/srv/outside", "target": "/outside"},
     {"type": "volume", "source": "kept_data", "target": "/kept-data"},
     {"type": "volume", "source": "lost_data", "target": "/lost"}]}}}' \
-    | DATA_LOCATION=/srv/pi-data python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^BACKUP ')"
+    | DATA_LOCATION=/srv/pi-data python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^BACKUP ' || true)"
 ok "data Backrest does not take under /userdata is reported, a listed directory's aside" \
     "$(printf '%s\n' "$uncovered" | sed -n 's/^BACKUP nothing backs up \([^,]*\),.*/\1/p' | tr '\n' ' ')" \
     "elsewhere lost_data tokens "

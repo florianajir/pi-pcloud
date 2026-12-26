@@ -54,9 +54,8 @@ weights, Prometheus and Grafana, Redis, SearXNG, StremThru, gluetun's server lis
 recent messages, Backrest's own history. Dockhand's and ddns-updater's volumes are set
 again from `.env` and their start hooks. Secrets the start hooks generate (`*-secrets/`
 and `redis/` under `DATA_LOCATION`) are written again on the next start; for Vaultwarden,
-`/admin` then takes a new token. `NOT_BACKED_UP` in `tests/compose-invariants.py` gives
-each one's reason, and `make test` fails on a directory that is neither there nor in the
-snapshot.
+`/admin` then takes a new token. The authoritative list, with each one's reason, is
+`NOT_BACKED_UP` in `tests/compose-invariants.py`.
 
 **Configuration.** Set the `S3_*` and `BACKREST_*` variables
 ([Configuration](CONFIGURATION.md#backrest-restic-backups)). Without complete S3

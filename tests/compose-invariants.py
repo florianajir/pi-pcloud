@@ -1359,7 +1359,7 @@ def backup_gaps(services):
         mounts += [
             (bind.source.relative_to(data), bind.target)
             for bind in BIND_SOURCES.bind_mounts({name: service["bind_spec"]})
-            if bind.source != PurePosixPath(data) and bind.source.is_relative_to(data)
+            if BIND_SOURCES.under(bind.source, {PurePosixPath(data)})
         ]
         for path, target in mounts:
             if name != "backrest":
@@ -1372,9 +1372,7 @@ def backup_gaps(services):
         within = {path, *path.parents}
         if taken & within:
             continue
-        reasons = {
-            pattern for pattern in NOT_BACKED_UP if any(fnmatch.fnmatchcase(str(part), pattern) for part in within)
-        }
+        reasons = {pattern for pattern in NOT_BACKED_UP if fnmatch.filter(map(str, within), pattern)}
         used |= reasons
         if not reasons:
             messages.append(f"nothing backs up {path}, which {', '.join(sorted(names))} mounts: mount it under "
