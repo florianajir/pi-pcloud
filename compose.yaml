@@ -20,6 +20,8 @@ x-service-defaults: &service-defaults
     options:
       tag: "{{.Name}}"
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
 
 # cpu_shares tiers, ordered by who waits on whom rather than by appetite:
 # docs/ARCHITECTURE.md#cpu.

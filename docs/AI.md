@@ -283,7 +283,7 @@ OpenClaw's sandbox runs tools in sibling containers through a container-engine s
 - **Replies stay in their conversation**: both `tools.message.crossContext` switches are off.
 - **The bot's own account is not a tool**: the Matrix plugin's `profile` and `verification` actions are off.
 - **No route out**: `ai`, `assistant` and `openclaw_web` are internal; SearXNG and maigret make the outbound requests.
-- **A config the agent cannot change**: mounted read-only with `OPENCLAW_CONFIG_READONLY`. The container is `read_only`, drops every capability and runs with `no-new-privileges`, and only three of its environment variables resolve as secrets.
+- **A config the agent cannot change**: mounted read-only with `OPENCLAW_CONFIG_READONLY`. The container is `read_only` and drops every capability, and only three of its environment variables resolve as secrets.
 - **One inbound surface, for admins**: [the Control UI](#the-control-ui). The gateway's terminal is off.
 
 The image's entrypoint is bypassed: its `openclaw doctor --fix` refreshes plugins from npm on every start and exits 1 on a read-only config. The bootstrap installs the Matrix and SearXNG plugins at the image's version instead, with the Matrix plugin's native crypto binding, from a throwaway container — the only moment this service reaches the internet. Bypassing doctor also skips the config migrations it applies on an upgrade, so a release that moves a setting either refuses the file or ignores the setting without a word. CI covers that and the plugins' upstream contracts:
@@ -583,7 +583,7 @@ Re-run the check when adding a topic or a suggestion tile. A vague "is everythin
 ### What it can reach
 
 - **`/`, read-only at `/hostfs`**, because `statvfs` measures only a filesystem the process can see; `/proc` and `/sys` report the host anyway.
-- **The Docker socket, mounted `:ro`**, which protects the socket's inode, not the API: anything holding it could create a container and get host root. What constrains this server is its code: it only issues `GET`s, no endpoint takes a command, a path or a pattern, and the model picks a topic from a closed list, so a prompt injection has nothing to steer. The container is `read_only` with `no-new-privileges`. Containers are filtered on `com.docker.compose.project` (`COMPOSE_PROJECT_NAME`, default `pi-web`), and `errors` reads only the log tail of those already found failing.
+- **The Docker socket, mounted `:ro`**, which protects the socket's inode, not the API: anything holding it could create a container and get host root. What constrains this server is its code: it only issues `GET`s, no endpoint takes a command, a path or a pattern, and the model picks a topic from a closed list, so a prompt injection has nothing to steer. The container is `read_only`. Containers are filtered on `com.docker.compose.project` (`COMPOSE_PROJECT_NAME`, default `pi-web`), and `errors` reads only the log tail of those already found failing.
 - **Backrest's operation log**, `${DATA_LOCATION}/backrest/data/oplog.sqlite`, opened read-only through a bind mount of its directory; a WAL that needs replaying shows as `backup log unreadable`.
 - **Headscale's node API**, the only reason for `frontend`, with the key Homepage's widget holds (`config/homepage/secrets/headscale_api_key`), which `scripts/homepage-widgets-bootstrap.sh` renews on the first stack start within 30 days of its expiry: if it cannot, `devices` and the widget break together when the key expires. Past `DEVICE_LINES` (25), the offline devices are trimmed oldest first.
 

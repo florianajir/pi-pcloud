@@ -30,6 +30,7 @@ from testlib import (
     authelia_access,
     check,
     container_address,
+    container_options,
     create_lldap_account,
     docker,
     ensure_image,
@@ -77,9 +78,9 @@ def without_databases(rendered):
 
 
 def start(service, name, network, *options):
-    environment = {**service["environment"], "LLDAP_LDAP_USER_EMAIL": f"admin@{HOST_NAME}"}
-    values = [f"--env={key}={value}" for key, value in environment.items() if not key.endswith("_FILE")]
-    docker("create", "--name", name, "--network", network, *values, *options, service["image"])
+    values = {key: value for key, value in service["environment"].items() if not key.endswith("_FILE")}
+    given = container_options({**service, "environment": values}, LLDAP_LDAP_USER_EMAIL=f"admin@{HOST_NAME}")
+    docker("create", "--name", name, "--network", network, *given, *options, service["image"])
 
 
 def wait_healthy(service, name):

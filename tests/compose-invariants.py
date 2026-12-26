@@ -103,6 +103,11 @@ DOCKER_SOCKET = {
 }
 DOCKER_SOCKET_PATHS = {"/var/run/docker.sock", "/run/docker.sock"}
 
+# Services that run without no-new-privileges, and what they need to gain.
+GAINS_PRIVILEGES = {
+    "pihole": "pihole-FTL gets SYS_NICE, for its priority, from the capabilities start.sh puts on its binary",
+}
+
 
 def exposes_docker_socket(source):
     """The socket itself, or a directory above it: a bind of / or /run reaches it too."""
@@ -285,6 +290,7 @@ def project(service):
         "image": service.get("image"),
         "container_name": service.get("container_name"),
         "has_build": bool(service.get("build")),
+        "no_new_privileges": "no-new-privileges:true" in (service.get("security_opt") or []),
         "skips_update_check": labels_of(service).get("dockhand.update") == "false",
         "has_healthcheck": bool(healthcheck.get("test")),
         # A duration, never a credential. None when nothing is probed.
@@ -1507,6 +1513,13 @@ def main():
                              "on docker_api, or list it in DOCKER_SOCKET with the reason")
     for name in sorted(set(DOCKER_SOCKET) - set(services)):
         report("SOCKET", f"DOCKER_SOCKET lists {name}, which this render does not contain")
+
+    for name, service in sorted(services.items()):
+        if service["no_new_privileges"] and name in GAINS_PRIVILEGES:
+            report("PRIVILEGES", f"{name} runs with no-new-privileges: drop it from GAINS_PRIVILEGES")
+        elif not service["no_new_privileges"] and name not in GAINS_PRIVILEGES:
+            report("PRIVILEGES", f"{name} runs without no-new-privileges: build it on *service-defaults, "
+                                 "or list it in GAINS_PRIVILEGES with the reason")
 
     for name, network in sorted((config.get("networks") or {}).items()):
         subnets = [

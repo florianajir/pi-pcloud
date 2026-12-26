@@ -23,6 +23,7 @@ from testlib import (
     ROOT,
     check,
     container_address,
+    container_options,
     docker,
     ensure_image,
     finish,
@@ -58,8 +59,7 @@ def generated_password(project):
 
 def create(service, name, image, *options):
     """A container with the settings compose gives <service>."""
-    environment = [f"--env={key}={value}" for key, value in service["environment"].items()]
-    docker("create", "--name", name, *environment, *options, image)
+    docker("create", "--name", name, *container_options(service), *options, image)
 
 
 def wait_healthy(service, name):

@@ -75,7 +75,7 @@ replaced, and it is the only place these trade-offs are recorded.
   `compose-` prefix is mandatory: Dependabot's fetcher never opens a basename
   without it, so a `core.yaml` silently stops every image-bump PR.
 
-- `<<: *service-defaults` (journald logging + `restart: unless-stopped`)
+- `<<: *service-defaults` (journald logging, `restart: unless-stopped`, `no-new-privileges`)
 - pinned image tag — look up the newest **stable** release upstream before writing it
   (`docker buildx imagetools inspect <image>:latest`, the registry's tag list, or the
   project's GitHub releases page); never `latest`, never a tag guessed from another

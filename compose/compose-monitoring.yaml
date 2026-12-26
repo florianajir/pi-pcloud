@@ -11,6 +11,8 @@ x-service-defaults: &service-defaults
     options:
       tag: "{{.Name}}"
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
 
 x-cpu-prio-critical: &cpu-prio-critical 4096
 x-cpu-prio-normal: &cpu-prio-normal 1024
@@ -121,8 +123,6 @@ services:
     device_cgroup_rules:
       - 'b *:* rmw'
       - 'c *:* rmw'
-    security_opt:
-      - no-new-privileges:true
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /dev:/dev
@@ -540,8 +540,6 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
     tmpfs:
       # Caddy logs an error at each start when it cannot lock its storage.
       - /data:uid=1000,gid=1000,mode=0700

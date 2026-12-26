@@ -11,6 +11,8 @@ x-service-defaults: &service-defaults
     options:
       tag: "{{.Name}}"
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
 
 x-cpu-prio-critical: &cpu-prio-critical 4096
 x-cpu-prio-normal: &cpu-prio-normal 1024
@@ -698,8 +700,6 @@ services:
     user: "1000:1000"
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
     networks:
       - shelfmark
       - ntfy
@@ -1104,8 +1104,6 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
     tmpfs:
       - /tmp
       # Only its embedded database writes here, which Postgres replaces; without

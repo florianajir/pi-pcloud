@@ -11,6 +11,8 @@ x-service-defaults: &service-defaults
     options:
       tag: "{{.Name}}"
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
 
 x-cpu-prio-critical: &cpu-prio-critical 4096
 x-cpu-prio-normal: &cpu-prio-normal 1024
@@ -79,6 +81,10 @@ services:
     <<: *service-defaults
     image: pihole/pihole:2026.11.0
     container_name: pi-pihole
+    # FTL gets SYS_NICE, which its priority needs, from the capabilities
+    # start.sh puts on its binary.
+    security_opt:
+      - no-new-privileges:false
     cap_add:
       - NET_ADMIN
       - SYS_NICE

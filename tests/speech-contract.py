@@ -28,6 +28,7 @@ from testlib import (
     SUITE,
     check,
     container_address,
+    container_options,
     docker,
     finish,
     print_logs,
@@ -47,10 +48,9 @@ def build(service, image):
         sys.exit(f"{SUITE}: could not build {service}")
 
 
-def start(image, network, environment):
-    """The service's base URL, once its health endpoint answers."""
-    settings = [f"--env={name}={value}" for name, value in environment.items()]
-    docker("run", "-d", "--name", image, "--network", network, *settings, image)
+def start(service, image, network, **environment):
+    """The service's base URL, once its health endpoint answers. <environment> adds to compose's."""
+    docker("run", "-d", "--name", image, "--network", network, *container_options(service, **environment), image)
     base = f"http://{container_address(image)}:8000"
     if not wait_until(lambda: healthy(base), READY_S):
         print_logs(image)
@@ -111,8 +111,8 @@ def main():
         build("parakeet", parakeet)
         docker("network", "create", "--internal", network)
         # Not Piper's own default, so that the setting is what picks the voice.
-        french = {**services["piper"]["environment"], "PIPER_DEFAULT_LANGUAGE": "fr-FR"}
-        check_speech(start(piper, network, french), start(parakeet, network, services["parakeet"]["environment"]))
+        speaker = start(services["piper"], piper, network, PIPER_DEFAULT_LANGUAGE="fr-FR")
+        check_speech(speaker, start(services["parakeet"], parakeet, network))
     except (OSError, subprocess.CalledProcessError):
         print_logs(piper)
         print_logs(parakeet)
