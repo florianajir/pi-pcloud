@@ -32,9 +32,9 @@ set -eu
 TRAEFIK_CONTAINER="pi-traefik"
 LAN_RANGE_LABEL="traefik.http.middlewares.lan.ipallowlist.sourcerange"
 
-# A shared or private address must never be allowlisted: on a CGNAT line that
-# /32 is every other subscriber's source address too, and 100.64.0.0/10 is
-# already in ALLOW_IP_RANGES for the tailnet.
+# Refuses an answer no public address can be. It cannot tell a line shared by
+# several subscribers (CGNAT): the echo services see the carrier's public
+# address, and 100.64.0.0/10 shows only on the router's WAN side.
 is_globally_routable() {
     case "$1" in
         0.*|10.*|127.*|169.254.*|192.168.*) return 1 ;;
@@ -42,6 +42,14 @@ is_globally_routable() {
         100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 1 ;;
     esac
     return 0
+}
+
+# A label member that can only come from WAN_HAIRPIN_IP.
+is_hairpin_entry() {
+    case "$1" in
+        */32) is_globally_routable "$1" && ! label_has_member "$(get_env_value_clean ALLOW_IP_RANGES)" "$1" ;;
+        *) return 1 ;;
+    esac
 }
 
 # Global unicast only (2000::/3), so link-local and ULA - which every interface
@@ -113,7 +121,7 @@ desired_hairpin_ip() {
     fi
 
     if ! is_globally_routable "$wan_ip"; then
-        log_warn "$wan_ip is CGNAT or private, not a source worth allowlisting - leaving WAN_HAIRPIN_IP as it is"
+        log_warn "the IP echo service answered $wan_ip, which is not a public address - leaving WAN_HAIRPIN_IP as it is"
         return 1
     fi
 
@@ -212,9 +220,15 @@ sync_key() {
     NEEDS_APPLY=1
 }
 
-if HAIRPIN_IP="$(desired_hairpin_ip)"; then
-    sync_key WAN_HAIRPIN_IP "$HAIRPIN_IP"
-fi
+case "$(get_env_value_clean WAN_HAIRPIN)" in
+    ''|true)
+        if HAIRPIN_IP="$(desired_hairpin_ip)"; then
+            sync_key WAN_HAIRPIN_IP "$HAIRPIN_IP"
+        fi
+        ;;
+    false) sync_key WAN_HAIRPIN_IP "" is_hairpin_entry ;;
+    *) die "WAN_HAIRPIN must be true or false in $ENV_FILE" ;;
+esac
 if PREFIXES6="$(lan_prefixes6)"; then
     sync_key HOST_LAN_SUBNET6 "$PREFIXES6" is_lan_prefix6
 fi
