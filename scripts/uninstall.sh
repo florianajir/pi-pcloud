@@ -78,7 +78,7 @@ confirm() {
     echo "   tags, feeds, issues, AI conversations, the assistant's memory, n8n's"
     echo "   workflows and files, Kavita's reading progress."
     echo "   To keep any of it, export it or back it up first: docs/BACKUP.md, \"Before an"
-    echo "   uninstall\". Without S3 credentials, the nightly backup holds .env alone."
+    echo "   uninstall\". Without S3 credentials, the nightly backup holds none of it."
     echo
     confirm_or_abort "Are you sure?"
     echo

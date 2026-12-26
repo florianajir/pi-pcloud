@@ -1,7 +1,7 @@
 # Backups & restore
 
 Backrest (restic) snapshots the stack's state every night to an S3 bucket, encrypted
-and deduplicated, and keeps a second, local copy of `.env` on the data disk. This page
+and deduplicated, and keeps a second, local copy of the settings on the data disk. This page
 covers what a snapshot holds, how the data that cannot be copied file by file is
 handled, and how to rebuild the stack on new hardware.
 
@@ -11,7 +11,7 @@ handled, and how to rebuild the stack on new hardware.
 |---|---|---|
 | **Defined in** | `config/backrest/config.json.template` | `scripts/backrest-pre-start.sh` |
 | **Runs** | Nightly at 04:00 | Nightly at 02:00 |
-| **Backs up** | `/userdata/`: every service volume listed below, the database dumps and SQLite copies, `.env` | `.env` alone — see [The `.env` file, twice](#the-env-file-twice) |
+| **Backs up** | `/userdata/`: every service volume listed below, the database dumps and SQLite copies, the settings | The settings alone: `.env`, `config/` and `compose.override.yaml` — see [The settings, twice](#the-settings-twice) |
 | **Destination** | Your S3 bucket (repository `s3`) | `${DATA_LOCATION}/backrest/repos/env` (repository `usb`) |
 | **Retention** | 7 daily, 4 weekly, 4 monthly | 30 daily, 12 weekly, 12 monthly |
 | **Prune** | Sundays 03:00, leaving up to 25% unused space | Sundays 02:30, same |
@@ -30,7 +30,8 @@ and the key that opens them),
 changedetection.io, Paperless-ngx (originals, archive copies, consumption queue),
 Forgejo (repositories and LFS objects: a branch pushed only here exists nowhere else),
 Agentgateway, AIOStreams, AIOMetadata, Tuwunel (uploads and its own database backup)
-and OpenClaw (workspaces, sessions, Matrix crypto state). The authoritative list is the
+and OpenClaw (workspaces, sessions, Matrix crypto state, and what its hooks keep: the
+family room, each person's choices and tokens). The authoritative list is the
 `backrest` service's volumes in `compose/compose-monitoring.yaml`: everything mounted
 under `/userdata/` is in the snapshot.
 
@@ -161,14 +162,23 @@ Backups fail in two ways, and one of them is silent:
   ([Monitoring](MONITORING.md#what-is-actually-checked)).
 - **`make doctor`** (and the `backups` chat topic) reads Backrest's operation log on demand.
 
-## The `.env` file, twice
+## The settings, twice
 
-`scripts/backrest-env-snapshot.sh` copies `.env` to `/userdata/pi-web-env/.env` before
-each snapshot (on the host, `${DATA_LOCATION}/backrest/env-snapshot/`). A copy, not a
-bind mount: a single-file mount pins the inode, and `services.sh` and
-`rotate-password.sh` replace `.env` rather than rewrite it.
+`/userdata/pi-web-env` holds what a new checkout does not:
 
-Both plans take that copy, because the `s3` repository cannot hand `.env` back on its
+- **`.env`**, and `compose.override.yaml` when there is one.
+  `scripts/backrest-env-snapshot.sh` copies them before each snapshot (on the host,
+  `${DATA_LOCATION}/backrest/env-snapshot/`). A copy, not a bind mount: a single-file
+  mount pins the inode, and `services.sh` and `rotate-password.sh` replace `.env` rather
+  than rewrite it.
+- **`config/`**, mounted there whole. Beside the files git tracks, it holds the ones you
+  fill in (gluetun's VPN credentials, AIOMetadata's provider keys) and the ones the start
+  hooks generate. The restored data needs some of the generated ones as they were:
+  `SECRET_KEY` in `config/aiostreams/aiostreams.env` decrypts AIOStreams' stored
+  configurations, and `config/openclaw/openclaw.env` has the password of the assistant's
+  chat account.
+
+Both plans take that directory, because the `s3` repository cannot hand `.env` back on its
 own: its password, `BACKREST_S3_REPO_PASSWORD`, is inside the file you would be
 restoring. The `usb` repository covers the likelier failure — the root filesystem is
 gone, the data disk is fine — by keeping its password in cleartext on the same disk, in
@@ -228,25 +238,24 @@ S3 credentials set, take a last snapshot of what they hold:
 2. Run the `s3-backup` plan from Backrest's UI, and check that it succeeded.
 3. Copy `<DATA_LOCATION>/n8n`, the directory n8n's workflows see as `/files`, if it holds
    anything: no plan takes it.
-4. With the assistant enabled, copy `<DATA_LOCATION>/openclaw/family-room.json`: no plan
-   takes it either, and it ties the assistant to the family room.
 
-To put it back on the same host, follow the restore below from step 4, and copy only the
-directories the uninstall deleted. Put `family-room.json` back before step 6: without it,
-the install creates a second family room and the assistant ignores the restored one.
+To put it back on the same host, follow the restore below from step 4, and copy only what
+the uninstall deleted. Before step 6, run step 3's `rsync` from
+`/mnt/restore/userdata/pi-web-env/`: the uninstall deletes some of the files `config/`
+holds.
 
 ## Restoring on new hardware
 
 Rehearse this on spare hardware before you need it: a backup you have never restored is
 a hypothesis. CI rehearses part of it on the stack it boots (`tests/backup-restore.py`):
-Backrest runs `s3-backup` into a local repository, the snapshot is restored, each
-PostgreSQL dump is replayed into a new cluster and compared, and each SQLite copy is
-checked. Your bucket, Tuwunel's backup and a whole install on a blank host are not
-covered.
+Backrest runs `s3-backup` into a local repository, the snapshot is restored, its settings
+are compared with the live ones, each PostgreSQL dump is replayed into a new cluster and
+compared, and each SQLite copy is checked. Your bucket, Tuwunel's backup and a whole
+install on a blank host are not covered.
 
 | You lost | You still have | Where things come from |
 |----------|----------------|------------------------|
-| The root disk | The data disk (`DATA_LOCATION` on a separate disk) | `.env` from the `usb` repository; bind-mounted data is already in place; named volumes from S3 |
+| The root disk | The data disk (`DATA_LOCATION` on a separate disk) | The settings from the `usb` repository; bind-mounted data is already in place; named volumes from S3 |
 | Everything | The S3 bucket and the recovery kit | All of it from S3 |
 
 With the default `DATA_LOCATION=./data`, the data lives on the root disk and only the
@@ -257,30 +266,38 @@ second row applies.
 Raspberry Pi OS, Docker and the Compose plugin (the installer offers them), and restic
 (`sudo apt-get install -y restic`). If the data disk survived, mount it where it was.
 
-### 2. Get `.env` back
+### 2. Get the settings back
 
-From the data disk:
+From the data disk, as root, which owns the repository:
 
 ```bash
-export RESTIC_PASSWORD="$(cat <DATA_LOCATION>/backrest/repos/env-repo-password)"
-restic -r <DATA_LOCATION>/backrest/repos/env restore latest --target /tmp/env-restore
-# the file lands at /tmp/env-restore/userdata/pi-web-env/.env
+export RESTIC_PASSWORD="$(sudo cat <DATA_LOCATION>/backrest/repos/env-repo-password)"
+sudo -E restic -r <DATA_LOCATION>/backrest/repos/env restore latest --target /tmp/r
+# the files land in /tmp/r/userdata/pi-web-env
 ```
 
 From S3: export the values on the recovery-kit sheets as they print them, then
-`restic restore latest --target /tmp/r --include /userdata/pi-web-env`. The file lands at
-`/tmp/r/userdata/pi-web-env/.env`.
+`restic restore latest --target /tmp/r --include /userdata/pi-web-env`. The files land in
+the same directory.
 
 ### 3. Clone the repository
 
 Clone into a directory with the same name as before (`pi-pcloud` with the installer's
-defaults), because Compose prefixes every named volume with it, and copy `.env` in. If
-the Pi's LAN address or network changed, update `HOST_LAN_*` and `PIHOLE_IP` now.
+defaults), because Compose prefixes every named volume with it. Then copy the settings
+over it, and put back the new checkout's version of the files git tracks:
+
+```bash
+sudo rsync -a --chown="$(id -u):$(id -g)" /tmp/r/userdata/pi-web-env/ <directory>/
+git -C <directory> restore config
+```
+
+If the Pi's LAN address or network changed, update `HOST_LAN_*` and `PIHOLE_IP` now.
 
 ### 4. Restore the files
 
-Restore the latest snapshot as root, so ownership comes back with the files. If the
-data disk survived, only the named volumes of step 7 are needed: add an
+Restore the latest snapshot from S3 as root, so ownership comes back with the files. If
+the data disk survived, export the values on the recovery-kit sheets first: they replace
+the `usb` repository's password. Only the named volumes of step 7 are then needed: add an
 `--include /userdata/<dir>` for each.
 
 ```bash
@@ -297,7 +314,8 @@ Unless the data disk survived, copy `/mnt/restore/userdata/<name>` back to
 | `traefik-letsencrypt` | `<DATA_LOCATION>/traefik/letsencrypt` |
 | `audiobookshelf` | `<DATA_LOCATION>/audiobookshelf/config` |
 | `postgres-roles` | `<DATA_LOCATION>/postgres-secrets/roles`, before Postgres first starts |
-| `pi-web-env`, `sqlite-backups` | not restored as such: the sources for `.env` and the SQLite copies |
+| `openclaw-data` | `<DATA_LOCATION>/openclaw`; `openclaw` is the volume of step 7 |
+| `pi-web-env`, `sqlite-backups` | not restored as such: the sources for the settings and the SQLite copies |
 | the named volumes | step 7 |
 
 The `backrest` service's volumes in `compose/compose-monitoring.yaml` are the
@@ -336,9 +354,9 @@ Repeat for `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `fresh
 make install
 ```
 
-The hooks find the restored state rather than an empty one. Files they generate under
-`config/` (such as `config/backrest/backrest.env`) are not in the snapshot; they are
-created again here.
+The hooks find the restored state rather than an empty one. Those of Headscale, the chat
+and the assistant can fail here: the restored keys go with the volumes, which are still
+empty.
 
 ### 7. Put back the volume-held state
 
@@ -370,6 +388,8 @@ that copy while the service is stopped. Restore Tuwunel with the
 [command above](#tuwunels-rocksdb) once both of its volumes are back, and Pi-hole's lists
 with `pihole-gravity-config.sql`. Yuvomi's database is the newest of
 [its own copies](#yuvomis-own-copies).
+
+Last, `make restart`, so that the hooks run again on what you put back.
 
 ### 8. Check
 

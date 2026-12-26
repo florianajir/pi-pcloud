@@ -3,9 +3,10 @@
 snapshot holds restores.
 
 Backrest runs the plan itself, so the hooks are the rendered config's, called the
-way they are every night. The snapshot is restored beside its repository, each
-Postgres dump is replayed into a new cluster as docs/BACKUP.md says to, and each
-live SQLite database must have a sound copy.
+way they are every night. The snapshot is restored beside its repository, the
+settings and the assistant's records must be the live ones, each Postgres dump is
+replayed into a new cluster as docs/BACKUP.md says to, and each live SQLite
+database must have a sound copy.
 
 For CI alone, once per boot: it takes a real snapshot and restores all of it, so
 it refuses any repository but the directory CI's .env names.
@@ -104,6 +105,19 @@ def restore(snapshot):
         # Backrest applies the retention right after a backup, with the repository locked.
         restic -r "$1" --retry-lock 2m restore "$2" --target "$3" --verify --quiet"""
     output_of(in_backrest(script, CI_REPOSITORY, snapshot, RESTORED), "restore the snapshot")
+
+
+def check_settings():
+    """What a new install could only generate with other values. diff -q names the files
+    that differ, never their contents: they hold the stack's credentials."""
+    for live, restored in (
+        ("/pi-web-src/.env", "pi-web-env/.env"),
+        ("/pi-web-src/config", "pi-web-env/config"),
+        ("/userdata/openclaw-data", "openclaw-data"),
+    ):
+        result = in_backrest('diff -rq "$1" "$2"', live, f"{RESTORED}/userdata/{restored}")
+        found = (result.stdout + result.stderr).strip()[:1000]
+        check(result.returncode == 0, f"the snapshot's {restored} is the live one: {found}")
 
 
 def start_new_cluster():
@@ -243,6 +257,7 @@ def check_sqlite():
 def main():
     snapshot = run_plan(plan_hooks())
     restore(snapshot)
+    check_settings()
     check_postgres()
     check_sqlite()
     finish()

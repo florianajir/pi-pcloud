@@ -42,8 +42,8 @@ BACKREST_INSTANCE="$(env_value HOST_NAME)"
 # BACKREST_S3_REPO_PASSWORD, and that value lives *inside* the .env you would
 # be restoring. This second repo closes that loop. It sits on DATA_LOCATION,
 # which is a different physical disk from .env itself (.env is on the root
-# filesystem), holds nothing but the .env history, and keeps its own password
-# in cleartext right next to it so the disk alone is enough to restore.
+# filesystem), holds nothing but that directory's history, and keeps its own
+# password in cleartext right next to it so the disk alone is enough to restore.
 #
 # The cleartext password is deliberate, not an oversight: the same disk already
 # carries every service's live data plus a cleartext .env under
@@ -62,13 +62,14 @@ LOCAL_README="${LOCAL_REPOS_DIR}/env-RESTORE.txt"
 
 write_local_restore_note() {
   cat <<NOTE
-Restoring pi-web's .env from this disk
-======================================
+Restoring pi-web's settings from this disk
+==========================================
 
 The "env" directory next to this file is a restic repository. Backrest writes
 one snapshot into it every day at 02:00 (repo id "${LOCAL_REPO_ID}", plan id
-"${LOCAL_PLAN_ID}"), and it contains exactly one thing: the pi-web stack's .env
-file, with its history.
+"${LOCAL_PLAN_ID}"), and it contains the settings of the pi-web stack, with their
+history: its .env file, its config directory, and its compose.override.yaml if
+it has one.
 
 Repository password: ${LOCAL_REPO_PASSWORD}
 
@@ -83,7 +84,9 @@ To restore, from any machine with restic installed:
     export RESTIC_PASSWORD='${LOCAL_REPO_PASSWORD}'
     restic -r <this-directory>/env snapshots
     restic -r <this-directory>/env restore latest --target /tmp/env-restore
-    # the file lands at /tmp/env-restore/userdata/pi-web-env/.env
+    # the files land in /tmp/env-restore/userdata/pi-web-env
+
+docs/BACKUP.md says how to put them in a new checkout.
 
 This is NOT the off-site repository. That one is "s3", its password is
 BACKREST_S3_REPO_PASSWORD, and it must be kept off this machine entirely --
@@ -96,7 +99,7 @@ NOTE
 # the script returns early whenever config.json already exists -- which is the
 # normal case on an established install, and the case that needs this most.
 ensure_local_env_repo() {
-  local patched=""
+  local patched="" repo_exists=true
 
   [ -f "${CONFIG_FILE}" ] || return 0
 
@@ -126,15 +129,23 @@ ensure_local_env_repo() {
   safe_chmod 600 "${LOCAL_README}"
   fix_ownership "${LOCAL_README}"
 
+  # Backrest initializes a missing repository only while its config has no guid,
+  # and a config.json restored without the data disk still has the lost one's.
+  [ -d "${LOCAL_REPOS_DIR}/env" ] || [ ! -x "${LOCAL_REPOS_DIR}" ] || repo_exists=false
+
   # Same reason as the render below: the password is a secret going into JSON
   # that also defines shell hook commands, so it must be escaped by jq.
   if patched="$(REPO_PASSWORD="${LOCAL_REPO_PASSWORD}" jq \
       --arg repo "${LOCAL_REPO_ID}" \
       --arg plan "${LOCAL_PLAN_ID}" \
       --arg uri "${LOCAL_REPO_URI}" \
+      --argjson exists "${repo_exists}" \
       '.repos = ((.repos // []) as $r
          | if ($r | map(.id) | index($repo)) then
-             $r | map(if .id == $repo then .uri = $uri | .password = $ENV.REPO_PASSWORD else . end)
+             $r | map(if .id == $repo then
+                 .uri = $uri | .password = $ENV.REPO_PASSWORD
+                 | if $exists then . else del(.guid) | .autoInitialize = true end
+               else . end)
            else
              $r + [{
                id: $repo,
@@ -309,8 +320,8 @@ if [ -z "${BACKREST_S3_URI}" ] || [ -z "${BACKREST_S3_REPO_PASSWORD}" ] || \
   log "Set: BACKREST_S3_URI, BACKREST_S3_REPO_PASSWORD, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY"
   log "Until you do, NOTHING under /userdata is backed up and no database dump runs:"
   log "'s3-backup' is the only plan covering it, and the only caller of db-backup.sh and"
-  log "sqlite-backup.sh. What is left is '${LOCAL_PLAN_ID}', which snapshots .env into"
-  log "${LOCAL_REPO_URI} and nothing else."
+  log "sqlite-backup.sh. What is left is '${LOCAL_PLAN_ID}', which snapshots the settings"
+  log "(.env, config/) into ${LOCAL_REPO_URI} and nothing else."
   log "To add the off-site repo later: set those four, delete ${CONFIG_FILE} and re-run."
   log "An existing config is left alone, so it will not appear by itself."
 fi
