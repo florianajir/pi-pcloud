@@ -652,9 +652,11 @@ services:
       - PAPERLESS_SOCIAL_AUTO_SIGNUP=true
       - PAPERLESS_DISABLE_REGULAR_LOGIN=true
       - PAPERLESS_REDIRECT_LOGIN_TO_SSO=true
-      # Re-read from the `groups` claim at every sign-in. Other accounts start
-      # with no permission: an admin grants them in Settings > Users & Groups.
+      # Re-read from the `groups` claim at every sign-in. The groups are those
+      # Paperless has under the same name: scripts/paperless-bootstrap.py creates
+      # `household`. A membership given by hand in Paperless does not last.
       - PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP=admin
+      - PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS=true
     volumes:
       - ${DATA_LOCATION:-./data}/paperless/data:/usr/src/paperless/data
       - ${DATA_LOCATION:-./data}/paperless/media:/usr/src/paperless/media
