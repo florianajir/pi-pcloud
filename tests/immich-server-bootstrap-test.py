@@ -4,12 +4,14 @@ left without a key fails the hook, and does not keep the next from theirs."""
 
 import hashlib
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 from testlib import check, exit_and_stderr, finish, load_script
 
 bootstrap = load_script("immich-server-bootstrap.py")
+immich_server_lib = sys.modules[bootstrap.mint_key.__module__]
 pilib = bootstrap.pilib
 
 
@@ -48,7 +50,7 @@ def main():
     pilib.container_is_running = pilib.wait_for_health = lambda _name: True
     pilib.postgres_sql = immich.postgres_sql
     bootstrap.hand_to_gateway = lambda *_args: True
-    bootstrap.docker_curl_status = immich.request
+    immich_server_lib.docker_curl_status = immich.request
     bootstrap.service_enabled = lambda _service: True
     with tempfile.TemporaryDirectory() as work:
         key_dir = Path(work)
