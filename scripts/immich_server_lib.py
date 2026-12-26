@@ -37,11 +37,12 @@ def key_answer(secret: str) -> int:
     return status
 
 
-def mint_key(who: str, email: str, name: str, permissions: str, use) -> bool | None:
+def mint_key(who: str, email: str, name: str, permissions: str, use, answer_to=key_answer) -> bool | None:
     """Calls use(secret) with a key that works, of the account with this address.
     None when it has no Immich account yet, False when it has one and use() did
     not get its key, or raised. <name> is what the person sees under API keys in
-    Immich's account settings, where they can delete it."""
+    Immich's account settings, where they can delete it. answer_to(secret) tries
+    the key, with a call its permissions open."""
     secret = secrets.token_urlsafe(32)
     proc = pilib.postgres_sql(
         "immich",
@@ -58,7 +59,7 @@ def mint_key(who: str, email: str, name: str, permissions: str, use) -> bool | N
     if not key_id:
         log_debug(f"{who} has no Immich account yet")
         return None
-    answer = key_answer(secret)
+    answer = answer_to(secret)
     if answer == 200:
         try:
             use(secret)
