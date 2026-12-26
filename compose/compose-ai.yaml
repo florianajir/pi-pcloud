@@ -506,8 +506,8 @@ services:
       # agentgateway, and Prometheus, which the gateway pushes its metrics to.
       # The agent has no tool that fetches a URL.
       - ai
-      # Tuwunel, Forgejo, Nextcloud, Immich and Paperless. Both segments are
-      # internal: no egress.
+      # Tuwunel, Forgejo, Nextcloud, Immich, Paperless and Yuvomi. Both
+      # segments are internal: no egress.
       - assistant
       # Traefik, for the Control UI. Internal too.
       - openclaw_web
@@ -530,13 +530,14 @@ services:
         source: ${DATA_LOCATION:-./data}/openclaw/openclaw.json
         target: /home/node/.openclaw/openclaw.json
       - ./config/openclaw/skills:/opt/household-skills:ro
-      # The stack's own plugins and the per-person secrets the Nextcloud,
-      # Immich and Paperless ones act with, outside every workspace so no
-      # agent's file tools reach them.
+      # The stack's own plugins and the secrets the Nextcloud, Immich, Paperless
+      # and Yuvomi ones act with, outside every workspace so no agent's file
+      # tools reach them.
       - ./config/openclaw/plugins:/opt/household-plugins:ro
       - ${DATA_LOCATION:-./data}/openclaw/secrets/nextcloud:/run/nextcloud-tokens:ro
       - ${DATA_LOCATION:-./data}/openclaw/secrets/immich:/run/immich-keys:ro
       - ${DATA_LOCATION:-./data}/openclaw/secrets/paperless:/run/paperless-tokens:ro
+      - ${DATA_LOCATION:-./data}/openclaw/secrets/yuvomi:/run/yuvomi-tokens:ro
     depends_on:
       tuwunel:
         condition: service_healthy
@@ -556,7 +557,7 @@ services:
       - "homepage.icon=mdi-robot-outline"
       - "homepage.href=https://chat.${HOST_NAME:-pi.lan}"
       - "homepage.description=Family assistant, @assistant in the chat"
-      - "pi-pcloud.reconfigure-on=maigret parakeet piper system-tools nextcloud immich-server paperless prometheus"
+      - "pi-pcloud.reconfigure-on=maigret parakeet piper system-tools nextcloud immich-server paperless yuvomi prometheus"
       # The Control UI, an admin surface: Authelia's rule for this host admits
       # the admin group alone, and the gateway checks the uid again.
       - "traefik.enable=true"

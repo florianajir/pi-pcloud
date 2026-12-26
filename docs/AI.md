@@ -2,7 +2,7 @@
 
 The stack runs two assistants, for two different jobs:
 
-- **The family assistant**, `@assistant` in the Matrix chat at `chat.<HOST_NAME>`. It works in each person's own Nextcloud, Immich and Paperless-ngx and thinks on a cloud model, Gemini by default. See [below](#the-family-assistant-openclaw).
+- **The family assistant**, `@assistant` in the Matrix chat at `chat.<HOST_NAME>`. It works in each person's own Nextcloud, Immich and Paperless-ngx and in the household's Yuvomi, and thinks on a cloud model, Gemini by default. See [below](#the-family-assistant-openclaw).
 - **Open WebUI** at `https://ai.<HOST_NAME>`: a chat with dictation, read-aloud and a tool that reports the server's health. Speech runs on the Pi; answers come from [the local model](#the-model) by default, or from OpenRouter's catalogue once its key is set and an admin offers those models ([how](#how-open-webui-is-wired)).
 
 Every chat model the stack wires goes through agentgateway at `llm.<HOST_NAME>`, so its config decides where an answer comes from; a connection an admin adds in Open WebUI itself bypasses it.
@@ -195,6 +195,7 @@ An update can be one-way: a gateway may refuse to start on a database a newer ve
 | [Files, calendars and contacts](#nextcloud) in the person's Nextcloud | `nextcloud_*`, `calendar_*`, `contacts_search` | `nextcloud` |
 | [Photo search](#photo-search) and [photos from a year ago](#photos-from-a-year-ago) in the person's Immich | `immich_search`, `immich_on_this_day` | `immich-server` |
 | [Document search](#document-search) in Paperless-ngx | `paperless_search`, `paperless_document` | `paperless` |
+| [Shopping lists, chores and meals](#the-households-lists) in Yuvomi | `yuvomi_read`, `yuvomi_add`, `yuvomi_done` | `yuvomi` |
 | [Reminders](#reminders), in the conversation or a family member's | `automations` | — |
 | [Web search](#web-search-and-prompt-injection) through SearXNG | `web_search` | — |
 | [The server's status](#the-servers-status) | `system_status` | `system-tools` |
@@ -202,7 +203,7 @@ An update can be one-way: a gateway may refuse to start on a database a newer ve
 | [Username search](#maigret) and [the weekly check](#the-weekly-check) | `maigret_search` | `maigret` |
 | [Memory and a knowledge base](#memory-and-knowledge-in-forgejo), versioned | memory search | `forgejo` for the versioning |
 
-An agent gets a service's tools once that service runs and, for Nextcloud, Immich and Paperless-ngx, once its person has signed in there: the next morning, at the next start of the stack, or at once with [`make people`](PEOPLE.md). The family room's agent gets none of those per-person tools, nor maigret's, except the calendar tools, on [an account of its own](#the-family-calendar). Asked "what can you do?", the assistant lists the tools it has in that conversation (`config/openclaw/skills/assistant-help`). Enabling or disabling `maigret`, `parakeet`, `piper`, `system-tools`, `nextcloud`, `immich-server`, `paperless` or `prometheus` re-renders OpenClaw's config and restarts the gateway onto it (the `pi-pcloud.reconfigure-on` label).
+An agent gets a service's tools once that service runs and, for Nextcloud, Immich and Paperless-ngx, once its person has signed in there: the next morning, at the next start of the stack, or at once with [`make people`](PEOPLE.md). The family room's agent gets none of those per-person tools, nor maigret's, except the calendar tools, on [an account of its own](#the-family-calendar); it has the [household's lists](#the-households-lists), like everyone's. Asked "what can you do?", the assistant lists the tools it has in that conversation (`config/openclaw/skills/assistant-help`). Enabling or disabling `maigret`, `parakeet`, `piper`, `system-tools`, `nextcloud`, `immich-server`, `paperless`, `yuvomi` or `prometheus` re-renders OpenClaw's config and restarts the gateway onto it (the `pi-pcloud.reconfigure-on` label).
 
 | Piece | Where |
 |-------|-------|
@@ -212,8 +213,9 @@ An agent gets a service's tools once that service runs and, for Nextcloud, Immic
 | The model | agentgateway's `/assistant/v1` route |
 | Rules every agent gets in its prompt | `config/openclaw/household/AGENTS.md` |
 | Skills: the knowledge base, web search, reminders, what the assistant can do | `config/openclaw/skills/` |
-| The stack's own plugins: Nextcloud, Immich, Paperless-ngx, maigret, the server's status, the reminder guard, the family room's threads, tool-call replay | `config/openclaw/plugins/` |
+| The stack's own plugins: Nextcloud, Immich, Paperless-ngx, Yuvomi, maigret, the server's status, the reminder guard, the family room's threads, tool-call replay | `config/openclaw/plugins/` |
 | Per-person keys for Nextcloud, Immich and Paperless-ngx | `scripts/openclaw-bootstrap.py`, `scripts/immich-server-bootstrap.py`, `scripts/paperless-bootstrap.py`, at every start and every morning by `pi-pcloud-people.timer` |
+| Its token for Yuvomi | `scripts/yuvomi-bootstrap.py`, at Yuvomi's first start |
 | The morning photos' jobs | `scripts/openclaw-morning-photos-bootstrap.py` |
 
 The gateway reads its config only at start: compose mounts `openclaw.json` as a single file, which a re-render replaces and such a mount never follows. The bootstrap restarts the gateway whenever the config it runs is not the one last rendered. When LLDAP, Matrix or Nextcloud refuses one of its steps, it keeps what is in place, runs the other steps and fails; the next start retries.
@@ -289,7 +291,7 @@ The image's entrypoint is bypassed: its `openclaw doctor --fix` refreshes plugin
 | Check | When | What it proves |
 |-------|------|----------------|
 | `make openclaw-check` | CI, on a pull request touching the image, the renderer or the plugins | The rendered config validates against the pinned image and its doctor would change nothing (else it prints what, path by path); a tool loop completes against `tests/openclaw-fake-upstream.mjs`, a stand-in for [the Gemini route](#the-model-behind-assistant); every tool that turn offers the model, and every tool a throwaway gateway lists, is denied or accepted; every module the plugins import from the image is there; the reminder guard's rules, which family room messages reach the model, the `system_status` topics per agent, and the Immich and Paperless-ngx plugins against stand-ins |
-| CI's stack boot | every pull request | Calendars, the Family calendar's sharing included, and contacts against the pinned Nextcloud (`tests/openclaw-calendar-contract.mjs`, `tests/openclaw-contacts-contract.mjs`); the Immich key minted with exactly its permissions; a Paperless-ngx document found and read through the gateway with the handed-over token |
+| CI's stack boot | every pull request | Calendars, the Family calendar's sharing included, and contacts against the pinned Nextcloud (`tests/openclaw-calendar-contract.mjs`, `tests/openclaw-contacts-contract.mjs`); the Immich key minted with exactly its permissions; a Paperless-ngx document found and read through the gateway with the handed-over token; Yuvomi's lists, chores and meals written, read back and ticked off the same way |
 | `make smoke` | CI's stack boot | The running Immich's API document still carries every operation, permission and field the plugin uses |
 | `make maigret-check` | CI, when the maigret image or plugin changes | maigret's undocumented scan API, against the pinned image |
 
@@ -311,7 +313,7 @@ The assistant searches through the stack's SearXNG with OpenClaw's built-in `web
 - **Snippets, not pages.** `web_search` returns a title, a URL and a snippet per result, each wrapped by OpenClaw in an `EXTERNAL_UNTRUSTED_CONTENT` envelope with a random id a result cannot close. `web_fetch` stays denied: it reads any URL, a request that can carry private data out in its query string.
 - **The query is what leaves**, from the Pi, to the engines SearXNG asks; OpenClaw only reaches SearXNG on `ai`.
 
-What a planted instruction can still do: mislead the reply, suggest a link (nothing leaves unless it is clicked: Tuwunel, with empty URL-preview allowlists, fetches no preview), or write a false note into that person's memory, which the [Forgejo sync](#memory-and-knowledge-in-forgejo) commits within a quarter hour, visible and revertible. Dreaming stays off so such a note is never consolidated into `MEMORY.md`.
+What a planted instruction can still do: mislead the reply, suggest a link (nothing leaves unless it is clicked: Tuwunel, with empty URL-preview allowlists, fetches no preview), add something to [the household's lists](#the-households-lists), or write a false note into that person's memory, which the [Forgejo sync](#memory-and-knowledge-in-forgejo) commits within a quarter hour, visible and revertible. Dreaming stays off so such a note is never consolidated into `MEMORY.md`.
 
 ### Photos and documents
 
@@ -401,6 +403,14 @@ When Paperless-ngx runs, `paperless_search` finds a person's documents by the wo
 - **The person's own token**, so Paperless's permissions decide what they see: everything for a member of `admin`, a superuser there, otherwise [theirs, those nobody owns and those shared with them](SECURITY.md#who-sees-which-document). The accounts come from SSO and have no password for `POST /api/token/`, so `scripts/paperless-bootstrap.py` reads or creates each account's REST token through Django's shell, never replacing one, into `${DATA_LOCATION}/openclaw/secrets/paperless/`. It starts that shell only for the people whose stored token is missing or refused. `pi-pcloud-people.timer` runs it every day at 07:30, as does every start. The family room's agent gets none.
 - **What the model gets**: the eight best matches with title, date, correspondent, type, tags, an excerpt of up to 300 characters and a link to `https://docs.<HOST_NAME>/documents/<id>/details`; a document read is cut at 20,000 characters. All of it arrives inside the untrusted-content envelope.
 - **On `assistant`**, Paperless accepts the `paperless` host name (`PAPERLESS_ALLOWED_HOSTS`); the plugin pins version 10 of its REST API.
+
+### The household's lists
+
+When Yuvomi runs, `yuvomi_read` gives what is left to buy, the chores waiting and the meals of a week, `yuvomi_add` adds to them and `yuvomi_done` ticks off what is bought or done (`config/openclaw/plugins/yuvomi`).
+
+- **One token for everyone, the family room included**: Yuvomi shares all of it with the whole household. It belongs to a member of its own, "Assistant", so what the assistant adds carries that name, and a task someone keeps private does not reach it. Removing that member in Yuvomi cuts it off.
+- **It opens the shopping lists, the tasks, the meals and the recipes** (Yuvomi keeps those last two under one right), **nothing else**: not Yuvomi's calendar, budget, documents or accounts. The assistant cannot change or delete an entry; people do, in Yuvomi.
+- **`scripts/yuvomi-bootstrap.py` hands it over once**, at [Yuvomi's first start](ARCHITECTURE.md#the-household-organiser), if the assistant is enabled by then. For an assistant that came later, as Yuvomi's administrator, add a member named "Assistant" (**Settings → Household → Members**), then create an API token that acts as them, with write access to the shopping lists, the tasks and the meals and no expiration date. Write it to `${DATA_LOCATION}/openclaw/secrets/yuvomi/family`, owned by uid 1000, mode `0600`.
 
 ### The weekly check
 

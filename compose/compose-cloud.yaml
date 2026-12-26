@@ -542,6 +542,8 @@ services:
     profiles: ["yuvomi", "all"]
     networks:
       - frontend
+      # The assistant's household lists (config/openclaw/plugins/yuvomi).
+      - assistant
     expose:
       - 3000
     user: "1000:1000"

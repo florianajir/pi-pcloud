@@ -11,8 +11,9 @@ the web are web_search through the stack's SearXNG, which returns snippets, not
 pages, and maigret_search, which sends a username to maigret's fixed list of
 sites and returns site names and links. system_status reads the host through
 system-tools, which takes a topic and nothing else, the Immich tools read
-a person's own photos with an API key of theirs, and the Paperless tools a
-person's documents with their own token.
+a person's own photos with an API key of theirs, the Paperless tools a
+person's documents with their own token, and the Yuvomi tools the household's
+lists, which everyone in it shares.
 
 One agent per person. The upstream trust model treats everyone allowed to DM a
 gateway as able to steer it, and a shared agent injects the same MEMORY.md into
@@ -67,12 +68,14 @@ from pilib import (
 )
 
 # config/openclaw/plugins, and the Nextcloud app passwords, Immich API keys and
-# Paperless tokens openclaw-bootstrap.py, immich-server-bootstrap.py and
-# paperless-bootstrap.py hand over, as compose/compose-ai.yaml mounts them.
+# Paperless and Yuvomi tokens openclaw-bootstrap.py, immich-server-bootstrap.py,
+# paperless-bootstrap.py and yuvomi-bootstrap.py hand over, as
+# compose/compose-ai.yaml mounts them.
 HOUSEHOLD_PLUGINS = "/opt/household-plugins"
 NEXTCLOUD_TOKENS = "/run/nextcloud-tokens"
 IMMICH_KEYS = "/run/immich-keys"
 PAPERLESS_TOKENS = "/run/paperless-tokens"
+YUVOMI_TOKENS = "/run/yuvomi-tokens"
 FAMILY_WORKSPACE = f"{OPENCLAW_STATE_DIR}/workspaces/{FAMILY_AGENT}"
 # A message that starts with the bot's name wakes it, besides Element's
 # mention pill: OpenClaw would otherwise derive a pattern from the agent's
@@ -310,6 +313,22 @@ def paperless_plugin(people, host_name):
     }
 
 
+def yuvomi_plugin(people, host_name, family_room):
+    """The household's shopping lists, chores and meals, for everyone's agent
+    and the family room's: Yuvomi shares them with the whole household, so one
+    token, of an account of the assistant's own, does for all."""
+    return {
+        "enabled": True,
+        "config": {
+            # By container name, on the internal `assistant` network.
+            "baseUrl": "http://yuvomi:3000",
+            "tokenFile": f"{YUVOMI_TOKENS}/{FAMILY_AGENT}",
+            "webUrl": f"https://planner.{host_name}",
+            "agents": [*(person["agent"] for person in people), *([FAMILY_AGENT] if people and family_room else [])],
+        },
+    }
+
+
 def reminder_guard_plugin(people, server_name, timezone):
     """Who may be reminded from someone else's conversation, the name the
     reminder says it comes from, and the time zone a time without an offset
@@ -454,6 +473,7 @@ def render_config(
     system_tools=False,
     immich=False,
     paperless=False,
+    yuvomi=False,
     prometheus=False,
     nextcloud=False,
     locale="en-US",
@@ -469,6 +489,7 @@ def render_config(
         *(["system-status"] if system_tools else []),
         "immich",
         *(["paperless"] if paperless else []),
+        *(["yuvomi"] if yuvomi else []),
     ]
     entries, bindings = agents_for(people, server_name, family_room)
     if piper:
@@ -693,9 +714,9 @@ def render_config(
             # the Gemini thought signature out of every tool-call id, and every
             # tool loop fails on its second request. reminder-guard, ours as
             # well, keeps every reminder in its conversation or a family
-            # member's DM. maigret, system-status and paperless, this stack's
-            # own too, only while their services run; nextcloud and immich always,
-            # but for nobody while their service is off.
+            # member's DM. maigret, system-status, paperless and yuvomi, this
+            # stack's own too, only while their services run; nextcloud and
+            # immich always, but for nobody while their service is off.
             # openai, bundled, holds the speech provider voice_replies() points
             # at Piper. The `tts` block enables it even when unlisted.
             # diagnostics-otel, in the image too, while Prometheus runs to
@@ -716,6 +737,7 @@ def render_config(
                 **({"system-status": system_status_plugin(people, family_room)} if system_tools else {}),
                 "immich": immich_plugin(people if immich else [], timezone, locale, host_name),
                 **({"paperless": paperless_plugin(people, host_name)} if paperless else {}),
+                **({"yuvomi": yuvomi_plugin(people, host_name, family_room)} if yuvomi else {}),
                 "nextcloud": nextcloud_plugin(people if nextcloud else [], timezone, family_room),
                 "agentgateway": {"enabled": True},
                 "reminder-guard": reminder_guard_plugin(people, server_name, timezone),
@@ -786,6 +808,7 @@ def main():
         system_tools=service_enabled("system-tools"),
         immich=service_enabled("immich-server"),
         paperless=service_enabled("paperless"),
+        yuvomi=service_enabled("yuvomi"),
         prometheus=service_enabled("prometheus"),
         nextcloud=service_enabled("nextcloud"),
         locale=get_env_value("DEFAULT_LANGUAGE") or "en-US",

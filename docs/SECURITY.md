@@ -340,6 +340,7 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `${DATA_LOCATION}/headplane-secrets/` | The secret that signs Headplane's session cookie; regenerating it signs everyone out | `headscale-pre-start.sh` |
 | `config/headplane/headscale_api_key` | Headplane's admin key to Headscale | `headscale-init.sh` |
 | `${DATA_LOCATION}/tuwunel-secrets/` | The registration shared secret, worth an admin token on the homeserver | `tuwunel-pre-start.sh` |
+| `${DATA_LOCATION}/openclaw/secrets/yuvomi/` | The assistant's token for the [household's lists](AI.md#the-households-lists) | `yuvomi-bootstrap.py` |
 | `${DATA_LOCATION}/openclaw/secrets/forgejo_token` | The assistant bot's `write:repository` token, mounted only into the throwaway container that syncs its repositories: the agent holds no Forgejo credential | `openclaw-sync.py` |
 | `${DATA_LOCATION}/digarr/digarr.env` | The key that encrypts the credentials in digarr's database, never rotated and backed up beside its dump; the password of its `pi-pcloud` account; the OIDC client secret | `digarr-pre-start.sh` |
 | `${DATA_LOCATION}/yuvomi/data/.secrets/` | The key that encrypts Yuvomi's database and its copies, never rotated and backed up beside them: that database holds the Family calendar's app password, and a key to Immich and a token to Paperless of `EMAIL`'s account; the one that signs its sessions | Yuvomi, on its first start |

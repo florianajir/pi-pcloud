@@ -1,0 +1,24 @@
+{
+  "id": "yuvomi",
+  "name": "Yuvomi",
+  "description": "The household's shopping lists, chores and meals in Yuvomi.",
+  "categories": ["tools"],
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "contracts": {
+    "tools": ["yuvomi_read", "yuvomi_add", "yuvomi_done"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["baseUrl", "tokenFile", "webUrl", "agents"],
+    "properties": {
+      "baseUrl": { "type": "string" },
+      "tokenFile": { "type": "string" },
+      "webUrl": { "type": "string" },
+      "agents": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}

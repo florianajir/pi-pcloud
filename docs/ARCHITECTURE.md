@@ -294,6 +294,7 @@ Yuvomi (`https://planner.<HOST_NAME>`) holds one household: whoever signs in sha
 - **Reminders set in Nextcloud stay there**: Yuvomi has its own, and neither shows nor changes the others.
 - **Its screensaver shows the "Yuvomi" album of `EMAIL`'s Immich account**, on each signed-in device left idle, after five minutes unless that device says otherwise. The hook creates that album empty, and nothing shows until someone fills it: without an album, Yuvomi would draw from every photo of the account. In a shared album, Immich gives it only the photos of that account, and of a partner it shows in its timeline.
 - **Paperless is connected with the token of `EMAIL`'s account**, so Yuvomi's administrators search all that account may read. The others see the documents and folders an administrator brings in, not the rest.
+- **The [family assistant](AI.md#the-households-lists) is a member too**, "Assistant": it reads and fills the shopping lists, the chores and the meals, and may open the recipes, nothing else.
 - **Each link is made once**, in the only session of the administrator the hook creates. A service enabled later, or that `EMAIL`'s account had yet to sign in to, is [connected by hand](INSTALLATION.md#9-the-other-one-time-steps). The public holidays are those of `DEFAULT_LANGUAGE`'s country, which its settings change.
 - **No add-on module can be installed from its settings**: one runs in everyone's browser, with their session. `MODULES_ALLOW_WEB_INSTALL` stays at upstream's default, off.
 

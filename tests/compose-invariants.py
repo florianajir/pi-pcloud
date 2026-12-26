@@ -184,6 +184,7 @@ CONTAINER_CONSTANT = re.compile(r"^\s*([A-Z_]+) ?=.*?\b(pi-[a-z0-9-]+)", re.M)
 UNLABELLED_READERS = {
     ("immich-server-bootstrap.py", "openclaw"): "a daily timer runs it too",
     ("paperless-bootstrap.py", "openclaw"): "a daily timer runs it too",
+    ("yuvomi-bootstrap.py", "openclaw"): "it connects the assistant once, at Yuvomi's first start",
 }
 
 def yaml_files(base):
