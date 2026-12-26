@@ -313,6 +313,9 @@ anything out of it:
 sudo sh <directory>/scripts/sqlite-backup.sh --put-back /mnt/restore
 ```
 
+It names the databases that have no copy from that night, and leaves them as the snapshot
+read them.
+
 Unless the data disk survived, copy `/mnt/restore/userdata/<name>` back to
 `<DATA_LOCATION>/<name>`, with these exceptions:
 
@@ -337,8 +340,8 @@ new host is not rewritten:
 sudo rsync -a --numeric-ids /mnt/restore/userdata/immich/ <DATA_LOCATION>/immich/
 ```
 
-With Yuvomi, put the newest of [its own copies](#yuvomis-own-copies) in place now: the
-snapshot has no other database for it.
+If you copied `yuvomi` back, put the newest of [its own copies](#yuvomis-own-copies) in
+place now: the snapshot has no other database for it.
 
 ### 5. Restore the databases
 
@@ -393,9 +396,11 @@ sudo sh scripts/tuwunel-pre-start.sh   # writes the secret file the container mo
 docker compose run --rm --no-deps tuwunel --restore-backup --maintenance --execute "server shutdown"
 ```
 
-To take a single volume back on a running stack, stop the service that owns it, empty the
-volume, so that nothing newer stays beside the restored files, and run the loop for that
-pair alone before starting the service again.
+To take a single volume back on a running stack, restore its directory and
+`/userdata/sqlite-backups`, and put the SQLite copies back, as in
+[step 4](#4-restore-the-files). Then stop the service that owns it, empty the volume, so
+that nothing newer stays beside the restored files, and run the loop for that pair alone
+before starting the service again.
 
 ### 7. Install
 
@@ -404,16 +409,18 @@ make install
 ```
 
 The hooks find the restored state rather than an empty one. Pi-hole alone starts without
-its lists, and makes the database they go into. Put them back, then download them:
+its lists, and its hook fills a new database with the default ones. Put yours in their
+place, then download them:
 
 ```bash
-sudo cat /mnt/restore/userdata/sqlite-backups/pihole-gravity-config.sql |
+sudo sed -E 's/^CREATE TABLE (IF NOT EXISTS )?("?\w+"?)/DROP TABLE \2;\n&/' \
+  /mnt/restore/userdata/sqlite-backups/pihole-gravity-config.sql |
   docker compose exec -T pihole pihole-FTL sqlite3 /etc/pihole/gravity.db
 docker compose exec pihole pihole -g
 ```
 
-The first command complains about the tables and the default rows that exist already
-(`already exists`, `UNIQUE constraint failed`) and adds the others.
+`sed` drops each default table first: both sets number their rows from 1, so SQLite would
+refuse any of yours whose number is taken.
 
 ### 8. Check
 

@@ -72,7 +72,10 @@ copied=0
 # for_each_database <root> <command>: calls it with the path of each listed
 # database under the root, and that of its copy in $DEST.
 for_each_database() {
-    # Word splitting on the list is the parse; no entry contains whitespace.
+    # Word splitting on the lists is the parse. On newlines alone: the root can
+    # hold a space.
+    local IFS='
+'
     # shellcheck disable=SC2086
     for entry in $DATABASES; do
         name="${entry%%:*}"
@@ -92,14 +95,19 @@ for_each_database() {
 # put_back <database> <path of the copy in $DEST>
 put_back() {
     [ -f "$1" ] || return 0
-    if [ ! -f "$root$DEST/$2" ]; then
+    copy="$root$DEST/$2"
+    # A failed run leaves the last good copy in $DEST. More than a day older than
+    # the database, it is from another night than the snapshot.
+    if [ ! -f "$copy" ] || [ $(($(date -r "$1" +%s) - $(date -r "$copy" +%s))) -gt 86400 ]; then
         failed="$failed $2"
         return 0
     fi
-    # Into the file that is there, which keeps its owner. A -wal beside it is of
-    # another moment, and would be replayed into the copy.
-    cat "$root$DEST/$2" > "$1"
-    rm -f "$1-wal" "$1-shm"
+    # Into the file that is there, which keeps its owner, and with the copy's
+    # date, for a second run. A journal beside it is of another moment, and would
+    # be replayed into the copy.
+    cat "$copy" > "$1"
+    touch -r "$copy" "$1"
+    rm -f "$1-wal" "$1-shm" "$1-journal"
     copied=$((copied + 1))
 }
 
@@ -109,7 +117,7 @@ if [ "${1:-}" = --put-back ]; then
     [ -d "$root$DEST" ] || { echo "ERROR: no $DEST in $root" >&2; exit 1; }
     for_each_database "$root" put_back
     echo "SQLite copies put back in ${root}: ${copied} database(s)"
-    [ -z "$failed" ] || echo "WARNING: no copy of:${failed} (left as the snapshot read it)" >&2
+    [ -z "$failed" ] || echo "WARNING: no copy from that night of:${failed} (left as the snapshot read it)" >&2
     exit 0
 fi
 
