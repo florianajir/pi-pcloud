@@ -3,8 +3,8 @@
 of another. In Nextcloud each finds and shares with their own alone, only the
 second has a limited space, the household keeps its calendar and its albums, and
 nobody finds a stranger in the chat. Forgejo opens to who signs in, never to a
-password, Yuvomi shows the household its Family calendar, and Paperless the
-documents that are nobody's.
+password, Yuvomi shows the household its Family calendar, Paperless the documents
+that are nobody's, and the first reaches the second, and Immich.
 
 They sign in through Authelia, with the browser of tests/first-accounts.py, so it
 only runs on CI's stack.
@@ -26,7 +26,8 @@ first_accounts = importlib.import_module("first-accounts")
 assistant = load_script("openclaw-bootstrap.py")
 matrix = load_script("openclaw_lib.py")
 lldap_bootstrap = load_script("lldap-bootstrap.py")
-paperless = load_script("paperless-bootstrap.py")
+paperless = load_script("paperless_lib.py")
+yuvomi = load_script("yuvomi-bootstrap.py")
 pilib = first_accounts.pilib
 Browser, PASSWORD = first_accounts.Browser, first_accounts.PASSWORD
 
@@ -273,6 +274,35 @@ def check_yuvomi():
     admin.json(f"{YUVOMI}/calendar/caldav/sync", {})
     titles = [event["title"] for event in ann.json(f"{YUVOMI}/calendar")["data"]]
     check("CI picnic" in titles, f"and ann finds there an event added in Nextcloud: {titles}")
+    return admin
+
+
+def check_yuvomi_links(admin):
+    """What its hook connected in the session it opened: CI gives EMAIL its
+    accounts in Immich and Paperless before the hooks run. Not the holidays,
+    since CI leaves the language empty: again, with one, in that account's own
+    session."""
+    [jar] = [handler.cookiejar for handler in admin.opener.handlers if hasattr(handler, "cookiejar")]
+    planner = urllib.request.Request(YUVOMI)
+    jar.add_cookie_header(planner)
+    csrf = dict(admin.opener.addheaders)["X-CSRF-Token"]
+    session = (*yuvomi.JSON, *yuvomi.OVER_TLS, "-H", f"Cookie: {planner.get_header('Cookie')}")
+    setting = pilib.get_env_value
+    yuvomi.pilib.get_env_value = lambda key: "en-US" if key == "DEFAULT_LANGUAGE" else setting(key)
+    show = yuvomi.show_public_holidays
+    status, messages = exit_and_stderr(lambda: show((*session, "-H", f"X-CSRF-Token: {csrf}")))
+    check(status == 0, f"Yuvomi takes the country of the stack's language: {messages}")
+
+    settings = admin.json(f"{YUVOMI}/screensaver/config")["data"]
+    seen = (admin.json(f"{YUVOMI}/screensaver/test", {})["data"]["photoCount"], bool(settings["albumId"]))
+    check(seen == (0, True), f"Yuvomi shows the photos of its own album, which is empty: {seen}")
+    [account] = admin.json(f"{YUVOMI}/documents/dms/accounts")["data"]
+    documents = admin.json(f"{YUVOMI}/documents/dms/search?account_id={account['id']}")["data"]
+    found = [document["title"] for document in documents]
+    check("CI ann's" in found, f"and its administrator finds Paperless's documents there: {found}")
+    shown = admin.json(f"{YUVOMI}/preferences")["data"]
+    seen = (shown["holiday_country"], shown["holiday_show_public"])
+    check(seen == ("US", True), f"and Yuvomi shows its public holidays: {seen}")
 
 
 def sign_in_to_paperless(name):
@@ -331,8 +361,9 @@ def main():
     check_immich()
     check_chat()
     check_forgejo()
-    check_yuvomi()
+    planner = check_yuvomi()
     check_paperless()
+    check_yuvomi_links(planner)
     check_move()
     finish()
 

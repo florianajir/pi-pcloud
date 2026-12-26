@@ -38,11 +38,10 @@ Idempotent: a file already holding the token is left alone.
 """
 
 import json
-import re
-import subprocess
 
 import pilib
 from openclaw_lib import assistant_people, assistant_secret_dir, hand_to_gateway
+from paperless_lib import CONTAINER, HEALTH_RETRIES, TOKEN, django_shell
 from pilib import (
     die,
     directory_lock,
@@ -50,17 +49,6 @@ from pilib import (
     log_debug,
     service_enabled,
 )
-
-CONTAINER = "pi-paperless"
-# The image's s6 environment, which a bare `docker exec` lacks: without it
-# Django finds no PAPERLESS_SECRET_KEY and refuses to start.
-MANAGE = ["exec", "-w", "/usr/src/paperless/src", CONTAINER, "/command/with-contenv"]
-MANAGE += ["s6-setuidgid", "paperless", "python3", "manage.py"]
-TOKEN = re.compile(r"[0-9a-f]{40}")
-# Eight minutes, as long as Docker gives it before calling it unhealthy: a new
-# container first compiles its bytecode, which takes minutes on a busy Pi
-# (https://github.com/paperless-ngx/paperless-ngx/pull/13819).
-HEALTH_RETRIES = 240
 
 # Everything but the administrator's: settings of the whole instance, mail
 # accounts, workflows, other people's accounts, and links open without a sign-in.
@@ -111,20 +99,6 @@ from rest_framework.authtoken.models import Token
 users = User.objects.filter(username__in=USERNAMES)
 print(json.dumps({user.username: Token.objects.get_or_create(user=user)[0].key for user in users}))
 """
-
-
-def django_shell(code, purpose):
-    """The last line the code printed: the shell prints a banner on stdout
-    first, even when the code raised."""
-    try:
-        proc = pilib.docker(*MANAGE, "shell", "-c", code, timeout=180)
-    except subprocess.TimeoutExpired:
-        die(f"Paperless did not answer for {purpose} in time")
-    lines = proc.stdout.strip().splitlines()
-    if proc.returncode != 0 or not lines:
-        reason = (proc.stderr.strip().splitlines() or ["no output"])[-1]
-        die(f"could not set up {purpose} (exit {proc.returncode}): {reason}")
-    return lines[-1]
 
 
 def account_tokens(people):

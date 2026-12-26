@@ -18,16 +18,28 @@ SETTINGS = {
     "HOST_NAME": "example.com",
 }
 CALENDARS = "https://nextcloud.example.com/remote.php/dav/calendars/family-assistant/"
+EVERYTHING = (bootstrap.NEXTCLOUD, bootstrap.immich.CONTAINER, bootstrap.paperless.CONTAINER)
 
 
 class Yuvomi:
     """Its first account, and what the hook asked of it."""
 
-    def __init__(self, languages=("en", "fr"), keeps_email=True, calendars=("personal_shared_by_alice/", "family/")):
+    def __init__(
+        self,
+        languages=("en", "fr"),
+        keeps_email=True,
+        calendars=("personal_shared_by_alice/", "family/"),
+        refused=(),
+        refusal=None,
+    ):
         self.account = None
+        self.refused = refused
+        self.refusal = refusal or bootstrap.CurlError([], 22, "400")
         # {address: whether it is shown}, as Yuvomi lists those of a new account.
         self.found = {CALENDARS + calendar: False for calendar in calendars}
         self.connected = None
+        # {route: what the hook sent there}
+        self.settings = {}
         self.linked = False
         self.languages = languages
         self.keeps_email = keeps_email
@@ -38,6 +50,8 @@ class Yuvomi:
     def curl(self, *args, body=None):
         self.argv.extend(args)
         route = next(arg for arg in args if arg.startswith("http")).removeprefix(bootstrap.API)
+        if route == f"{bootstrap.immich.IMMICH}/albums":
+            return json.dumps({"id": "album-1"} if "x-api-key: immich-key" in args else {})
         if route == "/version":
             return json.dumps({"setup_required": self.account is None})
         if route == "/auth/oidc/config":
@@ -69,15 +83,40 @@ class Yuvomi:
         if route == "/calendar/caldav/accounts/7/calendars":
             self.found[sent["calendarUrl"]] = sent["enabled"]
             return "{}"
+        if route in ("/screensaver/config", "/documents/dms/accounts", "/preferences"):
+            if route in self.refused:
+                raise self.refusal
+            self.settings[route] = sent
+            return "{}"
         if self.keeps_email:
             self.account.update(sent)
         return json.dumps({"user": {"email": self.account.get("email")}})
 
 
-def run(yuvomi, nextcloud=True, healthy=True, routed=True, assistant=True, app_password="app-password", **settings):
+def mint_immich_key(_who, email, _name, _permissions, use):
+    """As immich_server_lib.py's, for an account that has signed in."""
+    try:
+        use("immich-key")
+    except bootstrap.CurlError:
+        return False
+    return email == SETTINGS["EMAIL"]
+
+
+def run(
+    yuvomi,
+    running=EVERYTHING,
+    healthy=EVERYTHING,
+    routed=True,
+    assistant=True,
+    app_password="app-password",
+    signed_in=True,
+    **settings,
+):
     yuvomi.argv, yuvomi.bodies = [], []
-    bootstrap.pilib.container_is_running = lambda _name: nextcloud
-    bootstrap.wait_for_health = lambda name: healthy or name != bootstrap.NEXTCLOUD
+    bootstrap.pilib.container_is_running = lambda name: name in running
+    bootstrap.wait_for_health = lambda name, _retries=0: name in (bootstrap.CONTAINER, *healthy)
+    bootstrap.immich.mint_key = mint_immich_key if signed_in else lambda *_args: None
+    bootstrap.paperless.account_token = lambda _email, _purpose: "paperless-token" if signed_in else ""
     bootstrap.wait_until = lambda _what, ready, *_limits: ready()
     bootstrap.docker = lambda *args: subprocess.CompletedProcess(args, 0 if routed else 1, "", "")
     bootstrap.occ = lambda *args: subprocess.CompletedProcess(args, 0 if assistant else 1, "", "")
@@ -114,7 +153,25 @@ def main():
     check(yuvomi.connected == wanted, f"it connects Nextcloud with the assistant's account: {yuvomi.connected}")
     shown = [url for url, shown in yuvomi.found.items() if shown]
     check(shown == [f"{CALENDARS}family/"], f"  and shows the Family calendar alone: {shown}")
-    check("app-password" not in log and "app-password" not in yuvomi.argv, "  its app password never shown")
+    wanted = {
+        "/screensaver/config": {
+            "url": "https://immich.example.com",
+            "apiKey": "immich-key",
+            "albumId": "album-1",
+        },
+        "/documents/dms/accounts": {
+            "provider": "paperless",
+            "name": "Paperless",
+            "base_url": "https://docs.example.com",
+            "api_token": "paperless-token",
+        },
+        "/preferences": {"holiday_country": "FR", "holiday_show_public": True},
+    }
+    check(yuvomi.settings == wanted, f"  Immich, Paperless and the country's holidays too: {yuvomi.settings}")
+    for secret in ("app-password", "immich-key", "paperless-token"):
+        # Headers go to curl on its standard input.
+        argv = [arg for arg in yuvomi.argv if not arg.startswith("x-api-key: ")]
+        check(secret not in log and secret not in argv, f"  its {secret} never shown")
 
     status, log = run(yuvomi)
     check(status == 0 and yuvomi.bodies == [], f"the next start writes nothing: {status} {yuvomi.bodies}")
@@ -134,14 +191,27 @@ def main():
     status, log = run(Yuvomi(keeps_email=False))
     check(status == 1 and "address" in log, f"an address Yuvomi does not keep fails the hook: {status} {log}")
 
-    for missing in ("nextcloud", "assistant"):
+    for without, options in (("Nextcloud", {"running": EVERYTHING[1:]}), ("the assistant", {"assistant": False})):
         yuvomi = Yuvomi()
-        status, log = run(yuvomi, **{missing: False})
+        status, log = run(yuvomi, **options)
         done = (status, yuvomi.connected, yuvomi.open_sessions, "by hand" in log)
-        check(done == (0, None, 0, True), f"without the {missing}, no calendar is connected: {done} {log}")
+        check(done == (0, None, 0, True), f"without {without}, no calendar is connected: {done} {log}")
+
+    yuvomi = Yuvomi()
+    status, log = run(yuvomi, running=EVERYTHING[:1])
+    check((status, [*yuvomi.settings]) == (0, ["/preferences"]), f"what does not run is left out: {status} {log}")
+    yuvomi = Yuvomi()
+    status, log = run(yuvomi, signed_in=False)
+    done = (status, [*yuvomi.settings], log.count("has yet to sign in to"))
+    check(done == (0, ["/preferences"], 2), f"so is what EMAIL's account has never opened: {done} {log}")
+    for language in ("fr", "zh-Hant", ""):
+        yuvomi = Yuvomi()
+        status, _ = run(yuvomi, DEFAULT_LANGUAGE=language)
+        done = (status, "/preferences" in yuvomi.settings)
+        check(done == (0, False), f"'{language}' names no country to show the holidays of: {done}")
 
     for name, yuvomi, options in (
-        ("a Nextcloud that is not healthy", Yuvomi(), {"healthy": False}),
+        ("a Nextcloud that is not healthy", Yuvomi(), {"healthy": EVERYTHING[1:]}),
         ("a Nextcloud that Yuvomi cannot reach", Yuvomi(), {"routed": False}),
         ("an app password Nextcloud refuses", Yuvomi(), {"app_password": ""}),
         ("an account Yuvomi refuses", Yuvomi(calendars=()), {}),
@@ -151,6 +221,23 @@ def main():
         check(status == 1 and "by hand" in log, f"{name} fails the hook, which says what to do: {status} {log}")
         left = (yuvomi.open_sessions, any(yuvomi.found.values()))
         check(left == (0, False), f"  and leaves no session open, nor calendar shown: {left}")
+
+    for name, yuvomi, options in (
+        ("an Immich that is not healthy", Yuvomi(), {"healthy": EVERYTHING[::2]}),
+        ("a Paperless that is not healthy", Yuvomi(), {"healthy": EVERYTHING[:2]}),
+        ("a screensaver Yuvomi refuses", Yuvomi(refused=("/screensaver/config",)), {}),
+        ("a Paperless Yuvomi refuses", Yuvomi(refused=("/documents/dms/accounts",)), {}),
+        ("a country Yuvomi refuses", Yuvomi(refused=("/preferences",)), {}),
+    ):
+        status, log = run(yuvomi, **options)
+        done = (status, len(yuvomi.settings), yuvomi.open_sessions, any(yuvomi.found.values()))
+        check(done == (1, 2, 0, True), f"{name} fails the hook, not the other links: {done} {log}")
+
+    timeout = subprocess.TimeoutExpired(["curl", "paperless-token"], 30)
+    yuvomi = Yuvomi(refused=("/documents/dms/accounts",), refusal=timeout)
+    status, log = run(yuvomi)
+    done = (status, len(yuvomi.settings), yuvomi.open_sessions, "TimeoutExpired" in log, "paperless-token" in log)
+    check(done == (1, 2, 0, True, False), f"nor does an error the hook did not expect, shown by its type: {done}")
 
     finish()
 
