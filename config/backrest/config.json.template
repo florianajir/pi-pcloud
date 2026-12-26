@@ -95,7 +95,9 @@
         "*.sqlite-shm",
         "*.log",
         "*.log.*",
-        "!/userdata/tuwunel-backups/**"
+        "!/userdata/tuwunel-backups/**",
+        "!/userdata/n8n-files/**",
+        "!/userdata/nextcloud-data/*/files/**"
       ],
       "schedule": {
         "cron": "0 4 * * *",

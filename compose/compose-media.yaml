@@ -798,8 +798,8 @@ services:
       # Root-owned, as the image has no PUID/PGID. Harmless: the library below
       # is read-only.
       - ${DATA_LOCATION:-./data}/audiobookshelf/config:/config
-      # Split from /config: covers and caches are regenerable, while /config
-      # holds the database Backrest takes.
+      # Split from /config, which holds the database: Backrest takes only the
+      # covers from here.
       - ${DATA_LOCATION:-./data}/audiobookshelf/metadata:/metadata
       # Shelfmark's DESTINATION_AUDIOBOOK. Scan artefacts go under /metadata, so
       # the library is never written to.
