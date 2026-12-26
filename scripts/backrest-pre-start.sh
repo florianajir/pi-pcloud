@@ -42,9 +42,8 @@ BACKREST_INSTANCE="$(env_value HOST_NAME)"
 # BACKREST_S3_REPO_PASSWORD, and that value lives *inside* the .env you would
 # be restoring. This second repo closes that loop. It sits on DATA_LOCATION,
 # which is a different physical disk from .env itself (.env is on the root
-# filesystem), holds nothing but the history of .env, config/ and
-# compose.override.yaml, and keeps its own password in cleartext right next to
-# it so the disk alone is enough to restore.
+# filesystem), holds nothing but that directory's history, and keeps its own
+# password in cleartext right next to it so the disk alone is enough to restore.
 #
 # The cleartext password is deliberate, not an oversight: the same disk already
 # carries every service's live data plus a cleartext .env under
@@ -313,8 +312,8 @@ if [ -z "${BACKREST_S3_URI}" ] || [ -z "${BACKREST_S3_REPO_PASSWORD}" ] || \
   log "Set: BACKREST_S3_URI, BACKREST_S3_REPO_PASSWORD, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY"
   log "Until you do, NOTHING under /userdata is backed up and no database dump runs:"
   log "'s3-backup' is the only plan covering it, and the only caller of db-backup.sh and"
-  log "sqlite-backup.sh. What is left is '${LOCAL_PLAN_ID}', which snapshots .env into"
-  log "${LOCAL_REPO_URI} and nothing else."
+  log "sqlite-backup.sh. What is left is '${LOCAL_PLAN_ID}', which snapshots the settings"
+  log "(.env, config/) into ${LOCAL_REPO_URI} and nothing else."
   log "To add the off-site repo later: set those four, delete ${CONFIG_FILE} and re-run."
   log "An existing config is left alone, so it will not appear by itself."
 fi

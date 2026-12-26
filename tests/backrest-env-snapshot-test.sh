@@ -17,12 +17,12 @@ COPIES="$WORK/copies"
 mkdir -p "$PROJECT"
 
 snapshot() {
-    ENV_SNAPSHOT_SRC_DIR="$PROJECT" ENV_SNAPSHOT_DIR="$COPIES" sh "$SCRIPT" >"$WORK/log" 2>&1
+    ENV_SNAPSHOT_SRC_DIR="$PROJECT" ENV_SNAPSHOT_DIR="$COPIES" sh "$SCRIPT" >/dev/null 2>&1
 }
 
 same() { cmp -s "$PROJECT/$1" "$COPIES/$1"; }
 
-copies() { find "$COPIES" -type f -exec basename {} \; | LC_ALL=C sort | tr '\n' ' '; }
+copies() { LC_ALL=C ls -A "$COPIES" | tr '\n' ' '; }
 
 printf 'KEY=%s\n' "$AWKWARD" >"$PROJECT/.env"
 check "a project without an override is copied" snapshot

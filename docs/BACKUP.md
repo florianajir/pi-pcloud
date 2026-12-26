@@ -240,8 +240,9 @@ S3 credentials set, take a last snapshot of what they hold:
    anything: no plan takes it.
 
 To put it back on the same host, follow the restore below from step 4, and copy only what
-the uninstall deleted. Before step 6, copy `config/` as step 3 does, from
-`/mnt/restore/userdata/pi-web-env`: the uninstall deletes some of the files it generated.
+the uninstall deleted. Before step 6, run step 3's `rsync` from
+`/mnt/restore/userdata/pi-web-env/`: the uninstall deletes some of the files `config/`
+holds.
 
 ## Restoring on new hardware
 
@@ -271,32 +272,32 @@ From the data disk, as root, which owns the repository:
 
 ```bash
 export RESTIC_PASSWORD="$(sudo cat <DATA_LOCATION>/backrest/repos/env-repo-password)"
-sudo -E restic -r <DATA_LOCATION>/backrest/repos/env restore latest --target /tmp/env-restore
-# the files land in /tmp/env-restore/userdata/pi-web-env
+sudo -E restic -r <DATA_LOCATION>/backrest/repos/env restore latest --target /tmp/r
+# the files land in /tmp/r/userdata/pi-web-env
 ```
 
 From S3: export the values on the recovery-kit sheets as they print them, then
-`restic restore latest --target /tmp/env-restore --include /userdata/pi-web-env`. The files
-land in the same directory.
+`restic restore latest --target /tmp/r --include /userdata/pi-web-env`. The files land in
+the same directory.
 
 ### 3. Clone the repository
 
 Clone into a directory with the same name as before (`pi-pcloud` with the installer's
-defaults), because Compose prefixes every named volume with it. Then add the settings to
-it, and `compose.override.yaml` if there is one. `--ignore-existing` keeps the new
-checkout's version of the files git tracks:
+defaults), because Compose prefixes every named volume with it. Then copy the settings
+over it, and put back the new checkout's version of the files git tracks:
 
 ```bash
-cd /tmp/env-restore/userdata/pi-web-env
-sudo rsync -a --ignore-existing --chown="$(id -u):$(id -g)" .env config <directory>/
+sudo rsync -a --chown="$(id -u):$(id -g)" /tmp/r/userdata/pi-web-env/ <directory>/
+git -C <directory> restore config
 ```
 
 If the Pi's LAN address or network changed, update `HOST_LAN_*` and `PIHOLE_IP` now.
 
 ### 4. Restore the files
 
-Restore the latest snapshot as root, so ownership comes back with the files. If the
-data disk survived, only the named volumes of step 7 are needed: add an
+Restore the latest snapshot from S3 as root, so ownership comes back with the files. If
+the data disk survived, export the values on the recovery-kit sheets first: they replace
+the `usb` repository's password. Only the named volumes of step 7 are then needed: add an
 `--include /userdata/<dir>` for each.
 
 ```bash

@@ -108,8 +108,8 @@ def restore(snapshot):
 
 
 def check_settings():
-    """What a new install could only generate with other values: compared by name
-    alone, since these files hold the stack's credentials."""
+    """What a new install could only generate with other values. diff -q names the files
+    that differ, never their contents: they hold the stack's credentials."""
     for live, restored in (
         ("/pi-web-src/.env", "pi-web-env/.env"),
         ("/pi-web-src/config", "pi-web-env/config"),

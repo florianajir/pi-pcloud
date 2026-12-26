@@ -40,15 +40,10 @@ copy() {
         echo "Copied $1 into the backup set ($DEST_DIR/$1)"
     else
         rm -f "$tmp"
-        echo "ERROR: failed to copy $SRC_DIR/$1 to $DEST_DIR/$1" >&2
+        echo "ERROR: failed to copy $SRC_DIR/$1 to $DEST_DIR/$1; the last copy, if any, is kept" >&2
         exit 1
     fi
 }
-
-if [ ! -f "$SRC_DIR/.env" ]; then
-    echo "WARNING: $SRC_DIR/.env not found; leaving the previous .env copy in place" >&2
-    exit 1
-fi
 
 mkdir -p "$DEST_DIR"
 copy .env
