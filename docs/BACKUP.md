@@ -404,7 +404,7 @@ default lists, in a database it makes then. Put yours in their place and downloa
 
 ```bash
 sudo cat /mnt/restore/userdata/sqlite-backups/pihole-gravity-config.sql |
-  docker compose exec -T pihole pihole-FTL sqlite3 /etc/pihole/gravity.db
+  docker compose exec -T pihole pihole-FTL sqlite3 -bail -cmd '.timeout 30000' /etc/pihole/gravity.db
 docker compose exec pihole pihole -g
 ```
 
@@ -422,3 +422,11 @@ restore the volume's directory and `/userdata/sqlite-backups`, and put the SQLit
 back. Then stop the service that owns the volume, empty it, so that nothing newer stays
 beside the restored files, run the loop of [step 6](#6-fill-the-named-volumes) for that
 pair alone, and start the service again.
+
+Two volumes need one more command. For `pihole_data`, replay the lists as in
+[step 7](#7-install) once Pi-hole is healthy: the snapshot has no `gravity.db`. For
+`tuwunel_backups`, rebuild the database with [the restore command](#tuwunels-rocksdb)
+before starting Tuwunel.
+
+Last, `make restart`: the hooks put back what the snapshot leaves out, such as the
+assistant's plugins.
