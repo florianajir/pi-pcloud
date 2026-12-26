@@ -65,8 +65,12 @@
       "ios": "https://apps.apple.com/app/id1137397744",
       "android": "https://play.google.com/store/apps/details?id=com.x8bit.bitwarden",
       "where": {
-        "en": "Under “Logging in on”, choose “Self-hosted”, then paste this address:",
-        "fr": "Sous «\u00a0Se connecter sur\u00a0», choisissez «\u00a0Auto-hébergé\u00a0», puis collez cette adresse\u00a0:"
+        "en": "Below the email address, tap “bitwarden.com” and choose “Self-hosted”, then paste this address and save:",
+        "fr": "Sous l'adresse e-mail, touchez «\u00a0bitwarden.com\u00a0» et choisissez «\u00a0Auto-hébergé\u00a0», puis collez cette adresse et enregistrez\u00a0:"
+      },
+      "then": {
+        "en": "Enter your email address, tap “Continue”, then “Enterprise single sign-on”. Sign in with the account you used for this page.",
+        "fr": "Saisissez votre adresse e-mail, touchez «\u00a0Continuer\u00a0», puis «\u00a0Portail de connexion unique d'entreprise\u00a0». Identifiez-vous avec le même compte que sur cette page."
       }
     }
   },

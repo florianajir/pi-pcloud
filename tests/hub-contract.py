@@ -177,7 +177,8 @@ def check_languages(name):
         seen = page(name, Accept_Language=header).lang
         check(seen == language, f"'{header}' reads the page in '{language}': '{seen}'")
     for entry in SERVICES:
-        texts = [entry["name"], entry["about"], *filter(None, [entry.get("app", {}).get("where")])]
+        app = entry.get("app", {})
+        texts = [entry["name"], entry["about"], *(app[step] for step in ("where", "then") if step in app)]
         told = all(text.keys() == {"en", "fr"} and all(text.values()) for text in texts)
         check(told, f"{entry['host']} is described in both languages")
 
@@ -194,6 +195,11 @@ def check_phones(name):
         pasted = (f"https://headscale.{HOST_NAME}", f"https://immich.{HOST_NAME}", f"chat.{HOST_NAME}")
         check(all(server in french.text for server in pasted), "with the addresses to paste")
         check("<HOST_NAME>" not in french.text + "".join(french.links), "and no placeholder left")
+        last = [entry["app"]["then"]["fr"] for entry in SERVICES if "then" in entry.get("app", {})]
+        check(last and all(step in french.text for step in last), "and what to do once they are pasted")
+        browsers = [browser for browser in ("Safari", "Chrome") if browser in french.text]
+        wanted = {IPHONE: ["Safari"], ANDROID: ["Chrome"], COMPUTER: ["Safari", "Chrome"]}[agent]
+        check(browsers == wanted, f"and the steps of its own home screen: {browsers}")
 
 
 def check_about(name):
