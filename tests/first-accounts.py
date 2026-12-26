@@ -16,7 +16,7 @@ Usage: first-accounts.py create   before the hooks: those two accounts, an
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
-tests/families.py signs in to Nextcloud and Immich with the same browser.
+tests/families.py signs in to Nextcloud, Immich and Forgejo with the same browser.
 """
 
 import base64

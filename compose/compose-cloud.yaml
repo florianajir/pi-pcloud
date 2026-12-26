@@ -457,8 +457,7 @@ services:
       - FORGEJO__server__ROOT_URL=https://git.${HOST_NAME:-pi.lan}/
       - FORGEJO__server__HTTP_PORT=3000
       # No git-over-SSH: it needs a published port, and Traefik is the only
-      # ingress. HTTPS with an access token instead, which is why basic auth
-      # stays on.
+      # ingress. HTTPS with an access token instead.
       - FORGEJO__server__DISABLE_SSH=true
       - FORGEJO__server__LFS_START_SERVER=true
       # Unlocked, the instance serves /install to the first caller.
@@ -474,6 +473,9 @@ services:
       - FORGEJO__security__REVERSE_PROXY_TRUSTED_PROXIES=172.30.11.250/32
       # Accounts from OIDC only. DISABLE_REGISTRATION would block those too.
       - FORGEJO__service__ALLOW_ONLY_EXTERNAL_REGISTRATION=true
+      # No password, on the page nor over basic auth, which still takes tokens.
+      - FORGEJO__service__ENABLE_INTERNAL_SIGNIN=false
+      - FORGEJO__service__ENABLE_BASIC_AUTHENTICATION=false
       # No forward-auth on the router, so without this anyone past lan@docker
       # could browse the repositories anonymously.
       - FORGEJO__service__REQUIRE_SIGNIN_VIEW=true
