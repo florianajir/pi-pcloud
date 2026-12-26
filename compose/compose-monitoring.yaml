@@ -683,6 +683,9 @@ services:
       # topic ACLs, certificates, the *arr API keys.
       - headscale_data:/userdata/headscale:ro
       - headplane_data:/userdata/headplane:ro
+      # The Pi's node key: enrolled again, it would get another address than
+      # the 100.64.0.1 every client asks for DNS.
+      - tailscale_state:/userdata/tailscale:ro
       - n8n_data:/userdata/n8n:ro
       # What the workflows read and write as /files.
       - ${DATA_LOCATION:-./data}/n8n:/userdata/n8n-files:ro
@@ -709,15 +712,18 @@ services:
       # What its hooks keep on the host: the family room's id, who stopped the
       # morning photos, each person's tokens.
       - ${DATA_LOCATION:-./data}/openclaw:/userdata/openclaw-data:ro
+      # The weekly check's records, and who left its room.
+      - ${DATA_LOCATION:-./data}/maigret:/userdata/maigret:ro
       # db.sqlite holds every saved addon configuration. Live WAL-mode
       # databases, so they go through scripts/sqlite-backup.sh: the plan
       # excludes `*-wal`. The caches are excluded too, except AIOStreams' stream
       # cache inside db.sqlite.
       - aiostreams_data:/userdata/aiostreams:ro
       - aiometadata_data:/userdata/aiometadata:ro
-      # Only /config (database, settings, OIDC client); /metadata is rebuilt by
-      # a scan.
+      # /config (database, settings, OIDC client), and of /metadata the covers
+      # alone: a scan does not find those chosen by hand.
       - ${DATA_LOCATION:-./data}/audiobookshelf/config:/userdata/audiobookshelf:ro
+      - ${DATA_LOCATION:-./data}/audiobookshelf/metadata/items:/userdata/audiobookshelf-covers:ro
       # Accounts, playlists, favourites and play counts; the caches are excluded.
       - ${DATA_LOCATION:-./data}/navidrome:/userdata/navidrome:ro
       # Each person's syncs and settings, and the sign-ins to their streaming

@@ -96,7 +96,8 @@
         "*.log",
         "*.log.*",
         "!/userdata/tuwunel-backups/**",
-        "!/userdata/n8n-files/**"
+        "!/userdata/n8n-files/**",
+        "!/userdata/nextcloud-data/*/files/**"
       ],
       "schedule": {
         "cron": "0 4 * * *",

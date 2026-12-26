@@ -95,12 +95,12 @@ BIND_DIRECTORIES = {
 # pattern, which takes in what lies below), and why a restore does without it.
 # docs/BACKUP.md tells the operator: "Not backed up at all".
 NOT_BACKED_UP = {
-    "audiobookshelf/metadata": "rebuilt by a scan",
+    "audiobookshelf/metadata": "caches, logs and its own backups: Backrest takes the covers in items/",
     "backrest/data": "Backrest's own history of its runs",
     "beszel_agent_data": "the agent's identity: the hub takes a new one, as a new system",
     "comics": "a media library",
     "ddns_data": "the last address published",
-    "dockhand_data": "dockhand-oidc-bootstrap.py configures it again",
+    "dockhand_data": "dockhand-oidc-bootstrap.py sets sign-in and ntfy again: what was added in its UI is lost",
     "download": "downloads and media libraries",
     "element": "rendered by element-pre-start.sh",
     "gluetun": "the list of VPN servers, which it downloads",
@@ -122,7 +122,6 @@ NOT_BACKED_UP = {
     "searxng_cache": "a cache",
     "searxng_config": "an empty volume the image declares",
     "stremthru_data": "a public hash list it downloads",
-    "tailscale_state": "the Pi's own node: it joins the tailnet again",
     "tuwunel-secrets": "a registration secret tuwunel-pre-start.sh writes again",
     "tuwunel_data": "the live database: Tuwunel's own backup replaces it",
     "vaultwarden-secrets": "rendered by a hook: /admin takes a new token",
@@ -1347,7 +1346,8 @@ def backup_gaps(services):
     """Data Backrest mounts nowhere under /userdata, which is all s3-backup takes.
 
     What a service only reads counts too: hooks write the assistant's directory,
-    and its container mounts it read-only.
+    and its container mounts it read-only. A directory only the host's scripts
+    use, like maigret's, is not seen here.
     """
     data = os.environ.get("DATA_LOCATION")
     if "backrest" not in services or not data:
