@@ -79,7 +79,7 @@ Enable `openclaw` and set `GEMINI_API_KEY`: see [the family assistant](docs/AI.m
 | Category | Services |
 |----------|----------|
 | **Cloud & storage** | Nextcloud, Immich, Paperless-ngx, Vaultwarden, Forgejo, n8n |
-| **Household** | Yuvomi: shopping lists, meals, chores, budget and a shared calendar |
+| **Household** | Yuvomi: shopping lists, meals, chores, budget, shared calendar and contacts |
 | **Communication** | Matrix chat: Tuwunel (homeserver) + Element Web, voice and video calls through LiveKit, with the family assistant as `@assistant` |
 | **Network & access** | Traefik, Authelia, LLDAP, Headscale + Headplane, Tailscale |
 | **DNS & filtering** | Pi-hole, Unbound |

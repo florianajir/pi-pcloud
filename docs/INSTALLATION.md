@@ -153,6 +153,8 @@ The first account to sign in to `https://chat.<HOST_NAME>` becomes the Matrix se
 - **Yuvomi** (`https://planner.<HOST_NAME>`): sign in to it, to Immich and to Paperless-ngx with your own account, one of the `admin` group, then run `make people` or wait for the next morning. You are then [an administrator of Yuvomi](ARCHITECTURE.md#the-household-organiser), and it is connected to the other two: put photos in Immich's "Yuvomi" album to see them on the screensaver. To use someone else's account there, under **Settings → Household**: **Photos and weather** takes an Immich API key with the `asset.read` and `asset.view` permissions and the album's id, the last part of its address; in **Document management (DMS)**, replace the account by one at `https://docs.<HOST_NAME>` with the token in their Paperless profile.
 
   The [Family calendar](AI.md#the-family-calendar) is connected by itself when the assistant and Nextcloud run. For another calendar, create an app password in Nextcloud (**Settings → Security**), then, in Yuvomi's **Settings → Household → Calendar sync**, add a CalDAV account at `https://nextcloud.<HOST_NAME>/remote.php/dav` and turn on only the calendars the whole household may read. Each person then chooses, in their own settings, the calendar their new events go to.
+
+  For Yuvomi to show the household some contacts, their owner shares the address book with "Family assistant" in Nextcloud Contacts.
 - **Prowlarr** starts with no indexer: the ones you add at `https://prowlarr.<HOST_NAME>` reach the services that search through it.
 - **Downloads** need the VPN credentials file — see [Configuration](CONFIGURATION.md#download-vpn-gluetun).
 

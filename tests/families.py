@@ -74,13 +74,13 @@ class NextcloudAccount:
         credentials = f"{self.uid}:{assistant.mint_app_password(self.uid, 'CI')}"
         self.headers = [
             f"Authorization: Basic {base64.b64encode(credentials.encode()).decode()}",
-            "Content-Type: application/json",
             "OCS-APIRequest: true",
             "Depth: 1",
         ]
 
-    def ask(self, method, path, body=None):
-        return pilib.docker_curl_status(method, f"http://nextcloud{path}", self.headers, body)
+    def ask(self, method, path, body=None, content="application/json"):
+        headers = [*self.headers, f"Content-Type: {content}"]
+        return pilib.docker_curl_status(method, f"http://nextcloud{path}", headers, body)
 
     def answer(self, method, path, body=None):
         status, answer = self.ask(method, path, body)
@@ -106,6 +106,26 @@ class NextcloudAccount:
         """Nextcloud's status."""
         path = "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json"
         return self.ask("POST", path, json.dumps({"path": "/list.txt", "shareType": 0, "shareWith": email_of(name)}))[0]
+
+    def share_a_contact(self, name):
+        """In an address book of its own, shared with the family assistant."""
+        book = f"/remote.php/dav/addressbooks/users/{self.uid}/ci/"
+        card = ("BEGIN:VCARD", "VERSION:3.0", "UID:ci", f"FN:{name}", f"N:{name};;;;", "END:VCARD", "")
+        create = (
+            '<d:mkcol xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav"><d:set><d:prop><d:resourcetype>'
+            "<d:collection/><c:addressbook/></d:resourcetype></d:prop></d:set></d:mkcol>"
+        )
+        share = (
+            '<o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns"><o:set>'
+            f"<d:href>principal:principals/users/{assistant.FAMILY_NEXTCLOUD_ACCOUNT}</d:href></o:set></o:share>"
+        )
+        calls = [
+            self.ask("MKCOL", book, create, "application/xml"),
+            self.ask("PUT", f"{book}ci.vcf", "\r\n".join(card), "text/vcard"),
+            self.ask("POST", book, share, "application/xml"),
+        ]
+        if [status for status, _ in calls] != [201, 201, 200]:
+            sys.exit(f"families: Nextcloud answered {calls} to {self.uid} sharing a contact")
 
 
 def check_nextcloud_groups():
@@ -270,6 +290,8 @@ def check_yuvomi():
         if calendar["enabled"]
     ]
     check(connected == [assistant.FAMILY_CALENDAR_NAME], f"Its hook connected the Family calendar alone: {connected}")
+    books = address_books(admin)
+    check(len(books) > 0 and not any(books.values()), f"and its contacts, none of Nextcloud's own lists: {books}")
     add_to_family_calendar("CI picnic")
     admin.json(f"{YUVOMI}/calendar/caldav/sync", {})
     titles = [event["title"] for event in ann.json(f"{YUVOMI}/calendar")["data"]]
@@ -277,19 +299,41 @@ def check_yuvomi():
     return admin
 
 
+def address_books(admin):
+    """{the address of one Yuvomi knows: whether it shows its contacts}"""
+    accounts = admin.json(f"{YUVOMI}/contacts/cardav/accounts")["data"]
+    return {
+        book["url"]: bool(book["enabled"])
+        for account in accounts
+        for book in admin.json(f"{YUVOMI}/contacts/cardav/accounts/{account['id']}/addressbooks")["data"]
+    }
+
+
 def check_yuvomi_later(admin):
     """What its hook does at a later run, as every morning: ben has signed in
-    since the first one, and joined LLDAP's administrators. With a language,
-    which CI leaves empty, and so a country's holidays."""
+    since the first one, joined LLDAP's administrators and put a photo there,
+    and ann shared a contact. With a language, which CI leaves empty, and so a
+    country's holidays."""
     Browser("ben").sign_in(f"{YUVOMI}/auth/oidc/start")
     ids = {group["displayName"]: group["id"] for group in lldap(lldap_bootstrap.READ_GROUPS)["groups"]}
     lldap(lldap_bootstrap.ADD_MEMBER, user="ben", group=ids[pilib.ADMIN_GROUP])
+    draw = "ob_start(); imagejpeg(imagecreatetruecolor(1, 1)); echo base64_encode(ob_get_clean());"
+    photo = docker("exec", "pi-nextcloud", "php", "-r", draw).stdout
+    lldap("mutation($user: UpdateUserInput!) { updateUser(user: $user) { ok } }", user={"id": "ben", "avatar": photo})
+    NextcloudAccount("ann").share_a_contact("CI plumber")
     setting = pilib.get_env_value
     yuvomi.pilib.get_env_value = lambda key: "en-US" if key == "DEFAULT_LANGUAGE" else setting(key)
     status, messages = exit_and_stderr(yuvomi.main)
-    roles = {account["username"]: account["role"] for account in admin.json(f"{YUVOMI}/auth/users")["data"]}
-    seen = (status, roles["ben"], roles["ann"])
+    accounts = {account["username"]: account for account in admin.json(f"{YUVOMI}/auth/users")["data"]}
+    seen = (status, accounts["ben"]["role"], accounts["ann"]["role"])
     check(seen == (0, "admin", "member"), f"Yuvomi's hook makes ben an administrator, not ann: {seen} {messages}")
+    seen = [name for name, account in accounts.items() if account["avatar_data"]]
+    check(seen == ["ben"], f"and gives ben the photo they have in LLDAP: {seen}")
+    [account] = admin.json(f"{YUVOMI}/contacts/cardav/accounts")["data"]
+    admin.json(f"{YUVOMI}/contacts/cardav/accounts/{account['id']}/sync", {})
+    names = [contact["name"] for contact in admin.json(f"{YUVOMI}/contacts")["data"]]
+    seen = (sum(address_books(admin).values()), "CI plumber" in names)
+    check(seen == (1, True), f"and shows the contact ann shared, from that address book alone: {seen} {names}")
     shown = admin.json(f"{YUVOMI}/preferences")["data"]
     seen = (shown["holiday_country"], shown["holiday_show_public"])
     check(seen == ("US", True), f"and shows the public holidays of the stack's language: {seen}")
