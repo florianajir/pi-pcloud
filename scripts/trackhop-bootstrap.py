@@ -9,8 +9,8 @@ the container with its options on stdin: the command takes a value only as an
 argument, which Docker repeats in its exec events and the host lists in its
 process table. Trackhop has no command or API that lists people, so they are
 read from their data folders, the layout its Docker guide documents
-(/data/users/<name>). Someone added later is configured at the next start, or by
-re-running `make enable` on trackhop.
+(/data/users/<name>). `make people` and
+pi-pcloud-people.timer, every morning, also run this, for someone added since.
 """
 
 import json

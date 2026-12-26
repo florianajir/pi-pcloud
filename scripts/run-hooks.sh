@@ -41,8 +41,10 @@
 #   @change    after any service is enabled or disabled: its widget key, its
 #              monitor
 #   @tailnet   once headscale-nodes.sh has enrolled the Pi again, as a new node
-#   @people    after a change to LLDAP's accounts or groups (make people): the
-#              hook reads them, or the assistant's people, taken from them
+#   @people    after a change to LLDAP's accounts or groups (make people), and
+#              every morning: the hook reads them or the assistant's people, sets
+#              something up for each account of its service, which exists from a
+#              first sign-in, or hands on a key one of these hooks minted
 #   @<target>  once rotate-secret.sh has rotated that target: the hook copies
 #              the credential where a consumer reads it
 #
@@ -160,7 +162,7 @@ POST_START_HOOKS='
 headscale-init.sh
 @people:headscale-policy-bootstrap.py
 @tailnet:tailscale-post-start.sh
-beszel,beszel-agent,@ntfy,@s3-keys:beszel-agent-bootstrap.py
+beszel,beszel-agent,@people,@ntfy,@s3-keys:beszel-agent-bootstrap.py
 dockhand,@ntfy:dockhand-oidc-bootstrap.py
 nextcloud:nextcloud-oidc-bootstrap.sh
 nextcloud,@people:nextcloud-groups-bootstrap.py
@@ -176,8 +178,8 @@ kavita:kavita-library-bootstrap.sh
 shelfmark:shelfmark-settings-bootstrap.sh
 audiobookshelf:audiobookshelf-bootstrap.sh
 navidrome:navidrome-bootstrap.py
-trackhop:trackhop-bootstrap.py
-digarr:digarr-bootstrap.py
+trackhop,@people:trackhop-bootstrap.py
+digarr,@people:digarr-bootstrap.py
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
 openclaw,@people:openclaw-bootstrap.py
@@ -189,7 +191,7 @@ changedetection,@ntfy:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n,n8n-runners:n8n-bootstrap.py
 @change,@tailnet,@backrest-auth,@qbittorrent:homepage-widgets-bootstrap.sh
-grafana,@change,@tailnet:grafana-bootstrap.sh
+grafana,@change,@tailnet,@people:grafana-bootstrap.sh
 '
 
 # --- Running them ---

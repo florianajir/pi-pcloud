@@ -241,7 +241,7 @@ pg-upgrade: ## to=<image> | Migrate Postgres to a new major (dump/restore, old d
 	fi
 	@sh scripts/pg-major-upgrade.sh --to "$(to)" --apply
 
-people: ## Apply LLDAP's groups now, after adding, moving or removing someone (VPN, Nextcloud's families, assistant)
+people: ## Apply LLDAP's groups and set up new accounts now, not the next morning
 	@$(SUDO) sh scripts/lldap-people.sh
 
 headscale-register: ## <key> | Register a headscale node

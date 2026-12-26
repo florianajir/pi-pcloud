@@ -37,7 +37,7 @@ It is a symlink to `scripts/pi-pcloud` in the checkout, so `make update` updates
 | `make enable <service>` | Add it to `COMPOSE_PROFILES`, start it with its dependencies and run their hooks, then show what it costs ([details](CONFIGURATION.md#managing-the-selection)) |
 | `make disable <service>` | Remove it from `COMPOSE_PROFILES`, stop it with whatever only it started (gluetun with qbittorrent), and show what that frees |
 | `make config` | Interactive checklist of the optional services |
-| `make people` | Apply LLDAP's groups at once, after adding, moving or removing someone: the VPN, Nextcloud's families, the assistant ([People](PEOPLE.md)) |
+| `make people` | Apply LLDAP's groups at once, after adding, moving or removing someone: the VPN, Nextcloud's families, the assistant. Also gives the accounts created since the last run what the hooks set up for each. A timer runs it every morning ([People](PEOPLE.md)) |
 | `make check-env` | Validate the required `.env` variables |
 | `make recovery-kit` | Print the five values that open the off-site backup, as two sheets to store apart ([Backups](BACKUP.md#the-recovery-kit)) |
 | `make api-keys` | Print the gateway base URLs and the keys that open them, for a client on another machine ([AI](AI.md#the-key-that-is-not-password)) |

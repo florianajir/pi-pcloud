@@ -11,10 +11,11 @@ that changes how keys are stored fails here rather than in the plugin.
 Only while the assistant runs: the people are those openclaw-bootstrap.py
 caches from LLDAP, and each key goes to the directory compose mounts into the
 gateway. An Immich account exists only after its owner's first sign-in, so
-openclaw-immich.timer also runs this every morning. Between openclaw-bootstrap.py,
-which caches the people, and openclaw-morning-photos-bootstrap.py, which gives
-whoever has a key their morning job, in scripts/run-hooks.sh. Idempotent: a
-person with a key is skipped.
+pi-pcloud-people.timer also runs this every morning. Between
+openclaw-bootstrap.py, which caches the people, and
+openclaw-morning-photos-bootstrap.py, which gives whoever has a key their
+morning job, in scripts/run-hooks.sh. Idempotent: a person with a key is
+skipped.
 """
 
 import hashlib

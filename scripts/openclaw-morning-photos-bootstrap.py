@@ -14,7 +14,7 @@ coming back. Both go once the assistant no longer answers them.
 
 After openclaw-bootstrap.py, which caches the people, and
 immich-server-bootstrap.py, which mints the keys, in scripts/run-hooks.sh; and
-every morning from openclaw-immich.timer, for whoever signed in to Immich or
+every morning from pi-pcloud-people.timer, for whoever signed in to Immich or
 wrote to the assistant since the last run. Idempotent.
 """
 

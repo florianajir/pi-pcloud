@@ -24,10 +24,10 @@ next run.
 manage.py takes about ten seconds on a Pi, so each stored token is tried first,
 and Django starts only for those that are missing or refused.
 
-An account exists only after its owner's first sign-in, so openclaw-paperless.timer also
-runs this every morning. After openclaw-bootstrap.py, which caches the people,
-in scripts/run-hooks.sh. Idempotent: a file already holding the token is left
-alone.
+An account exists only after its owner's first sign-in, so
+pi-pcloud-people.timer also runs this every morning. After
+openclaw-bootstrap.py, which caches the people, in scripts/run-hooks.sh.
+Idempotent: a file already holding the token is left alone.
 """
 
 import json
