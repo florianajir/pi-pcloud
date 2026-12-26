@@ -187,7 +187,7 @@ openclaw,@people:openclaw-bootstrap.py
 immich-server,@people:immich-server-bootstrap.py
 openclaw,@people:openclaw-morning-photos-bootstrap.py
 paperless,@people:paperless-bootstrap.py
-yuvomi:yuvomi-bootstrap.py
+yuvomi,@people:yuvomi-bootstrap.py
 changedetection,@ntfy:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n,n8n-runners:n8n-bootstrap.py

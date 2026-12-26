@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""What scripts/yuvomi-bootstrap.py asks of Yuvomi and writes to it. A stand-in
-answers the requests as Yuvomi does; tests/first-accounts.py checks on CI's
-stack that the account it makes is then linked to Authelia."""
+"""What scripts/yuvomi-bootstrap.py asks of Yuvomi and writes to it, from a new
+install to its later runs. A stand-in answers the requests as Yuvomi does;
+tests/families.py checks the accounts and the links on CI's stack."""
 
+import itertools
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -20,99 +22,151 @@ SETTINGS = {
     "HOST_NAME": "example.com",
 }
 CALENDARS = "https://nextcloud.example.com/remote.php/dav/calendars/family-assistant/"
-TOKENS = tempfile.TemporaryDirectory()
-TOKEN_FILE = Path(TOKENS.name) / "family"
-# Written even when nothing else runs.
-ALWAYS = ["/auth/api-tokens", "/preferences"]
 EVERYTHING = (bootstrap.NEXTCLOUD, bootstrap.immich.CONTAINER, bootstrap.paperless.CONTAINER)
+# LLDAP's own account, as lldap-bootstrap.py leaves it, and a person's.
+ADMIN, BEN = {"id": "admin", "email": "alice@example.com"}, {"id": "ben", "email": "ben@example.com"}
+REFUSED = bootstrap.CurlError([], 22, "400")
 
 
 class Yuvomi:
-    """Its first account, and what the hook asked of it."""
+    """Its accounts and settings, on an install of its own."""
 
-    def __init__(
-        self,
-        languages=("en", "fr"),
-        keeps_email=True,
-        calendars=("personal_shared_by_alice/", "family/"),
-        refused=(),
-        refusal=None,
-    ):
-        self.account = None
-        self.refused = refused
-        self.refusal = refusal or bootstrap.CurlError([], 22, "400")
-        # {address: whether it is shown}, as Yuvomi lists those of a new account.
-        self.found = {CALENDARS + calendar: False for calendar in calendars}
-        self.connected = None
-        # {route: what the hook sent there}
-        self.settings = {}
-        self.member = None
+    def __init__(self, languages=("en", "fr"), keeps_email=True, calendars=("personal_shared_by_alice/", "family/")):
+        folder = tempfile.TemporaryDirectory()
+        self.folder, self.data = folder, Path(folder.name)
+        for name in ("yuvomi", "assistant"):
+            (self.data / name).mkdir()
+        self.token_file = self.data / "yuvomi" / "secrets" / "admin-token"
+        self.languages, self.keeps_email, self.calendars = languages, keeps_email, calendars
+        # {route: the error it answers}
+        self.refused = {}
+        self.password = None
+        self.accounts = []
+        self.tokens = {}
         self.linked = False
-        self.languages = languages
-        self.keeps_email = keeps_email
         self.open_sessions = 0
-        self.argv = []
-        self.bodies = []
+        self.caldav, self.dms = [], []
+        self.screensaver = {"enabled": False}
+        self.preferences = {"holiday_country": None, "holiday_show_public": False}
+        self.argv, self.writes = [], []
+
+    def add_account(self, username, email=None, role="member", deactivated_at=None, sso_only=True):
+        account = {"id": len(self.accounts) + 1, "username": username, "display_name": username}
+        account |= {"email": email, "role": role, "deactivated_at": deactivated_at, "sso_only": sso_only}
+        self.accounts.append(account)
+        return account
+
+    def roles(self):
+        return {account["username"]: account["role"] for account in self.accounts}
 
     def curl(self, *args, body=None):
-        self.argv.extend(args)
-        route = next(arg for arg in args if arg.startswith("http")).removeprefix(bootstrap.API)
-        if route == f"{bootstrap.immich.IMMICH}/albums":
-            return json.dumps({"id": "album-1"} if "x-api-key: immich-key" in args else {})
+        headers = [value for flag, value in itertools.pairwise(args) if flag == "-H"]
+        self.argv.extend(arg for arg in args if arg not in headers)
+        url = next(arg for arg in args if arg.startswith("http"))
+        if url == f"{bootstrap.immich.IMMICH}/albums":
+            return {"id": "album-1"} if "x-api-key: immich-key" in headers else {}
+        method = args[args.index("-X") + 1] if "-X" in args else "GET" if body is None else "POST"
+        route = url.removeprefix(bootstrap.API)
+        if method != "GET":
+            self.writes.append((method, route, body))
+        if route in self.refused and method != "GET":
+            raise self.refused[route]
+        return self.answer(method, route, body and json.loads(body), headers)
+
+    def answer(self, method, route, sent, headers):
         if route == "/version":
-            return json.dumps({"setup_required": self.account is None})
+            return {"setup_required": not self.accounts}
         if route == "/auth/oidc/config":
-            return json.dumps({"password_login_enabled": not self.linked})
-        self.bodies.append(body)
-        sent = json.loads(body)
+            return {"password_login_enabled": not self.linked}
         if route == "/auth/setup":
             if sent.get("language", "en") not in self.languages:
-                raise bootstrap.CurlError([], 22, "400")
-            self.account = sent
-            return "{}"
+                raise REFUSED
+            self.password = sent["password"]
+            self.add_account(sent["username"], role="admin", sso_only=False)
+            self.setup = {key: value for key, value in sent.items() if key != "password"}
+            return {}
         if route == "/auth/login":
-            if any(sent[key] != self.account[key] for key in ("username", "password")):
-                raise bootstrap.CurlError([], 22, "401")
+            if (sent["username"], sent["password"]) != (self.accounts[0]["username"], self.password):
+                raise REFUSED
             self.open_sessions += 1
-            cookies = "set-cookie: yuvomi.sid=s%3A1; Path=/; HttpOnly\r\nset-cookie: csrf-token=t1; Path=/\r\n"
-            return f"HTTP/1.1 200 OK\r\n{cookies}\r\n{{}}"
-        if "Cookie: yuvomi.sid=s%3A1; csrf-token=t1" not in args or "X-CSRF-Token: t1" not in args:
+            return (
+                "HTTP/1.1 200 OK\r\nset-cookie: yuvomi.sid=s%3A1; Path=/\r\nset-cookie: csrf-token=t1; Path=/\r\n\r\n{}"
+            )
+        in_session = "Cookie: yuvomi.sid=s%3A1; csrf-token=t1" in headers and "X-CSRF-Token: t1" in headers
+        token = next((name for name in self.tokens if f"Authorization: Bearer {name}" in headers), None)
+        if not in_session and (token is None or "scopes" in self.tokens[token]):
             raise bootstrap.CurlError([], 22, "401")
         if route == "/auth/logout":
             self.open_sessions -= 1
-            return "{}"
-        if route == "/calendar/caldav/accounts":
-            if not self.found:
-                raise bootstrap.CurlError([], 22, "400")
-            self.connected = sent
-            calendars = [{"url": url, "enabled": shown} for url, shown in self.found.items()]
-            return json.dumps({"data": {"accountId": 7, "calendars": calendars}})
-        if route == "/calendar/caldav/accounts/7/calendars":
-            self.found[sent["calendarUrl"]] = sent["enabled"]
-            return "{}"
-        if route in self.refused:
-            raise self.refusal
-        if route == "/auth/users":
-            self.member = sent
-            return json.dumps({"user": {"id": 2}})
+            return {}
+        if route == "/auth/me/profile":
+            if self.keeps_email:
+                self.accounts[0]["email"] = sent["email"]
+            return {"user": self.accounts[0]}
         if route == "/auth/api-tokens":
-            self.settings[route] = sent
-            return json.dumps({"data": {"id": 1}, "token": "yuvomi-token"})
-        if route in ("/screensaver/config", "/documents/dms/accounts", "/preferences"):
-            self.settings[route] = sent
-            return "{}"
-        if self.keeps_email:
-            self.account.update(sent)
-        return json.dumps({"user": {"email": self.account.get("email")}})
+            if method == "GET":
+                return {"data": [*self.tokens.values()]}
+            if not in_session:
+                raise bootstrap.CurlError([], 22, "403")
+            name = f"token-{len(self.tokens) + 1}"
+            self.tokens[name] = sent
+            return {"token": name}
+        if route == "/auth/users":
+            if method == "GET":
+                return {"data": self.accounts}
+            return {"user": self.add_account(sent["username"], sso_only=False) | {"password": len(sent["password"])}}
+        if account := re.fullmatch(r"/auth/users/(\d+)", route):
+            if sent != {"system_admin": True}:
+                raise REFUSED
+            self.accounts[int(account[1]) - 1]["role"] = "admin"
+            return {}
+        return self.settings(method, route, sent)
 
+    def settings(self, method, route, sent):
+        if route == "/calendar/caldav/accounts":
+            if method == "GET":
+                return {"data": self.caldav}
+            found = [{"url": CALENDARS + name, "enabled": False} for name in self.calendars]
+            self.caldav.append(sent | {"id": 7, "calendars": found})
+            return {"data": {"accountId": 7, "calendars": found}}
+        if route == "/calendar/caldav/accounts/7":
+            self.caldav = [account for account in self.caldav if account["id"] != 7]
+            return {}
+        if route == "/calendar/caldav/accounts/7/calendars":
+            [account] = [account for account in self.caldav if account["id"] == 7]
+            if method == "GET":
+                return {"data": account["calendars"]}
+            for calendar in account["calendars"]:
+                if calendar["url"] == sent["calendarUrl"]:
+                    calendar["enabled"] = sent["enabled"]
+            return {}
+        if route == "/screensaver/config":
+            if method == "PUT":
+                self.screensaver = sent | {"enabled": True}
+            return {"data": self.screensaver}
+        if route == "/documents/dms/accounts":
+            if method == "POST":
+                self.dms.append(sent)
+            return {"data": self.dms}
+        if route == "/preferences":
+            if method == "PUT":
+                self.preferences |= sent
+            return {"data": self.preferences}
+        raise AssertionError(f"{method} {route}")
 
-def mint_immich_key(_who, email, _name, _permissions, use):
-    """As immich_server_lib.py's, for an account that has signed in."""
-    try:
-        use("immich-key")
-    except bootstrap.CurlError:
-        return False
-    return email == SETTINGS["EMAIL"]
+    def ask(self, _base, token, method, path):
+        try:
+            return 200, self.curl("-X", method, "-H", f"Authorization: Bearer {token}", f"{bootstrap.API}{path}")
+        except bootstrap.CurlError as exc:
+            return int(exc.stderr), {}
+
+    def shown_calendars(self):
+        return [calendar["url"] for account in self.caldav for calendar in account["calendars"] if calendar["enabled"]]
+
+    def links(self):
+        """What is connected, in the order the hook does it."""
+        found = (self.shown_calendars(), self.screensaver["enabled"], self.dms, self.preferences["holiday_country"])
+        return [name for name, link in zip(bootstrap.LINKS, found, strict=True) if link]
 
 
 def run(
@@ -122,157 +176,242 @@ def run(
     routed=True,
     assistant=True,
     app_password="app-password",
-    signed_in=True,
-    token_dir=TOKEN_FILE.parent,
+    # Who has signed in to Immich and Paperless.
+    signed_in=(),
+    administrators=(ADMIN,),
+    token_dir=True,
     **settings,
 ):
-    yuvomi.argv, yuvomi.bodies = [], []
+    yuvomi.argv, yuvomi.writes = [], []
+    groups = [{"displayName": "household", "users": [ADMIN, {"id": "zoe", "email": "zoe@example.com"}]}]
+    groups += [{"displayName": "admin", "users": list(administrators)}]
+
+    def mint_key(_who, email, _name, _permissions, use):
+        """As immich_server_lib.py's."""
+        if email not in signed_in:
+            return None
+        try:
+            use("immich-key")
+        except bootstrap.CurlError:
+            return False
+        yuvomi.immich_owner = email
+        return True
+
     bootstrap.pilib.container_is_running = lambda name: name in running
     bootstrap.wait_for_health = lambda name, _retries=0: name in (bootstrap.CONTAINER, *healthy)
-    bootstrap.immich.mint_key = mint_immich_key if signed_in else lambda *_args: None
-    bootstrap.paperless.account_token = lambda _email, _purpose: "paperless-token" if signed_in else ""
+    bootstrap.immich.mint_key = mint_key
+    bootstrap.paperless.account_token = lambda email, _purpose: f"paperless-{email}" if email in signed_in else ""
     bootstrap.wait_until = lambda _what, ready, *_limits: ready()
     bootstrap.docker = lambda *args: subprocess.CompletedProcess(args, 0 if routed else 1, "", "")
     bootstrap.occ = lambda *args: subprocess.CompletedProcess(args, 0 if assistant else 1, "", "")
     bootstrap.mint_app_password = lambda _account, _name: app_password
     bootstrap.service_enabled = lambda _name: assistant
-    bootstrap.assistant_secret_dir = lambda _plugin: token_dir
+    bootstrap.assistant_secret_dir = lambda _plugin: yuvomi.data / "assistant" if token_dir else None
     bootstrap.hand_to_gateway = lambda _path, _what: True
-    bootstrap.docker_curl = yuvomi.curl
-    bootstrap.docker_curl_json = lambda *args, **options: json.loads(yuvomi.curl(*args, **options))
-    bootstrap.pilib.get_env_value = lambda name: (SETTINGS | settings).get(name, "")
+    bootstrap.lldap_sign_in = lambda: "lldap-token"
+    bootstrap.lldap_graphql = lambda _token, _query: {"groups": groups}
+    bootstrap.docker_curl = bootstrap.docker_curl_json = yuvomi.curl
+    bootstrap.bearer_api = yuvomi.ask
+    values = SETTINGS | {"DATA_LOCATION": str(yuvomi.data)} | settings
+    bootstrap.pilib.get_env_value = lambda name: values.get(name, "")
     return exit_and_stderr(bootstrap.main)
 
 
-def main():
+def check_new_install():
     yuvomi = Yuvomi()
     status, log = run(yuvomi)
-    password = yuvomi.account.pop("password")
-    wanted = {
-        "username": "alice",
-        "display_name": "alice",
-        "timezone": "Europe/Paris",
-        "language": "fr",
-        "email": "alice@example.com",
-    }
-    check(status == 0 and yuvomi.account == wanted, f"a first start creates the administrator: {yuvomi.account}")
+    wanted = {"username": "admin", "display_name": "admin", "timezone": "Europe/Paris", "language": "fr"}
+    check((status, yuvomi.setup) == (0, wanted), f"a first start creates the administrator: {yuvomi.setup} {log}")
+    check(yuvomi.accounts[0]["email"] == "alice@example.com", "  with EMAIL's address, which its first sign-in has")
     check(yuvomi.open_sessions == 0, f"  leaving no session open: {yuvomi.open_sessions}")
-    check(not any("admin-password" in body for body in yuvomi.bodies), "  without giving Yuvomi PASSWORD")
-    shown = [*yuvomi.argv, log]
-    check(len(password) > 30 and not any(password in text for text in shown), "  nor showing the one it generates")
-    check("yet to sign in" in log, f"  and says who has to sign in: {log}")
-    wanted = {
-        "name": "Nextcloud",
-        "caldavUrl": "https://nextcloud.example.com/remote.php/dav",
-        "username": "family-assistant",
-        "password": "app-password",
-    }
-    check(yuvomi.connected == wanted, f"it connects Nextcloud with the assistant's account: {yuvomi.connected}")
-    shown = [url for url, shown in yuvomi.found.items() if shown]
-    check(shown == [f"{CALENDARS}family/"], f"  and shows the Family calendar alone: {shown}")
-    wanted = {
-        "/screensaver/config": {
-            "url": "https://immich.example.com",
-            "apiKey": "immich-key",
-            "albumId": "album-1",
-        },
-        "/documents/dms/accounts": {
-            "provider": "paperless",
-            "name": "Paperless",
-            "base_url": "https://docs.example.com",
-            "api_token": "paperless-token",
-        },
-        "/auth/api-tokens": {
-            "name": "Family assistant",
-            "scopes": ["meals:write", "shopping:write", "tasks:write"],
-            "subject_user_id": 2,
-        },
-        "/preferences": {"holiday_country": "FR", "holiday_show_public": True},
-    }
-    check(yuvomi.settings == wanted, f"  Immich, Paperless and the country's holidays too: {yuvomi.settings}")
-    mode = oct(TOKEN_FILE.stat().st_mode & 0o777)
-    handed = (TOKEN_FILE.read_text(encoding="utf-8"), mode)
-    check(handed == ("yuvomi-token", "0o600"), f"  and hands the assistant its token: {handed}")
-    password = yuvomi.member.pop("password")
-    check(yuvomi.member == {"username": "assistant", "display_name": "Assistant"}, f"  of a member: {yuvomi.member}")
-    check(len(password) > 30 and password not in log, "  whose password nobody has either")
-    for secret in ("app-password", "immich-key", "paperless-token", "yuvomi-token"):
-        # Headers go to curl on its standard input.
-        argv = [arg for arg in yuvomi.argv if not arg.startswith("x-api-key: ")]
-        check(secret not in log and secret not in argv, f"  its {secret} never shown")
+    check("until one of its administrators has signed in" in log, f"  and says that someone has to sign in: {log}")
+    sent = json.dumps(yuvomi.writes)
+    check(len(yuvomi.password) > 30 and "admin-password" not in sent, "  with a password of its own, not PASSWORD")
 
-    status, log = run(yuvomi)
-    check(status == 0 and yuvomi.bodies == [], f"the next start writes nothing: {status} {yuvomi.bodies}")
-    check("yet to sign in" in log, f"  and says it again: {log}")
+    kept = (yuvomi.token_file.read_text(encoding="utf-8"), yuvomi.tokens["token-1"])
+    check(kept == ("token-1", {"name": "Pi Pcloud"}), f"it keeps a token with every right for its later runs: {kept}")
+    modes = [oct(path.stat().st_mode & 0o777) for path in (yuvomi.token_file.parent, yuvomi.token_file)]
+    check(modes == ["0o700", "0o600"], f"  in a file nobody else reads: {modes}")
+
+    token_file = yuvomi.data / "assistant" / "family"
+    handed = (token_file.read_text(encoding="utf-8"), oct(token_file.stat().st_mode & 0o777))
+    check(handed == ("token-2", "0o600"), f"it hands the assistant a token: {handed}")
+    wanted = {"name": "Family assistant", "subject_user_id": 2}
+    wanted["scopes"] = ["meals:write", "shopping:write", "tasks:write"]
+    check(yuvomi.tokens["token-2"] == wanted, f"  for what its tools do: {yuvomi.tokens['token-2']}")
+    check(yuvomi.roles() == {"admin": "admin", "assistant": "member"}, f"  of a member: {yuvomi.roles()}")
+
+    [account] = yuvomi.caldav
+    seen = (account["caldavUrl"], account["username"], account["password"])
+    wanted = ("https://nextcloud.example.com/remote.php/dav", "family-assistant", "app-password")
+    check(seen == wanted, f"it connects Nextcloud with the assistant's account: {seen}")
+    check(yuvomi.shown_calendars() == [f"{CALENDARS}family/"], f"  and shows the Family calendar alone: {account}")
+    wanted = {"holiday_country": "FR", "holiday_show_public": True}
+    check(yuvomi.preferences == wanted, f"  and the country's holidays: {yuvomi.preferences}")
+    check(yuvomi.links() == ["calendar", "holidays"], f"  the others once someone has an account: {yuvomi.links()}")
+    for secret in (yuvomi.password, "app-password", "token-1", "token-2"):
+        check(secret not in log and secret not in yuvomi.argv, "  no secret shown")
+    return yuvomi
+
+
+def check_later_runs(yuvomi):
+    """The same install, once people have signed in to it."""
     yuvomi.linked = True
     status, log = run(yuvomi)
-    check((status, yuvomi.bodies, log) == (0, [], ""), f"  until Authelia signs them in: {status} {log}")
+    check((status, yuvomi.writes, log) == (0, [], ""), f"the next run has nothing to do: {yuvomi.writes} {log}")
 
+    yuvomi.add_account("ben", "Ben@example.com")
+    yuvomi.add_account("zoe", "zoe@example.com")
+    # Someone else, who gave their account an administrator's address.
+    yuvomi.add_account("eve", "ben@example.com")
+    yuvomi.add_account("dan", "dan@example.com", deactivated_at="2026-01-01")
+    yuvomi.add_account("fay")
+    # A guest of a shared expense, whom any member may invite under these.
+    yuvomi.add_account("ida", "ida@example.com", sso_only=False)
+    yuvomi.add_account("gus", "someone@example.com")
+    administrators = [ADMIN, BEN, {"id": "dan", "email": "dan@example.com"}, {"id": "fay", "email": ""}]
+    administrators += [{"id": name, "email": f"{name}@example.com"} for name in ("gus", "ida")]
+    everyone = [person["email"] for person in administrators]
+    status, log = run(yuvomi, administrators=administrators, signed_in=everyone)
+    promoted = [name for name, role in yuvomi.roles().items() if role == "admin"]
+    check((status, promoted) == (0, ["admin", "ben"]), f"LLDAP's administrators become Yuvomi's: {promoted} {log}")
+    doubtful = [name for name in yuvomi.roles() if f"{name} has the username or the address" in log]
+    check(doubtful == ["eve", "gus"], f"  and it names who may be one, under another name or address: {doubtful}")
+    [account] = yuvomi.dms
+    wanted = {"provider": "paperless", "name": "Paperless", "base_url": "https://docs.example.com"}
+    wanted["api_token"] = "paperless-ben@example.com"
+    check(account == wanted, f"Paperless is connected with the account of one of them, not `admin`'s: {account}")
+    wanted = {"url": "https://immich.example.com", "apiKey": "immich-key", "albumId": "album-1", "enabled": True}
+    seen = (yuvomi.screensaver, yuvomi.immich_owner)
+    check(seen == (wanted, "ben@example.com"), f"  and so is an album of Immich: {seen}")
+    for secret in (account["api_token"], "immich-key"):
+        check(secret not in log and secret not in yuvomi.argv, "  no secret shown")
+
+    yuvomi.dms.clear()
+    status, _ = run(yuvomi, administrators=administrators, signed_in=everyone)
+    done = (status, yuvomi.writes, yuvomi.dms)
+    check(done == (0, [], []), f"a link someone removed does not come back: {done}")
+
+    yuvomi.token_file.write_text("revoked\n", encoding="utf-8")
+    status, log = run(yuvomi)
+    check(status == 1 and "TROUBLESHOOTING.md" in log, f"a token Yuvomi refuses fails the hook: {status} {log}")
+    yuvomi.token_file.unlink()
+    status, log = run(yuvomi)
+    done = (status, yuvomi.writes, "TROUBLESHOOTING.md" in log)
+    check(done == (0, [], True), f"without one, it says how to give it one: {done} {log}")
+    yuvomi.token_file.write_text("token-1\n", encoding="utf-8")
+    status, log = run(yuvomi)
+    check((status, log) == (0, ""), f"  and takes the one it is given: {status} {log}")
+
+
+def check_new_install_variants():
     yuvomi = Yuvomi(languages=("en",))
     status, _ = run(yuvomi)
-    check(status == 0 and "language" not in yuvomi.account, f"a language Yuvomi lacks is left out: {status}")
-
-    yuvomi = Yuvomi()
-    status, _ = run(yuvomi, ADMIN_USER="al ice")
-    check(status == 0 and yuvomi.account["username"] == "admin", "an ADMIN_USER Yuvomi refuses becomes `admin`")
-
+    check(status == 0 and "language" not in yuvomi.setup, f"a language Yuvomi lacks is left out: {status}")
     status, log = run(Yuvomi(keeps_email=False))
     check(status == 1 and "address" in log, f"an address Yuvomi does not keep fails the hook: {status} {log}")
 
-    for without, options in (("Nextcloud", {"running": EVERYTHING[1:]}), ("the assistant", {"assistant": False})):
+    yuvomi = Yuvomi()
+    status, log = run(yuvomi, signed_in=[ADMIN["email"]])
+    check((status, yuvomi.links()) == (0, [*bootstrap.LINKS]), f"alone, `admin` lends its accounts: {yuvomi.links()}")
+    for name, options, left in (
+        ("without Nextcloud", {"running": EVERYTHING[1:]}, ["immich", "paperless", "holidays"]),
+        ("without the assistant", {"assistant": False}, ["immich", "paperless", "holidays"]),
+        ("with nothing else", {"running": ()}, ["holidays"]),
+    ):
         yuvomi = Yuvomi()
-        status, log = run(yuvomi, **options)
-        done = (status, yuvomi.connected, yuvomi.open_sessions, "by hand" in log)
-        check(done == (0, None, 0, True), f"without {without}, no calendar is connected: {done} {log}")
-    check(yuvomi.member is None, f"  nor is there an account for the assistant: {yuvomi.member}")
-
-    yuvomi = Yuvomi()
-    status, log = run(yuvomi, running=EVERYTHING[:1])
-    check((status, [*yuvomi.settings]) == (0, ALWAYS), f"what does not run is left out: {status} {log}")
-    yuvomi = Yuvomi()
-    status, log = run(yuvomi, signed_in=False)
-    done = (status, [*yuvomi.settings], log.count("has yet to sign in to"))
-    check(done == (0, ALWAYS, 2), f"so is what EMAIL's account has never opened: {done} {log}")
+        status, log = run(yuvomi, signed_in=[ADMIN["email"]], **options)
+        check((status, yuvomi.links()) == (0, left), f"{name}, it connects the rest: {yuvomi.links()} {log}")
+        run(yuvomi, signed_in=[ADMIN["email"]])
+        check(yuvomi.links() == [*bootstrap.LINKS], f"  and that too once it runs: {yuvomi.links()}")
     for language in ("fr", "zh-Hant", ""):
         yuvomi = Yuvomi()
         status, _ = run(yuvomi, DEFAULT_LANGUAGE=language)
-        done = (status, "/preferences" in yuvomi.settings)
-        check(done == (0, False), f"'{language}' names no country to show the holidays of: {done}")
+        done = (status, yuvomi.links())
+        check(done == (0, ["calendar"]), f"'{language}' names no country to show the holidays of: {done}")
 
-    for name, yuvomi, options in (
-        ("a Nextcloud that is not healthy", Yuvomi(), {"healthy": EVERYTHING[1:]}),
-        ("a Nextcloud that Yuvomi cannot reach", Yuvomi(), {"routed": False}),
-        ("an app password Nextcloud refuses", Yuvomi(), {"app_password": ""}),
-        ("an account Yuvomi refuses", Yuvomi(calendars=()), {}),
-        ("a Family calendar it does not find", Yuvomi(calendars=("personal/",)), {}),
-    ):
-        status, log = run(yuvomi, **options)
-        check(status == 1 and "by hand" in log, f"{name} fails the hook, which says what to do: {status} {log}")
-        left = (yuvomi.open_sessions, any(yuvomi.found.values()))
-        check(left == (0, False), f"  and leaves no session open, nor calendar shown: {left}")
+    yuvomi = Yuvomi()
+    run(yuvomi, running=(), DEFAULT_LANGUAGE="")
+    by_hand = {"id": 1, "username": "zoe@example.com", "calendars": []}
+    yuvomi.caldav, yuvomi.dms = [by_hand], [{"name": "Mine"}]
+    yuvomi.screensaver, yuvomi.preferences = {"enabled": True}, {"holiday_country": "BE"}
+    status, _ = run(yuvomi, signed_in=[ADMIN["email"]])
+    written = {route for _, route, _ in yuvomi.writes}
+    check(
+        written == {"/calendar/caldav/accounts", "/calendar/caldav/accounts/7/calendars"},
+        f"a link made by hand is left alone: {written}",
+    )
+    check(
+        yuvomi.caldav[0] == by_hand and yuvomi.shown_calendars(),
+        "  and someone's calendar does not stand for the family's",
+    )
 
-    for name, yuvomi, options in (
-        ("an Immich that is not healthy", Yuvomi(), {"healthy": EVERYTHING[::2]}),
-        ("a Paperless that is not healthy", Yuvomi(), {"healthy": EVERYTHING[:2]}),
-        ("a screensaver Yuvomi refuses", Yuvomi(refused=("/screensaver/config",)), {}),
-        ("a Paperless Yuvomi refuses", Yuvomi(refused=("/documents/dms/accounts",)), {}),
-        ("a country Yuvomi refuses", Yuvomi(refused=("/preferences",)), {}),
-        ("a member Yuvomi refuses", Yuvomi(refused=("/auth/users",)), {}),
-        ("a token Yuvomi refuses", Yuvomi(refused=("/auth/api-tokens",)), {}),
-        ("a token directory this user cannot read", Yuvomi(), {"token_dir": None}),
-    ):
-        status, log = run(yuvomi, **options)
-        done = (status, len(yuvomi.settings), yuvomi.open_sessions, any(yuvomi.found.values()))
-        check(done == (1, 3, 0, True), f"{name} fails the hook, not the other links: {done} {log}")
 
+def check_failures():
+    """Each fails the run but not the other links, and the next one makes it."""
     timeout = subprocess.TimeoutExpired(["curl", "paperless-token"], 30)
-    yuvomi = Yuvomi(refused=("/documents/dms/accounts",), refusal=timeout)
-    status, log = run(yuvomi)
-    done = (status, len(yuvomi.settings), yuvomi.open_sessions, "TimeoutExpired" in log, "paperless-token" in log)
-    check(done == (1, 3, 0, True, False), f"nor does an error the hook did not expect, shown by its type: {done}")
+    for name, link, broken, options in (
+        ("a Nextcloud that is not healthy", "calendar", {}, {"healthy": EVERYTHING[1:]}),
+        ("an app password Nextcloud refuses", "calendar", {}, {"app_password": ""}),
+        ("a Nextcloud account Yuvomi refuses", "calendar", {"/calendar/caldav/accounts": REFUSED}, {}),
+        ("a calendar Yuvomi refuses", "calendar", {"/calendar/caldav/accounts/7/calendars": REFUSED}, {}),
+        ("an Immich that is not healthy", "immich", {}, {"healthy": EVERYTHING[::2]}),
+        ("a screensaver Yuvomi refuses", "immich", {"/screensaver/config": REFUSED}, {}),
+        ("a Paperless that is not healthy", "paperless", {}, {"healthy": EVERYTHING[:2]}),
+        ("a Paperless Yuvomi refuses", "paperless", {"/documents/dms/accounts": REFUSED}, {}),
+        ("an error the hook did not expect", "paperless", {"/documents/dms/accounts": timeout}, {}),
+        ("a country Yuvomi refuses", "holidays", {"/preferences": REFUSED}, {}),
+    ):
+        yuvomi = Yuvomi()
+        yuvomi.refused = broken
+        status, log = run(yuvomi, signed_in=[ADMIN["email"]], **options)
+        done = (status, yuvomi.links(), "paperless-token" in log)
+        wanted = (1, [other for other in bootstrap.LINKS if other != link], False)
+        check(done == wanted, f"{name} fails the hook, not the other links: {done} {log}")
+        yuvomi.refused = {}
+        status, log = run(yuvomi, signed_in=[ADMIN["email"]])
+        done = (status, yuvomi.links())
+        check(done == (0, [*bootstrap.LINKS]), f"  and the next run makes it: {done} {log}")
 
-    finish()
+    yuvomi = Yuvomi(calendars=("personal/",))
+    status, log = run(yuvomi)
+    check((status, yuvomi.shown_calendars()) == (1, []), f"a Nextcloud without the Family calendar fails: {log}")
+    yuvomi = Yuvomi()
+    status, log = run(yuvomi, routed=False, signed_in=[ADMIN["email"]])
+    check((status, yuvomi.links()) == (1, ["holidays"]), f"nor is what Yuvomi cannot reach: {yuvomi.links()} {log}")
+
+    yuvomi = Yuvomi()
+    yuvomi.refused = {"/auth/api-tokens": REFUSED}
+    status, log = run(yuvomi)
+    done = (status, yuvomi.open_sessions, "docs/AI.md" in log, "start over" in log)
+    check(
+        done == (1, 0, True, True), f"no token at all fails, for the assistant too, and says what to do: {done} {log}"
+    )
+    yuvomi.refused = {}
+    status, log = run(yuvomi)
+    check(status == 1 and "start over" in log, f"  at each run until an administrator signs in: {status} {log}")
+
+    yuvomi = Yuvomi()
+    run(yuvomi)
+    yuvomi.add_account("ben", "ben@example.com")
+    yuvomi.refused = {"/auth/users/3": REFUSED}
+    status, log = run(yuvomi, administrators=(ADMIN, BEN), signed_in=[BEN["email"]])
+    done = (status, yuvomi.links())
+    check(done == (1, [*bootstrap.LINKS]), f"a promotion Yuvomi refuses does not cost the links: {done} {log}")
+
+    for name, broken, options in (
+        ("a member Yuvomi refuses", {"/auth/users": REFUSED}, {}),
+        ("a token directory this user cannot read", {}, {"token_dir": False}),
+    ):
+        yuvomi = Yuvomi()
+        yuvomi.refused = broken
+        status, log = run(yuvomi, **options)
+        done = (status, yuvomi.open_sessions, yuvomi.links(), "docs/AI.md" in log)
+        check(done == (1, 0, ["calendar", "holidays"], True), f"{name} costs the assistant's token alone: {done} {log}")
 
 
 if __name__ == "__main__":
-    main()
+    check_later_runs(check_new_install())
+    check_new_install_variants()
+    check_failures()
+    finish()

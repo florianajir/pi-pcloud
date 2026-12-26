@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """Post-start for Yuvomi: creates its first administrator, through the endpoint
-its setup page posts to, gives them EMAIL's address, and connects what else the
-stack runs: the Family calendar, an Immich album for the screensaver, Paperless,
-the assistant, and the public holidays of DEFAULT_LANGUAGE's country.
+its setup page posts to, then makes LLDAP's administrators its own and connects
+what else the stack runs: the Family calendar, an Immich album for the
+screensaver, Paperless, the assistant, and the public holidays of
+DEFAULT_LANGUAGE's country.
 
 Until an account exists, that page makes an administrator of whoever opens it
-first. Yuvomi reads no group from Authelia: it links an administrator to the
-first sign-in through Authelia with the same address, then closes password
-sign-in (AUTH_ALLOW_PASSWORD_LOGIN). So nobody needs this account's password,
-and no copy of PASSWORD is left there for a rotation to miss.
+first. The one made here is LLDAP's `admin`: Yuvomi links it to the first
+sign-in through Authelia with its address, EMAIL, then closes password sign-in
+(AUTH_ALLOW_PASSWORD_LOGIN). So nobody needs this account's password, and no
+copy of PASSWORD is left there for a rotation to miss.
 
-All of it is connected in that account's only session. A later run could do it
-with an API token alone, and only one with every right of an administrator can.
-Hence after the hooks of what it connects, in scripts/run-hooks.sh.
+Nobody has signed in to anything when a new install first runs this. Hence the
+token it keeps, with an administrator's rights: each later run, every morning
+too, promotes and connects whoever has signed in since. The assistant alone is
+connected at the first run, since Yuvomi lets no token make another.
 """
 
 import json
 import re
 import secrets
+from pathlib import Path
 
 import immich_server_lib as immich
 import paperless_lib as paperless
@@ -33,19 +36,29 @@ from openclaw_lib import (
     occ,
 )
 from pilib import (
+    ADMIN_GROUP,
+    LLDAP_ADMIN,
     CurlError,
+    bearer_api,
     die,
+    directory_lock,
     docker,
     docker_curl,
     docker_curl_json,
+    fix_ownership,
+    lldap_graphql,
+    lldap_sign_in,
     log,
     log_debug,
     log_error,
     log_warn,
+    read_if_exists,
+    read_json,
     required,
     service_enabled,
     wait_for_health,
     wait_until,
+    write_file_atomic,
 )
 
 CONTAINER = "pi-yuvomi"
@@ -53,14 +66,10 @@ API = "http://pi-yuvomi:3000/api/v1"
 JSON = ("-H", "Content-Type: application/json")
 # Yuvomi sets its session cookie on a secure connection alone.
 OVER_TLS = ("-H", "X-Forwarded-Proto: https")
-# What Yuvomi accepts; the name shows only in its settings.
-USERNAME = re.compile(r"[a-zA-Z0-9._-]{3,64}")
-BY_HAND = "connect a calendar by hand (docs/INSTALLATION.md)"
-IMMICH_BY_HAND = "give Yuvomi an Immich key and an album by hand (docs/INSTALLATION.md)"
-PAPERLESS_BY_HAND = "add Paperless to Yuvomi by hand (docs/INSTALLATION.md)"
+TOKEN_BY_HAND = "give it another (docs/TROUBLESHOOTING.md, Yuvomi)"
 ASSISTANT_BY_HAND = "give the assistant a token of Yuvomi by hand (docs/AI.md)"
-# The name of its key and of its album, in EMAIL's Immich account. What Yuvomi's
-# screensaver calls, and the album's creation.
+# The name of its key and of its album, in an administrator's Immich account.
+# What Yuvomi's screensaver calls, and the album's creation.
 IMMICH_NAME = "Yuvomi"
 IMMICH_PERMISSIONS = "asset.read,asset.view,album.create"
 # Reading comes with writing.
@@ -92,112 +101,177 @@ def sign_in(credentials: dict) -> tuple[str, ...]:
 
 def create_administrator() -> tuple[str, ...]:
     """The headers of their session."""
-    name, email = required("ADMIN_USER"), required("EMAIL")
-    credentials = {
-        "username": name if USERNAME.fullmatch(name) else "admin",
-        "password": secrets.token_urlsafe(32),
-    }
+    email = required("EMAIL")
+    credentials = {"username": LLDAP_ADMIN, "password": secrets.token_urlsafe(32)}
     create_account(credentials)
     session = sign_in(credentials)
     saved = docker_curl_json(*session, "-X", "PATCH", f"{API}/auth/me/profile", body=json.dumps({"email": email}))
     if saved["user"]["email"] != email:
         die("Yuvomi did not keep its administrator's address")
-    log(f"Created Yuvomi's administrator, {credentials['username']}")
+    log(f"Created Yuvomi's administrator, {LLDAP_ADMIN}")
     return session
+
+
+def keep_token(session: tuple[str, ...], token_file: Path) -> None:
+    # Without scopes: Yuvomi takes no other where it asks for an administrator.
+    token = docker_curl_json(*session, f"{API}/auth/api-tokens", body=json.dumps({"name": "Pi Pcloud"}))["token"]
+    # Already 0600: write_file_atomic writes through mkstemp.
+    write_file_atomic(token_file, token)
+    fix_ownership(token_file)
+
+
+def lldap_administrators() -> list[dict]:
+    query = "{ groups { displayName users { id email } } }"
+    groups = lldap_graphql(lldap_sign_in(), query)["groups"]
+    members = [user for group in groups if group["displayName"] == ADMIN_GROUP for user in group["users"]]
+    return sorted((user for user in members if user["email"]), key=lambda user: user["id"])
+
+
+def promote_administrators(auth: tuple[str, ...], administrators: list[dict]) -> None:
+    """Yuvomi reads no group from Authelia, and makes a member of whoever signs
+    in. Recognised by the username as well as the address, which anyone may
+    change in their own account, and never one that has a password: a member
+    can make those for guests, under any name and address."""
+    wanted = {(user["id"].lower(), user["email"].lower()) for user in administrators}
+    names, addresses = ({user[key].lower() for user in administrators} for key in ("id", "email"))
+    for account in docker_curl_json(*auth, f"{API}/auth/users")["data"]:
+        if account["role"] == "admin" or account["deactivated_at"] or not account["sso_only"]:
+            continue
+        name, address = account["username"].lower(), (account["email"] or "").lower()
+        if (name, address) in wanted:
+            docker_curl(*auth, "-X", "PATCH", f"{API}/auth/users/{account['id']}", body='{"system_admin": true}')
+            log(f"Made {name} an administrator of Yuvomi, as in LLDAP")
+        elif name in names or address in addresses:
+            log_warn(
+                f"{name} has the username or the address of one of LLDAP's administrators in Yuvomi, not both: "
+                "if it is theirs, make it an administrator in Yuvomi's settings"
+            )
 
 
 def yuvomi_reaches(url: str) -> bool:
     return docker("exec", CONTAINER, "node", "-e", FETCH, url).returncode == 0
 
 
-def wait_for_route(service: str, url: str, by_hand: str) -> None:
+def wait_for_route(service: str, url: str) -> None:
     # On a fresh install, Traefik may still be waiting for its certificate.
     if not wait_until(f"{service}, as Yuvomi reaches it", lambda: yuvomi_reaches(url), 60, 2):
-        die(f"Yuvomi cannot reach {url}: {by_hand}")
+        die(f"Yuvomi cannot reach {url}")
 
 
-def connect_family_calendar(session: tuple[str, ...]) -> None:
+def connect_family_calendar(auth: tuple[str, ...], _owners: list[dict]) -> bool:
     """With the account that owns it (openclaw-bootstrap.py): its app password
     opens that calendar, where a person's would open their whole Nextcloud."""
-    running = pilib.container_is_running(NEXTCLOUD)
-    if running and not wait_for_health(NEXTCLOUD):
-        die(f"Nextcloud did not become healthy, so Yuvomi has no Family calendar: {BY_HAND}")
-    if not running or occ("user:info", FAMILY_NEXTCLOUD_ACCOUNT).returncode != 0:
-        log(f"Nextcloud has no Family calendar: {BY_HAND}")
-        return
+    accounts = f"{API}/calendar/caldav/accounts"
+    for account in docker_curl_json(*auth, accounts)["data"]:
+        if account["username"] != FAMILY_NEXTCLOUD_ACCOUNT:
+            continue
+        calendars = docker_curl_json(*auth, f"{accounts}/{account['id']}/calendars")["data"]
+        if any(calendar["enabled"] for calendar in calendars):
+            return True
+        # Left by a run that broke off: Yuvomi adds an account with none shown.
+        docker_curl(*auth, "-X", "DELETE", f"{accounts}/{account['id']}")
+    if not pilib.container_is_running(NEXTCLOUD):
+        log_debug("Nextcloud is not running; Yuvomi has no Family calendar")
+        return False
+    if not wait_for_health(NEXTCLOUD):
+        die("Nextcloud did not become healthy, so Yuvomi has no Family calendar")
+    if occ("user:info", FAMILY_NEXTCLOUD_ACCOUNT).returncode != 0:
+        log_debug("Nextcloud has no Family calendar yet")
+        return False
     nextcloud = f"https://nextcloud.{required('HOST_NAME')}"
-    wait_for_route("Nextcloud", f"{nextcloud}/status.php", BY_HAND)
+    wait_for_route("Nextcloud", f"{nextcloud}/status.php")
     password = mint_app_password(FAMILY_NEXTCLOUD_ACCOUNT, "Yuvomi")
     if not password:
-        die(f"Nextcloud gave no app password for the Family calendar: {BY_HAND}")
+        die("Nextcloud gave no app password for the Family calendar")
     account = {
         "name": "Nextcloud",
         "caldavUrl": f"{nextcloud}/remote.php/dav",
         "username": FAMILY_NEXTCLOUD_ACCOUNT,
         "password": password,
     }
-    accounts = f"{API}/calendar/caldav/accounts"
-    try:
-        added = docker_curl_json(*session, accounts, body=json.dumps(account))["data"]
-        # The account also sees the calendars people show the family room, which
-        # they did not choose to show here.
-        path = f"/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_CALENDAR_URI}/"
-        family = next((calendar["url"] for calendar in added["calendars"] if calendar["url"].endswith(path)), None)
-        if not family:
-            die(f"Yuvomi found no Family calendar in Nextcloud: {BY_HAND}")
-        choice = json.dumps({"calendarUrl": family, "enabled": True})
-        docker_curl(*session, "-X", "PATCH", f"{accounts}/{added['accountId']}/calendars", body=choice)
-    except CurlError as exc:
-        die(f"Yuvomi could not connect the Family calendar ({exc}): {BY_HAND}")
+    added = docker_curl_json(*auth, accounts, body=json.dumps(account))["data"]
+    # The account also sees the calendars people show the family room, which
+    # they did not choose to show here.
+    path = f"/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_CALENDAR_URI}/"
+    family = next((calendar["url"] for calendar in added["calendars"] if calendar["url"].endswith(path)), None)
+    if not family:
+        die("Yuvomi found no Family calendar in Nextcloud")
+    choice = json.dumps({"calendarUrl": family, "enabled": True})
+    docker_curl(*auth, "-X", "PATCH", f"{accounts}/{added['accountId']}/calendars", body=choice)
     log("Connected Yuvomi to the Family calendar")
+    return True
 
 
-def connect_immich(session: tuple[str, ...]) -> None:
+def connect_immich(auth: tuple[str, ...], owners: list[dict]) -> bool:
     """An album of its own, empty until someone fills it: without one, the
     screensaver shows everyone any photo of the account the key belongs to."""
+    config = f"{API}/screensaver/config"
+    # Not its address alone: Yuvomi keeps that one even when it refuses the rest.
+    if docker_curl_json(*auth, config)["data"]["enabled"]:
+        return True
     if not pilib.container_is_running(immich.CONTAINER):
         log_debug("Immich is not running; Yuvomi's screensaver has no photos")
-        return
+        return False
     if not wait_for_health(immich.CONTAINER):
-        die(f"Immich did not become healthy, so Yuvomi has none of its photos: {IMMICH_BY_HAND}")
+        die("Immich did not become healthy, so Yuvomi has none of its photos")
     address = f"https://immich.{required('HOST_NAME')}"
-    wait_for_route("Immich", f"{address}/api/server/ping", IMMICH_BY_HAND)
+    wait_for_route("Immich", f"{address}/api/server/ping")
 
     def give(key: str) -> None:
         album = docker_curl_json(
             *JSON, "-H", f"x-api-key: {key}", f"{immich.IMMICH}/albums", body=json.dumps({"albumName": IMMICH_NAME})
         )
         settings = {"url": address, "apiKey": key, "albumId": album["id"]}
-        docker_curl(*session, "-X", "PUT", f"{API}/screensaver/config", body=json.dumps(settings))
-        log(f"Connected Yuvomi's screensaver to the '{IMMICH_NAME}' album of EMAIL's Immich account")
+        docker_curl(*auth, "-X", "PUT", config, body=json.dumps(settings))
 
-    given = immich.mint_key("Yuvomi", required("EMAIL"), IMMICH_NAME, IMMICH_PERMISSIONS, give)
-    if given is None:
-        log(f"EMAIL's account has yet to sign in to Immich: {IMMICH_BY_HAND}")
-    elif not given:
-        die(f"Yuvomi has no Immich key: {IMMICH_BY_HAND}")
+    for owner in owners:
+        given = immich.mint_key(owner["id"], owner["email"], IMMICH_NAME, IMMICH_PERMISSIONS, give)
+        if given:
+            log(f"Connected Yuvomi's screensaver to the '{IMMICH_NAME}' album of {owner['id']}'s Immich account")
+            return True
+        if given is False:
+            die("Yuvomi has no Immich key")
+    return False
 
 
-def connect_paperless(session: tuple[str, ...]) -> None:
-    """With the token of EMAIL's account: Yuvomi lets its administrators alone
-    search Paperless, and shows the others what they link."""
+def connect_paperless(auth: tuple[str, ...], owners: list[dict]) -> bool:
+    """Yuvomi lets its administrators alone search Paperless, and shows the
+    others what they link."""
+    accounts = f"{API}/documents/dms/accounts"
+    if docker_curl_json(*auth, accounts)["data"]:
+        return True
     if not pilib.container_is_running(paperless.CONTAINER):
         log_debug("Paperless is not running; Yuvomi has no documents to link")
-        return
+        return False
     if not wait_for_health(paperless.CONTAINER, paperless.HEALTH_RETRIES):
-        die(f"Paperless did not become healthy, so Yuvomi is not connected to it: {PAPERLESS_BY_HAND}")
+        die("Paperless did not become healthy, so Yuvomi is not connected to it")
     address = f"https://docs.{required('HOST_NAME')}"
-    wait_for_route("Paperless", address, PAPERLESS_BY_HAND)
-    token = paperless.account_token(required("EMAIL"), "Yuvomi's token")
-    if not token:
-        log(f"EMAIL's account has yet to sign in to Paperless: {PAPERLESS_BY_HAND}")
-        return
-    account = {"provider": "paperless", "name": "Paperless", "base_url": address, "api_token": token}
-    try:
-        docker_curl(*session, f"{API}/documents/dms/accounts", body=json.dumps(account))
-    except CurlError as exc:
-        die(f"Yuvomi could not add Paperless ({exc}): {PAPERLESS_BY_HAND}")
-    log("Connected Yuvomi to Paperless")
+    wait_for_route("Paperless", address)
+    for owner in owners:
+        token = paperless.account_token(owner["email"], "Yuvomi's token")
+        if token:
+            account = {"provider": "paperless", "name": "Paperless", "base_url": address, "api_token": token}
+            docker_curl(*auth, accounts, body=json.dumps(account))
+            log(f"Connected Yuvomi to Paperless, with {owner['id']}'s account")
+            return True
+    log_debug("no administrator has signed in to Paperless yet")
+    return False
+
+
+def show_public_holidays(auth: tuple[str, ...], _owners: list[dict]) -> bool:
+    preferences = f"{API}/preferences"
+    if docker_curl_json(*auth, preferences)["data"]["holiday_country"]:
+        return True
+    # `FR` for fr-FR. Not compared with the countries Yuvomi lists: without
+    # OpenHolidays, which it asks again later, they are down to six.
+    country = pilib.get_env_value("DEFAULT_LANGUAGE").partition("-")[2]
+    if not re.fullmatch("[A-Z]{2}", country):
+        log_debug("DEFAULT_LANGUAGE names no country; Yuvomi shows no public holidays")
+        return False
+    choice = json.dumps({"holiday_country": country, "holiday_show_public": True})
+    docker_curl(*auth, "-X", "PUT", preferences, body=choice)
+    log(f"Set the country of Yuvomi's public holidays to {country}")
+    return True
 
 
 def connect_assistant(session: tuple[str, ...]) -> None:
@@ -218,65 +292,112 @@ def connect_assistant(session: tuple[str, ...]) -> None:
         die(f"Yuvomi gave the assistant no token ({exc}): {ASSISTANT_BY_HAND}")
     token_file = token_dir / FAMILY_AGENT
     # Already 0600: write_file_atomic writes through mkstemp.
-    pilib.write_file_atomic(token_file, token)
+    write_file_atomic(token_file, token)
     hand_to_gateway(token_file, "Yuvomi's token")
     log("Connected the assistant to Yuvomi's lists, tasks and meals")
 
 
-def show_public_holidays(session: tuple[str, ...]) -> None:
-    # `FR` for fr-FR. Not compared with the countries Yuvomi lists: without
-    # OpenHolidays, which it asks again later, they are down to six.
-    country = pilib.get_env_value("DEFAULT_LANGUAGE").partition("-")[2]
-    if not re.fullmatch("[A-Z]{2}", country):
-        log_debug("DEFAULT_LANGUAGE names no country; Yuvomi shows no public holidays")
-        return
-    choice = json.dumps({"holiday_country": country, "holiday_show_public": True})
+# Each answers whether Yuvomi has it, connected by hand included.
+LINKS = {
+    "calendar": connect_family_calendar,
+    "immich": connect_immich,
+    "paperless": connect_paperless,
+    "holidays": show_public_holidays,
+}
+
+
+def attempt(step, *args) -> tuple[bool, bool | None]:
+    """Whether the step went through, and its answer: one that fails must not
+    cost the others."""
     try:
-        docker_curl(*session, "-X", "PUT", f"{API}/preferences", body=choice)
-    except CurlError as exc:
-        die(f"Yuvomi could not set its public holidays ({exc}): choose a country in its settings")
-    log(f"Set the country of Yuvomi's public holidays to {country}")
+        return True, step(*args)
+    except SystemExit:
+        pass
+    except Exception as exc:
+        # Any other by its type alone: a timeout's message holds the command.
+        log_error(f"{step.__name__}: {exc if isinstance(exc, CurlError) else type(exc).__name__}")
+    return False, None
 
 
-def connect_services(session: tuple[str, ...]) -> bool:
-    """Whether all went well. One that fails must not cost the others: this
-    session is the only one."""
-    connected = True
-    links = (connect_family_calendar, connect_immich, connect_paperless, connect_assistant, show_public_holidays)
-    for connect in links:
-        try:
-            connect(session)
-        except SystemExit:
-            connected = False
-        except Exception as exc:
-            # Its type alone: the message of a timeout holds the command.
-            log_error(f"{connect.__name__}: {type(exc).__name__}")
-            connected = False
-    return connected
+def connect_services(auth: tuple[str, ...], administrators: list[dict], record: Path) -> bool:
+    """Whether none failed. Each link is made once: the record keeps one that an
+    administrator removed from coming back."""
+    # LLDAP's own account is often nobody's: no photo of theirs, no document.
+    owners = [user for user in administrators if user["id"] != LLDAP_ADMIN] or administrators
+    connected = read_json(record, [])
+    all_well = True
+    for name, connect in LINKS.items():
+        if name in connected:
+            continue
+        went_well, made = attempt(connect, auth, owners)
+        all_well = all_well and went_well
+        if made:
+            connected.append(name)
+            write_file_atomic(record, json.dumps(connected))
+            fix_ownership(record)
+    return all_well
+
+
+def set_up(token_file: Path, record: Path) -> bool:
+    """Whether the assistant has its token, when there is one."""
+    session = create_administrator()
+    try:
+        record.unlink(missing_ok=True)
+        # The assistant's only chance is not to be lost with the hook's token,
+        # whose absence ends the run in main().
+        attempt(keep_token, session, token_file)
+        return attempt(connect_assistant, session)[0]
+    finally:
+        docker_curl(*session, f"{API}/auth/logout", body="{}")
+
+
+def bring_up_to_date(token: str, record: Path) -> bool:
+    """Whether nothing failed."""
+    # A page for administrators alone.
+    status, _ = bearer_api(API, token, "GET", "/auth/api-tokens")
+    if status in (401, 403):
+        die(f"Yuvomi refuses this hook's token, or an administrator's rights to it: {TOKEN_BY_HAND}")
+    auth = (*JSON, "-H", f"Authorization: Bearer {token}")
+    administrators = lldap_administrators()
+    promoted, _ = attempt(promote_administrators, auth, administrators)
+    return connect_services(auth, administrators, record) and promoted
 
 
 def main() -> int:
-    connected = True
     if not wait_for_health(CONTAINER):
         die("Yuvomi did not become healthy")
-    try:
-        if docker_curl_json(f"{API}/version")["setup_required"]:
-            session = create_administrator()
-            try:
-                connected = connect_services(session)
-            finally:
-                docker_curl(*session, f"{API}/auth/logout", body="{}")
-        if docker_curl_json(f"{API}/auth/oidc/config")["password_login_enabled"]:
-            log_warn(
-                "Yuvomi's administrator has yet to sign in: open it with EMAIL's account. If that account is no "
-                "administrator there, start over with an empty DATA_LOCATION/yuvomi"
-            )
-        else:
-            log_debug("Yuvomi's administrator signs in through Authelia")
-    except CurlError as exc:
-        die(f"Yuvomi's API: {exc}")
-    if not connected:
-        die("What failed above is not tried again: Yuvomi lets nobody but its administrators connect it")
+    state = pilib.resolve_data_location_path() / "yuvomi"
+    token_file, record = state / "secrets" / "admin-token", state / "connected.json"
+    token_file.parent.mkdir(mode=0o700, exist_ok=True)
+    fix_ownership(token_file.parent)
+    all_well = True
+    # The timer's run may land on a start's.
+    with directory_lock(token_file.parent):
+        try:
+            if docker_curl_json(f"{API}/version")["setup_required"]:
+                all_well = set_up(token_file, record)
+            token = (read_if_exists(token_file) or "").strip()
+            if token:
+                all_well = bring_up_to_date(token, record) and all_well
+            # Once it has promoted someone, which may have closed it.
+            takes_passwords = docker_curl_json(f"{API}/auth/oidc/config")["password_login_enabled"]
+            if not token and takes_passwords:
+                die(
+                    "This hook has no token of Yuvomi's, where no administrator has signed in yet: open it with "
+                    f"EMAIL's account and {TOKEN_BY_HAND}. If that account is no administrator there, start over "
+                    "with an empty DATA_LOCATION/yuvomi"
+                )
+            if not token:
+                log_warn(f"This hook has no token of Yuvomi's to promote or connect anything with: {TOKEN_BY_HAND}")
+            if takes_passwords:
+                log_warn(
+                    "Yuvomi takes passwords until one of its administrators has signed in through Authelia: "
+                    "open it with an account of LLDAP's admin group"
+                )
+        except CurlError as exc:
+            die(f"Yuvomi or LLDAP: {exc}")
+    if not all_well:
+        die("Yuvomi is set up in part only. Unless told otherwise above, the next run tries again")
     return 0
 
 
