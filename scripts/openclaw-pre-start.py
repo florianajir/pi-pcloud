@@ -323,7 +323,7 @@ def yuvomi_plugin(people, host_name, family_room):
             # By container name, on the internal `assistant` network.
             "baseUrl": "http://yuvomi:3000",
             "tokenFile": f"{YUVOMI_TOKENS}/{FAMILY_AGENT}",
-            "webUrl": f"https://planner.{host_name}",
+            "webUrl": f"https://family.{host_name}",
             "agents": [*(person["agent"] for person in people), *([FAMILY_AGENT] if people and family_room else [])],
         },
     }

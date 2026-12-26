@@ -38,7 +38,7 @@ IMMICH = f"https://immich.{first_accounts.HOST_NAME}"
 NEXTCLOUD_SIGN_IN = f"https://nextcloud.{first_accounts.HOST_NAME}/index.php/apps/user_oidc/login/1"
 CHAT = f"chat.{first_accounts.HOST_NAME}"
 FORGEJO = f"https://git.{first_accounts.HOST_NAME}"
-YUVOMI = f"https://planner.{first_accounts.HOST_NAME}/api/v1"
+YUVOMI = f"https://family.{first_accounts.HOST_NAME}/api/v1"
 PAPERLESS = f"https://docs.{first_accounts.HOST_NAME}"
 
 
