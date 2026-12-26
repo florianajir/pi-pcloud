@@ -275,7 +275,7 @@ How it behaves:
 
 Once the app is published, the grant lasts until it is revoked from the Google account or goes six months unused ([refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)). Executions then fail on Drive: open the `Google Drive` credential and **Sign in with Google** again, from the LAN or the tailnet, since n8n's router is LAN-only.
 
-**Another person's Drive.** n8n binds one credential to each node, so each person gets their own copy of the workflow, signed in on the same Google Cloud app. Their Paperless account needs view, add and change on *Document*, and view on *Custom Field* and *PaperlessTask*. Name their credentials with a suffix, `Google Drive (Alice)` and `Paperless API token (Alice)`, then import a copy renamed to match:
+**Another person's Drive.** n8n binds one credential to each node, so each person gets their own copy of the workflow, signed in on the same Google Cloud app. Their Paperless account has the permissions it takes as a member of `household`. Name their credentials with a suffix, `Google Drive (Alice)` and `Paperless API token (Alice)`, then import a copy renamed to match:
 
 ```bash
 jq --arg who Alice '.name += " (" + $who + ")" | (.nodes[].credentials | objects | .[]).name += " (" + $who + ")"' \

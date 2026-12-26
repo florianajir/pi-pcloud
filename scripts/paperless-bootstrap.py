@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Post-start for Paperless-ngx: the dashboards' token, and an API token per
-person for the family assistant.
+"""Post-start for Paperless-ngx: the household's permissions, the dashboards'
+token, and an API token per person for the family assistant.
+
+Paperless gives a new account no permission at all, and at each sign-in puts it
+in the groups of its own that bear the name of one of its LLDAP groups
+(PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS). The `household` one is created here, with
+what using Paperless takes, once: its permissions are the administrator's to
+change afterwards.
 
 Homepage's widget and Grafana's Storage row read /api/statistics/ with the
-token of a `dashboards` account that has no password and the single permission
-view_global_statistics: with it Paperless counts every document while the
-account can open none (src/documents/permissions.py). Through Django's shell,
-as no command creates an account with a permission: a release that renames
-either fails here. The token goes to the file scripts/homepage-pre-start.sh
-creates for both.
+token of a `dashboards` account that has no password. With view_global_statistics
+Paperless counts every document while the account can open none
+(src/documents/permissions.py); view_group tells this hook whether the
+household's group exists. Both are made through Django's shell, as no command
+creates an account or a group with permissions: a release that renames one fails
+here. The token goes to the file scripts/homepage-pre-start.sh creates for both.
 
 config/openclaw/plugins/paperless searches the documents with the token of the
 person who asks, so Paperless's own permissions decide what they see: all of
-them for an administrator, what an administrator granted for anyone else. The
+them for an administrator; for anyone else, their own, those without an owner
+and those shared with them. The
 accounts come from SSO and have no local password, so `POST /api/token/` cannot
 issue one. Django's shell reads each account's token for the Django REST
 framework authentication Paperless accepts, and creates it when there is none,
@@ -55,20 +62,44 @@ TOKEN = re.compile(r"[0-9a-f]{40}")
 # (https://github.com/paperless-ngx/paperless-ngx/pull/13819).
 HEALTH_RETRIES = 240
 
+# Everything but the administrator's: settings of the whole instance, mail
+# accounts, workflows, other people's accounts, and links open without a sign-in.
+HOUSEHOLD_PERMISSIONS = {
+    f"{action}_{model}"
+    for model in (
+        "document", "note", "tag", "correspondent", "documenttype", "storagepath", "customfield", "savedview",
+    )
+    for action in ("add", "change", "delete", "view")
+}  # fmt: skip
+# Their own settings, the imports in progress, and whom to share a document with.
+HOUSEHOLD_PERMISSIONS |= {"add_uisettings", "change_uisettings", "view_uisettings"}
+HOUSEHOLD_PERMISSIONS |= {"change_paperlesstask", "view_paperlesstask", "view_group", "view_user"}
+
 STATS_USER = "dashboards"
+STATS_PERMISSIONS = {"view_global_statistics", "view_group"}
 # Refuses an account of that name that someone can sign in with, rather than
 # taking it over: its permissions would be replaced and its token handed out.
-STATS_SETUP = f"""
+SETUP = f"""
 from allauth.socialaccount.models import SocialAccount
-from django.contrib.auth.models import Permission, User
+from django.contrib.auth.models import Group, Permission, User
 from rest_framework.authtoken.models import Token
+def permissions(names):
+    apps = ("auth", "documents", "paperless")
+    found = Permission.objects.filter(content_type__app_label__in=apps, codename__in=names)
+    missing = set(names) - set(found.values_list("codename", flat=True))
+    if missing:
+        raise SystemExit(f"Paperless has no permission named {{sorted(missing)}} any more")
+    return found
+household = permissions({sorted(HOUSEHOLD_PERMISSIONS)})
+group, created = Group.objects.get_or_create(name="{pilib.HOUSEHOLD_GROUP}")
+if created:
+    group.permissions.set(household)
 user = User.objects.filter(username="{STATS_USER}").first()
 if user is None:
     user = User.objects.create_user("{STATS_USER}")
 elif user.has_usable_password() or user.is_staff or SocialAccount.objects.filter(user=user).exists():
     raise SystemExit("a Paperless account someone signs in with is already named {STATS_USER}")
-permission = Permission.objects.get(content_type__app_label="paperless", codename="view_global_statistics")
-user.user_permissions.set([permission])
+user.user_permissions.set(permissions({sorted(STATS_PERMISSIONS)}))
 print(Token.objects.get_or_create(user=user)[0].key)
 """
 
@@ -148,20 +179,36 @@ def stats_token_answers(token):
     return True
 
 
-def ensure_stats_token():
+def household_group_exists(token):
+    try:
+        groups = pilib.docker_curl_json(
+            "-H", f"Authorization: Token {token}",
+            f"http://paperless:8000/api/groups/?name__iexact={pilib.HOUSEHOLD_GROUP}",
+        )  # fmt: skip
+        return groups["count"] > 0
+    except (pilib.CurlError, KeyError, TypeError):
+        return False
+
+
+def ensure_group_and_stats_token():
     token_file = pilib.PROJECT_DIR / "config" / "homepage" / "secrets" / "paperless_api_key"
     try:
         current = token_file.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         die(f"{token_file} is missing; scripts/homepage-pre-start.sh creates it")
-    if current and stats_token_answers(current):
-        log_debug(f"the '{STATS_USER}' account's token is in place")
+    if current and stats_token_answers(current) and household_group_exists(current):
+        log_debug(f"the '{pilib.HOUSEHOLD_GROUP}' group and the '{STATS_USER}' account's token are in place")
         return
-    token = django_shell(STATS_SETUP, f"the '{STATS_USER}' account")
+    token = django_shell(SETUP, f"the '{pilib.HOUSEHOLD_GROUP}' group and the '{STATS_USER}' account")
     if not TOKEN.fullmatch(token):
         die(f"Paperless's shell printed no token for the '{STATS_USER}' account")
     if not stats_token_answers(token):
         die(f"/api/statistics/ refuses the '{STATS_USER}' account's token")
+    if not household_group_exists(token):
+        die(f"Paperless does not show the '{pilib.HOUSEHOLD_GROUP}' group just set up")
+    log(f"Set up Paperless's '{pilib.HOUSEHOLD_GROUP}' group and '{STATS_USER}' account")
+    if token == current:
+        return
     # In place: Grafana bind-mounts this file and reads it as its own uid, so
     # it keeps the inode and the 0644 homepage-pre-start.sh gave it.
     with open(token_file, "w", encoding="utf-8") as handle:
@@ -176,7 +223,7 @@ def main():
         return
     if not pilib.wait_for_health(CONTAINER, HEALTH_RETRIES):
         die(f"{CONTAINER} is not healthy; no Paperless token was checked or handed over")
-    ensure_stats_token()
+    ensure_group_and_stats_token()
     if not service_enabled("openclaw"):
         log_debug("the assistant is off; no Paperless token to hand over")
         return

@@ -3,11 +3,13 @@
 
 # For a service that reaches CI's Traefik over TLS: the root tests/ci-tls-store.sh
 # issues. Replacing the system bundle rather than appending to it is safe - none
-# of them needs the public internet here. Node reads the second variable.
+# of them needs the public internet here. Node reads the second variable, Python's
+# requests the third.
 x-trust-ci-ca: &trust-ci-ca
   environment: &trust-ci-ca-environment
     SSL_CERT_FILE: /ci-tls/ca-cert.pem
     NODE_EXTRA_CA_CERTS: /ci-tls/ca-cert.pem
+    REQUESTS_CA_BUNDLE: /ci-tls/ca-cert.pem
   volumes: &trust-ci-ca-volumes
     - ${DATA_LOCATION:-./data}/traefik/ci-tls:/ci-tls:ro
 
@@ -60,7 +62,8 @@ services:
   # in the ACME store instead, and they only need its root.
   #
   # headscale and forgejo (Go), kavita (.NET) and agentgateway, whose own image
-  # already sets it, read SSL_CERT_FILE; the others read NODE_EXTRA_CA_CERTS.
+  # already sets it, read SSL_CERT_FILE; paperless reads REQUESTS_CA_BUNDLE, the
+  # others NODE_EXTRA_CA_CERTS.
   #
   # forgejo fetches it twice over: `forgejo admin auth add-oauth` validates the
   # URL while creating the source (scripts/forgejo-oidc-bootstrap.sh), and the
@@ -76,6 +79,7 @@ services:
   dockhand: *trust-ci-ca
   immich-server: *trust-ci-ca
   yuvomi: *trust-ci-ca
+  paperless: *trust-ci-ca
 
   # --- beszel-agent: reach the hub through CI's Traefik ---
   beszel-agent:
