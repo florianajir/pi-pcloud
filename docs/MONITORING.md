@@ -268,7 +268,7 @@ The time bound is the intent; the size bound, which counts the WAL and head bloc
 
 ## Authelia log alerts
 
-Authelia's notifier is SMTP-only, for user-facing mail; failed logins and rejected OIDC grants surface only in its log. `scripts/authelia-ntfy-watch.sh` follows `docker logs -f --tail 0 pi-authelia` and publishes matching lines to `security`. It runs on the host as `pi-pcloud-authelia-ntfy.service` (`Restart=always`), started and stopped with `pi-pcloud.service`; `--tail 0` means a restart never replays old attempts.
+Authelia's notifier is SMTP-only, for user-facing mail; failed logins and rejected OIDC grants surface only in its log. `scripts/authelia-ntfy-watch.sh` follows `docker logs -f --tail 0 pi-authelia` and publishes matching lines to `security`. It runs on the host as `pi-pcloud-authelia-ntfy.service` (`Restart=always`), started and stopped with `pi-pcloud.service`; `--tail 0` means a restart never replays old attempts. The script matches the wording of Authelia's lines, so `make authelia-check` fails a login of each kind against the pinned image and expects its alert; CI runs it on every pull request.
 
 | Event | Title | Priority | Tags |
 |-------|-------|----------|------|
