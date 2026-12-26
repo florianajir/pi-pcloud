@@ -219,6 +219,10 @@ data=$(sed -n 's/^DATA_LOCATION=//p' .env)
 make people
 ```
 
+When no administrator has signed in yet, `EMAIL`'s account is one: open Yuvomi with it first. If it opens as a member instead, the first start broke off half-way: stop Yuvomi, empty `${DATA_LOCATION}/yuvomi`, which erases everything it holds, and start the stack again.
+
+**The start log says that someone has the username or the address of an administrator, not both.** The hook promotes nobody it is not sure of. Yuvomi names an account after its LLDAP username at the first sign-in, unless that name is taken or shorter than three characters, and people can change their address there. If the account is that administrator's, turn on **System admin** for it under **Settings → Household → Members**.
+
 ## Music
 
 **The start log says `Navidrome already has an admin, but <user> cannot sign in with PASSWORD`.** Someone completed Navidrome's first-run page before `scripts/navidrome-bootstrap.py` ran, or the admin's password was changed in Navidrome. Sign in with the account that exists and give `ADMIN_USER` admin rights and `PASSWORD` as its password, creating it if needed; the next start finds it.

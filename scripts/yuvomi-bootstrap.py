@@ -130,14 +130,22 @@ def lldap_administrators() -> list[dict]:
 def promote_administrators(auth: tuple[str, ...], administrators: list[dict]) -> None:
     """Yuvomi reads no group from Authelia, and makes a member of whoever signs
     in. Recognised by the username as well as the address, which anyone may
-    change in their own account."""
+    change in their own account, and never one that has a password: a member
+    can make those for guests, under any name and address."""
     wanted = {(user["id"].lower(), user["email"].lower()) for user in administrators}
+    names, addresses = ({user[key].lower() for user in administrators} for key in ("id", "email"))
     for account in docker_curl_json(*auth, f"{API}/auth/users")["data"]:
-        known = (account["username"].lower(), (account["email"] or "").lower()) in wanted
-        if not known or account["role"] == "admin" or account["deactivated_at"]:
+        if account["role"] == "admin" or account["deactivated_at"] or not account["sso_only"]:
             continue
-        docker_curl(*auth, "-X", "PATCH", f"{API}/auth/users/{account['id']}", body='{"system_admin": true}')
-        log(f"Made {account['username']} an administrator of Yuvomi, as in LLDAP")
+        name, address = account["username"].lower(), (account["email"] or "").lower()
+        if (name, address) in wanted:
+            docker_curl(*auth, "-X", "PATCH", f"{API}/auth/users/{account['id']}", body='{"system_admin": true}')
+            log(f"Made {name} an administrator of Yuvomi, as in LLDAP")
+        elif name in names or address in addresses:
+            log_warn(
+                f"{name} has the username or the address of one of LLDAP's administrators in Yuvomi, not both: "
+                "if it is theirs, make it an administrator in Yuvomi's settings"
+            )
 
 
 def yuvomi_reaches(url: str) -> bool:
@@ -154,8 +162,14 @@ def connect_family_calendar(auth: tuple[str, ...], _owners: list[dict]) -> bool:
     """With the account that owns it (openclaw-bootstrap.py): its app password
     opens that calendar, where a person's would open their whole Nextcloud."""
     accounts = f"{API}/calendar/caldav/accounts"
-    if docker_curl_json(*auth, accounts)["data"]:
-        return True
+    for account in docker_curl_json(*auth, accounts)["data"]:
+        if account["username"] != FAMILY_NEXTCLOUD_ACCOUNT:
+            continue
+        calendars = docker_curl_json(*auth, f"{accounts}/{account['id']}/calendars")["data"]
+        if any(calendar["enabled"] for calendar in calendars):
+            return True
+        # Left by a run that broke off: Yuvomi adds an account with none shown.
+        docker_curl(*auth, "-X", "DELETE", f"{accounts}/{account['id']}")
     if not pilib.container_is_running(NEXTCLOUD):
         log_debug("Nextcloud is not running; Yuvomi has no Family calendar")
         return False
@@ -176,19 +190,14 @@ def connect_family_calendar(auth: tuple[str, ...], _owners: list[dict]) -> bool:
         "password": password,
     }
     added = docker_curl_json(*auth, accounts, body=json.dumps(account))["data"]
-    try:
-        # The account also sees the calendars people show the family room, which
-        # they did not choose to show here.
-        path = f"/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_CALENDAR_URI}/"
-        family = next((calendar["url"] for calendar in added["calendars"] if calendar["url"].endswith(path)), None)
-        if not family:
-            die("Yuvomi found no Family calendar in Nextcloud")
-        choice = json.dumps({"calendarUrl": family, "enabled": True})
-        docker_curl(*auth, "-X", "PATCH", f"{accounts}/{added['accountId']}/calendars", body=choice)
-    except BaseException:
-        # Left there, the next run would take the calendar for connected.
-        docker_curl(*auth, "-X", "DELETE", f"{accounts}/{added['accountId']}")
-        raise
+    # The account also sees the calendars people show the family room, which
+    # they did not choose to show here.
+    path = f"/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_CALENDAR_URI}/"
+    family = next((calendar["url"] for calendar in added["calendars"] if calendar["url"].endswith(path)), None)
+    if not family:
+        die("Yuvomi found no Family calendar in Nextcloud")
+    choice = json.dumps({"calendarUrl": family, "enabled": True})
+    docker_curl(*auth, "-X", "PATCH", f"{accounts}/{added['accountId']}/calendars", body=choice)
     log("Connected Yuvomi to the Family calendar")
     return True
 
@@ -197,7 +206,8 @@ def connect_immich(auth: tuple[str, ...], owners: list[dict]) -> bool:
     """An album of its own, empty until someone fills it: without one, the
     screensaver shows everyone any photo of the account the key belongs to."""
     config = f"{API}/screensaver/config"
-    if docker_curl_json(*auth, config)["data"]["url"]:
+    # Not its address alone: Yuvomi keeps that one even when it refuses the rest.
+    if docker_curl_json(*auth, config)["data"]["enabled"]:
         return True
     if not pilib.container_is_running(immich.CONTAINER):
         log_debug("Immich is not running; Yuvomi's screensaver has no photos")
@@ -333,7 +343,9 @@ def set_up(token_file: Path, record: Path) -> bool:
     session = create_administrator()
     try:
         record.unlink(missing_ok=True)
-        keep_token(session, token_file)
+        # The assistant's only chance is not to be lost with the hook's token,
+        # whose absence ends the run in main().
+        attempt(keep_token, session, token_file)
         return attempt(connect_assistant, session)[0]
     finally:
         docker_curl(*session, f"{API}/auth/logout", body="{}")
@@ -367,9 +379,17 @@ def main() -> int:
             token = (read_if_exists(token_file) or "").strip()
             if token:
                 all_well = bring_up_to_date(token, record) and all_well
-            else:
+            # Once it has promoted someone, which may have closed it.
+            takes_passwords = docker_curl_json(f"{API}/auth/oidc/config")["password_login_enabled"]
+            if not token and takes_passwords:
+                die(
+                    "This hook has no token of Yuvomi's, where no administrator has signed in yet: open it with "
+                    f"EMAIL's account and {TOKEN_BY_HAND}. If that account is no administrator there, start over "
+                    "with an empty DATA_LOCATION/yuvomi"
+                )
+            if not token:
                 log_warn(f"This hook has no token of Yuvomi's to promote or connect anything with: {TOKEN_BY_HAND}")
-            if docker_curl_json(f"{API}/auth/oidc/config")["password_login_enabled"]:
+            if takes_passwords:
                 log_warn(
                     "Yuvomi takes passwords until one of its administrators has signed in through Authelia: "
                     "open it with an account of LLDAP's admin group"

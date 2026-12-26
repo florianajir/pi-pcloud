@@ -123,6 +123,9 @@ those. To restore one, stop Yuvomi; in `DATA_LOCATION/yuvomi/data`, delete `yuvo
 and `yuvomi.db-shm` if they are there, and put the copy in place of `yuvomi.db`, owned by
 uid 1000. It opens only with the key beside it, in `.secrets`. An administrator can also
 restore a copy of up to 100 MB from Yuvomi's **Settings → Household → Backup and restore**.
+Either way, if the copy is older than Yuvomi's
+[links to the other services](ARCHITECTURE.md#the-household-organiser), delete
+`DATA_LOCATION/yuvomi/connected.json` as well, and the next run makes them again.
 
 ### Tuwunel's RocksDB
 

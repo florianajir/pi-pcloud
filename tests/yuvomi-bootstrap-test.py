@@ -46,13 +46,13 @@ class Yuvomi:
         self.linked = False
         self.open_sessions = 0
         self.caldav, self.dms = [], []
-        self.screensaver = {"url": "", "albumId": "", "apiKeySet": False}
+        self.screensaver = {"enabled": False}
         self.preferences = {"holiday_country": None, "holiday_show_public": False}
         self.argv, self.writes = [], []
 
-    def add_account(self, username, email=None, role="member", deactivated_at=None):
+    def add_account(self, username, email=None, role="member", deactivated_at=None, sso_only=True):
         account = {"id": len(self.accounts) + 1, "username": username, "display_name": username}
-        account |= {"email": email, "role": role, "deactivated_at": deactivated_at}
+        account |= {"email": email, "role": role, "deactivated_at": deactivated_at, "sso_only": sso_only}
         self.accounts.append(account)
         return account
 
@@ -82,7 +82,7 @@ class Yuvomi:
             if sent.get("language", "en") not in self.languages:
                 raise REFUSED
             self.password = sent["password"]
-            self.add_account(sent["username"], role="admin")
+            self.add_account(sent["username"], role="admin", sso_only=False)
             self.setup = {key: value for key, value in sent.items() if key != "password"}
             return {}
         if route == "/auth/login":
@@ -114,7 +114,7 @@ class Yuvomi:
         if route == "/auth/users":
             if method == "GET":
                 return {"data": self.accounts}
-            return {"user": self.add_account(sent["username"]) | {"password": len(sent["password"])}}
+            return {"user": self.add_account(sent["username"], sso_only=False) | {"password": len(sent["password"])}}
         if account := re.fullmatch(r"/auth/users/(\d+)", route):
             if sent != {"system_admin": True}:
                 raise REFUSED
@@ -130,16 +130,19 @@ class Yuvomi:
             self.caldav.append(sent | {"id": 7, "calendars": found})
             return {"data": {"accountId": 7, "calendars": found}}
         if route == "/calendar/caldav/accounts/7":
-            self.caldav.clear()
+            self.caldav = [account for account in self.caldav if account["id"] != 7]
             return {}
         if route == "/calendar/caldav/accounts/7/calendars":
-            for calendar in self.caldav[0]["calendars"]:
+            [account] = [account for account in self.caldav if account["id"] == 7]
+            if method == "GET":
+                return {"data": account["calendars"]}
+            for calendar in account["calendars"]:
                 if calendar["url"] == sent["calendarUrl"]:
                     calendar["enabled"] = sent["enabled"]
             return {}
         if route == "/screensaver/config":
             if method == "PUT":
-                self.screensaver = sent
+                self.screensaver = sent | {"enabled": True}
             return {"data": self.screensaver}
         if route == "/documents/dms/accounts":
             if method == "POST":
@@ -162,7 +165,7 @@ class Yuvomi:
 
     def links(self):
         """What is connected, in the order the hook does it."""
-        found = (self.shown_calendars(), self.screensaver["url"], self.dms, self.preferences["holiday_country"])
+        found = (self.shown_calendars(), self.screensaver["enabled"], self.dms, self.preferences["holiday_country"])
         return [name for name, link in zip(bootstrap.LINKS, found, strict=True) if link]
 
 
@@ -263,27 +266,31 @@ def check_later_runs(yuvomi):
     yuvomi.add_account("eve", "ben@example.com")
     yuvomi.add_account("dan", "dan@example.com", deactivated_at="2026-01-01")
     yuvomi.add_account("fay")
+    # A guest of a shared expense, whom any member may invite under these.
+    yuvomi.add_account("ida", "ida@example.com", sso_only=False)
     yuvomi.add_account("gus", "someone@example.com")
     administrators = [ADMIN, BEN, {"id": "dan", "email": "dan@example.com"}, {"id": "fay", "email": ""}]
-    administrators.append({"id": "gus", "email": "gus@example.com"})
+    administrators += [{"id": name, "email": f"{name}@example.com"} for name in ("gus", "ida")]
     everyone = [person["email"] for person in administrators]
     status, log = run(yuvomi, administrators=administrators, signed_in=everyone)
     promoted = [name for name, role in yuvomi.roles().items() if role == "admin"]
     check((status, promoted) == (0, ["admin", "ben"]), f"LLDAP's administrators become Yuvomi's: {promoted} {log}")
+    doubtful = [name for name in yuvomi.roles() if f"{name} has the username or the address" in log]
+    check(doubtful == ["eve", "gus"], f"  and it names who may be one, under another name or address: {doubtful}")
     [account] = yuvomi.dms
     wanted = {"provider": "paperless", "name": "Paperless", "base_url": "https://docs.example.com"}
     wanted["api_token"] = "paperless-ben@example.com"
     check(account == wanted, f"Paperless is connected with the account of one of them, not `admin`'s: {account}")
-    wanted = {"url": "https://immich.example.com", "apiKey": "immich-key", "albumId": "album-1"}
+    wanted = {"url": "https://immich.example.com", "apiKey": "immich-key", "albumId": "album-1", "enabled": True}
     seen = (yuvomi.screensaver, yuvomi.immich_owner)
     check(seen == (wanted, "ben@example.com"), f"  and so is an album of Immich: {seen}")
     for secret in (account["api_token"], "immich-key"):
         check(secret not in log and secret not in yuvomi.argv, "  no secret shown")
 
     yuvomi.dms.clear()
-    status, log = run(yuvomi, administrators=administrators, signed_in=everyone)
-    done = (status, yuvomi.writes, yuvomi.dms, log)
-    check(done == (0, [], [], ""), f"a link someone removed does not come back: {done}")
+    status, _ = run(yuvomi, administrators=administrators, signed_in=everyone)
+    done = (status, yuvomi.writes, yuvomi.dms)
+    check(done == (0, [], []), f"a link someone removed does not come back: {done}")
 
     yuvomi.token_file.write_text("revoked\n", encoding="utf-8")
     status, log = run(yuvomi)
@@ -325,11 +332,19 @@ def check_new_install_variants():
 
     yuvomi = Yuvomi()
     run(yuvomi, running=(), DEFAULT_LANGUAGE="")
-    by_hand = {"caldavUrl": "https://dav.example.org", "calendars": []}
+    by_hand = {"id": 1, "username": "zoe@example.com", "calendars": []}
     yuvomi.caldav, yuvomi.dms = [by_hand], [{"name": "Mine"}]
-    yuvomi.screensaver, yuvomi.preferences = {"url": "https://photos.example.org"}, {"holiday_country": "BE"}
+    yuvomi.screensaver, yuvomi.preferences = {"enabled": True}, {"holiday_country": "BE"}
     status, _ = run(yuvomi, signed_in=[ADMIN["email"]])
-    check((status, yuvomi.writes) == (0, []), f"what was connected by hand is left alone: {status} {yuvomi.writes}")
+    written = {route for _, route, _ in yuvomi.writes}
+    check(
+        written == {"/calendar/caldav/accounts", "/calendar/caldav/accounts/7/calendars"},
+        f"a link made by hand is left alone: {written}",
+    )
+    check(
+        yuvomi.caldav[0] == by_hand and yuvomi.shown_calendars(),
+        "  and someone's calendar does not stand for the family's",
+    )
 
 
 def check_failures():
@@ -360,10 +375,21 @@ def check_failures():
 
     yuvomi = Yuvomi(calendars=("personal/",))
     status, log = run(yuvomi)
-    check((status, yuvomi.caldav) == (1, []), f"a Nextcloud without the Family calendar is not kept: {status} {log}")
+    check((status, yuvomi.shown_calendars()) == (1, []), f"a Nextcloud without the Family calendar fails: {log}")
     yuvomi = Yuvomi()
     status, log = run(yuvomi, routed=False, signed_in=[ADMIN["email"]])
     check((status, yuvomi.links()) == (1, ["holidays"]), f"nor is what Yuvomi cannot reach: {yuvomi.links()} {log}")
+
+    yuvomi = Yuvomi()
+    yuvomi.refused = {"/auth/api-tokens": REFUSED}
+    status, log = run(yuvomi)
+    done = (status, yuvomi.open_sessions, "docs/AI.md" in log, "start over" in log)
+    check(
+        done == (1, 0, True, True), f"no token at all fails, for the assistant too, and says what to do: {done} {log}"
+    )
+    yuvomi.refused = {}
+    status, log = run(yuvomi)
+    check(status == 1 and "start over" in log, f"  at each run until an administrator signs in: {status} {log}")
 
     yuvomi = Yuvomi()
     run(yuvomi)
