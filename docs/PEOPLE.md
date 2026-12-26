@@ -2,13 +2,13 @@
 
 Adding someone, closing one of their services, removing them. Their password and groups live in LLDAP (`https://lldap.<HOST_NAME>`), but each service creates an account of its own at their first sign-in, and keeps it, with its open sessions, when LLDAP's goes: leaving takes more than one step.
 
-The commands run on the Pi, in the project directory. `make people` applies LLDAP's groups at once to the VPN, to Nextcloud's [families](SECURITY.md#keeping-families-apart) and to the assistant, which otherwise follow at the next start. It is safe while people use the services: only the assistant restarts, when the household or the administrators changed. It says what it changed, names a step that failed and can be run again. The sign-in page and the hub follow by themselves, within five minutes.
+The commands run on the Pi, in the project directory. `make people` applies LLDAP's groups at once to the VPN, to Nextcloud's [families](SECURITY.md#keeping-families-apart) and to the assistant. It also sets up what waited for someone's first sign-in to a service: the assistant's keys to their Nextcloud, Immich and Paperless accounts, Lidarr in digarr and Trackhop, the server in Beszel. `pi-pcloud-people.timer` runs it every morning at 07:30, and so does every start. It is safe while people use the services: only the assistant restarts, when the household or the administrators changed, and Grafana, when one of its keys did. It says what it changed, names a step that failed and can be run again. The sign-in page and the hub follow by themselves, within five minutes.
 
 ## Adding someone
 
 1. **Create their account** in LLDAP, under **Admin → Users**, with an email address that is theirs alone: Nextcloud names their account after it. The username is for life ([why](#never-give-a-username-to-someone-else)): at least two characters, starting with a letter, or Headscale refuses it, and not `stack`, the VPN's own account.
 2. **Add them to their groups**: `household` for someone who lives there. For anyone else, one `family-<name>` group, which you create for the first of them, and an `app-` group for each service: `app-immich`, `app-nextcloud`, `app-chat`. They open that service and [the VPN to reach it](TAILSCALE.md#who-reaches-what), and in Nextcloud people [find and share with their own family alone](SECURITY.md#keeping-families-apart).
-3. **Run `make people`**, once for several people. Before that, their phone joins the VPN but reaches nothing.
+3. **Run `make people`**, once for several people. Until then, or the next morning, their phone joins the VPN but reaches nothing.
 4. **Send them** `https://hub.<HOST_NAME>`, their username, and one instruction: choose a password with "Reset password" on the sign-in page. That needs [SMTP](EMAIL.md). Without it, set a first password in LLDAP and give it to them in person. The hub links to a page they should read first: who can see what, the VPN, backups, leaving.
 5. **Check with them**, on their phone and away from your Wi-Fi: the hub says "You are connected", and a photo they take arrives in Immich.
 

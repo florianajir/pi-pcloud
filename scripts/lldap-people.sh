@@ -1,6 +1,7 @@
 #!/bin/sh
-# `make people`: the hooks that read LLDAP's accounts and groups run now instead
-# of at the next start.
+# `make people`, and pi-pcloud-people.timer every morning: the hooks that read
+# LLDAP's accounts and groups, or set something up for each account of a service,
+# run without waiting for a start.
 #
 # As root, like the start: the assistant's keys of someone who left are in
 # directories closed to everyone else. Host-only, never mounted into a container,

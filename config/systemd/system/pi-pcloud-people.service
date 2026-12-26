@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply LLDAP's groups, and give new accounts what the hooks set up for each
+After=docker.service pi-pcloud.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Skipped, not failed, while the stack is stopped.
+ExecCondition=/usr/bin/systemctl is-active --quiet pi-pcloud.service
+ExecStart=/bin/sh __PROJECT_PATH__/scripts/lldap-people.sh

@@ -5,8 +5,8 @@ makes ADMIN_USER an admin, and gives every account a Lidarr target.
 
 A connection already saved keeps its settings, so an admin can choose another
 model; only the key of one that still points at the stack is sent again.
-An account exists from its owner's first SSO sign-in: whoever signs in later is
-handled at the next start, or by re-running `make enable` on digarr.
+An account exists from its owner's first SSO sign-in, so `make people` and
+pi-pcloud-people.timer, every morning, also run this.
 """
 
 import json
