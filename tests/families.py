@@ -3,7 +3,8 @@
 of another. In Nextcloud each finds and shares with their own alone, only the
 second has a limited space, the household keeps its calendar and its albums, and
 nobody finds a stranger in the chat. Forgejo opens to who signs in, never to a
-password, and Yuvomi shows the household its Family calendar.
+password, Yuvomi shows the household its Family calendar, and Paperless the
+documents that are nobody's.
 
 They sign in through Authelia, with the browser of tests/first-accounts.py, so it
 only runs on CI's stack.
@@ -16,7 +17,8 @@ import hmac
 import importlib
 import json
 import sys
-from urllib.parse import quote, unquote
+import urllib.request
+from urllib.parse import quote, unquote, urlencode
 
 from testlib import check, create_lldap_account, docker, exit_and_stderr, finish, load_script, outsiders_gib
 
@@ -24,6 +26,7 @@ first_accounts = importlib.import_module("first-accounts")
 assistant = load_script("openclaw-bootstrap.py")
 matrix = load_script("openclaw_lib.py")
 lldap_bootstrap = load_script("lldap-bootstrap.py")
+paperless = load_script("paperless-bootstrap.py")
 pilib = first_accounts.pilib
 Browser, PASSWORD = first_accounts.Browser, first_accounts.PASSWORD
 
@@ -35,6 +38,7 @@ NEXTCLOUD_SIGN_IN = f"https://nextcloud.{first_accounts.HOST_NAME}/index.php/app
 CHAT = f"chat.{first_accounts.HOST_NAME}"
 FORGEJO = f"https://git.{first_accounts.HOST_NAME}"
 YUVOMI = f"https://planner.{first_accounts.HOST_NAME}/api/v1"
+PAPERLESS = f"https://docs.{first_accounts.HOST_NAME}"
 
 
 def email_of(name):
@@ -271,6 +275,39 @@ def check_yuvomi():
     check("CI picnic" in titles, f"and ann finds there an event added in Nextcloud: {titles}")
 
 
+def sign_in_to_paperless(name):
+    """Its sign-in page posts a form by itself, which Django takes from its own
+    address only."""
+    browser, page_url = Browser(name), f"{PAPERLESS}/accounts/oidc/authelia/login/"
+    form = first_accounts.HiddenForm(browser.open(page_url)[1])
+    browser.sign_in(urllib.request.Request(page_url, urlencode(form.fields).encode(), {"Referer": page_url}))
+    return browser
+
+
+def add_document(title, owner=None):
+    code = f"""
+from django.contrib.auth.models import User
+from documents.models import Document
+owner = User.objects.filter(username={owner!r}).first()
+document = {{"title": {title!r}, "checksum": {title!r}, "content": "CI", "mime_type": "text/plain"}}
+print(Document.objects.create(owner=owner, **document).pk)
+"""
+    return paperless.django_shell(code, title)
+
+
+def check_paperless():
+    """ann has no permission of her own there: only the household group's."""
+    ann = sign_in_to_paperless("ann")
+    add_document("CI nobody's")
+    add_document("CI ann's", "ann")
+    add_document("CI another's", pilib.get_env_value("ADMIN_USER"))
+    account = ann.json(f"{PAPERLESS}/api/ui_settings/")["user"]
+    seen = (account["username"], account["is_superuser"])
+    check(seen == ("ann", False), f"Paperless signs ann in, and not as an admin: {seen}")
+    seen = sorted(found["title"] for found in ann.json(f"{PAPERLESS}/api/documents/?title__istartswith=CI")["results"])
+    check(seen == ["CI ann's", "CI nobody's"], f"and shows them their own documents and nobody's, no other: {seen}")
+
+
 def check_move():
     """dan joins the household in LLDAP, and does not sign in again. Last: the
     checks above have him in the other family."""
@@ -295,6 +332,7 @@ def main():
     check_chat()
     check_forgejo()
     check_yuvomi()
+    check_paperless()
     check_move()
     finish()
 

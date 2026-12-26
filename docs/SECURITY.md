@@ -251,6 +251,14 @@ Three consequences of the groups:
 - **`admin` is Nextcloud's superuser group.** Group provisioning maps it onto Nextcloud's built-in `admin`, so making someone admin anywhere makes them a Nextcloud server administrator, with write access to the library tree.
 - **In Immich, any group but `admin` makes a regular user.** An Immich administrator has to be in `admin`: in `household` alone, the next sign-in demotes them.
 
+### Who sees which document
+
+In Paperless-ngx, a member of `admin` sees and changes every document. Anyone else in `household` sees their own, those shared with them and those nobody owns, and can change or delete the first and the last; a deleted document stays 30 days in the trash.
+
+- **A document from the inbox folder has no owner**, so the whole household sees it. One uploaded in the web page, an app or [from Google Drive](ARCHITECTURE.md#google-drive-folders-into-paperless) belongs to the account that sent it.
+- **The rights come from Paperless's `household` group**, which `scripts/paperless-bootstrap.py` creates once: change them in **Settings → Users & Groups**. They leave out the instance's settings, mail accounts, workflows, other people's accounts, and share links, which open without a sign-in.
+- **Paperless reads the groups again at every sign-in** and keeps only those that LLDAP has under the same name: a membership given by hand in Paperless goes at the next one.
+
 ### Keeping families apart
 
 Several families can share one install. Everyone belongs to exactly one: `household`, or a `family-<name>` group that you create in LLDAP, next to the `app-` groups that open services to its members.
