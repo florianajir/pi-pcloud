@@ -97,6 +97,18 @@
   </section>
   <section>
     <h2>{{if $fr}}Vos services{{else}}Your services{{end}}</h2>
+    <details>
+      <summary>{{if $fr}}Mettre un service sur l'écran d'accueil{{else}}Put a service on your home screen{{end}}</summary>
+      <p>{{if $fr}}Pour ouvrir comme une application un service qui n'en a pas.{{else}}To open a service that has no app as if it had one.{{end}}</p>
+      {{- if not $android}}
+      <h3>{{if $fr}}Sur un iPhone{{else}}On an iPhone{{end}}</h3>
+      <p>{{if $fr}}Ouvrez le service dans Safari, touchez «&nbsp;Partager&nbsp;», puis «&nbsp;Sur l'écran d'accueil&nbsp;».{{else}}Open the service in Safari, tap “Share”, then “Add to Home Screen”.{{end}}</p>
+      {{- end}}
+      {{- if not $iphone}}
+      <h3>{{if $fr}}Sur un téléphone Android{{else}}On an Android phone{{end}}</h3>
+      <p>{{if $fr}}Ouvrez le service dans Chrome, touchez les trois points en haut à droite, puis «&nbsp;Installer et créer un raccourci&nbsp;».{{else}}Open the service in Chrome, tap the three dots at the top right, then “Install and create shortcut”.{{end}}</p>
+      {{- end}}
+    </details>
     <ul>
     {{- range $services}}
       {{- $url := print "https://" .host "." $host}}
@@ -122,6 +134,9 @@
               {{- else}}{{if $fr}}Si l'application demande un serveur, collez cette adresse&nbsp;:{{else}}If the app asks for a server, paste this address:{{end}}
               {{- end}}
               {{template "address" dict "fr" $fr "value" (replace "<HOST_NAME>" $host (default $url (get . "server")))}}</li>
+            {{- with get . "then"}}
+            <li>{{html (get . $lang)}}</li>
+            {{- end}}
           </ol>
         </details>
         {{- end}}
