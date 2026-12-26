@@ -42,7 +42,8 @@ archives; Paperless-ngx's search index, thumbnails and task schedule; Lidarr's a
 Trilium's own rotating copies; Yuvomi's live database; OpenClaw's installed plugin, sync checkouts and
 knowledge-base export.
 `/userdata/tuwunel-backups/**` is re-included after the `*.log` exclusion, because its
-RocksDB write-ahead logs carry that extension.
+RocksDB write-ahead logs carry that extension, and so is `/userdata/n8n-files/**`, where
+such a file is one a workflow keeps.
 
 **Not backed up at all:** the media libraries and downloads (`download/`, `comics/`,
 `manga/` under `DATA_LOCATION`), Audiobookshelf's `/metadata` (rebuilt by a scan), the
