@@ -9,9 +9,9 @@ set -eu
 CONFIG_TEMPLATE="$PROJECT_DIR/config/authelia/configuration.yml.template"
 
 # Clients whose secret a non-root uid reads (Grafana, uid 472, through
-# `$__file{}`): 0644, and the 0700 directory protects it, as it does
-# redis-pre-start.sh's two.
-WORLD_READABLE_CLIENTS="grafana"
+# `$__file{}`; Yuvomi, uid 1000): 0644, and the 0700 directory protects it, as it
+# does redis-pre-start.sh's two.
+WORLD_READABLE_CLIENTS="grafana yuvomi"
 
 # The OIDC clients the template declares, by the hash file each client_secret reads.
 oidc_clients() {

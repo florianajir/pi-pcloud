@@ -28,6 +28,15 @@
     }
   },
   {
+    "host": "planner",
+    "profiles": ["yuvomi"],
+    "name": {"en": "Family organiser", "fr": "Organisation familiale"},
+    "about": {
+      "en": "Shopping lists, meals, chores and the budget, shared with the household.",
+      "fr": "Les courses, les repas, les tâches et le budget, partagés avec le foyer."
+    }
+  },
+  {
     "host": "chat",
     "profiles": ["tuwunel", "openclaw"],
     "name": {"en": "Messages", "fr": "Messages"},

@@ -78,6 +78,7 @@ Enable `openclaw` and set `GEMINI_API_KEY`: see [the family assistant](docs/AI.m
 | Category | Services |
 |----------|----------|
 | **Cloud & storage** | Nextcloud, Immich, Paperless-ngx, Vaultwarden, Forgejo, n8n |
+| **Household** | Yuvomi: shopping lists, meals, chores, budget and a shared calendar |
 | **Communication** | Matrix chat: Tuwunel (homeserver) + Element Web, voice and video calls through LiveKit, with the family assistant as `@assistant` |
 | **Network & access** | Traefik, Authelia, LLDAP, Headscale + Headplane, Tailscale |
 | **DNS & filtering** | Pi-hole, Unbound |
@@ -119,6 +120,8 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | A listing of the chosen Drive folders every 15 minutes, then a download of each new or edited file, and its removal to the trash when it sits in a `move` folder; nothing is uploaded | Google Drive, with your account's token ([details](docs/ARCHITECTURE.md#google-drive-folders-into-paperless)) | If you import the n8n workflow |
 | The domain of each login saved in Vaultwarden, to fetch its icon (cached 30 days) | That site, from the Pi | If `vaultwarden` runs |
 | The chat's address, `chat.<HOST_NAME>` | Element's website, when someone taps the hub's link to Element X on a phone without the app | If `tuwunel` runs |
+| The place set for Yuvomi's weather, the country set for its holidays, and the address of a page or service given to it for a recipe or a logo; a request for its release notes when someone opens them | Open-Meteo, OpenHolidays, that site, GitHub's API | If `yuvomi` runs and someone uses them |
+| Yuvomi's notifications, encrypted for the device that receives them | The push service of that device's browser | If `yuvomi` runs and someone turns them on |
 | The map areas someone opens in Immich | Immich's map tile server, from their browser or app | If `immich-server` runs |
 | What people send `@assistant`, and what its tools return to it: the [files, events and contacts](docs/AI.md#nextcloud) asked about, the [server's status](docs/AI.md#the-servers-status) (with tailnet devices and their owners for admins), the dates, places, people and album names of [photos](docs/AI.md#photo-search) — never the photos, [document](docs/AI.md#document-search) excerpts, username-search results | Google Gemini, then OpenRouter when Gemini answers 429 or 503; neither while [your own computer](docs/AI.md#a-model-on-your-own-computer) answers ([details](docs/AI.md#the-family-assistant-openclaw)) | If `openclaw` runs, and each tool's service |
 | The email address of each chat user, once a week | XposedOrNot, for the breaches that exposed it; the part before the @ also goes through Maigret ([details](docs/AI.md#the-weekly-check)) | If `maigret` and `openclaw` run |

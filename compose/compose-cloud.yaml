@@ -534,6 +534,79 @@ services:
     mem_limit: 512m
     oom_score_adj: *oom-score-deprioritize
 
+  yuvomi:
+    <<: *service-defaults
+    # Not on Docker Hub.
+    image: ghcr.io/ulsklyc/yuvomi:2.101.1@sha256:9dd5d4a54eecacbfc528b03034e29d5ce080450a661b8fcd419d3eb70881268e
+    container_name: pi-yuvomi
+    profiles: ["yuvomi", "all"]
+    networks:
+      - frontend
+    expose:
+      - 3000
+    user: "1000:1000"
+    environment:
+      - NODE_ENV=production
+      - TZ=${TIMEZONE:-Europe/Paris}
+      - BASE_URL=https://planner.${HOST_NAME:-pi.lan}
+      - SESSION_SECURE=true
+      # Traefik, and the host's own address on this network:
+      # scripts/yuvomi-bootstrap.py has to say that it comes over TLS, or Yuvomi
+      # gives it no session.
+      - TRUST_PROXY=172.30.11.250/32,172.30.11.1/32
+      - OIDC_ISSUER=https://auth.${HOST_NAME:-pi.lan}
+      - OIDC_CLIENT_ID=yuvomi
+      - OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc_yuvomi_secret
+      - OIDC_REDIRECT_URI=https://planner.${HOST_NAME:-pi.lan}/api/v1/auth/oidc/callback
+      # In effect once an administrator has signed in through Authelia.
+      - AUTH_ALLOW_PASSWORD_LOGIN=false
+      # A backup downloaded or restored from the settings page is written here
+      # first: the whole database, which a tmpfs would count in mem_limit.
+      - TMPDIR=/backups
+    extra_hosts:
+      # For the calendar sync set in Yuvomi's settings: Nextcloud answers to no
+      # other name.
+      - "nextcloud.${HOST_NAME:-pi.lan}:172.30.11.250"
+    volumes:
+      # The database, and in .secrets/ the two keys Yuvomi generates: one signs
+      # the sessions, the other encrypts the database and its backups.
+      - ${DATA_LOCATION:-./data}/yuvomi/data:/data
+      # The copy Yuvomi makes every night at 02:00.
+      - ${DATA_LOCATION:-./data}/yuvomi/backups:/backups
+      - <<: *generated-file
+        source: ${DATA_LOCATION:-./data}/authelia-config/secrets/oidc_yuvomi_secret.txt
+        target: /run/secrets/oidc_yuvomi_secret
+    labels:
+      - "homepage.group=Notes"
+      - "homepage.name=Yuvomi"
+      - "homepage.icon=yuvomi.png"
+      - "homepage.href=https://planner.${HOST_NAME:-pi.lan}"
+      - "homepage.description=Household organiser: lists, meals, chores, budget"
+      # No homepage.widget: none exists for Yuvomi.
+      - "traefik.enable=true"
+      - "traefik.docker.network=frontend"
+      # SAMEORIGIN, not frame-deny: Yuvomi frames the PDFs it shows.
+      - "traefik.http.middlewares.yuvomi-frame.headers.customresponseheaders.X-Frame-Options=SAMEORIGIN"
+      # No authelia@docker: Yuvomi signs people in through OIDC itself.
+      - "traefik.http.routers.yuvomi.rule=Host(`planner.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.yuvomi.entrypoints=websecure"
+      - "traefik.http.routers.yuvomi.middlewares=yuvomi-frame@docker,lan@docker"
+      - "traefik.http.routers.yuvomi.tls=true"
+      - "traefik.http.services.yuvomi.loadbalancer.server.port=3000"
+    healthcheck:
+      <<: *healthcheck-default
+      # The image has neither curl nor wget.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpu_shares: *cpu-prio-normal
+    # ~160 MiB at rest, ~225 MiB with a calendar in sync.
+    mem_limit: 512m
+    oom_score_adj: *oom-score-deprioritize
+
   # Scanned and household documents: OCR, then a full-text index. The webserver,
   # consumer, task worker and scheduler all run in this one container.
   paperless:

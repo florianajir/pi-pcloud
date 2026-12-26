@@ -142,6 +142,7 @@ GROUPS = [
             "pi-navidrome",
             "pi-freshrss",
             "pi-trilium",
+            "pi-yuvomi",
             # Beside the other two: a repository pushed only here has no second
             # copy anywhere, so an outage nobody notices is the expensive kind.
             "pi-forgejo",

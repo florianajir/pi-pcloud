@@ -50,6 +50,7 @@
         "/userdata/trilium/backup",
         "/userdata/trilium/anonymized-db",
         "/userdata/trilium/tmp",
+        "/userdata/yuvomi/data/yuvomi.db*",
         "/userdata/shelfmark/covers",
         "/userdata/aiostreams/anime-database",
         "/userdata/aiostreams/cache",

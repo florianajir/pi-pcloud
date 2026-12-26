@@ -130,6 +130,10 @@ def get_env_value(key: str) -> str:
     return read_env_value_from_file(ENV_FILE, key)
 
 
+def required(key: str) -> str:
+    return get_env_value(key) or die(f"{key} is not set in .env")
+
+
 def is_truthy(value: str) -> bool:
     """Whether a value of .env turns its option on."""
     return (value or "").strip().lower() in ("1", "true", "yes", "on")

@@ -179,6 +179,7 @@ trackhop:trackhop-bootstrap.py
 digarr:digarr-bootstrap.py
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
+yuvomi:yuvomi-bootstrap.py
 openclaw,@people:openclaw-bootstrap.py
 immich-server,@people:immich-server-bootstrap.py
 openclaw,@people:openclaw-morning-photos-bootstrap.py

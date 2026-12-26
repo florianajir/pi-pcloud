@@ -563,7 +563,7 @@ services:
       - "homepage.href=https://hub.${HOST_NAME:-pi.lan}"
       - "homepage.description=Each person's services, apps and VPN setup"
       # The services config/hub/services.json lists.
-      - "pi-pcloud.reconfigure-on=immich-server nextcloud tuwunel vaultwarden paperless kavita shelfmark audiobookshelf navidrome open-webui searxng freshrss"
+      - "pi-pcloud.reconfigure-on=immich-server nextcloud yuvomi tuwunel vaultwarden paperless kavita shelfmark audiobookshelf navidrome open-webui searxng freshrss"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
       # No lan@docker: it opens without the VPN, which it explains how to join.
@@ -724,6 +724,9 @@ services:
       - ${DATA_LOCATION:-./data}/digarr:/userdata/digarr:ro
       # Writable for db-backup.sh's pg_dump, like lldap's.
       - ${DATA_LOCATION:-./data}/digarr/backups:/userdata/digarr/backups
+      # Its nightly copies and the key that opens them. The live database is
+      # excluded: it is encrypted, so sqlite-backup.sh cannot copy it.
+      - ${DATA_LOCATION:-./data}/yuvomi:/userdata/yuvomi:ro
       # Read by backrest-env-snapshot.sh for two plans: s3-backup, and usb-env,
       # whose password sits beside it so the env file can be restored from the
       # data disk alone (docs/BACKUP.md). db-backup.sh reads

@@ -30,6 +30,7 @@
             - yubal (disabled): {icon: mdi-youtube, description: "Daily download of YouTube Music playlists into Navidrome", server: my-docker, container: pi-yubal}
         - Notes:
             - Trilium (disabled): {icon: trilium.png, description: "Personal knowledge base and notes", server: my-docker, container: pi-trilium}
+            - Yuvomi (disabled): {icon: yuvomi.png, description: "Household organiser: lists, meals, chores, budget", server: my-docker, container: pi-yuvomi}
         - Communication:
             - Assistant (disabled): {icon: mdi-robot-outline, description: "Family assistant, @assistant in the chat", server: my-docker, container: pi-openclaw}
             - Chat (disabled): {icon: element.png, description: "Family chat (Matrix)", server: my-docker, container: pi-tuwunel}

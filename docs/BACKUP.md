@@ -25,7 +25,8 @@ share `PASSWORD`, Beszel, Open WebUI, Headscale (node keys, ACLs), Headplane, n8
 Kapowarr, Lidarr (the artists followed, not the music), Shelfmark, Audiobookshelf
 (`/config`), Navidrome (accounts, playlists, play counts), Trackhop (each person's syncs,
 settings and sign-ins), yubal (the playlists followed), digarr (the key that
-decrypts the credentials in its database), FreshRSS, Trilium,
+decrypts the credentials in its database), FreshRSS, Trilium, Yuvomi (its nightly copies
+and the key that opens them),
 changedetection.io, Paperless-ngx (originals, archive copies, consumption queue),
 Forgejo (repositories and LFS objects: a branch pushed only here exists nowhere else),
 Agentgateway, AIOStreams, AIOMetadata, Tuwunel (uploads and its own database backup)
@@ -37,7 +38,7 @@ under `/userdata/` is in the snapshot.
 thumbnails and model caches; logs, and every SQLite `-wal`/`-shm`; Pi-hole's query log,
 list cache, `gravity.db` and its backups; Forgejo's indexes, queues, sessions and
 archives; Paperless-ngx's search index, thumbnails and task schedule; Lidarr's artwork;
-Trilium's own rotating copies; OpenClaw's installed plugin, sync checkouts and
+Trilium's own rotating copies; Yuvomi's live database; OpenClaw's installed plugin, sync checkouts and
 knowledge-base export.
 `/userdata/tuwunel-backups/**` is re-included after the `*.log` exclusion, because its
 RocksDB write-ahead logs carry that extension.
@@ -113,6 +114,15 @@ Pi-hole's `gravity.db` is excluded: almost all of it is block lists that `pihole
 re-downloads, so the hook dumps only the configuration tables to
 `sqlite-backups/pihole-gravity-config.sql`. Restore it with
 `sqlite3 gravity.db < pihole-gravity-config.sql`, then `pihole -g`.
+
+### Yuvomi's own copies
+
+Yuvomi's database is encrypted, so that hook cannot copy it. Yuvomi writes a copy itself,
+every night at 02:00, to `DATA_LOCATION/yuvomi/backups` (7 kept), and the snapshot takes
+those. To restore one, stop Yuvomi; in `DATA_LOCATION/yuvomi/data`, delete `yuvomi.db-wal`
+and `yuvomi.db-shm` if they are there, and put the copy in place of `yuvomi.db`, owned by
+uid 1000. It opens only with the key beside it, in `.secrets`. An administrator can also
+restore a copy of up to 100 MB from Yuvomi's **Settings → Household → Backup and restore**.
 
 ### Tuwunel's RocksDB
 
@@ -355,7 +365,8 @@ docker compose start headscale
 Then, for each service with a copy in `sqlite-backups/`, replace its database file with
 that copy while the service is stopped. Restore Tuwunel with the
 [command above](#tuwunels-rocksdb) once both of its volumes are back, and Pi-hole's lists
-with `pihole-gravity-config.sql`.
+with `pihole-gravity-config.sql`. Yuvomi's database is the newest of
+[its own copies](#yuvomis-own-copies).
 
 ### 8. Check
 
