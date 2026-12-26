@@ -28,7 +28,7 @@
     }
   },
   {
-    "host": "planner",
+    "host": "family",
     "profiles": ["yuvomi"],
     "name": {"en": "Family organiser", "fr": "Organisation familiale"},
     "about": {

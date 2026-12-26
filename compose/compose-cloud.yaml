@@ -550,7 +550,7 @@ services:
     environment:
       - NODE_ENV=production
       - TZ=${TIMEZONE:-Europe/Paris}
-      - BASE_URL=https://planner.${HOST_NAME:-pi.lan}
+      - BASE_URL=https://family.${HOST_NAME:-pi.lan}
       - SESSION_SECURE=true
       # Traefik, and the host's own address on this network:
       # scripts/yuvomi-bootstrap.py has to say that it comes over TLS, or Yuvomi
@@ -559,7 +559,7 @@ services:
       - OIDC_ISSUER=https://auth.${HOST_NAME:-pi.lan}
       - OIDC_CLIENT_ID=yuvomi
       - OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc_yuvomi_secret
-      - OIDC_REDIRECT_URI=https://planner.${HOST_NAME:-pi.lan}/api/v1/auth/oidc/callback
+      - OIDC_REDIRECT_URI=https://family.${HOST_NAME:-pi.lan}/api/v1/auth/oidc/callback
       # In effect once an administrator has signed in through Authelia.
       - AUTH_ALLOW_PASSWORD_LOGIN=false
       # Reminders and shopping lists by mail, for whoever chooses it. Yuvomi
@@ -590,7 +590,7 @@ services:
       - "homepage.group=Notes"
       - "homepage.name=Yuvomi"
       - "homepage.icon=yuvomi.png"
-      - "homepage.href=https://planner.${HOST_NAME:-pi.lan}"
+      - "homepage.href=https://family.${HOST_NAME:-pi.lan}"
       - "homepage.description=Household organiser: lists, meals, chores, budget"
       # No homepage.widget: none exists for Yuvomi.
       - "traefik.enable=true"
@@ -598,7 +598,7 @@ services:
       # SAMEORIGIN, not frame-deny: Yuvomi frames the PDFs it shows.
       - "traefik.http.middlewares.yuvomi-frame.headers.customresponseheaders.X-Frame-Options=SAMEORIGIN"
       # No authelia@docker: Yuvomi signs people in through OIDC itself.
-      - "traefik.http.routers.yuvomi.rule=Host(`planner.${HOST_NAME:-pi.lan}`)"
+      - "traefik.http.routers.yuvomi.rule=Host(`family.${HOST_NAME:-pi.lan}`)"
       - "traefik.http.routers.yuvomi.entrypoints=websecure"
       - "traefik.http.routers.yuvomi.middlewares=yuvomi-frame@docker,lan@docker"
       - "traefik.http.routers.yuvomi.tls=true"
