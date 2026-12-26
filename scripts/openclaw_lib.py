@@ -119,8 +119,10 @@ def assistant_data_dir() -> Path:
     return resolve_data_location_path() / "openclaw"
 
 
-# The plugins that act as the person, each with a directory of one key per person.
-PER_PERSON_DIRS = ("nextcloud", "immich", "paperless")
+# The plugins that act with a key, each with a directory of one per agent: a
+# person's, or the family room's for what the household shares, the only one
+# Yuvomi's holds.
+PER_PERSON_DIRS = ("nextcloud", "immich", "paperless", "yuvomi")
 
 
 def assistant_secret_dir(plugin: str):

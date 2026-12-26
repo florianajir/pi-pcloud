@@ -744,6 +744,15 @@ jobs:
           sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/paperless
           docker compose exec -T openclaw node --input-type=module < tests/openclaw-paperless-contract.mjs
 
+      # The household tools against this Yuvomi, with the token its bootstrap
+      # handed over at the first start.
+      - name: Check the assistant's household lists against Yuvomi
+        if: matrix.group != 'others'
+        run: |
+          set -euo pipefail
+          sudo chown -R 1000:1000 /tmp/pi-pcloud-ci-data/openclaw/secrets/yuvomi
+          docker compose exec -T openclaw node --input-type=module < tests/openclaw-yuvomi-contract.mjs
+
       # After the checks above, which act as the account it signs in to.
       - name: Check that two families are kept apart, and the household is not
         if: matrix.group != 'others'

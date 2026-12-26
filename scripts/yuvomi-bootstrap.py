@@ -2,7 +2,7 @@
 """Post-start for Yuvomi: creates its first administrator, through the endpoint
 its setup page posts to, gives them EMAIL's address, and connects what else the
 stack runs: the Family calendar, an Immich album for the screensaver, Paperless,
-and the public holidays of DEFAULT_LANGUAGE's country.
+the assistant, and the public holidays of DEFAULT_LANGUAGE's country.
 
 Until an account exists, that page makes an administrator of whoever opens it
 first. Yuvomi reads no group from Authelia: it links an administrator to the
@@ -22,7 +22,16 @@ import secrets
 import immich_server_lib as immich
 import paperless_lib as paperless
 import pilib
-from openclaw_lib import FAMILY_CALENDAR_URI, FAMILY_NEXTCLOUD_ACCOUNT, NEXTCLOUD, mint_app_password, occ
+from openclaw_lib import (
+    FAMILY_AGENT,
+    FAMILY_CALENDAR_URI,
+    FAMILY_NEXTCLOUD_ACCOUNT,
+    NEXTCLOUD,
+    assistant_secret_dir,
+    hand_to_gateway,
+    mint_app_password,
+    occ,
+)
 from pilib import (
     CurlError,
     die,
@@ -34,6 +43,7 @@ from pilib import (
     log_error,
     log_warn,
     required,
+    service_enabled,
     wait_for_health,
     wait_until,
 )
@@ -48,10 +58,13 @@ USERNAME = re.compile(r"[a-zA-Z0-9._-]{3,64}")
 BY_HAND = "connect a calendar by hand (docs/INSTALLATION.md)"
 IMMICH_BY_HAND = "give Yuvomi an Immich key and an album by hand (docs/INSTALLATION.md)"
 PAPERLESS_BY_HAND = "add Paperless to Yuvomi by hand (docs/INSTALLATION.md)"
+ASSISTANT_BY_HAND = "give the assistant a token of Yuvomi by hand (docs/AI.md)"
 # The name of its key and of its album, in EMAIL's Immich account. What Yuvomi's
 # screensaver calls, and the album's creation.
 IMMICH_NAME = "Yuvomi"
 IMMICH_PERMISSIONS = "asset.read,asset.view,album.create"
+# Reading comes with writing.
+ASSISTANT_SCOPES = ["meals:write", "shopping:write", "tasks:write"]
 # Run in Yuvomi's image, which has neither curl nor wget.
 FETCH = """fetch(process.argv[1], {signal: AbortSignal.timeout(5000)})
     .then(answer => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"""
@@ -187,6 +200,29 @@ def connect_paperless(session: tuple[str, ...]) -> None:
     log("Connected Yuvomi to Paperless")
 
 
+def connect_assistant(session: tuple[str, ...]) -> None:
+    """With an account of its own, and a token limited to what its tools do: an
+    administrator's would show it the tasks they keep private."""
+    if not service_enabled("openclaw"):
+        log_debug("The assistant is off; it has no use for Yuvomi's lists")
+        return
+    token_dir = assistant_secret_dir("yuvomi")
+    if token_dir is None:
+        die(f"The assistant's token directory is not readable by this user: {ASSISTANT_BY_HAND}")
+    member = {"username": "assistant", "display_name": "Assistant", "password": secrets.token_urlsafe(32)}
+    try:
+        account = docker_curl_json(*session, f"{API}/auth/users", body=json.dumps(member))["user"]
+        wanted = {"name": "Family assistant", "scopes": ASSISTANT_SCOPES, "subject_user_id": account["id"]}
+        token = docker_curl_json(*session, f"{API}/auth/api-tokens", body=json.dumps(wanted))["token"]
+    except CurlError as exc:
+        die(f"Yuvomi gave the assistant no token ({exc}): {ASSISTANT_BY_HAND}")
+    token_file = token_dir / FAMILY_AGENT
+    # Already 0600: write_file_atomic writes through mkstemp.
+    pilib.write_file_atomic(token_file, token)
+    hand_to_gateway(token_file, "Yuvomi's token")
+    log("Connected the assistant to Yuvomi's lists, tasks and meals")
+
+
 def show_public_holidays(session: tuple[str, ...]) -> None:
     # `FR` for fr-FR. Not compared with the countries Yuvomi lists: without
     # OpenHolidays, which it asks again later, they are down to six.
@@ -206,7 +242,8 @@ def connect_services(session: tuple[str, ...]) -> bool:
     """Whether all went well. One that fails must not cost the others: this
     session is the only one."""
     connected = True
-    for connect in (connect_family_calendar, connect_immich, connect_paperless, show_public_holidays):
+    links = (connect_family_calendar, connect_immich, connect_paperless, connect_assistant, show_public_holidays)
+    for connect in links:
         try:
             connect(session)
         except SystemExit:

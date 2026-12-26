@@ -182,6 +182,7 @@ FIXTURES = {
             "system_tools": True,
             "immich": True,
             "paperless": True,
+            "yuvomi": True,
             "prometheus": True,
             "nextcloud": True,
         },
