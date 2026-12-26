@@ -71,6 +71,10 @@ def test(name, docker_curl, url, arguments):
     check(shown.count(url) == 3, f"{name}: curl's arguments are recorded: {shown}")
     check("Bearer" not in shown, f"{name}: no header is among them: {shown}")
     check("password" not in shown, f"{name}: nor is the body: {shown}")
+    # A photo's size, past what one line of curl's config may hold.
+    photo = "x" * 700_000
+    docker_curl(url, body=photo)
+    check(RECEIVED[-1][1] == photo, f"{name}: a body of 700 kB arrives whole: {len(RECEIVED[-1][1])}")
 
 
 def main():
@@ -79,6 +83,12 @@ def main():
         arguments = record_curl_arguments(Path(tmp))
         test("lib.sh", lib_sh, url, arguments)
         test("pilib.py", pilib.docker_curl, url, arguments)
+        try:
+            pilib.docker_curl("-H", f"Cookie: {'x' * 90_000}", url)
+        except pilib.CurlError as exc:
+            check("larger than a pipe" in str(exc), f"pilib.py: headers too large for it fail at once: {exc}")
+        else:
+            check(False, "pilib.py: headers too large for it fail at once")
     finish()
 
 
