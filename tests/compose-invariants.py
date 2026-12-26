@@ -1392,9 +1392,9 @@ def restore_gaps(repo_dir, services):
         if target.startswith("/userdata/")
     }
     loop = re.search(r"^for pair in (.*?)\ndo$", Path(repo_dir, "docs/BACKUP.md").read_text(), re.M | re.S)
-    filled = {word for word in loop[1].split() if word != "\\"} if loop else set()
+    filled = set(re.findall(r"[\w-]+:\w+", loop[1])) if loop else set()
     return [
-        *(f"docs/BACKUP.md does not fill {pair} from the snapshot (step 6 of the restore)"
+        *(f"docs/BACKUP.md does not fill {pair} from the snapshot, in the restore's loop"
           for pair in sorted(saved - filled)),
         *(f"docs/BACKUP.md fills {pair}, which Backrest does not save"
           for pair in sorted(filled - saved)),

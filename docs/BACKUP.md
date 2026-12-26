@@ -117,7 +117,7 @@ fails: read without its WAL, a main file is an older state, not a torn one.
 Pi-hole's `gravity.db` is excluded: almost all of it is block lists that `pihole -g`
 re-downloads, so the hook dumps only the configuration tables to
 `sqlite-backups/pihole-gravity-config.sql`, which [step 7](#7-install) of the restore
-reads back.
+replays.
 
 ### Yuvomi's own copies
 
@@ -313,9 +313,6 @@ anything out of it:
 sudo sh <directory>/scripts/sqlite-backup.sh --put-back /mnt/restore
 ```
 
-It names the databases that have no copy from that night, and leaves them as the snapshot
-read them.
-
 Unless the data disk survived, copy `/mnt/restore/userdata/<name>` back to
 `<DATA_LOCATION>/<name>`, with these exceptions:
 
@@ -396,31 +393,20 @@ sudo sh scripts/tuwunel-pre-start.sh   # writes the secret file the container mo
 docker compose run --rm --no-deps tuwunel --restore-backup --maintenance --execute "server shutdown"
 ```
 
-To take a single volume back on a running stack, restore its directory and
-`/userdata/sqlite-backups`, and put the SQLite copies back, as in
-[step 4](#4-restore-the-files). Then stop the service that owns it, empty the volume, so
-that nothing newer stays beside the restored files, and run the loop for that pair alone
-before starting the service again.
-
 ### 7. Install
 
 ```bash
 make install
 ```
 
-The hooks find the restored state rather than an empty one. Pi-hole alone starts without
-its lists, and its hook fills a new database with the default ones. Put yours in their
-place, then download them:
+The hooks find the restored state rather than an empty one. Pi-hole alone starts on its
+default lists, in a database it makes then. Put yours in their place and download them:
 
 ```bash
-sudo sed -E 's/^CREATE TABLE (IF NOT EXISTS )?("?\w+"?)/DROP TABLE \2;\n&/' \
-  /mnt/restore/userdata/sqlite-backups/pihole-gravity-config.sql |
+sudo cat /mnt/restore/userdata/sqlite-backups/pihole-gravity-config.sql |
   docker compose exec -T pihole pihole-FTL sqlite3 /etc/pihole/gravity.db
 docker compose exec pihole pihole -g
 ```
-
-`sed` drops each default table first: both sets number their rows from 1, so SQLite would
-refuse any of yours whose number is taken.
 
 ### 8. Check
 
@@ -428,3 +414,11 @@ refuse any of yours whose number is taken.
 with its consumers. Then sign in through Authelia, open each service, and run
 `make smoke`. Install again the apps you had added from Nextcloud's store: the snapshot
 has their data, not their code.
+
+## Taking one volume back
+
+On a running stack, to undo an upgrade for example. As in [step 4](#4-restore-the-files),
+restore the volume's directory and `/userdata/sqlite-backups`, and put the SQLite copies
+back. Then stop the service that owns the volume, empty it, so that nothing newer stays
+beside the restored files, run the loop of [step 6](#6-fill-the-named-volumes) for that
+pair alone, and start the service again.
