@@ -136,6 +136,10 @@ none "images released together carry the same tag" SIBLING
 # out, and writers have to agree.
 none "every bind source bind-sources.py creates has one owner and is a directory" BIND
 
+# A directory no plan takes shows only on the day of a restore: the assistant's
+# room and tokens were in none.
+none "every data directory and volume is backed up, or listed with the reason it is not" BACKUP
+
 # Adding a Postgres-backed service means adding its role, or it silently uses
 # none and the password rotation misses it, and a writable Backrest bind for
 # its dumps, or its nightly dump fails.
@@ -364,6 +368,28 @@ data_out="$(printf '%s' '{"services": {"x": {"image": "x:1", "volumes": [
     | DATA_LOCATION=/srv/pi-data python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR")"
 ok "an untracked file under DATA_LOCATION, by its /run/secrets/ target, is reported" \
     "$(printf '%s\n' "$data_out" | grep -c '^BIND x binds /srv/pi-data/x/token')" 1
+
+# The assistant's directory was missed this way: hooks write it, and its
+# container only reads it.
+uncovered="$(printf '%s' '{"services": {
+  "backrest": {"image": "x:1", "volumes": [
+    {"type": "bind", "source": "/srv/pi-data/kept", "target": "/userdata/kept", "read_only": true},
+    {"type": "bind", "source": "/srv/pi-data/elsewhere", "target": "/data"},
+    {"type": "volume", "source": "kept_data", "target": "/userdata/kept-data"},
+    {"type": "volume", "source": "lost_data", "target": "/cache"}]},
+  "x": {"image": "x:1", "volumes": [
+    {"type": "bind", "source": "/srv/pi-data/kept/sub", "target": "/kept"},
+    {"type": "bind", "source": "/srv/pi-data/elsewhere", "target": "/elsewhere"},
+    {"type": "bind", "source": "/srv/pi-data/tokens", "target": "/tokens", "read_only": true},
+    {"type": "bind", "source": "/srv/pi-data/download/books", "target": "/books"},
+    {"type": "bind", "source": "/srv/outside", "target": "/outside"},
+    {"type": "volume", "source": "kept_data", "target": "/kept-data"},
+    {"type": "volume", "source": "lost_data", "target": "/lost"}]}}}' \
+    | DATA_LOCATION=/srv/pi-data python3 "$TESTS_DIR/compose-invariants.py" "$REPO_DIR" | grep '^BACKUP ')"
+ok "data Backrest does not take under /userdata is reported, a listed directory's aside" \
+    "$(printf '%s\n' "$uncovered" | sed -n 's/^BACKUP nothing backs up \([^,]*\),.*/\1/p' | tr '\n' ' ')" \
+    "elsewhere lost_data tokens "
+contains "an exception nothing mounts any more is reported" "$uncovered" "NOT_BACKED_UP lists comics,"
 
 catches "a memswap_limit that silently disables swap" RESOURCE '{"services": {"swapless": {
   "image": "x:1", "mem_limit": "512m", "memswap_limit": "512m"

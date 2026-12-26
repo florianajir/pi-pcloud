@@ -252,6 +252,10 @@ in `DATABASES` in `scripts/sqlite-backup.sh`: CI's `tests/backup-restore.py` fai
 one that is in the snapshot without a copy. Add large regenerable data (thumbnails,
 transcodes, model caches) to the plan `excludes`.
 
+`make test` fails on a volume or a `DATA_LOCATION` directory that is not mounted there:
+list one a restore does without in `NOT_BACKED_UP` (`tests/compose-invariants.py`), with
+the reason.
+
 ## 9. Homepage
 
 Add `homepage.group` / `name` / `icon` / `href` / `description` labels, plus a

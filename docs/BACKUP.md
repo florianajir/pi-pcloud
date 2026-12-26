@@ -20,14 +20,14 @@ handled, and how to rebuild the stack on new hardware.
 
 `s3-backup` holds: Immich, Nextcloud (data, config, themes), LLDAP, Vaultwarden, Uptime
 Kuma, Authelia (config and secrets), the passwords of the Postgres roles that do not
-share `PASSWORD`, Beszel, Open WebUI, Headscale (node keys, ACLs), Headplane, n8n, ntfy
-(users and ACLs), Kavita, Pi-hole, Traefik's ACME certificates, qBittorrent, Prowlarr,
-Kapowarr, Lidarr (the artists followed, not the music), Shelfmark, Audiobookshelf
-(`/config`), Navidrome (accounts, playlists, play counts), Trackhop (each person's syncs,
-settings and sign-ins), yubal (the playlists followed), digarr (the key that
-decrypts the credentials in its database), FreshRSS, Trilium, Yuvomi (its nightly copies
-and the key that opens them),
-changedetection.io, Paperless-ngx (originals, archive copies, consumption queue),
+share `PASSWORD`, Beszel, Open WebUI, Headscale (node keys, ACLs), Headplane, n8n (its
+database and its workflows' `/files`), ntfy (users and ACLs), Kavita, Pi-hole, Traefik's
+ACME certificates, qBittorrent, Prowlarr, Kapowarr, Lidarr (the artists followed, not the
+music), Shelfmark, Audiobookshelf (`/config`), Navidrome (accounts, playlists, play
+counts), Trackhop (each person's syncs, settings and sign-ins), yubal (the playlists
+followed), digarr (the key that decrypts the credentials in its database), FreshRSS,
+Trilium, Yuvomi (its nightly copies and the key that opens them), changedetection.io,
+Paperless-ngx (originals, archive copies, consumption queue),
 Forgejo (repositories and LFS objects: a branch pushed only here exists nowhere else),
 Agentgateway, AIOStreams, AIOMetadata, Tuwunel (uploads and its own database backup)
 and OpenClaw (workspaces, sessions, Matrix crypto state, and what its hooks keep: the
@@ -47,12 +47,15 @@ RocksDB write-ahead logs carry that extension.
 **Not backed up at all:** the media libraries and downloads (`download/`, `comics/`,
 `manga/` under `DATA_LOCATION`), Audiobookshelf's `/metadata` (rebuilt by a scan), the
 Postgres cluster's files (the dumps replace them), Tuwunel's live database (its own
-backup is taken instead), the Pi's Tailscale node state, and volumes holding only caches
-or re-downloadable data: model weights, Prometheus and Grafana, Redis, SearXNG,
-StremThru. Dockhand's and ddns-updater's volumes are set again from `.env` and their
-start hooks. Secrets the start hooks generate (`*-secrets/` and `redis/` under
-`DATA_LOCATION`) are written again on the next start; for Vaultwarden, `/admin` then
-takes a new token.
+backup is taken instead), Nextcloud's code, the Pi's Tailscale node state, the Beszel
+agent's identity, and directories holding only caches or re-downloadable data: model
+weights, Prometheus and Grafana, Redis, SearXNG, StremThru, gluetun's server list, ntfy's
+recent messages, Backrest's own history. Dockhand's and ddns-updater's volumes are set
+again from `.env` and their start hooks. Secrets the start hooks generate (`*-secrets/`
+and `redis/` under `DATA_LOCATION`) are written again on the next start; for Vaultwarden,
+`/admin` then takes a new token. `NOT_BACKED_UP` in `tests/compose-invariants.py` gives
+each one's reason, and `make test` fails on a directory that is neither there nor in the
+snapshot.
 
 **Configuration.** Set the `S3_*` and `BACKREST_*` variables
 ([Configuration](CONFIGURATION.md#backrest-restic-backups)). Without complete S3
@@ -236,8 +239,6 @@ S3 credentials set, take a last snapshot of what they hold:
 1. Run `sudo systemctl start tuwunel-backup.service`. The snapshot takes the chat from the
    last backup Tuwunel made, which otherwise dates from 03:45.
 2. Run the `s3-backup` plan from Backrest's UI, and check that it succeeded.
-3. Copy `<DATA_LOCATION>/n8n`, the directory n8n's workflows see as `/files`, if it holds
-   anything: no plan takes it.
 
 To put it back on the same host, follow the restore below from step 4, and copy only what
 the uninstall deleted. Before step 6, run step 3's `rsync` from
@@ -315,6 +316,7 @@ Unless the data disk survived, copy `/mnt/restore/userdata/<name>` back to
 | `audiobookshelf` | `<DATA_LOCATION>/audiobookshelf/config` |
 | `postgres-roles` | `<DATA_LOCATION>/postgres-secrets/roles`, before Postgres first starts |
 | `openclaw-data` | `<DATA_LOCATION>/openclaw`; `openclaw` is the volume of step 7 |
+| `n8n-files` | `<DATA_LOCATION>/n8n`; `n8n` is the volume of step 7 |
 | `pi-web-env`, `sqlite-backups` | not restored as such: the sources for the settings and the SQLite copies |
 | the named volumes | step 7 |
 
@@ -395,4 +397,5 @@ Last, `make restart`, so that the hooks run again on what you put back.
 
 `make doctor` reports anything out of place, including any secret that no longer agrees
 with its consumers. Then sign in through Authelia, open each service, and run
-`make smoke`.
+`make smoke`. Install again the apps you had added from Nextcloud's store: the snapshot
+has their data, not their code.

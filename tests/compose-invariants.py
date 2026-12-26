@@ -91,6 +91,43 @@ BIND_DIRECTORIES = {
     ("paperless", "/run/secrets/paperless"): "paperless-pre-start.py writes the files its *_FILE variables read",
 }
 
+# Data in no backup plan, by named volume or by path under DATA_LOCATION (a
+# pattern, which takes in what lies below), and why a restore does without it.
+# docs/BACKUP.md tells the operator: "Not backed up at all".
+NOT_BACKED_UP = {
+    "audiobookshelf/metadata": "rebuilt by a scan",
+    "backrest/data": "Backrest's own history of its runs",
+    "beszel_agent_data": "the agent's identity: the hub takes a new one, as a new system",
+    "comics": "a media library",
+    "ddns_data": "the last address published",
+    "dockhand_data": "dockhand-oidc-bootstrap.py configures it again",
+    "download": "downloads and media libraries",
+    "element": "rendered by element-pre-start.sh",
+    "gluetun": "the list of VPN servers, which it downloads",
+    "grafana_data": "provisioned from config/grafana",
+    "headplane-secrets": "a cookie key: a new one costs a sign-in",
+    "immich_model_cache": "models it downloads",
+    "immich_server_cache": "data it downloads",
+    "kapowarr/downloads": "downloads in progress",
+    "llama_models": "a model llama-cpp-pre-start.sh downloads",
+    "lldap-secrets": "its database's URL, rendered by a hook",
+    "manga": "a media library",
+    "nextcloud_html": "the image's code, and apps from Nextcloud's store",
+    "ntfy_cache": "the last hours' notifications",
+    "paperless-secrets": "rendered by a hook, with a signing key: a new one costs a sign-in",
+    "postgres[0-9]*": "db-backup.sh's dumps replace the live cluster",
+    "prometheus_data": "metrics, expendable",
+    "redis": "the password, which redis-pre-start.sh writes again",
+    "redis_data": "caches, sessions and queues",
+    "searxng_cache": "a cache",
+    "searxng_config": "an empty volume the image declares",
+    "stremthru_data": "a public hash list it downloads",
+    "tailscale_state": "the Pi's own node: it joins the tailnet again",
+    "tuwunel-secrets": "a registration secret tuwunel-pre-start.sh writes again",
+    "tuwunel_data": "the live database: Tuwunel's own backup replaces it",
+    "vaultwarden-secrets": "rendered by a hook: /admin takes a new token",
+}
+
 # Services that mount the Docker socket itself, and why socket-proxy cannot
 # stand in. The socket is root on the host whatever its :ro says; a service
 # that only lists containers and follows events joins docker_api instead.
@@ -317,6 +354,11 @@ def project(service):
         "aliases": {
             network: (spec or {}).get("aliases") or []
             for network, spec in (service.get("networks") or {}).items()
+        },
+        "named_volumes": {
+            volume["source"]: volume.get("target", "")
+            for volume in service.get("volumes") or []
+            if isinstance(volume, dict) and volume.get("type") == "volume" and volume.get("source")
         },
         # The render spells every entry `name=address`.
         "extra_hosts": [entry.split("=", 1) for entry in service.get("extra_hosts") or []],
@@ -1301,6 +1343,47 @@ def bind_gaps(repo_dir, services):
     return messages
 
 
+def backup_gaps(services):
+    """Data Backrest mounts nowhere under /userdata, which is all s3-backup takes.
+
+    What a service only reads counts too: hooks write the assistant's directory,
+    and its container mounts it read-only.
+    """
+    data = os.environ.get("DATA_LOCATION")
+    if "backrest" not in services or not data:
+        return []
+    stored = {}
+    taken = set()
+    for name, service in services.items():
+        mounts = [(PurePosixPath(volume), target) for volume, target in service["named_volumes"].items()]
+        mounts += [
+            (bind.source.relative_to(data), bind.target)
+            for bind in BIND_SOURCES.bind_mounts({name: service["bind_spec"]})
+            if bind.source != PurePosixPath(data) and bind.source.is_relative_to(data)
+        ]
+        for path, target in mounts:
+            if name != "backrest":
+                stored.setdefault(path, set()).add(name)
+            elif target.startswith("/userdata/"):
+                taken.add(path)
+    messages = []
+    used = set()
+    for path, names in sorted(stored.items()):
+        within = {path, *path.parents}
+        if taken & within:
+            continue
+        reasons = {
+            pattern for pattern in NOT_BACKED_UP if any(fnmatch.fnmatchcase(str(part), pattern) for part in within)
+        }
+        used |= reasons
+        if not reasons:
+            messages.append(f"nothing backs up {path}, which {', '.join(sorted(names))} mounts: mount it under "
+                            "/userdata in backrest, or list it in NOT_BACKED_UP with the reason")  # fmt: skip
+    for pattern in sorted(set(NOT_BACKED_UP) - used):
+        messages.append(f"NOT_BACKED_UP lists {pattern}, which no service mounts or which is backed up")
+    return messages
+
+
 def main():
     repo_dir = sys.argv[1]
     config = json.load(sys.stdin)
@@ -1336,6 +1419,9 @@ def main():
 
     for message in bind_gaps(repo_dir, services):
         report("BIND", message)
+
+    for message in backup_gaps(services):
+        report("BACKUP", message)
 
     for message in misdirected_hosts(services, os.environ["HOST_NAME"], os.environ["HOST_LAN_IP"]):
         report("HOSTS", message)

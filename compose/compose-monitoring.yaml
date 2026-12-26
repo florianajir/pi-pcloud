@@ -684,6 +684,8 @@ services:
       - headscale_data:/userdata/headscale:ro
       - headplane_data:/userdata/headplane:ro
       - n8n_data:/userdata/n8n:ro
+      # What the workflows read and write as /files.
+      - ${DATA_LOCATION:-./data}/n8n:/userdata/n8n-files:ro
       - ntfy_data:/userdata/ntfy:ro
       - kavita_config:/userdata/kavita:ro
       - pihole_data:/userdata/pihole:ro
