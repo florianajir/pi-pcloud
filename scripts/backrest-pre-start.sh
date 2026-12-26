@@ -42,8 +42,9 @@ BACKREST_INSTANCE="$(env_value HOST_NAME)"
 # BACKREST_S3_REPO_PASSWORD, and that value lives *inside* the .env you would
 # be restoring. This second repo closes that loop. It sits on DATA_LOCATION,
 # which is a different physical disk from .env itself (.env is on the root
-# filesystem), holds nothing but the .env history, and keeps its own password
-# in cleartext right next to it so the disk alone is enough to restore.
+# filesystem), holds nothing but the history of .env, config/ and
+# compose.override.yaml, and keeps its own password in cleartext right next to
+# it so the disk alone is enough to restore.
 #
 # The cleartext password is deliberate, not an oversight: the same disk already
 # carries every service's live data plus a cleartext .env under
@@ -62,13 +63,14 @@ LOCAL_README="${LOCAL_REPOS_DIR}/env-RESTORE.txt"
 
 write_local_restore_note() {
   cat <<NOTE
-Restoring pi-web's .env from this disk
-======================================
+Restoring pi-web's settings from this disk
+==========================================
 
 The "env" directory next to this file is a restic repository. Backrest writes
 one snapshot into it every day at 02:00 (repo id "${LOCAL_REPO_ID}", plan id
-"${LOCAL_PLAN_ID}"), and it contains exactly one thing: the pi-web stack's .env
-file, with its history.
+"${LOCAL_PLAN_ID}"), and it contains the settings of the pi-web stack, with their
+history: its .env file, its config directory, and its compose.override.yaml if
+it has one.
 
 Repository password: ${LOCAL_REPO_PASSWORD}
 
@@ -83,7 +85,9 @@ To restore, from any machine with restic installed:
     export RESTIC_PASSWORD='${LOCAL_REPO_PASSWORD}'
     restic -r <this-directory>/env snapshots
     restic -r <this-directory>/env restore latest --target /tmp/env-restore
-    # the file lands at /tmp/env-restore/userdata/pi-web-env/.env
+    # the files land in /tmp/env-restore/userdata/pi-web-env
+
+docs/BACKUP.md says how to put them in a new checkout.
 
 This is NOT the off-site repository. That one is "s3", its password is
 BACKREST_S3_REPO_PASSWORD, and it must be kept off this machine entirely --

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Copy the live .env into the backed-up tree, as a Backrest
-# CONDITION_SNAPSHOT_START hook.
+# Copy the live .env, and compose.override.yaml when there is one, into the
+# backed-up tree, as a Backrest CONDITION_SNAPSHOT_START hook. config/ is
+# mounted beside the copies (compose/compose-monitoring.yaml).
 #
 # Why a copy and not a bind mount of ./.env: a single-FILE bind mount pins the
 # inode. lib.sh's set_env_value, the one writer in this repo, renames a copy
@@ -24,26 +25,37 @@ set -eu
 # .env holds every secret in the stack.
 umask 077
 
-SRC="${ENV_SNAPSHOT_SRC:-/pi-web-src/.env}"
+SRC_DIR="${ENV_SNAPSHOT_SRC_DIR:-/pi-web-src}"
 DEST_DIR="${ENV_SNAPSHOT_DIR:-/userdata/pi-web-env}"
-DEST="$DEST_DIR/.env"
+OVERRIDE=compose.override.yaml
 
-if [ ! -f "$SRC" ]; then
-    echo "WARNING: $SRC not found; leaving the previous .env copy in place" >&2
+# Write via a temp file in the same directory so a snapshot that starts
+# mid-copy never sees a truncated file. One name for both files: it is the one
+# the usb-env plan excludes.
+copy() {
+    tmp="$DEST_DIR/.env.tmp"
+    if cat "$SRC_DIR/$1" > "$tmp"; then
+        chmod 600 "$tmp"
+        mv "$tmp" "$DEST_DIR/$1"
+        echo "Copied $1 into the backup set ($DEST_DIR/$1)"
+    else
+        rm -f "$tmp"
+        echo "ERROR: failed to copy $SRC_DIR/$1 to $DEST_DIR/$1" >&2
+        exit 1
+    fi
+}
+
+if [ ! -f "$SRC_DIR/.env" ]; then
+    echo "WARNING: $SRC_DIR/.env not found; leaving the previous .env copy in place" >&2
     exit 1
 fi
 
 mkdir -p "$DEST_DIR"
+copy .env
 
-# Write via a temp file in the same directory so a snapshot that starts
-# mid-copy never sees a truncated .env.
-tmp="$DEST_DIR/.env.tmp"
-if cat "$SRC" > "$tmp"; then
-    chmod 600 "$tmp"
-    mv "$tmp" "$DEST"
-    echo "Copied .env into the backup set ($DEST)"
+# A copy kept after the host dropped the file would come back with a restore.
+if [ -f "$SRC_DIR/$OVERRIDE" ]; then
+    copy "$OVERRIDE"
 else
-    rm -f "$tmp"
-    echo "ERROR: failed to copy $SRC to $DEST" >&2
-    exit 1
+    rm -f "$DEST_DIR/$OVERRIDE"
 fi

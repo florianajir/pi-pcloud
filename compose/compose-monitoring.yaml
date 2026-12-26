@@ -704,6 +704,9 @@ services:
       # directories and the knowledge-base export are excluded: the bootstrap
       # and the sync rebuild them.
       - openclaw_state:/userdata/openclaw:ro
+      # What its hooks keep on the host: the family room's id, who stopped the
+      # morning photos, each person's tokens.
+      - ${DATA_LOCATION:-./data}/openclaw:/userdata/openclaw-data:ro
       # db.sqlite holds every saved addon configuration. Live WAL-mode
       # databases, so they go through scripts/sqlite-backup.sh: the plan
       # excludes `*-wal`. The caches are excluded too, except AIOStreams' stream
@@ -735,6 +738,10 @@ services:
       # replaces the file.
       - ./:/pi-web-src:ro
       - ${DATA_LOCATION:-./data}/backrest/env-snapshot:/userdata/pi-web-env
+      # Inside it, so both plans take it: some keys the hooks generate there open
+      # restored data (AIOStreams' configurations, the assistant's chat account),
+      # and some files are filled in by hand (the VPN's).
+      - ./config:/userdata/pi-web-env/config:ro
       # sqlite-backup.sh's consistent copies of the live databases mounted
       # above.
       - ${DATA_LOCATION:-./data}/backrest/sqlite:/userdata/sqlite-backups
