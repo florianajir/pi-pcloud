@@ -6,7 +6,7 @@ Backrest runs the plan itself, so the hooks are the rendered config's, called th
 way they are every night. The snapshot is restored beside its repository, the
 settings and the assistant's records must be the live ones, each Postgres dump is
 replayed into a new cluster as docs/BACKUP.md says to, and each live SQLite
-database must have a sound copy.
+database must have a sound copy, which the guide's command puts in its place.
 
 For CI alone, once per boot: it takes a real snapshot and restores all of it, so
 it refuses any repository but the directory CI's .env names.
@@ -224,7 +224,8 @@ def check_postgres():
 
 
 def check_sqlite():
-    """Every SQLite file in the snapshot, so none the plan excludes, is a copy or has one."""
+    """Every SQLite file in the snapshot, so none the plan excludes, is a copy or has one,
+    and `--put-back` replaces it with that copy. Pi-hole's lists are a dump instead."""
     script = (ROOT / "scripts/sqlite-backup.sh").read_text(encoding="utf-8")
     entries = re.findall(r"^([\w-]+):(/userdata/\S+)$", script, re.MULTILINE)
 
@@ -246,12 +247,27 @@ def check_sqlite():
     copies = {path for path in files if path.startswith(SQLITE_COPIES)}
     check(copies, "the snapshot has copies of the SQLite databases")
 
-    for path in sorted(set(files) - copies):
-        database = path.removeprefix(RESTORED)
-        check(copy_of(database) in copies, f"{database} has a copy")
+    copy_for = {path: copy_of(path.removeprefix(RESTORED)) for path in sorted(set(files) - copies)}
+    for path, copy in copy_for.items():
+        check(copy in copies, f"{path} has a copy")
     for copy in sorted(copies):
         result = in_backrest('sqlite3 "$1" "PRAGMA integrity_check"', copy)
         check(result.stdout.strip() == "ok", f"{copy} is sound: {(result.stdout + result.stderr).strip()[:500]}")
+
+    result = in_backrest('sh /hooks/sqlite-backup.sh --put-back "$1"', RESTORED)
+    check(result.returncode == 0, f"the copies are put back: {(result.stdout + result.stderr).strip()[:500]}")
+    for path, copy in copy_for.items():
+        if copy in copies:
+            same = in_backrest('cmp "$1" "$2"', copy, path).returncode == 0
+            check(same, f"{path} is its copy once they are put back")
+
+    # Twice: the second time, as in a restore, the tables are there.
+    replay = """
+        for _ in 1 2; do sqlite3 -bail /tmp/gravity.db < "$1"; done
+        sqlite3 /tmp/gravity.db 'SELECT count(*) FROM adlist'"""
+    result = in_backrest(replay, f"{SQLITE_COPIES}pihole-gravity-config.sql")
+    check(result.returncode == 0 and result.stdout.strip() not in ("", "0"),
+          f"Pi-hole's lists replace those in place: {(result.stdout + result.stderr).strip()[:500]}")  # fmt: skip
 
 
 def main():

@@ -1382,6 +1382,25 @@ def backup_gaps(services):
     return messages
 
 
+def restore_gaps(repo_dir, services):
+    """Named volumes the restore guide's loop fills otherwise than Backrest saves them."""
+    if "backrest" not in services:
+        return []
+    saved = {
+        f"{target.removeprefix('/userdata/')}:{volume}"
+        for volume, target in services["backrest"]["named_volumes"].items()
+        if target.startswith("/userdata/")
+    }
+    loop = re.search(r"^for pair in (.*?)\ndo$", Path(repo_dir, "docs/BACKUP.md").read_text(), re.M | re.S)
+    filled = set(re.findall(r"[\w-]+:\w+", loop[1])) if loop else set()
+    return [
+        *(f"docs/BACKUP.md does not fill {pair} from the snapshot, in the restore's loop"
+          for pair in sorted(saved - filled)),
+        *(f"docs/BACKUP.md fills {pair}, which Backrest does not save"
+          for pair in sorted(filled - saved)),
+    ]  # fmt: skip
+
+
 def main():
     repo_dir = sys.argv[1]
     config = json.load(sys.stdin)
@@ -1418,7 +1437,7 @@ def main():
     for message in bind_gaps(repo_dir, services):
         report("BIND", message)
 
-    for message in backup_gaps(services):
+    for message in [*backup_gaps(services), *restore_gaps(repo_dir, services)]:
         report("BACKUP", message)
 
     for message in misdirected_hosts(services, os.environ["HOST_NAME"], os.environ["HOST_LAN_IP"]):

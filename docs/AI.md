@@ -250,7 +250,7 @@ Someone who returns gets all of it again the same way, except that record. A gro
 Two things are left to you:
 
 - **The family room.** They stay in it, and read what is written there, until the Matrix server's administrator removes them: every member is an administrator there, and the bot is not. At each start until then, the bootstrap logs the command to send in Tuwunel's admin room: `!admin users force-leave-room @<UID>:chat.<HOST_NAME> <ROOM_ID>`, or `!admin users reject-invites @<UID>:chat.<HOST_NAME>` for an invitation they had not accepted.
-- **Their conversations, notes and reminders**, which stay in case they return. Delete them, after a start without them, before anyone else takes their username or one that reduces to the same agent id: that person would inherit them. `<AGENT>` is their agent id, `<ID>` each job the first command lists, and `<directory>` the prefix of [the volumes' names](BACKUP.md#7-put-back-the-volume-held-state):
+- **Their conversations, notes and reminders**, which stay in case they return. Delete them, after a start without them, before anyone else takes their username or one that reduces to the same agent id: that person would inherit them. `<AGENT>` is their agent id, `<ID>` each job the first command lists, and `<directory>` the prefix of [the volumes' names](BACKUP.md#6-fill-the-named-volumes):
 
   ```bash
   docker exec pi-openclaw node openclaw.mjs automations list --all --agent <AGENT>
@@ -479,7 +479,7 @@ A change made there cannot be saved, the config being read-only: change `scripts
 - **The CLI** runs inside the container: `docker exec pi-openclaw node openclaw.mjs channels status`, `… agents list`, `… matrix verify status`. Each call is a second Node process of about 400 MiB in the same cgroup; `mem_limit: 2560m` leaves room for one beside a turn's ~1.6 GiB peak.
 - **Upgrades**: the bootstrap reinstalls the plugins when the image's version changes, with the gateway stopped, since two OpenClaw processes contend for the state database, then rebuilds the memory index. A stop during an upgrade's state migration waits up to 330 s, OpenClaw's own budget, and the install and rebuild retry for up to two minutes while the state is still locked.
 - **`Agent exec isolation unavailable` at every start is expected**: OpenClaw caps the CPU and disk use of the commands its agents run through a cgroup systemd delegates to it, which a container does not have ([openclaw#215292](https://github.com/openclaw/openclaw/issues/215292)). `exec` is denied here, so there is no command to cap, and `mem_limit` bounds the whole container.
-- **Going back a version**: a release can migrate the state to a schema the previous image refuses, and its bump merges without a warning. Rolling back then means pinning the old image and restoring `openclaw_state` from Backrest's last nightly snapshot ([Backup](BACKUP.md#7-put-back-the-volume-held-state)); conversations and memory written since are lost. For a copy taken right before an upgrade, stop `openclaw` and copy the volume.
+- **Going back a version**: a release can migrate the state to a schema the previous image refuses, and its bump merges without a warning. Rolling back then means pinning the old image and restoring `openclaw_state` from Backrest's last nightly snapshot ([Backup](BACKUP.md#taking-one-volume-back)); conversations and memory written since are lost. For a copy taken right before an upgrade, stop `openclaw` and copy the volume.
 
 ## How Open WebUI is wired
 

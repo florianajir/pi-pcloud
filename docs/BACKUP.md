@@ -116,8 +116,8 @@ fails: read without its WAL, a main file is an older state, not a torn one.
 
 Pi-hole's `gravity.db` is excluded: almost all of it is block lists that `pihole -g`
 re-downloads, so the hook dumps only the configuration tables to
-`sqlite-backups/pihole-gravity-config.sql`. Restore it with
-`sqlite3 gravity.db < pihole-gravity-config.sql`, then `pihole -g`.
+`sqlite-backups/pihole-gravity-config.sql`, which [step 7](#7-install) of the restore
+replays.
 
 ### Yuvomi's own copies
 
@@ -241,7 +241,7 @@ S3 credentials set, take a last snapshot of what they hold:
 2. Run the `s3-backup` plan from Backrest's UI, and check that it succeeded.
 
 To put it back on the same host, follow the restore below from step 4, and copy only what
-the uninstall deleted. Before step 6, run step 3's `rsync` from
+the uninstall deleted. Before step 5, run step 3's `rsync` from
 `/mnt/restore/userdata/pi-web-env/`: the uninstall deletes some of the files `config/`
 holds.
 
@@ -251,8 +251,8 @@ Rehearse this on spare hardware before you need it: a backup you have never rest
 a hypothesis. CI rehearses part of it on the stack it boots (`tests/backup-restore.py`):
 Backrest runs `s3-backup` into a local repository, the snapshot is restored, its settings
 are compared with the live ones, each PostgreSQL dump is replayed into a new cluster and
-compared, and each SQLite copy is checked. Your bucket, Tuwunel's backup and a whole
-install on a blank host are not covered.
+compared, and each SQLite copy is checked and put back. Your bucket, the named volumes,
+Tuwunel's backup and a whole install on a blank host are not covered.
 
 | You lost | You still have | Where things come from |
 |----------|----------------|------------------------|
@@ -298,11 +298,19 @@ If the Pi's LAN address or network changed, update `HOST_LAN_*` and `PIHOLE_IP` 
 
 Restore the latest snapshot from S3 as root, so ownership comes back with the files. If
 the data disk survived, export the values on the recovery-kit sheets first: they replace
-the `usb` repository's password. Only the named volumes of step 7 are then needed: add an
-`--include /userdata/<dir>` for each.
+the `usb` repository's password. Only the named volumes of step 6 are then needed: add an
+`--include /userdata/<dir>` for each, and one for `/userdata/sqlite-backups`.
 
 ```bash
 sudo -E restic restore latest --target /mnt/restore
+```
+
+Then replace each SQLite database in the restored tree with
+[its consistent copy](#consistent-copies-of-the-live-sqlite-databases), before copying
+anything out of it:
+
+```bash
+sudo sh <directory>/scripts/sqlite-backup.sh --put-back /mnt/restore
 ```
 
 Unless the data disk survived, copy `/mnt/restore/userdata/<name>` back to
@@ -316,10 +324,10 @@ Unless the data disk survived, copy `/mnt/restore/userdata/<name>` back to
 | `audiobookshelf` | `<DATA_LOCATION>/audiobookshelf/config` |
 | `audiobookshelf-covers` | `<DATA_LOCATION>/audiobookshelf/metadata/items` |
 | `postgres-roles` | `<DATA_LOCATION>/postgres-secrets/roles`, before Postgres first starts |
-| `openclaw-data` | `<DATA_LOCATION>/openclaw`; `openclaw` is the volume of step 7 |
-| `n8n-files` | `<DATA_LOCATION>/n8n`; `n8n` is the volume of step 7 |
-| `pi-web-env`, `sqlite-backups` | not restored as such: the sources for the settings and the SQLite copies |
-| the named volumes | step 7 |
+| `openclaw-data` | `<DATA_LOCATION>/openclaw`; `openclaw` is the volume of step 6 |
+| `n8n-files` | `<DATA_LOCATION>/n8n`; `n8n` is the volume of step 6 |
+| `pi-web-env`, `sqlite-backups` | not copied: the settings and the SQLite copies are already in place |
+| the named volumes | step 6 |
 
 The `backrest` service's volumes in `compose/compose-monitoring.yaml` are the
 authoritative mapping. Copy with numeric ids, so a uid that means something else on the
@@ -328,6 +336,9 @@ new host is not rewritten:
 ```bash
 sudo rsync -a --numeric-ids /mnt/restore/userdata/immich/ <DATA_LOCATION>/immich/
 ```
+
+If you copied `yuvomi` back, put the newest of [its own copies](#yuvomis-own-copies) in
+place now: the snapshot has no other database for it.
 
 ### 5. Restore the databases
 
@@ -351,48 +362,51 @@ docker compose exec -T postgres psql -U postgres -d immich \
 Repeat for `nextcloud`, `authelia`, `lldap`, `open-webui`, `vaultwarden`, `freshrss`,
 `forgejo`, `paperless` and `digarr`, from the directories in [PostgreSQL dumps](#postgresql-dumps).
 
-### 6. Install
+### 6. Fill the named volumes
+
+Before the first start too: a service that starts on an empty volume makes itself new
+keys, accounts and a new database. The first command builds Backrest's image and creates
+the volumes, without starting anything; the loop copies each restored directory into its
+own:
+
+```bash
+cd <directory>
+docker compose run --rm --no-deps --build --entrypoint true backrest
+
+for pair in beszel:beszel_data open-webui-data:open_webui_data \
+  headscale:headscale_data headplane:headplane_data tailscale:tailscale_state \
+  n8n:n8n_data ntfy:ntfy_data kavita:kavita_config pihole:pihole_data \
+  tuwunel-media:tuwunel_media tuwunel-backups:tuwunel_backups \
+  openclaw:openclaw_state aiostreams:aiostreams_data aiometadata:aiometadata_data
+do
+  docker run --rm --entrypoint cp \
+    -v "/mnt/restore/userdata/${pair%%:*}:/src:ro" -v "<directory>_${pair#*:}:/dst" \
+    pi-backrest:local -a /src/. /dst/
+done
+```
+
+The volumes' prefix is the name of the directory, not its path (`docker volume ls`). With
+the chat or the assistant enabled, rebuild Tuwunel's database from its backup:
+
+```bash
+sudo sh scripts/tuwunel-pre-start.sh   # writes the secret file the container mounts
+docker compose run --rm --no-deps tuwunel --restore-backup --maintenance --execute "server shutdown"
+```
+
+### 7. Install
 
 ```bash
 make install
 ```
 
-The hooks find the restored state rather than an empty one. Those of Headscale, the chat
-and the assistant can fail here: the restored keys go with the volumes, which are still
-empty.
-
-### 7. Put back the volume-held state
-
-| In the snapshot | Volume |
-|-----------------|--------|
-| `beszel` | `beszel_data` |
-| `open-webui-data` | `open_webui_data` |
-| `headscale`, `headplane`, `tailscale` | `headscale_data`, `headplane_data`, `tailscale_state` |
-| `n8n`, `ntfy` | `n8n_data`, `ntfy_data` |
-| `kavita` | `kavita_config` |
-| `pihole` | `pihole_data` |
-| `tuwunel-media`, `tuwunel-backups` | `tuwunel_media`, `tuwunel_backups` |
-| `openclaw` | `openclaw_state` |
-| `aiostreams`, `aiometadata` | `aiostreams_data`, `aiometadata_data` |
-
-For each, stop the service that owns it, copy the restored directory in, and start it
-again. The volume's full name is `<directory>_<volume>` (`docker volume ls`):
+The hooks find the restored state rather than an empty one. Pi-hole alone starts on its
+default lists, in a database it makes then. Put yours in their place and download them:
 
 ```bash
-docker compose stop headscale
-docker run --rm --entrypoint cp \
-  -v <directory>_headscale_data:/dst -v /mnt/restore/userdata/headscale:/src:ro \
-  pi-backrest:local -a /src/. /dst/
-docker compose start headscale
+sudo cat /mnt/restore/userdata/sqlite-backups/pihole-gravity-config.sql |
+  docker compose exec -T pihole pihole-FTL sqlite3 -bail -cmd '.timeout 30000' /etc/pihole/gravity.db
+docker compose exec pihole pihole -g
 ```
-
-Then, for each service with a copy in `sqlite-backups/`, replace its database file with
-that copy while the service is stopped. Restore Tuwunel with the
-[command above](#tuwunels-rocksdb) once both of its volumes are back, and Pi-hole's lists
-with `pihole-gravity-config.sql`. Yuvomi's database is the newest of
-[its own copies](#yuvomis-own-copies).
-
-Last, `make restart`, so that the hooks run again on what you put back.
 
 ### 8. Check
 
@@ -400,3 +414,19 @@ Last, `make restart`, so that the hooks run again on what you put back.
 with its consumers. Then sign in through Authelia, open each service, and run
 `make smoke`. Install again the apps you had added from Nextcloud's store: the snapshot
 has their data, not their code.
+
+## Taking one volume back
+
+On a running stack, to undo an upgrade for example. As in [step 4](#4-restore-the-files),
+restore the volume's directory and `/userdata/sqlite-backups`, and put the SQLite copies
+back. Then stop the service that owns the volume, empty it, so that nothing newer stays
+beside the restored files, run the loop of [step 6](#6-fill-the-named-volumes) for that
+pair alone, and start the service again.
+
+Two volumes need one more command. For `pihole_data`, replay the lists as in
+[step 7](#7-install) once Pi-hole is healthy: the snapshot has no `gravity.db`. For
+`tuwunel_backups`, rebuild the database with [the restore command](#tuwunels-rocksdb)
+before starting Tuwunel.
+
+Last, `make restart`: the hooks put back what the snapshot leaves out, such as the
+assistant's plugins.
