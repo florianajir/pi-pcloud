@@ -165,11 +165,7 @@ def household_group_exists(token):
 
 
 def ensure_group_and_stats_token():
-    token_file = pilib.PROJECT_DIR / "config" / "homepage" / "secrets" / "paperless_api_key"
-    try:
-        current = token_file.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        die(f"{token_file} is missing; scripts/homepage-pre-start.sh creates it")
+    current = pilib.widget_secret("paperless_api_key")
     if current and stats_token_answers(current) and household_group_exists(current):
         log_debug(f"the '{pilib.HOUSEHOLD_GROUP}' group and the '{STATS_USER}' account's token are in place")
         return
@@ -183,11 +179,7 @@ def ensure_group_and_stats_token():
     log(f"Set up Paperless's '{pilib.HOUSEHOLD_GROUP}' group and '{STATS_USER}' account")
     if token == current:
         return
-    # In place: Grafana bind-mounts this file and reads it as its own uid, so
-    # it keeps the inode and the 0644 homepage-pre-start.sh gave it.
-    with open(token_file, "w", encoding="utf-8") as handle:
-        handle.write(token)
-    pilib.fix_ownership(token_file)
+    pilib.store_widget_secret("paperless_api_key", token)
     log(f"Stored the '{STATS_USER}' account's token for Homepage and Grafana")
 
 
