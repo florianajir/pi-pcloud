@@ -355,7 +355,7 @@ The bootstrap creates a Nextcloud account for the family room's agent, `family-a
 - **Why an account of its own.** The room reads every reply, and its memory is shared: with the members' app passwords, anyone in the room could ask what another member has planned, and each password opens a whole Nextcloud.
 - **The sharing follows LLDAP's `household` group**, at every start: a new member gets the calendar once they have signed in to Nextcloud, and someone who leaves loses it, since their Nextcloud sessions and app passwords outlive that. Events they added stay. A member who removes the calendar from their list gets it back at the next start.
 - **Showing the room a personal calendar** is the member's choice: in Nextcloud Calendar, share it with "Family assistant". Everyone in the room can then ask about it. Nextcloud never shows the room an event marked private; one marked confidential shows as "Busy" in a read-only share, but in full in a share that allows editing, which also lets the room add events. The Family calendar is the room's own, so there it reads every event in full, one marked private included, which Nextcloud hides from everyone else, its author too.
-- **Nobody signs in to the account**: Nextcloud generates its password and shows it to no one. The agent's app password sits beside the others, in `secrets/nextcloud/family`; delete that file and restart the stack for a new one.
+- **Nobody signs in to the account**: Nextcloud generates its password and shows it to no one. The agent's app password sits beside the others, in `secrets/nextcloud/family`; delete that file and restart the stack for a new one. [Yuvomi](ARCHITECTURE.md#the-household-organiser) has another, named "Yuvomi", to show the calendar to the household.
 
 ### Maigret
 

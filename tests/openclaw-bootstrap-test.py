@@ -384,13 +384,14 @@ def check_app_passwords():
     people = [{"agent": name, "email": f"{name}@example.com"} for name in ("alice", "bob", "newcomer")]
     asked = []
 
-    def occ(command, *args):
-        if command == "user:info":
-            return answer(1 if "newcomer" in args[0] else 0)
-        asked.append(args[-1])
-        return answer(1)
+    def occ(_command, account):
+        return answer(1 if "newcomer" in account else 0)
 
-    failures, _ = failures_of(("ensure_nextcloud_app_passwords", people), occ=occ)
+    def refuse(account, _name):
+        asked.append(account)
+        return ""
+
+    failures, _ = failures_of(("ensure_nextcloud_app_passwords", people), occ=occ, mint_app_password=refuse)
     check(len(failures) == 2, f"each app password Nextcloud refuses is a failure, no account yet is not: {failures}")
     check(asked == ["alice@example.com", "bob@example.com"], f"  and one refused does not stop the next: {asked}")
 
