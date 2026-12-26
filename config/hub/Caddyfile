@@ -27,8 +27,8 @@
 	}
 
 	handle {
-		# services.json and this file sit above the served root: the template reads
-		# them, no request can.
+		# The lists and this file sit above the served root: the template reads them,
+		# no request can.
 		root /etc/caddy/site
 		templates {
 			root /etc/caddy

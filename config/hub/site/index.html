@@ -15,14 +15,19 @@
     {{- $services = append $services . -}}
   {{- end -}}
 {{- end -}}
+{{- /* Read for everyone: the health check, no administrator, must fail on a broken list. */ -}}
+{{- $topics := mustFromJson (readFile "topics.json") -}}
 {{- define "address" -}}
 <p class="address">
   <code>{{html .value}}</code>
   <button type="button" data-copy hidden>
-    <span>{{if .fr}}Copier<span class="unseen"> l'adresse</span>{{else}}Copy<span class="unseen"> the address</span>{{end}}</span>
+    <span>{{if .fr}}Copier<span class="unseen"> {{if .topic}}le nom{{else}}l'adresse{{end}}</span>{{else}}Copy<span class="unseen"> the {{if .topic}}name{{else}}address{{end}}</span>{{end}}</span>
     <span hidden>{{if .fr}}Copié{{else}}Copied{{end}}</span>
   </button>
 </p>
+{{- end -}}
+{{- define "ntfy account" -}}
+        <li>{{if .}}Identifiez-vous avec <code>ADMIN_USER</code> et <code>PASSWORD</code>, tels qu'ils sont dans le fichier <code>.env</code> du serveur, et non avec votre compte habituel.{{else}}Sign in with <code>ADMIN_USER</code> and <code>PASSWORD</code> as they are in the server's <code>.env</code> file, not with your usual account.{{end}}</li>
 {{- end -}}
 {{- define "last steps" -}}
         <li>{{if .fr}}Collez cette adresse&nbsp;:{{else}}Paste this address:{{end}}
@@ -140,6 +145,53 @@
           </ol>
         </details>
         {{- end}}
+        {{- end}}
+      </li>
+    {{- end}}
+    </ul>
+  </section>
+{{- end}}
+{{- if has "admin" $groups}}
+  <section>
+    <h2>{{if $fr}}Alertes du serveur{{else}}Server alerts{{end}}</h2>
+    <p>{{if $fr}}Vous administrez ce serveur&nbsp;: il vous prévient par l'application ntfy. Chaque sujet est un abonnement à part, que vous pouvez couper sans toucher aux autres. Hors de la maison, les alertes n'arrivent que si le VPN est activé.{{else}}You administer this server: it alerts you through the ntfy app. Each topic is a subscription of its own, which you can mute without touching the others. Away from home, alerts arrive only while the VPN is on.{{end}}</p>
+    <details>
+      <summary>{{if $fr}}Recevoir les alertes{{else}}Receive the alerts{{end}}</summary>
+      {{- $server := dict "fr" $fr "value" (print "https://ntfy." $host)}}
+      {{- if not $android}}
+      <h3>{{if $fr}}Sur un iPhone{{else}}On an iPhone{{end}}</h3>
+      <ol>
+        <li>{{if $fr}}Installez <a href="https://apps.apple.com/app/id1625396347">ntfy depuis l'App Store</a>, puis ouvrez-le.{{else}}Install <a href="https://apps.apple.com/app/id1625396347">ntfy from the App Store</a>, then open it.{{end}}</li>
+        <li>{{if $fr}}Touchez «&nbsp;<span lang="en">Settings</span>&nbsp;», puis «&nbsp;<span lang="en">Default server</span>&nbsp;», et enregistrez cette adresse&nbsp;:{{else}}Tap “Settings”, then “Default server”, and save this address:{{end}}
+          {{template "address" $server}}</li>
+        <li>{{if $fr}}Touchez «&nbsp;<span lang="en">Notifications</span>&nbsp;», puis «&nbsp;+&nbsp;», collez le nom d'un sujet ci-dessous et touchez «&nbsp;<span lang="en">Subscribe</span>&nbsp;».{{else}}Tap “Notifications”, then “+”, paste the name of a topic below and tap “Subscribe”.{{end}}</li>
+        {{template "ntfy account" $fr}}
+        <li>{{if $fr}}Ajoutez les autres sujets de la même façon&nbsp;: le compte n'est demandé qu'une fois.{{else}}Add the other topics the same way: the account is asked for only once.{{end}}</li>
+      </ol>
+      <p>{{if $fr}}Sur un iPhone, une alerte peut arriver en retard, parfois de plusieurs heures.{{else}}On an iPhone, an alert can arrive late, sometimes by hours.{{end}}</p>
+      {{- end}}
+      {{- if not $iphone}}
+      <h3>{{if $fr}}Sur un téléphone Android{{else}}On an Android phone{{end}}</h3>
+      <ol>
+        <li>{{if $fr}}Installez <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy">ntfy depuis Google Play</a>, puis ouvrez-le.{{else}}Install <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy">ntfy from Google Play</a>, then open it.{{end}}</li>
+        <li>{{if $fr}}Touchez les trois points en haut à droite, puis «&nbsp;Paramètres&nbsp;», «&nbsp;Gérer les utilisateurs&nbsp;» et «&nbsp;Ajouter un nouvel utilisateur&nbsp;».{{else}}Tap the three dots at the top right, then “Settings”, “Manage users” and “Add new user”.{{end}}</li>
+        <li>{{if $fr}}Collez cette adresse&nbsp;:{{else}}Paste this address:{{end}}
+          {{template "address" $server}}</li>
+        {{template "ntfy account" $fr}}
+        <li>{{if $fr}}Revenez sur cette page, sur le téléphone, et touchez «&nbsp;S'abonner&nbsp;» sous chaque sujet.{{else}}Come back to this page, on the phone, and tap “Subscribe” below each topic.{{end}}</li>
+      </ol>
+      {{- end}}
+    </details>
+    <ul>
+    {{- range $topics}}
+      <li>
+        <h3>{{html .name}}</h3>
+        <p>{{html (get .about $lang)}}</p>
+        {{- /* The iPhone app opens no such link. */}}
+        {{- if $android}}
+        <a class="subscribe" href="ntfy://ntfy.{{html $host}}/{{html .name}}">{{if $fr}}S'abonner<span class="unseen"> à {{html .name}}</span>{{else}}Subscribe<span class="unseen"> to {{html .name}}</span>{{end}}</a>
+        {{- else}}
+        {{template "address" dict "fr" $fr "topic" true "value" .name}}
         {{- end}}
       </li>
     {{- end}}

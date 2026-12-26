@@ -221,7 +221,8 @@ For services that can push notifications, add one line to `NTFY_PUBLISHERS` in
 `scripts/ntfy-pre-start.sh`: the account, the topic matching the alert class
 (monitoring / downloads / security / watches), and a token label if the service
 signs in with a token rather than a password. That line is the account and its
-access rule. A hook that hands the credential over carries `@ntfy` (step 10) and reads
+access rule; a new topic also goes in `config/hub/topics.json`. A hook that hands
+the credential over carries `@ntfy` (step 10) and reads
 `NTFY_<SERVICE>_PASSWORD` (or `_TOKEN`) and `NTFY_<SERVICE>_TOPIC` from
 `config/ntfy/ntfy.env`; a service that takes them from its environment instead
 loads the file whole:

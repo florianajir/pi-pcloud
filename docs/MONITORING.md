@@ -24,9 +24,11 @@ One topic per reading mode, so each can be muted, scheduled or exempted from do-
 | `security` | authelia | Failed logins, unknown-user attempts, regulation bans, rejected OIDC grants |
 | `watches` | changedetection | A watched web page changed |
 
-**Subscribe to all four on your phone**; they are independent subscriptions. The Homepage ntfy widget reads `monitoring`. `watches` is kept apart from `monitoring` because a price drop at 03:00 is not a service that broke, and only a separate subscription can get its own do-not-disturb rule.
+**Subscribe to all four on your phone**; they are independent subscriptions. The [hub](ARCHITECTURE.md#the-hub) gives the steps to the `admin` group, with a link per topic on Android. The Homepage ntfy widget reads `monitoring`. `watches` is kept apart from `monitoring` because a price drop at 03:00 is not a service that broke, and only a separate subscription can get its own do-not-disturb rule.
 
 `scripts/ntfy-pre-start.sh` generates the users, topics and ACLs into `config/ntfy/ntfy.env` from its `NTFY_PUBLISHERS` table, one line per publisher: each service account gets `rw` on its own topic and nothing else, so a compromised download client cannot publish fake outage or security alerts. Only `ADMIN_USER` reads them all.
+
+**An iPhone can get an alert hours late.** iOS lets no app listen in the background, so instant alerts need ntfy's `upstream-base-url`, which announces each message to `ntfy.sh`; the stack leaves it unset. The Android app keeps its own connection to the Pi.
 
 ## Beszel — the hardware
 
