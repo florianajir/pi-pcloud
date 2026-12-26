@@ -42,7 +42,8 @@
 #              monitor
 #   @tailnet   once headscale-nodes.sh has enrolled the Pi again, as a new node
 #   @people    after a change to LLDAP's accounts or groups (make people): the
-#              hook reads them, or the assistant's people, taken from them
+#              hook reads them, or the assistant's people, taken from them, or
+#              hands on a key one of these hooks minted
 #   @<target>  once rotate-secret.sh has rotated that target: the hook copies
 #              the credential where a consumer reads it
 #
@@ -189,7 +190,7 @@ changedetection,@ntfy:changedetection-bootstrap.sh
 freshrss:freshrss-bootstrap.sh
 n8n,n8n-runners:n8n-bootstrap.py
 @change,@tailnet,@backrest-auth,@qbittorrent:homepage-widgets-bootstrap.sh
-grafana,@change,@tailnet:grafana-bootstrap.sh
+grafana,@change,@tailnet,@people:grafana-bootstrap.sh
 '
 
 # --- Running them ---

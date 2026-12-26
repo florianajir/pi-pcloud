@@ -21,22 +21,16 @@ place to look.
 | `kavita_api_key`    | Kavita    | same script, reads an admin key from `kavita.db` - Kavita refuses password logins while OIDC is enforced, so a key is the only way in |
 | `audiobookshelf_api_key` | Audiobookshelf | same script, logs in as the root account and mints a `homepage` API key - Audiobookshelf shows a key's value once, at creation, so this file is the only copy |
 | `backrest_password` | Backrest  | same script, copies the per-service password out of `config/backrest/backrest.env` - `scripts/rotate-secret.sh` keeps the two in step |
-| `immich_api_key`    | Immich    | **you paste it**: Immich > Account Settings > API Keys, permission `server.statistics` |
+| `immich_api_key`    | Immich    | `scripts/immich-server-bootstrap.py` mints a key limited to `server.statistics` for the first administrator, once they have signed in to Immich, and replaces one Immich refuses |
+| `paperless_api_key` | Paperless-ngx | `scripts/paperless-bootstrap.py` stores the token of a `dashboards` account limited to `view_global_statistics` |
 
-Everything except Immich regenerates on every stack boot - idempotent, only
-rewritten when the value actually changed. Homepage opens the file at each
-request, so a new value needs no restart. The script exits non-zero when a running
-service gives it no key, or a file cannot be written, once the other widgets have
-theirs.
+Everything regenerates on every stack boot - idempotent, only rewritten when the
+value actually changed. Homepage opens the file at each request, so a new value
+needs no restart. Each script exits non-zero when a running service gives it no
+key, or a file cannot be written, once the other widgets have theirs.
 
 **Adding a new secret here needs `make update`, not just the bootstrap.** The new
 `HOMEPAGE_FILE_*` variable in `compose/compose-monitoring.yaml` that points at the
 file is environment, fixed when a container is created: until then
 `{{HOMEPAGE_FILE_...}}` never resolves and the widget shows a bare "API Error".
 `make update` runs `compose up -d`, which recreates the container.
-
-Immich is the exception, and not for lack of trying: its admin password is set
-at signup and is not derivable from `.env`, and `api_key.key` is stored hashed,
-so neither its API nor its database can hand a key back. The bootstrap creates
-the file empty so the path always resolves; until you fill it, the Immich card
-is a plain link with a small error icon, which breaks nothing else.
