@@ -157,6 +157,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/navidrome-bootstrap-test.py
 	@python3 tests/trackhop-bootstrap-test.py
 	@python3 tests/lldap-bootstrap-test.py
+	@sh tests/nextcloud-acl-bootstrap-test.sh
 	@python3 tests/nextcloud-groups-bootstrap-test.py
 	@python3 tests/beszel-agent-bootstrap-test.py
 	@python3 tests/dockhand-oidc-bootstrap-test.py

@@ -95,7 +95,7 @@ services:
       - ${DATA_LOCATION:-./data}/nextcloud-config:/var/www/html/config
       - ${DATA_LOCATION:-./data}/nextcloud-themes:/var/www/html/themes
       # Read-write, so files can be organised from Nextcloud. uid 33's write
-      # access is a POSIX ACL from scripts/nextcloud-pre-start.sh - not
+      # access is a POSIX ACL from scripts/nextcloud-acl-bootstrap.sh - not
       # `group_add`, which Apache's initgroups() discards. Keep in step with
       # config/nextcloud/hooks/post-installation/20-external-storage.sh.
       - ${DATA_LOCATION:-./data}/download:/mnt/qbittorrent-downloads

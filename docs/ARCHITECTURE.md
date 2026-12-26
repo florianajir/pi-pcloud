@@ -230,7 +230,7 @@ Lidarr fetches albums, Navidrome plays them, Trackhop and yubal bring in playlis
 | `Paperless` | `paperless/media/documents/originals/` | read-only: Paperless renames and moves an original when its title, correspondent or date changes |
 | `Paperless inbox` | `paperless/consume/` | read-write: a file dropped here is imported, then removed. Each subfolder name becomes a tag, and a file whose content Paperless already holds is deleted without being imported |
 
-- **Write access is a POSIX ACL**, set by `scripts/nextcloud-pre-start.sh` with a default ACL that new files and folders inherit: Nextcloud's PHP runs as uid 33, the tree belongs to uid 1000. `group_add` does not work, because Apache's `initgroups()` drops the supplementary group, and neither does `chmod -R g+w`, because the download services create every new folder with umask 022. The same ACL gives uid 1000 access to what Nextcloud creates.
+- **Write access is a POSIX ACL**, set by `scripts/nextcloud-acl-bootstrap.sh` after each start, with a default ACL that new files and folders inherit: Nextcloud's PHP runs as uid 33, the tree belongs to uid 1000. `group_add` does not work, because Apache's `initgroups()` drops the supplementary group, and neither does `chmod -R g+w`, because the download services create every new folder with umask 022. The same ACL gives uid 1000 access to what Nextcloud creates.
 - **Deleting in Nextcloud can break a seeding torrent** in `Downloads`, and reorganising `Comics` or `Manga` races Kapowarr's moves.
 - **The hook runs once, at installation**, so a mount added to its list does not reach an existing Nextcloud on its own. It is idempotent; re-run it by hand:
 
