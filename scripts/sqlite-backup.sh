@@ -1,6 +1,9 @@
 #!/bin/sh
 # Consistent point-in-time copies of the stack's live SQLite databases.
 #
+# With `--put-back <directory>`, the reverse, for a snapshot restored in that
+# directory: each copy replaces the database restic read live (docs/BACKUP.md).
+#
 # Runs as a Backrest CONDITION_SNAPSHOT_START hook, the SQLite counterpart of
 # db-backup.sh. Without it, restic copies kavita.db and its -wal at different
 # instants while the service is mid-write, so the restored pair can disagree.
@@ -63,10 +66,54 @@ aiometadata:/userdata/aiometadata/db.sqlite
 openclaw:/userdata/openclaw/
 '
 
-mkdir -p "$DEST"
-
 failed=""
 copied=0
+
+# for_each_database <root> <command>: calls it with the path of each listed
+# database under the root, and that of its copy in $DEST.
+for_each_database() {
+    # Word splitting on the list is the parse; no entry contains whitespace.
+    # shellcheck disable=SC2086
+    for entry in $DATABASES; do
+        name="${entry%%:*}"
+        path="$1${entry#*:}"
+        case "$path" in
+            */)
+                databases="$(find "$path" -name '*.sqlite')" || failed="$failed $name"
+                for database in $databases; do
+                    "$2" "$database" "$name/${database#"$path"}"
+                done
+                ;;
+            *) "$2" "$path" "$name.db" ;;
+        esac
+    done
+}
+
+# put_back <database> <path of the copy in $DEST>
+put_back() {
+    [ -f "$1" ] || return 0
+    if [ ! -f "$root$DEST/$2" ]; then
+        failed="$failed $2"
+        return 0
+    fi
+    # Into the file that is there, which keeps its owner. A -wal beside it is of
+    # another moment, and would be replayed into the copy.
+    cat "$root$DEST/$2" > "$1"
+    rm -f "$1-wal" "$1-shm"
+    copied=$((copied + 1))
+}
+
+if [ "${1:-}" = --put-back ]; then
+    root="${2:?--put-back takes the directory the snapshot is restored in}"
+    root="${root%/}"
+    [ -d "$root$DEST" ] || { echo "ERROR: no $DEST in $root" >&2; exit 1; }
+    for_each_database "$root" put_back
+    echo "SQLite copies put back in ${root}: ${copied} database(s)"
+    [ -z "$failed" ] || echo "WARNING: no copy of:${failed} (left as the snapshot read it)" >&2
+    exit 0
+fi
+
+mkdir -p "$DEST"
 
 # copy_database <source> <path of the copy in $DEST>
 copy_database() {
@@ -102,21 +149,7 @@ copy_database() {
     copied=$((copied + 1))
 }
 
-# Word splitting on the list is the parse; no entry contains whitespace.
-# shellcheck disable=SC2086
-for entry in $DATABASES; do
-    name="${entry%%:*}"
-    path="${entry#*:}"
-    case "$path" in
-        */)
-            databases="$(find "$path" -name '*.sqlite')" || failed="$failed $name"
-            for database in $databases; do
-                copy_database "$database" "$name/${database#"$path"}"
-            done
-            ;;
-        *) copy_database "$path" "$name.db" ;;
-    esac
-done
+for_each_database "" copy_database
 
 # --- Pi-hole gravity: configuration only ---
 #
@@ -126,7 +159,7 @@ done
 # and dumping those tables turns 39 MB of daily churn into 8 KB of SQL that
 # also happens to be readable when you need to know what was configured.
 #
-# Restore with:  sqlite3 gravity.db < pihole-gravity-config.sql  (then pihole -g)
+# docs/BACKUP.md, step 7 of the restore, reads it back.
 GRAVITY_DB="${GRAVITY_DB:-/userdata/pihole/gravity.db}"
 GRAVITY_TABLES="adlist domainlist group client adlist_by_group domainlist_by_group client_by_group"
 

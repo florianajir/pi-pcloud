@@ -6,7 +6,7 @@ Backrest runs the plan itself, so the hooks are the rendered config's, called th
 way they are every night. The snapshot is restored beside its repository, the
 settings and the assistant's records must be the live ones, each Postgres dump is
 replayed into a new cluster as docs/BACKUP.md says to, and each live SQLite
-database must have a sound copy.
+database must have a sound copy, which the guide's command puts in its place.
 
 For CI alone, once per boot: it takes a real snapshot and restores all of it, so
 it refuses any repository but the directory CI's .env names.
@@ -224,7 +224,8 @@ def check_postgres():
 
 
 def check_sqlite():
-    """Every SQLite file in the snapshot, so none the plan excludes, is a copy or has one."""
+    """Every SQLite file in the snapshot, so none the plan excludes, is a copy or has one,
+    and `--put-back` replaces it with that copy."""
     script = (ROOT / "scripts/sqlite-backup.sh").read_text(encoding="utf-8")
     entries = re.findall(r"^([\w-]+):(/userdata/\S+)$", script, re.MULTILINE)
 
@@ -252,6 +253,14 @@ def check_sqlite():
     for copy in sorted(copies):
         result = in_backrest('sqlite3 "$1" "PRAGMA integrity_check"', copy)
         check(result.stdout.strip() == "ok", f"{copy} is sound: {(result.stdout + result.stderr).strip()[:500]}")
+
+    result = in_backrest('sh /hooks/sqlite-backup.sh --put-back "$1"', RESTORED)
+    check(result.returncode == 0, f"the copies are put back: {(result.stdout + result.stderr).strip()[:500]}")
+    for path in sorted(set(files) - copies):
+        copy = copy_of(path.removeprefix(RESTORED))
+        if copy in copies:
+            same = in_backrest('cmp "$1" "$2"', copy, path).returncode == 0
+            check(same, f"{path} is its copy once they are put back")
 
 
 def main():

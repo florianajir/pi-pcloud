@@ -387,6 +387,10 @@ ok "data Backrest does not take under /userdata is reported, a listed directory'
     "$(printf '%s\n' "$uncovered" | sed -n 's/^BACKUP nothing backs up \([^,]*\),.*/\1/p' | tr '\n' ' ')" \
     "elsewhere lost_data tokens "
 contains "an exception nothing mounts any more is reported" "$uncovered" "NOT_BACKED_UP lists comics,"
+contains "a saved volume the restore guide does not fill is reported" "$uncovered" \
+    "docs/BACKUP.md does not fill kept-data:kept_data"
+contains "a volume the restore guide fills from nothing is reported" "$uncovered" \
+    "docs/BACKUP.md fills beszel:beszel_data"
 
 catches "a memswap_limit that silently disables swap" RESOURCE '{"services": {"swapless": {
   "image": "x:1", "mem_limit": "512m", "memswap_limit": "512m"
