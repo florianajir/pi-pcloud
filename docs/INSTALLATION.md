@@ -148,7 +148,6 @@ The first account to sign in to `https://chat.<HOST_NAME>` becomes the Matrix se
 ### 9. The other one-time steps
 
 - **Paperless-ngx**: an account outside `admin` is created at its first sign-in with no permission; an admin grants it in Paperless.
-- **Immich's dashboard key**: no script can create one. Create an API key with the `server.statistics` permission in Immich (**Account Settings → API Keys**), write it to `config/homepage/secrets/immich_api_key`, then `docker compose restart grafana` for the Grafana panels.
 - **Trilium**: bind its SSO to your account once — see [Security](SECURITY.md#triliums-sso-has-to-be-enrolled-by-hand-once).
 - **Yuvomi** (`https://planner.<HOST_NAME>`): sign in with `EMAIL`'s account, [its administrator](ARCHITECTURE.md#the-household-organiser). The [Family calendar](AI.md#the-family-calendar) is connected already if the assistant and Nextcloud ran before Yuvomi's first start. For it otherwise, or for another calendar, create an app password in Nextcloud (**Settings → Security**), then, in Yuvomi's **Settings → Household → Calendar sync**, add a CalDAV account at `https://nextcloud.<HOST_NAME>/remote.php/dav` and turn on only the calendars the whole household may read. Each person then chooses, in their own settings, the calendar their new events go to.
 - **Prowlarr** starts with no indexer: the ones you add at `https://prowlarr.<HOST_NAME>` reach the services that search through it.

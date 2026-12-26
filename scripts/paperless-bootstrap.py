@@ -149,11 +149,7 @@ def stats_token_answers(token):
 
 
 def ensure_stats_token():
-    token_file = pilib.PROJECT_DIR / "config" / "homepage" / "secrets" / "paperless_api_key"
-    try:
-        current = token_file.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        die(f"{token_file} is missing; scripts/homepage-pre-start.sh creates it")
+    current = pilib.widget_secret("paperless_api_key")
     if current and stats_token_answers(current):
         log_debug(f"the '{STATS_USER}' account's token is in place")
         return
@@ -162,11 +158,7 @@ def ensure_stats_token():
         die(f"Paperless's shell printed no token for the '{STATS_USER}' account")
     if not stats_token_answers(token):
         die(f"/api/statistics/ refuses the '{STATS_USER}' account's token")
-    # In place: Grafana bind-mounts this file and reads it as its own uid, so
-    # it keeps the inode and the 0644 homepage-pre-start.sh gave it.
-    with open(token_file, "w", encoding="utf-8") as handle:
-        handle.write(token)
-    pilib.fix_ownership(token_file)
+    pilib.store_widget_secret("paperless_api_key", token)
     log(f"Stored the '{STATS_USER}' account's token for Homepage and Grafana")
 
 

@@ -283,6 +283,29 @@ def has_secret_file(path) -> bool:
         return True
 
 
+# --- Homepage's widget keys, which Grafana reads too ---
+
+
+def widget_secret_file(name: str) -> Path:
+    file = PROJECT_DIR / "config" / "homepage" / "secrets" / name
+    if not file.exists():
+        die(f"{file} is missing; scripts/homepage-pre-start.sh creates it")
+    return file
+
+
+def widget_secret(name: str) -> str:
+    """The stored key, "" until a hook has one."""
+    return (read_if_exists(widget_secret_file(name)) or "").strip()
+
+
+def store_widget_secret(name: str, secret: str) -> None:
+    """In place: Grafana bind-mounts these files and reads them as its own uid,
+    so each keeps the inode and the 0644 homepage-pre-start.sh gave it."""
+    file = widget_secret_file(name)
+    file.write_text(secret, encoding="utf-8")
+    fix_ownership(file)
+
+
 # --- Memory figures ---
 
 # The stack ships overcommitted on purpose (docs/ARCHITECTURE.md, "Rationing CPU
