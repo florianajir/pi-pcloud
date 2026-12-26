@@ -129,6 +129,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@python3 tests/llama-cpp-pre-start-test.py
 	@sh tests/backrest-pre-start-test.sh
 	@sh tests/backrest-entrypoint-test.sh
+	@sh tests/recovery-kit-test.sh
 	@sh tests/headscale-pre-start-test.sh
 	@sh tests/headscale-init-test.sh
 	@python3 tests/headscale-policy-bootstrap-test.py

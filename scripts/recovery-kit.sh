@@ -81,8 +81,9 @@ cat > "$OUT" <<EOF
   The decryption password is on sheet $CODE, stored somewhere else.
   Both are needed to read anything.
 
-  This sheet alone cannot read the backup, but it CAN delete it: the key
-  above may erase, and the bucket has no versioning. Store it carefully.
+  This sheet alone cannot read the backup, but it may be enough to DELETE it:
+  it is if the key above may delete objects and the bucket has no versioning.
+  Store it carefully.
 
 --------------------------------------------------------------------------------
   TO RESTORE, on any computer, after installing restic (restic.net):
@@ -95,14 +96,15 @@ cat > "$OUT" <<EOF
 
     restic snapshots
 
-  Just the server's password file, a few KB, enough to rebuild everything:
+  Only the server's settings, small, which a new install starts from:
 
     restic restore latest --target /tmp/r --include /userdata/pi-web-env
-    -> /tmp/r/userdata/pi-web-env/.env
+    -> /tmp/r/userdata/pi-web-env/ -- .env is a hidden file, "ls -A" shows it
 
-  Everything, ~250 GB. Needs a real disk with that much free -- not /tmp,
-  which is usually RAM and would die partway:
+  Everything. Needs a real disk with the "Total Size" this prints free -- not
+  /tmp, which is usually RAM and would die partway:
 
+    restic stats latest
     restic restore latest --target /mnt/restore
 
 --------------------------------------------------------------------------------
