@@ -12,7 +12,7 @@ curl -fsSL https://github.com/florianajir/pi-pcloud/releases/latest/download/ins
 
 The installer:
 
-1. **Checks prerequisites** — `git`, `make`, `curl`, Docker and the Compose plugin — and offers to install the missing ones through `apt-get` and [get.docker.com](https://get.docker.com). After a fresh Docker install, log out and back in, then re-run it: the `docker` group only applies at the next login.
+1. **Checks prerequisites** — `git`, `make`, `curl`, `jq`, `acl`, Docker and the Compose plugin — and offers to install the missing ones through `apt-get` and [get.docker.com](https://get.docker.com). After a fresh Docker install, log out and back in, then re-run it: the `docker` group only applies at the next login.
 2. **Gives Docker an address pool.** When `/etc/docker/daemon.json` does not exist, it writes one with `default-address-pools` inside `172.30.0.0/16` and `ip6tables` on, and restarts Docker. An existing file is left alone, with a warning if it lacks either: networks allocated outside `ALLOW_IP_RANGES` get a bare 403 from Traefik.
 3. **Clones the repository** into `~/pi-pcloud` (`/opt/pi-pcloud` as root), at the latest [release](https://github.com/florianajir/pi-pcloud/releases). `PI_PCLOUD_DIR=/path` overrides the directory; run from inside a clone, it reuses that checkout, fast-forwarded to the release.
 4. **Builds `.env`** from `.env.dist`. It prompts for the [required variables](CONFIGURATION.md#required-variables), offering the detected timezone and LAN address, `admin` as the user, and a generated `PASSWORD` on Enter. The network layout is detected without asking (below).
@@ -52,6 +52,7 @@ An unattended run needs passwordless sudo, since `make install` applies sysctl, 
 ## Manual install
 
 ```bash
+sudo apt install git make curl jq acl   # and Docker with its Compose plugin
 git clone https://github.com/florianajir/pi-pcloud.git
 cd pi-pcloud
 git reset --hard "$(git describe --tags --abbrev=0)"   # back from main's tip to the latest release

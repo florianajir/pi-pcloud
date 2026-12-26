@@ -57,6 +57,14 @@ ok "rejects wrapping quotes"   "$(yn value_is_safe '"hunter2"')" no
 ok "rejects a newline"         "$(yn value_is_safe "$(printf 'a\nb')")" no
 ok "empty is safe (unwritten)" "$(yn value_is_safe '')" yes
 
+# --- the packages the hooks need -------------------------------------------
+
+expect_die "names every package a bare image lacks" "missing required tools: git make curl jq acl " \
+    'have() { return 1; }; ensure_base_tools'
+expect_die "names the acl package, not its command" "missing required tools: acl " \
+    'have() { [ "$1" != setfacl ] && [ "$1" != apt-get ]; }; ensure_base_tools'
+ok "asks for nothing when they are all there" "$( (have() { return 0; }; ensure_base_tools) 2>&1; echo "$?")" 0
+
 # --- the required-variable list is check-env's own, not a copy -------------
 
 ok "required vars are the ones check-env enforces" \

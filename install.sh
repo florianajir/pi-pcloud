@@ -193,10 +193,13 @@ $label"
 
 ensure_base_tools() {
     local missing="" cmd=""
-    # curl: every hook reaches its service with the host's curl.
-    for cmd in git make curl; do
+    # curl and jq: the hooks reach their service, and read its answer, with the
+    # host's.
+    for cmd in git make curl jq; do
         have "$cmd" || missing="$missing $cmd"
     done
+    # nextcloud-acl-bootstrap.sh opens the libraries to Nextcloud with it.
+    have setfacl || missing="$missing acl"
     [ -n "$missing" ] || return 0
 
     if have apt-get && interactive && confirm "Missing tools:$missing — install them with apt-get?"; then
@@ -271,8 +274,8 @@ ensure_docker_address_pool() {
     local f=/etc/docker/daemon.json
 
     if [ -f "$f" ]; then
-        # No JSON merge here on purpose: jq is not a dependency of this script and
-        # silently rewriting an operator's daemon config is worse than saying so.
+        # No JSON merge here on purpose: silently rewriting an operator's daemon
+        # config is worse than saying so.
         if ! grep -q 'default-address-pools' "$f"; then
             log "WARNING: $f exists but sets no default-address-pools."
             log "  Docker will allocate networks outside ALLOW_IP_RANGES, which shows up"
