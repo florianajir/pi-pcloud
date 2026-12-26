@@ -9,7 +9,6 @@ import subprocess
 from testlib import check, exit_and_stderr, finish, load_script
 
 bootstrap = load_script("yuvomi-bootstrap.py")
-bootstrap.wait_for_health = lambda _container: True
 SETTINGS = {
     "ADMIN_USER": "alice",
     "PASSWORD": "admin-password",
@@ -75,9 +74,12 @@ class Yuvomi:
         return json.dumps({"user": {"email": self.account.get("email")}})
 
 
-def run(yuvomi, nextcloud=True, assistant=True, app_password="app-password", **settings):
+def run(yuvomi, nextcloud=True, healthy=True, routed=True, assistant=True, app_password="app-password", **settings):
     yuvomi.argv, yuvomi.bodies = [], []
     bootstrap.pilib.container_is_running = lambda _name: nextcloud
+    bootstrap.wait_for_health = lambda name: healthy or name != bootstrap.NEXTCLOUD
+    bootstrap.wait_until = lambda _what, ready, *_limits: ready()
+    bootstrap.docker = lambda *args: subprocess.CompletedProcess(args, 0 if routed else 1, "", "")
     bootstrap.occ = lambda *args: subprocess.CompletedProcess(args, 0 if assistant else 1, "", "")
     bootstrap.mint_app_password = lambda _account, _name: app_password
     bootstrap.docker_curl = yuvomi.curl
@@ -139,6 +141,8 @@ def main():
         check(done == (0, None, 0, True), f"without the {missing}, no calendar is connected: {done} {log}")
 
     for name, yuvomi, options in (
+        ("a Nextcloud that is not healthy", Yuvomi(), {"healthy": False}),
+        ("a Nextcloud that Yuvomi cannot reach", Yuvomi(), {"routed": False}),
         ("an app password Nextcloud refuses", Yuvomi(), {"app_password": ""}),
         ("an account Yuvomi refuses", Yuvomi(calendars=()), {}),
         ("a Family calendar it does not find", Yuvomi(calendars=("personal/",)), {}),

@@ -19,7 +19,19 @@ import secrets
 
 import pilib
 from openclaw_lib import FAMILY_CALENDAR_URI, FAMILY_NEXTCLOUD_ACCOUNT, NEXTCLOUD, mint_app_password, occ
-from pilib import CurlError, die, docker_curl, docker_curl_json, log, log_debug, log_warn, required, wait_for_health
+from pilib import (
+    CurlError,
+    die,
+    docker,
+    docker_curl,
+    docker_curl_json,
+    log,
+    log_debug,
+    log_warn,
+    required,
+    wait_for_health,
+    wait_until,
+)
 
 CONTAINER = "pi-yuvomi"
 API = "http://pi-yuvomi:3000/api/v1"
@@ -29,6 +41,9 @@ OVER_TLS = ("-H", "X-Forwarded-Proto: https")
 # What Yuvomi accepts; the name shows only in its settings.
 USERNAME = re.compile(r"[a-zA-Z0-9._-]{3,64}")
 BY_HAND = "connect a calendar by hand (docs/INSTALLATION.md)"
+# Run in Yuvomi's image, which has neither curl nor wget.
+FETCH = """fetch(process.argv[1], {signal: AbortSignal.timeout(5000)})
+    .then(answer => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"""
 
 
 def create_account(credentials: dict) -> None:
@@ -67,19 +82,29 @@ def create_administrator() -> tuple[str, ...]:
     return session
 
 
+def yuvomi_reaches(url: str) -> bool:
+    return docker("exec", CONTAINER, "node", "-e", FETCH, url).returncode == 0
+
+
 def connect_family_calendar(session: tuple[str, ...]) -> None:
     """With the account that owns it (openclaw-bootstrap.py): its app password
     opens that calendar, where a person's would open their whole Nextcloud."""
-    running = pilib.container_is_running(NEXTCLOUD) and wait_for_health(NEXTCLOUD)
+    running = pilib.container_is_running(NEXTCLOUD)
+    if running and not wait_for_health(NEXTCLOUD):
+        die(f"Nextcloud did not become healthy, so Yuvomi has no Family calendar: {BY_HAND}")
     if not running or occ("user:info", FAMILY_NEXTCLOUD_ACCOUNT).returncode != 0:
         log(f"Nextcloud has no Family calendar: {BY_HAND}")
         return
+    nextcloud = f"https://nextcloud.{required('HOST_NAME')}"
+    # On a fresh install, Traefik may still be waiting for its certificate.
+    if not wait_until("Nextcloud, as Yuvomi reaches it", lambda: yuvomi_reaches(f"{nextcloud}/status.php"), 60, 2):
+        die(f"Yuvomi cannot reach {nextcloud}: {BY_HAND}")
     password = mint_app_password(FAMILY_NEXTCLOUD_ACCOUNT, "Yuvomi")
     if not password:
         die(f"Nextcloud gave no app password for the Family calendar: {BY_HAND}")
     account = {
         "name": "Nextcloud",
-        "caldavUrl": f"https://nextcloud.{required('HOST_NAME')}/remote.php/dav",
+        "caldavUrl": f"{nextcloud}/remote.php/dav",
         "username": FAMILY_NEXTCLOUD_ACCOUNT,
         "password": password,
     }

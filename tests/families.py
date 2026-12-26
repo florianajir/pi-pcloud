@@ -259,7 +259,7 @@ def check_yuvomi():
     check(offered is False, f"and takes no password once its administrator is linked: {offered}")
 
     connected = [
-        calendar["name"]
+        calendar["calendarName"]
         for account in admin.json(f"{YUVOMI}/calendar/caldav/accounts")["data"]
         for calendar in admin.json(f"{YUVOMI}/calendar/caldav/accounts/{account['id']}/calendars")["data"]
         if calendar["enabled"]
