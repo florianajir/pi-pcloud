@@ -8,6 +8,7 @@ scripts included, runs on the host, afresh at every start or timer.
 
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -17,6 +18,7 @@ from pilib import (
     CurlError,
     bearer_api,
     die,
+    docker,
     docker_curl_json,
     docker_inspect,
     log,
@@ -151,6 +153,25 @@ FAMILY_AGENT = "family"
 # The Nextcloud account of the family room's agent, which openclaw-bootstrap.py
 # creates. A person's account id is their email, so no person can hold it.
 FAMILY_NEXTCLOUD_ACCOUNT = "family-assistant"
+FAMILY_CALENDAR_URI = "family"
+
+NEXTCLOUD = "pi-nextcloud"
+APP_PASSWORD = re.compile(r"^[A-Za-z0-9-]{20,}$")
+
+
+def occ(*args):
+    return docker("exec", NEXTCLOUD, "php", "occ", *args)
+
+
+def mint_app_password(account, name):
+    """An app password of the account's, or "". <name> is what the person sees in
+    Nextcloud's security settings, where they can revoke it."""
+    proc = occ("user:auth-tokens:add", "--name", name, account)
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if proc.returncode != 0 or not lines or not APP_PASSWORD.match(lines[-1]):
+        return ""
+    return lines[-1]
+
 
 # An env_file, read by the Docker daemon, rather than a mounted secrets file:
 # OpenClaw's file provider refuses a file another uid owns, and a hook run by

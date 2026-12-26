@@ -148,8 +148,9 @@ n8n,n8n-runners:n8n-pre-start.sh
 # immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
 # people it mints keys for, and before openclaw-morning-photos-bootstrap.py,
 # which gives whoever has a key their morning job. paperless-bootstrap.py after
-# openclaw-bootstrap.py too, for the same people list. grafana-bootstrap.sh
-# last: it restarts Grafana for the keys the hooks before it wrote.
+# openclaw-bootstrap.py too, for the same people list. yuvomi-bootstrap.py after
+# it for the Family calendar it creates. grafana-bootstrap.sh last: it restarts
+# Grafana for the keys the hooks before it wrote.
 # postgres-bootstrap.sh is @enable although it runs after the start here: a
 # service enabled later finds Postgres already up, and its container could only
 # crash-loop until the hook has created its role.
@@ -179,8 +180,8 @@ trackhop:trackhop-bootstrap.py
 digarr:digarr-bootstrap.py
 open-webui:open-webui-bootstrap.sh
 trilium:trilium-bootstrap.sh
-yuvomi:yuvomi-bootstrap.py
 openclaw,@people:openclaw-bootstrap.py
+yuvomi:yuvomi-bootstrap.py
 immich-server,@people:immich-server-bootstrap.py
 openclaw,@people:openclaw-morning-photos-bootstrap.py
 paperless,@people:paperless-bootstrap.py

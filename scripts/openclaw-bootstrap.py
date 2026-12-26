@@ -57,8 +57,10 @@ from openclaw_lib import (
     ASSISTANT_BOT_LOCALPART,
     CONFIG_FILE,
     FAMILY_AGENT,
+    FAMILY_CALENDAR_URI,
     FAMILY_NEXTCLOUD_ACCOUNT,
     FAMILY_ROOM_FILE,
+    NEXTCLOUD,
     OPENCLAW_STATE_DIR,
     OPENCLAW_UID,
     PEOPLE_FILE,
@@ -76,6 +78,8 @@ from openclaw_lib import (
     matrix_api,
     matrix_login,
     matrix_logout,
+    mint_app_password,
+    occ,
 )
 from pilib import (
     ADMIN_GROUP,
@@ -751,17 +755,10 @@ def restart_gateway(reindex_scope):
 
 # --- 6. Nextcloud ---
 
-NEXTCLOUD = "pi-nextcloud"
-# What the person sees in Nextcloud's security settings, where they can revoke it.
 NEXTCLOUD_TOKEN_NAME = "Family assistant (OpenClaw)"
-APP_PASSWORD = re.compile(r"^[A-Za-z0-9-]{20,}$")
 # What people see when they share a calendar of theirs with the family room, and
 # beside the Family calendar's name in their own Nextcloud.
 FAMILY_ACCOUNT_NAME = "Family assistant"
-
-
-def occ(*args):
-    return docker("exec", NEXTCLOUD, "php", "occ", *args)
 
 
 def create_family_account():
@@ -776,16 +773,8 @@ def create_family_account():
     return True
 
 
-def mint_app_password(account):
-    proc = occ("user:auth-tokens:add", "--name", NEXTCLOUD_TOKEN_NAME, account)
-    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-    if proc.returncode != 0 or not lines or not APP_PASSWORD.match(lines[-1]):
-        return ""
-    return lines[-1]
-
-
 def store_app_password(agent, account):
-    secret = mint_app_password(account)
+    secret = mint_app_password(account, NEXTCLOUD_TOKEN_NAME)
     if not secret:
         fail(f"could not mint {agent}'s Nextcloud app password")
         return
@@ -811,7 +800,6 @@ def ensure_nextcloud_app_passwords(people):
         store_app_password(person["agent"], account)
 
 
-FAMILY_CALENDAR_URI = "family"
 FAMILY_CALENDAR_URL = f"http://nextcloud/remote.php/dav/calendars/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_CALENDAR_URI}/"
 FAMILY_CALENDAR_NAME = "Family"
 DAV_NAMESPACES = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "oc": "http://owncloud.org/ns"}

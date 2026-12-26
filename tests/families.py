@@ -3,13 +3,14 @@
 of another. In Nextcloud each finds and shares with their own alone, only the
 second has a limited space, the household keeps its calendar and its albums, and
 nobody finds a stranger in the chat. Forgejo opens to who signs in, never to a
-password.
+password, and Yuvomi shows the household its Family calendar.
 
 They sign in through Authelia, with the browser of tests/first-accounts.py, so it
 only runs on CI's stack.
 """
 
 import base64
+import datetime
 import hashlib
 import hmac
 import importlib
@@ -33,6 +34,7 @@ IMMICH = f"https://immich.{first_accounts.HOST_NAME}"
 NEXTCLOUD_SIGN_IN = f"https://nextcloud.{first_accounts.HOST_NAME}/index.php/apps/user_oidc/login/1"
 CHAT = f"chat.{first_accounts.HOST_NAME}"
 FORGEJO = f"https://git.{first_accounts.HOST_NAME}"
+YUVOMI = f"https://planner.{first_accounts.HOST_NAME}/api/v1"
 
 
 def email_of(name):
@@ -64,7 +66,7 @@ class NextcloudAccount:
 
     def __init__(self, name):
         self.uid = email_of(name)
-        credentials = f"{self.uid}:{assistant.mint_app_password(self.uid)}"
+        credentials = f"{self.uid}:{assistant.mint_app_password(self.uid, 'CI')}"
         self.headers = [
             f"Authorization: Basic {base64.b64encode(credentials.encode()).decode()}",
             "Content-Type: application/json",
@@ -137,7 +139,7 @@ def check_nextcloud():
 
 def check_family_calendar():
     """As openclaw-bootstrap.py shares it, with someone who has just joined."""
-    secret = assistant.mint_app_password(assistant.FAMILY_NEXTCLOUD_ACCOUNT)
+    secret = assistant.mint_app_password(assistant.FAMILY_NEXTCLOUD_ACCOUNT, "CI")
     ann = email_of("ann")
     [body] = assistant.share_requests([ann], [])
     status, _ = assistant.family_calendar(secret, "POST", body)
@@ -227,6 +229,48 @@ def check_forgejo():
     check(seen == [401, 200], f"a password set on it opens nothing, and a token does: {seen}")
 
 
+def add_to_family_calendar(title):
+    secret = assistant.mint_app_password(assistant.FAMILY_NEXTCLOUD_ACCOUNT, "CI")
+    credentials = base64.b64encode(f"{assistant.FAMILY_NEXTCLOUD_ACCOUNT}:{secret}".encode()).decode()
+    day = datetime.date.today()
+    event = [
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//CI//families//EN", "BEGIN:VEVENT", "UID:families",
+        f"DTSTAMP:{day:%Y%m%d}T000000Z", f"DTSTART;VALUE=DATE:{day:%Y%m%d}", f"SUMMARY:{title}",
+        "END:VEVENT", "END:VCALENDAR", "",
+    ]  # fmt: skip
+    headers = [f"Authorization: Basic {credentials}", "Content-Type: text/calendar"]
+    url = f"{assistant.FAMILY_CALENDAR_URL}families.ics"
+    status, answer = pilib.docker_curl_status("PUT", url, headers, "\r\n".join(event))
+    if status != 201:
+        sys.exit(f"families: Nextcloud answered {status} to an event in the Family calendar: {answer[:500]}")
+
+
+def check_yuvomi():
+    """It links the account its hook creates to EMAIL's first sign-in, by the
+    address, and everyone there sees the one calendar the hook connected."""
+    admin, ann = Browser(), Browser("ann")
+    for browser, name, role in ((admin, pilib.get_env_value("ADMIN_USER"), "admin"), (ann, "ann", "member")):
+        browser.sign_in(f"{YUVOMI}/auth/oidc/start")
+        session = browser.json(f"{YUVOMI}/auth/me")
+        seen = (session["user"]["username"], session["user"]["role"])
+        check(seen == (name, role), f"Yuvomi signs {name} in as {role}: {seen}")
+        browser.opener.addheaders.append(("X-CSRF-Token", session["csrfToken"]))
+    offered = admin.json(f"{YUVOMI}/auth/oidc/config")["password_login_enabled"]
+    check(offered is False, f"and takes no password once its administrator is linked: {offered}")
+
+    connected = [
+        calendar["calendarName"]
+        for account in admin.json(f"{YUVOMI}/calendar/caldav/accounts")["data"]
+        for calendar in admin.json(f"{YUVOMI}/calendar/caldav/accounts/{account['id']}/calendars")["data"]
+        if calendar["enabled"]
+    ]
+    check(connected == [assistant.FAMILY_CALENDAR_NAME], f"Its hook connected the Family calendar alone: {connected}")
+    add_to_family_calendar("CI picnic")
+    admin.json(f"{YUVOMI}/calendar/caldav/sync", {})
+    titles = [event["title"] for event in ann.json(f"{YUVOMI}/calendar")["data"]]
+    check("CI picnic" in titles, f"and ann finds there an event added in Nextcloud: {titles}")
+
+
 def check_move():
     """dan joins the household in LLDAP, and does not sign in again. Last: the
     checks above have him in the other family."""
@@ -250,6 +294,7 @@ def main():
     check_immich()
     check_chat()
     check_forgejo()
+    check_yuvomi()
     check_move()
     finish()
 
