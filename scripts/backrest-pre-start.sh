@@ -99,7 +99,7 @@ NOTE
 # the script returns early whenever config.json already exists -- which is the
 # normal case on an established install, and the case that needs this most.
 ensure_local_env_repo() {
-  local patched=""
+  local patched="" repo_exists=true
 
   [ -f "${CONFIG_FILE}" ] || return 0
 
@@ -129,15 +129,23 @@ ensure_local_env_repo() {
   safe_chmod 600 "${LOCAL_README}"
   fix_ownership "${LOCAL_README}"
 
+  # Backrest initializes a missing repository only while its config has no guid,
+  # and a config.json restored without the data disk still has the lost one's.
+  [ -d "${LOCAL_REPOS_DIR}/env" ] || [ ! -x "${LOCAL_REPOS_DIR}" ] || repo_exists=false
+
   # Same reason as the render below: the password is a secret going into JSON
   # that also defines shell hook commands, so it must be escaped by jq.
   if patched="$(REPO_PASSWORD="${LOCAL_REPO_PASSWORD}" jq \
       --arg repo "${LOCAL_REPO_ID}" \
       --arg plan "${LOCAL_PLAN_ID}" \
       --arg uri "${LOCAL_REPO_URI}" \
+      --argjson exists "${repo_exists}" \
       '.repos = ((.repos // []) as $r
          | if ($r | map(.id) | index($repo)) then
-             $r | map(if .id == $repo then .uri = $uri | .password = $ENV.REPO_PASSWORD else . end)
+             $r | map(if .id == $repo then
+                 .uri = $uri | .password = $ENV.REPO_PASSWORD
+                 | if $exists then . else del(.guid) | .autoInitialize = true end
+               else . end)
            else
              $r + [{
                id: $repo,

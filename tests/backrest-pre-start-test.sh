@@ -118,6 +118,18 @@ ok "an operator's edits are kept: policy, spelling, a retired database's dump" "
 ok "  untouched" "$(cmp -s "$CONFIG" "$WORK/edited.json" && echo same)" same
 ok "  and Backrest is not restarted" "$(cat "$WORK/calls")" ""
 
+# --- A restored config names a local repository that a new data disk lacks ---
+usb_state() { jq -c '.repos[] | select(.id == "usb") | [.guid, .autoInitialize]' "$CONFIG"; }
+jq '(.repos[] | select(.id == "usb")) |= (.guid = "lost" | .autoInitialize = false)' \
+    "$WORK/edited.json" >"$CONFIG"
+mkdir "$WORK/data/backrest/repos/env"
+run_hook
+ok "a local repository that is there keeps its guid" "$(usb_state)" '["lost",false]'
+rmdir "$WORK/data/backrest/repos/env"
+run_hook
+ok "  and one that is gone is left for Backrest to initialize" "$(usb_state)" '[null,true]'
+cp "$WORK/edited.json" "$CONFIG"
+
 # --- A deleted dump hook comes back on the next start ---
 jq '(.plans[] | select(.id == "s3-backup") | .hooks) |=
         map(select(.actionCommand.command != "/bin/sh /hooks/db-backup.sh vaultwarden"))' \
