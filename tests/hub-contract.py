@@ -39,6 +39,7 @@ HOST_NAME = "contract.test"
 READY_S = 30
 SERVICES = json.loads((ROOT / "config/hub/services.json").read_text(encoding="utf-8"))
 HOSTS = [entry["host"] for entry in SERVICES]
+TOPICS = json.loads((ROOT / "config/hub/topics.json").read_text(encoding="utf-8"))
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
 ANDROID = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile"
@@ -202,6 +203,24 @@ def check_phones(name):
         check(browsers == wanted, f"and the steps of its own home screen: {browsers}")
 
 
+def check_alerts(name):
+    ntfy = f"ntfy.{HOST_NAME}"
+    for groups in ("household", "", "administrators", "app-admin", "admins,household"):
+        check(ntfy not in page(name, groups=groups).text, f"an account in '{groups}' is shown no server alert")
+    for groups in ("admin", "admin,household"):
+        for agent, stores in ((IPHONE, {APP_STORE}), (ANDROID, {GOOGLE_PLAY}), (COMPUTER, {APP_STORE, GOOGLE_PLAY})):
+            for language in ("en", "fr"):
+                seen = page(name, groups=groups, User_Agent=agent, Accept_Language=language)
+                told = [text for topic in TOPICS for text in (topic["name"], topic["about"][language])]
+                check(all(text in seen.text for text in (f"https://{ntfy}", *told)),
+                      f"'{groups}' reads every topic in '{language}'")  # fmt: skip
+                links = [link for link in seen.links if link.startswith("ntfy:")]
+                wanted = [f"ntfy://{ntfy}/{topic['name']}" for topic in TOPICS] if agent == ANDROID else []
+                check(links == wanted, f"with the links the app opens, on Android alone: {links}")
+                found = {urlsplit(link).netloc for link in seen.links} & {APP_STORE, GOOGLE_PLAY}
+                check(found == stores, f"and the store of the phone: {found}")
+
+
 def check_about(name):
     french, english = (page(name, path=ABOUT, Accept_Language=language) for language in ("fr", "en"))
     check(french.tags == english.tags, f"both languages say as much: {french.tags} {english.tags}")
@@ -228,8 +247,9 @@ def check_served(name):
     check((status, body) == (204, ""), f"/inside answers nothing but its status: {status}")
     status, _, body = get(name, "/index.html")
     check(status == 200 and "{{" not in body, f"and filled in under its own name too: {status}")
-    hidden = ("services.json", "Caddyfile", "site/", "site/index.html", "../services.json", "%2e%2e/services.json",
-              "icons/", "icons/../../etc/caddy/services.json", "icons/%2e%2e/%2e%2e/etc/caddy/Caddyfile")  # fmt: skip
+    hidden = ("services.json", "topics.json", "Caddyfile", "site/", "site/index.html", "../services.json",
+              "%2e%2e/services.json", "icons/", "icons/../../etc/caddy/services.json",
+              "icons/%2e%2e/%2e%2e/etc/caddy/Caddyfile")  # fmt: skip
     for path in hidden:
         status, _, body = get(name, f"/{path}")
         check(status in (400, 404) and not body, f"/{path} is not served: {status}")
@@ -249,7 +269,7 @@ def main():
     print(f"hub-contract: {service['image']}")
 
     network = f"hub-contract-{secrets.token_hex(4)}"
-    everything, some, broken = (f"{network}-{part}" for part in ("all", "some", "broken"))
+    everything, some, *broken = (f"{network}-{part}" for part in ("all", "some", "broken-0", "broken-1"))
     try:
         docker("network", "create", "--internal", network)
         start(service, everything, network, "all")
@@ -258,6 +278,7 @@ def main():
         check_names(everything)
         check_languages(everything)
         check_phones(everything)
+        check_alerts(everything)
         check_about(everything)
         check_served(everything)
 
@@ -267,12 +288,13 @@ def main():
         check(seen == ["chat", "kavita", "search"], f"only the services that run are shown: {seen}")
 
         with tempfile.TemporaryDirectory() as tmp:
-            unreadable = Path(tmp, "services.json")
+            unreadable = Path(tmp, "list.json")
             unreadable.write_text("[{")
-            start(service, broken, network, "all", f"--volume={unreadable}:/etc/caddy/services.json:ro")
-            check(not healthy(service, broken), "a list it cannot read fails its health check")
+            for number, given in enumerate(("services.json", "topics.json")):
+                start(service, broken[number], network, "all", f"--volume={unreadable}:/etc/caddy/{given}:ro")
+                check(not healthy(service, broken[number]), f"a {given} it cannot read fails its health check")
     finally:
-        docker("rm", "--force", "--volumes", everything, some, broken, check=False)
+        docker("rm", "--force", "--volumes", everything, some, *broken, check=False)
         docker("network", "rm", network, check=False)
 
 

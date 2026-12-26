@@ -1,0 +1,30 @@
+[
+  {
+    "name": "monitoring",
+    "about": {
+      "en": "A service that is down, a threshold crossed, a failed backup, a new version to install.",
+      "fr": "Un service en panne, un seuil dépassé, une sauvegarde en échec, une nouvelle version à installer."
+    }
+  },
+  {
+    "name": "security",
+    "about": {
+      "en": "Failed sign-ins and blocked accounts.",
+      "fr": "Les connexions refusées et les comptes bloqués."
+    }
+  },
+  {
+    "name": "downloads",
+    "about": {
+      "en": "Downloads requested and finished.",
+      "fr": "Les téléchargements demandés et terminés."
+    }
+  },
+  {
+    "name": "watches",
+    "about": {
+      "en": "A web page you watch has changed.",
+      "fr": "Une page web surveillée a changé."
+    }
+  }
+]

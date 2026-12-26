@@ -74,6 +74,10 @@ credential_keys() {
     grep -oE '^NTFY_[A-Z_]+_(PASSWORD|HASH|TOKEN)=' "$RENDERED" | tr -d = | grep -vx NTFY_ADMIN_HASH | sort
 }
 
+ok "the hub lists every topic of the table, and no other" \
+    "$(jq -r '.[].name' "$REPO_DIR/config/hub/topics.json" | sort | tr '\n' ' ')" \
+    "$(sed -n "/^NTFY_PUBLISHERS='/,/^'/p" "$REPO_DIR/scripts/ntfy-pre-start.sh" | awk -F'|' 'NF == 3 {print $2}' | sort -u | tr '\n' ' ')"
+
 # --- a fresh install -----------------------------------------------------------
 
 run_hook
