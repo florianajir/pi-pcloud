@@ -96,7 +96,7 @@ done
 # --- The sequence ---
 
 # bind-sources.py first: the hooks after it write into the directories it
-# creates, and nextcloud-pre-start.sh grants an ACL on them.
+# creates.
 # redis-pre-start.sh before authelia-pre-start.sh: the latter restarts Authelia
 # when configuration.yml changes, and that config carries the Redis password.
 # homepage-pre-start.sh and immich-server-pre-start.sh after it too: each
@@ -130,7 +130,6 @@ shelfmark,@ntfy,@qbittorrent:shelfmark-pre-start.sh
 lidarr:lidarr-pre-start.sh
 digarr:digarr-pre-start.sh
 paperless,@postgres-roles,@redis-auth:paperless-pre-start.py
-nextcloud:nextcloud-pre-start.sh
 llama-cpp:llama-cpp-pre-start.sh
 agentgateway,open-webui,openclaw:agentgateway-pre-start.sh
 openclaw:openclaw-pre-start.py
@@ -144,9 +143,12 @@ n8n,n8n-runners:n8n-pre-start.sh
 # nextcloud-groups-bootstrap.py, which copies that group to Nextcloud for
 # openclaw-bootstrap.py to share a calendar with its members.
 # headscale-init.sh before headscale-policy-bootstrap.py too: it creates an
-# account the policy names. lidarr-bootstrap.py after prowlarr-bootstrap.sh and
-# qbittorrent-bootstrap.sh: it registers Lidarr in the one and the other in
-# Lidarr.
+# account the policy names.
+# nextcloud-acl-bootstrap.sh before nextcloud-oidc-bootstrap.sh, which lets the
+# first person in: what Nextcloud lists before the ACL stays impossible to move
+# or delete there until its folder changes.
+# lidarr-bootstrap.py after prowlarr-bootstrap.sh and qbittorrent-bootstrap.sh:
+# it registers Lidarr in the one and the other in Lidarr.
 # immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
 # people it mints keys for, and before openclaw-morning-photos-bootstrap.py,
 # which gives whoever has a key their morning job. paperless-bootstrap.py after
@@ -165,6 +167,7 @@ headscale-init.sh
 @tailnet:tailscale-post-start.sh
 beszel,beszel-agent,@people,@ntfy,@s3-keys:beszel-agent-bootstrap.py
 dockhand,@ntfy:dockhand-oidc-bootstrap.py
+nextcloud:nextcloud-acl-bootstrap.sh
 nextcloud:nextcloud-oidc-bootstrap.sh
 nextcloud,@people:nextcloud-groups-bootstrap.py
 forgejo:forgejo-oidc-bootstrap.sh

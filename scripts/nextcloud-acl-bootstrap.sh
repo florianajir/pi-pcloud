@@ -1,6 +1,5 @@
 #!/bin/sh
-# Pre-start: let Nextcloud organise the media libraries it mounts, not just
-# share them.
+# Lets Nextcloud organise the media libraries it mounts, not just share them.
 #
 # Making those bind mounts read-write in compose/compose-cloud.yaml is necessary but not
 # sufficient. Nextcloud's PHP runs as uid 33 (www-data) while everything under
@@ -24,8 +23,8 @@
 # uid 1000 gets the same entries back: a folder made in the Files app is uid
 # 33's in mode 0755, so Paperless could not delete what it imported from it.
 #
-# A pre-start hook (scripts/stack-up.sh). Idempotent, and cheap enough to run
-# every boot - the whole tree is a few hundred entries.
+# A post-start hook (scripts/run-hooks.sh), because no container waits for it and
+# the walk can take half a minute. Idempotent.
 
 set -eu
 
@@ -43,27 +42,26 @@ SERVICES_UID=1000
 MEDIA_DIRS="download comics manga paperless/consume"
 
 main() {
-    local data_location="" dir="" applied=0
+    local data_location="" dir="" failed=0
+    local acl="d:u:${NEXTCLOUD_UID}:rwx,u:${NEXTCLOUD_UID}:rwX,d:u:${SERVICES_UID}:rwx,u:${SERVICES_UID}:rwX"
 
-    if ! command -v setfacl >/dev/null 2>&1; then
-        log_warn "setfacl not found (install the 'acl' package); Nextcloud will be able to read the libraries but not reorganise them"
-        return 0
-    fi
+    command -v setfacl >/dev/null 2>&1 ||
+        die "setfacl not found (install the 'acl' package); Nextcloud can read the libraries but not reorganise them"
 
     data_location="$(resolve_data_location_path)"
 
     for dir in $MEDIA_DIRS; do
         [ -d "$data_location/$dir" ] || continue
-        if setfacl -R -m "d:u:${NEXTCLOUD_UID}:rwx,u:${NEXTCLOUD_UID}:rwX,d:u:${SERVICES_UID}:rwx,u:${SERVICES_UID}:rwX" "$data_location/$dir" 2>/dev/null; then
-            applied=$((applied + 1))
+        # Tried twice: a download that moves during the walk fails the first.
+        if wait_for_cmd 2 0 $SUDO setfacl -R -m "$acl" "$data_location/$dir"; then
+            log_debug "Uid $NEXTCLOUD_UID can write to $data_location/$dir"
         else
-            # Not fatal: a filesystem without ACL support, or a non-root run
-            # over files this user does not own, leaves the tree readable.
-            log_warn "could not set ACLs on $data_location/$dir; Nextcloud will not be able to reorganise it"
+            log_error "could not set ACLs on $data_location/$dir; Nextcloud cannot reorganise all of it"
+            failed=1
         fi
     done
 
-    log_debug "Granted uid $NEXTCLOUD_UID write access to $applied media director$([ "$applied" = "1" ] && echo y || echo ies) for Nextcloud"
+    return "$failed"
 }
 
 main "$@"

@@ -723,6 +723,16 @@ jobs:
             fi
           done
 
+      # Through the ACL its hook sets: the folders belong to another uid.
+      - name: Check that Nextcloud can write into the libraries
+        if: matrix.group != 'others'
+        run: |
+          docker compose exec -T -u www-data nextcloud sh -ec '
+            for dir in /mnt/qbittorrent-downloads /mnt/library-* /mnt/paperless-inbox; do
+              touch "$dir/ci-write"
+              rm "$dir/ci-write"
+            done'
+
       # The assistant's calendar and contacts tools against this Nextcloud,
       # through CalDAV and CardDAV as the nextcloud plugin uses them. They write
       # into the account above, so they never run on a real install. The

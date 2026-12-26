@@ -1122,7 +1122,7 @@ def script_image_pins(repo_dir, services):
     Dependabot bumps compose files, never scripts, so a copy in a hook keeps the
     tag it was written with; lib.sh compose_service_image reads the render
     instead. Namespaced repositories only: a Docker Hub library name such as
-    `nextcloud` also spells a run-hooks.sh gate (`nextcloud:nextcloud-pre-start.sh`).
+    `nextcloud` also spells a run-hooks.sh gate (`nextcloud:nextcloud-acl-bootstrap.sh`).
     Comment lines are skipped: a usage example runs nothing.
     """
     repositories = set()

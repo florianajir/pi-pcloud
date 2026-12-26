@@ -130,6 +130,12 @@ contains "the bootstrap prefixes the key it stores in the database" \
 ok "stack-up.sh declares no hook list of its own" \
     "$(grep -cE '^[a-z0-9,@-]*:?[a-z0-9-]+\.(sh|py)$' "$SCRIPT" || true)" 0
 
+# What Nextcloud lists before the ACL stays impossible to move or delete there,
+# and nobody can sign in to it before its OIDC hook.
+ok "Nextcloud's ACLs are set after the start, before anyone signs in" \
+    "$(sed -n '/^POST_START_HOOKS=/,$s/^nextcloud:\(nextcloud-[a-z]*\)-bootstrap\.sh$/\1/p' "$HOOKS" | paste -sd, -)" \
+    "nextcloud-acl,nextcloud-oidc"
+
 # The unit must go through the script, or boot and update drift apart again.
 contains "the unit starts the stack through stack-up.sh" \
     "$(grep '^ExecStart=' "$UNIT")" "scripts/stack-up.sh"
