@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Post-start for Yuvomi: creates its first administrator, through the endpoint
-its setup page posts to, then makes LLDAP's administrators its own and connects
-what else the stack runs: the Family calendar, an Immich album for the
-screensaver, Paperless, the assistant, and the public holidays of
-DEFAULT_LANGUAGE's country.
+its setup page posts to, then makes LLDAP's administrators its own, brings
+everyone's photo from there, and connects what else the stack runs: the Family
+calendar, the contacts people share, an Immich album for the screensaver,
+Paperless, the assistant, and the public holidays of DEFAULT_LANGUAGE's country.
 
 Until an account exists, that page makes an administrator of whoever opens it
 first. The one made here is LLDAP's `admin`: Yuvomi links it to the first
@@ -13,7 +13,7 @@ copy of PASSWORD is left there for a rotation to miss.
 
 Nobody has signed in to anything when a new install first runs this. Hence the
 token it keeps, with an administrator's rights: each later run, every morning
-too, promotes and connects whoever has signed in since. The assistant alone is
+too, promotes and connects whoever has signed in since, and finds what they share. The assistant alone is
 connected at the first run, since Yuvomi lets no token make another.
 """
 
@@ -74,6 +74,12 @@ IMMICH_NAME = "Yuvomi"
 IMMICH_PERMISSIONS = "asset.read,asset.view,album.create"
 # Reading comes with writing.
 ASSISTANT_SCOPES = ["meals:write", "shopping:write", "tasks:write"]
+CONTACTS = f"{API}/contacts/cardav"
+# The address books Nextcloud makes in every account: all its accounts, and whom
+# the person wrote to lately.
+GENERATED_BOOK = re.compile("/z-(server|app)-generated--")
+# What Yuvomi takes, in characters of the image's data URL.
+PHOTO_LIMIT = 768 * 1024
 # Run in Yuvomi's image, which has neither curl nor wget.
 FETCH = """fetch(process.argv[1], {signal: AbortSignal.timeout(5000)})
     .then(answer => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"""
@@ -120,24 +126,36 @@ def keep_token(session: tuple[str, ...], token_file: Path) -> None:
     fix_ownership(token_file)
 
 
-def lldap_administrators() -> list[dict]:
-    query = "{ groups { displayName users { id email } } }"
-    groups = lldap_graphql(lldap_sign_in(), query)["groups"]
-    members = [user for group in groups if group["displayName"] == ADMIN_GROUP for user in group["users"]]
-    return sorted((user for user in members if user["email"]), key=lambda user: user["id"])
+def read_lldap() -> tuple[list[dict], dict[tuple[str, str], str]]:
+    """Its administrators, and {(username, address): photo} of everyone."""
+    query = "{ groups { displayName users { id email } } users { id email avatar } }"
+    found = lldap_graphql(lldap_sign_in(), query)
+    members = [user for group in found["groups"] if group["displayName"] == ADMIN_GROUP for user in group["users"]]
+    administrators = sorted((user for user in members if user["email"]), key=lambda user: user["id"])
+    people = [user for user in found["users"] if user["email"] and user["avatar"]]
+    return administrators, {(user["id"].lower(), user["email"].lower()): user["avatar"] for user in people}
+
+
+def people_signed_in(auth: tuple[str, ...]) -> dict[tuple[str, str], dict]:
+    """{(username, address): account}. Someone of LLDAP is recognised by both,
+    since anyone may change the address in their own account, and never in one
+    that has a password: a member can make those for guests, under any name and
+    address."""
+    return {
+        (account["username"].lower(), (account["email"] or "").lower()): account
+        for account in docker_curl_json(*auth, f"{API}/auth/users")["data"]
+        if account["sso_only"] and not account["deactivated_at"]
+    }
 
 
 def promote_administrators(auth: tuple[str, ...], administrators: list[dict]) -> None:
     """Yuvomi reads no group from Authelia, and makes a member of whoever signs
-    in. Recognised by the username as well as the address, which anyone may
-    change in their own account, and never one that has a password: a member
-    can make those for guests, under any name and address."""
+    in."""
     wanted = {(user["id"].lower(), user["email"].lower()) for user in administrators}
     names, addresses = ({user[key].lower() for user in administrators} for key in ("id", "email"))
-    for account in docker_curl_json(*auth, f"{API}/auth/users")["data"]:
-        if account["role"] == "admin" or account["deactivated_at"] or not account["sso_only"]:
+    for (name, address), account in people_signed_in(auth).items():
+        if account["role"] == "admin":
             continue
-        name, address = account["username"].lower(), (account["email"] or "").lower()
         if (name, address) in wanted:
             docker_curl(*auth, "-X", "PATCH", f"{API}/auth/users/{account['id']}", body='{"system_admin": true}')
             log(f"Made {name} an administrator of Yuvomi, as in LLDAP")
@@ -146,6 +164,24 @@ def promote_administrators(auth: tuple[str, ...], administrators: list[dict]) ->
                 f"{name} has the username or the address of one of LLDAP's administrators in Yuvomi, not both: "
                 "if it is theirs, make it an administrator in Yuvomi's settings"
             )
+
+
+def give_photos(auth: tuple[str, ...], photos: dict[tuple[str, str], str], record: Path) -> None:
+    """Yuvomi takes none from a sign-in. To whoever has none there, and once
+    each: one they remove does not come back."""
+    given = read_json(record, [])
+    for person, account in people_signed_in(auth).items():
+        name = person[0]
+        if person not in photos or account["avatar_data"] or f"photo of {name}" in given:
+            continue
+        # LLDAP takes no other format.
+        photo = f"data:image/jpeg;base64,{photos[person]}"
+        if len(photo) > PHOTO_LIMIT:
+            log_warn(f"{name}'s photo in LLDAP is over the 575 KB Yuvomi takes: put a smaller one in either")
+            continue
+        docker_curl(*auth, "-X", "PATCH", f"{API}/auth/users/{account['id']}", body=json.dumps({"avatar_data": photo}))
+        remember(record, f"photo of {name}")
+        log(f"Gave {name} their photo of LLDAP in Yuvomi")
 
 
 def yuvomi_reaches(url: str) -> bool:
@@ -158,9 +194,32 @@ def wait_for_route(service: str, url: str) -> None:
         die(f"Yuvomi cannot reach {url}")
 
 
+def family_nextcloud() -> str | None:
+    """Nextcloud's address, when it runs and has the account of the family
+    room's agent (openclaw-bootstrap.py)."""
+    if not pilib.container_is_running(NEXTCLOUD):
+        log_debug("Nextcloud is not running; Yuvomi has nothing of it to show")
+        return None
+    if not wait_for_health(NEXTCLOUD):
+        die("Nextcloud did not become healthy, so Yuvomi shows nothing of it")
+    if occ("user:info", FAMILY_NEXTCLOUD_ACCOUNT).returncode != 0:
+        log_debug(f"Nextcloud has no {FAMILY_NEXTCLOUD_ACCOUNT} account yet")
+        return None
+    address = f"https://nextcloud.{required('HOST_NAME')}"
+    wait_for_route("Nextcloud", f"{address}/status.php")
+    return address
+
+
+def family_login() -> dict[str, str]:
+    """With an app password, which opens what is this account's or shared with
+    it, where a person's would open their whole Nextcloud."""
+    password = mint_app_password(FAMILY_NEXTCLOUD_ACCOUNT, "Yuvomi")
+    if not password:
+        die("Nextcloud gave no app password for Yuvomi")
+    return {"name": "Nextcloud", "username": FAMILY_NEXTCLOUD_ACCOUNT, "password": password}
+
+
 def connect_family_calendar(auth: tuple[str, ...], _owners: list[dict]) -> bool:
-    """With the account that owns it (openclaw-bootstrap.py): its app password
-    opens that calendar, where a person's would open their whole Nextcloud."""
     accounts = f"{API}/calendar/caldav/accounts"
     for account in docker_curl_json(*auth, accounts)["data"]:
         if account["username"] != FAMILY_NEXTCLOUD_ACCOUNT:
@@ -170,25 +229,10 @@ def connect_family_calendar(auth: tuple[str, ...], _owners: list[dict]) -> bool:
             return True
         # Left by a run that broke off: Yuvomi adds an account with none shown.
         docker_curl(*auth, "-X", "DELETE", f"{accounts}/{account['id']}")
-    if not pilib.container_is_running(NEXTCLOUD):
-        log_debug("Nextcloud is not running; Yuvomi has no Family calendar")
+    nextcloud = family_nextcloud()
+    if not nextcloud:
         return False
-    if not wait_for_health(NEXTCLOUD):
-        die("Nextcloud did not become healthy, so Yuvomi has no Family calendar")
-    if occ("user:info", FAMILY_NEXTCLOUD_ACCOUNT).returncode != 0:
-        log_debug("Nextcloud has no Family calendar yet")
-        return False
-    nextcloud = f"https://nextcloud.{required('HOST_NAME')}"
-    wait_for_route("Nextcloud", f"{nextcloud}/status.php")
-    password = mint_app_password(FAMILY_NEXTCLOUD_ACCOUNT, "Yuvomi")
-    if not password:
-        die("Nextcloud gave no app password for the Family calendar")
-    account = {
-        "name": "Nextcloud",
-        "caldavUrl": f"{nextcloud}/remote.php/dav",
-        "username": FAMILY_NEXTCLOUD_ACCOUNT,
-        "password": password,
-    }
+    account = family_login() | {"caldavUrl": f"{nextcloud}/remote.php/dav"}
     added = docker_curl_json(*auth, accounts, body=json.dumps(account))["data"]
     # The account also sees the calendars people show the family room, which
     # they did not choose to show here.
@@ -199,6 +243,45 @@ def connect_family_calendar(auth: tuple[str, ...], _owners: list[dict]) -> bool:
     choice = json.dumps({"calendarUrl": family, "enabled": True})
     docker_curl(*auth, "-X", "PATCH", f"{accounts}/{added['accountId']}/calendars", body=choice)
     log("Connected Yuvomi to the Family calendar")
+    return True
+
+
+def family_contacts(auth: tuple[str, ...]) -> list[int]:
+    """The accounts of Yuvomi's that read the address books shared with the
+    family room's agent."""
+    accounts = docker_curl_json(*auth, f"{CONTACTS}/accounts")["data"]
+    return [account["id"] for account in accounts if account["username"] == FAMILY_NEXTCLOUD_ACCOUNT]
+
+
+def turn_off_generated(auth: tuple[str, ...], books: list[dict]) -> None:
+    """Yuvomi turns on whatever it finds, the ones Nextcloud generates included."""
+    for book in books:
+        if book["enabled"] and GENERATED_BOOK.search(book["url"]):
+            docker_curl(*auth, "-X", "PUT", f"{CONTACTS}/addressbooks/{book['id']}", body='{"enabled": false}')
+
+
+def find_address_books(auth: tuple[str, ...]) -> None:
+    """Has Yuvomi look for the ones shared since, which its sync does not."""
+    accounts = family_contacts(auth)
+    if not accounts or not family_nextcloud():
+        return
+    for account in accounts:
+        found = docker_curl_json(*auth, f"{CONTACTS}/accounts/{account}/addressbooks/refresh", body="{}")
+        turn_off_generated(auth, found["data"])
+
+
+def connect_contacts(auth: tuple[str, ...], _owners: list[dict]) -> bool:
+    if family_contacts(auth):
+        return True
+    nextcloud = family_nextcloud()
+    if not nextcloud:
+        return False
+    account = family_login() | {"cardavUrl": f"{nextcloud}/remote.php/dav"}
+    added = docker_curl_json(*auth, f"{CONTACTS}/accounts", body=json.dumps(account))["data"]["account"]
+    # From Yuvomi's own list: asking Nextcloud again could fail, and leave them
+    # on for its next sync, whose contacts stay.
+    turn_off_generated(auth, docker_curl_json(*auth, f"{CONTACTS}/accounts/{added['id']}/addressbooks")["data"])
+    log("Connected Yuvomi to the contacts shared with the family assistant's Nextcloud account")
     return True
 
 
@@ -300,6 +383,7 @@ def connect_assistant(session: tuple[str, ...]) -> None:
 # Each answers whether Yuvomi has it, connected by hand included.
 LINKS = {
     "calendar": connect_family_calendar,
+    "contacts": connect_contacts,
     "immich": connect_immich,
     "paperless": connect_paperless,
     "holidays": show_public_holidays,
@@ -319,6 +403,11 @@ def attempt(step, *args) -> tuple[bool, bool | None]:
     return False, None
 
 
+def remember(record: Path, done: str) -> None:
+    write_file_atomic(record, json.dumps([*read_json(record, []), done]))
+    fix_ownership(record)
+
+
 def connect_services(auth: tuple[str, ...], administrators: list[dict], record: Path) -> bool:
     """Whether none failed. Each link is made once: the record keeps one that an
     administrator removed from coming back."""
@@ -332,9 +421,7 @@ def connect_services(auth: tuple[str, ...], administrators: list[dict], record: 
         went_well, made = attempt(connect, auth, owners)
         all_well = all_well and went_well
         if made:
-            connected.append(name)
-            write_file_atomic(record, json.dumps(connected))
-            fix_ownership(record)
+            remember(record, name)
     return all_well
 
 
@@ -358,9 +445,14 @@ def bring_up_to_date(token: str, record: Path) -> bool:
     if status in (401, 403):
         die(f"Yuvomi refuses this hook's token, or an administrator's rights to it: {TOKEN_BY_HAND}")
     auth = (*JSON, "-H", f"Authorization: Bearer {token}")
-    administrators = lldap_administrators()
-    promoted, _ = attempt(promote_administrators, auth, administrators)
-    return connect_services(auth, administrators, record) and promoted
+    administrators, photos = read_lldap()
+    done = [
+        attempt(promote_administrators, auth, administrators)[0],
+        attempt(give_photos, auth, photos, record)[0],
+        attempt(find_address_books, auth)[0],
+        connect_services(auth, administrators, record),
+    ]
+    return all(done)
 
 
 def main() -> int:

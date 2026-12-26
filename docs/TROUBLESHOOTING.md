@@ -211,7 +211,7 @@ docker exec pi-qbittorrent curl -sS -H "Referer: http://127.0.0.1:8080" \
 
 ## Yuvomi
 
-**The start log says that its hook has no token, or that Yuvomi refuses it.** `scripts/yuvomi-bootstrap.py` makes itself one at Yuvomi's first start. Without it, nobody else becomes an administrator and nothing more is [connected](ARCHITECTURE.md#the-household-organiser); the rest works. The token is gone if someone revoked it, or removed the account of LLDAP's `admin` in Yuvomi. To give it another, as an administrator of Yuvomi, create one under **Settings → Household → API access**, with full access and no expiration date, then on the Pi, in the project directory:
+**The start log says that its hook has no token, or that Yuvomi refuses it.** `scripts/yuvomi-bootstrap.py` makes itself one at Yuvomi's first start. Without it, nobody else becomes an administrator and nothing more is [connected](ARCHITECTURE.md#the-household-organiser); the rest works. The token is gone if someone revoked it, or removed the account of LLDAP's `admin` in Yuvomi, or its administrator's role. The [assistant's](AI.md#the-households-lists) goes with that account too, and the hook makes no other. To give it another, as an administrator of Yuvomi, create one under **Settings → Household → API access**, with full access and no expiration date, then on the Pi, in the project directory:
 
 ```bash
 data=$(sed -n 's/^DATA_LOCATION=//p' .env)

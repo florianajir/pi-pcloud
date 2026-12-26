@@ -528,10 +528,27 @@ def curl_resolve_flags(args) -> list[str]:
     return flags
 
 
-def _run_curl(cmd: list[str], stdin: str, timeout: float) -> subprocess.CompletedProcess:
-    """curl, run with `stdin`; forgets every cached address when nothing
-    answered on one."""
-    proc = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
+def _run_curl(cmd: list[str], config: str, body: str | None, timeout: float) -> subprocess.CompletedProcess:
+    """curl, run with `config` through a pipe and `body` on stdin; forgets every
+    cached address when nothing answered on one."""
+    # Not the body in the config: curl 7.88, bookworm's, refuses one whose line
+    # is over 100 KiB.
+    if body is not None:
+        config += 'data-binary = "@-"\n'
+    options = config.encode()
+    reader, writer = os.pipe()
+    # Nobody reads yet: one larger than a pipe holds would wait for ever.
+    os.set_blocking(writer, False)
+    try:
+        if os.write(writer, options) < len(options):
+            raise OSError("curl's options are larger than a pipe holds")
+        os.close(writer)
+        proc = subprocess.run(
+            [*cmd, "--config", f"/dev/fd/{reader}"], input=body or "", pass_fds=(reader,),
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )  # fmt: skip
+    finally:
+        os.close(reader)
     if proc.returncode in CURL_UNREACHABLE:
         _dns_addresses.clear()
     return proc
@@ -540,12 +557,12 @@ def _run_curl(cmd: list[str], stdin: str, timeout: float) -> subprocess.Complete
 def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str:
     """One curl call to a service on DOCKER_CURL_NETWORK; returns stdout.
 
-    The body and every `-H` go in as a config on stdin, never on the command
-    line: argv is in the host's process table, where any local `ps` can read it
-    for the length of the call, and most of them carry a credential (a password,
-    an OIDC client secret, an API key, a session token).
+    The body and every `-H` go in through pipes, never on the command line:
+    argv is in the host's process table, where any local `ps` can read it for
+    the length of the call, and most of them carry a credential (a password, an
+    OIDC client secret, an API key, a session token).
     """
-    cmd = ["curl", "-fsS", *CURL_TIMEOUTS, *curl_resolve_flags(args), "--config", "-"]
+    cmd = ["curl", "-fsS", *CURL_TIMEOUTS, *curl_resolve_flags(args)]
     headers = []
     remaining = iter(args)
     for arg in remaining:
@@ -555,7 +572,7 @@ def docker_curl(*args: str, body: str | None = None, timeout: float = 60) -> str
             cmd.append(arg)
 
     try:
-        proc = _run_curl(cmd, curl_config(headers, body), timeout)
+        proc = _run_curl(cmd, curl_config(headers), body, timeout)
     except subprocess.TimeoutExpired as exc:
         raise CurlError(cmd, -1, "curl did not return") from exc
     except OSError as exc:
@@ -598,12 +615,12 @@ def docker_curl_json(*args: str, body: str | None = None, timeout: float = 60):
 
 def docker_curl_status(method: str, url: str, headers: list[str], body: str | None = None) -> tuple[int, str]:
     """One call to a service on DOCKER_CURL_NETWORK, as (status, body); status 0
-    when it did not answer. curl takes its options as a config on stdin, so a
-    credential in a header is in no argv on the host's process table."""
+    when it did not answer. As with docker_curl, a credential in a header
+    is in no argv on the host's process table."""
     try:
         proc = _run_curl(
-            ["curl", "-sS", *CURL_TIMEOUTS, *curl_resolve_flags([url]), "-w", "\\n%{http_code}", "--config", "-"],
-            curl_config(headers, body, url=url, request=method), 60,
+            ["curl", "-sS", *CURL_TIMEOUTS, *curl_resolve_flags([url]), "-w", "\\n%{http_code}"],
+            curl_config(headers, url=url, request=method), body, 60,
         )  # fmt: skip
     except (CurlError, subprocess.TimeoutExpired):
         return 0, ""
