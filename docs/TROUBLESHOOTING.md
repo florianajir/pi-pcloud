@@ -209,6 +209,16 @@ docker exec pi-qbittorrent curl -sS -H "Referer: http://127.0.0.1:8080" \
 
 3. **Both are gone.** With the container stopped, add `local` to `authActiveAuthMethods` in the JSON of the `server-settings` row of the `settings` table in `absdatabase.sqlite` (under `${DATA_LOCATION}/audiobookshelf/config/`), start it, and sign in with `ADMIN_USER` and `PASSWORD`.
 
+## Yuvomi
+
+**The start log says that its hook has no token, or that Yuvomi refuses it.** `scripts/yuvomi-bootstrap.py` makes itself one at Yuvomi's first start. Without it, nobody else becomes an administrator and nothing more is [connected](ARCHITECTURE.md#the-household-organiser); the rest works. The token is gone if someone revoked it, or removed the account of LLDAP's `admin` in Yuvomi. To give it another, as an administrator of Yuvomi, create one under **Settings → Household → API access**, with full access and no expiration date, then on the Pi, in the project directory:
+
+```bash
+data=$(sed -n 's/^DATA_LOCATION=//p' .env)
+(umask 077 && cat > "${data:-./data}/yuvomi/secrets/admin-token")   # paste it, then Enter and Ctrl-D
+make people
+```
+
 ## Music
 
 **The start log says `Navidrome already has an admin, but <user> cannot sign in with PASSWORD`.** Someone completed Navidrome's first-run page before `scripts/navidrome-bootstrap.py` ran, or the admin's password was changed in Navidrome. Sign in with the account that exists and give `ADMIN_USER` admin rights and `PASSWORD` as its password, creating it if needed; the next start finds it.

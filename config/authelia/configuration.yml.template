@@ -833,7 +833,7 @@ __OIDC_PRIVATE_KEY__
         require_pkce: true
         pkce_challenge_method: 'S256'
         # No `groups`: Yuvomi reads no role from it, so yuvomi-bootstrap.py
-        # chooses its first administrator.
+        # makes its administrators.
         scopes:
           - openid
           - profile

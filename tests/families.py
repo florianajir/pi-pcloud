@@ -254,7 +254,7 @@ def check_yuvomi():
     """It links the account its hook creates to EMAIL's first sign-in, by the
     address, and everyone there sees the one calendar the hook connected."""
     admin, ann = Browser(), Browser("ann")
-    for browser, name, role in ((admin, pilib.get_env_value("ADMIN_USER"), "admin"), (ann, "ann", "member")):
+    for browser, name, role in ((admin, pilib.LLDAP_ADMIN, "admin"), (ann, "ann", "member")):
         browser.sign_in(f"{YUVOMI}/auth/oidc/start")
         session = browser.json(f"{YUVOMI}/auth/me")
         seen = (session["user"]["username"], session["user"]["role"])
@@ -277,22 +277,27 @@ def check_yuvomi():
     return admin
 
 
-def check_yuvomi_links(admin):
-    """What its hook connected in the session it opened: CI gives EMAIL its
-    accounts in Immich and Paperless before the hooks run. Not the holidays,
-    since CI leaves the language empty: again, with one, in that account's own
-    session."""
-    [jar] = [handler.cookiejar for handler in admin.opener.handlers if hasattr(handler, "cookiejar")]
-    planner = urllib.request.Request(YUVOMI)
-    jar.add_cookie_header(planner)
-    csrf = dict(admin.opener.addheaders)["X-CSRF-Token"]
-    session = (*yuvomi.JSON, *yuvomi.OVER_TLS, "-H", f"Cookie: {planner.get_header('Cookie')}")
+def check_yuvomi_later(admin):
+    """What its hook does at a later run, as every morning: ben has signed in
+    since the first one, and joined LLDAP's administrators. With a language,
+    which CI leaves empty, and so a country's holidays."""
+    Browser("ben").sign_in(f"{YUVOMI}/auth/oidc/start")
+    ids = {group["displayName"]: group["id"] for group in lldap(lldap_bootstrap.READ_GROUPS)["groups"]}
+    lldap(lldap_bootstrap.ADD_MEMBER, user="ben", group=ids[pilib.ADMIN_GROUP])
     setting = pilib.get_env_value
     yuvomi.pilib.get_env_value = lambda key: "en-US" if key == "DEFAULT_LANGUAGE" else setting(key)
-    show = yuvomi.show_public_holidays
-    status, messages = exit_and_stderr(lambda: show((*session, "-H", f"X-CSRF-Token: {csrf}")))
-    check(status == 0, f"Yuvomi takes the country of the stack's language: {messages}")
+    status, messages = exit_and_stderr(yuvomi.main)
+    roles = {account["username"]: account["role"] for account in admin.json(f"{YUVOMI}/auth/users")["data"]}
+    seen = (status, roles["ben"], roles["ann"])
+    check(seen == (0, "admin", "member"), f"Yuvomi's hook makes ben an administrator, not ann: {seen} {messages}")
+    shown = admin.json(f"{YUVOMI}/preferences")["data"]
+    seen = (shown["holiday_country"], shown["holiday_show_public"])
+    check(seen == ("US", True), f"and shows the public holidays of the stack's language: {seen}")
 
+
+def check_yuvomi_links(admin):
+    """What its hook connected at its first run: CI gives EMAIL its accounts in
+    Immich and Paperless before the hooks."""
     settings = admin.json(f"{YUVOMI}/screensaver/config")["data"]
     seen = (admin.json(f"{YUVOMI}/screensaver/test", {})["data"]["photoCount"], bool(settings["albumId"]))
     check(seen == (0, True), f"Yuvomi shows the photos of its own album, which is empty: {seen}")
@@ -300,9 +305,6 @@ def check_yuvomi_links(admin):
     documents = admin.json(f"{YUVOMI}/documents/dms/search?account_id={account['id']}")["data"]
     found = [document["title"] for document in documents]
     check("CI ann's" in found, f"and its administrator finds Paperless's documents there: {found}")
-    shown = admin.json(f"{YUVOMI}/preferences")["data"]
-    seen = (shown["holiday_country"], shown["holiday_show_public"])
-    check(seen == ("US", True), f"and Yuvomi shows its public holidays: {seen}")
 
 
 def sign_in_to_paperless(name):
@@ -364,6 +366,7 @@ def main():
     planner = check_yuvomi()
     check_paperless()
     check_yuvomi_links(planner)
+    check_yuvomi_later(planner)
     check_move()
     finish()
 
