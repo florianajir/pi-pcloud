@@ -20,7 +20,8 @@ BCRYPT_IMAGE="${BCRYPT_IMAGE:-pi-backrest:local}"
 #                service that broke
 # A <token label> also gives the user an access token, for a publisher that signs
 # in with one - Shelfmark's and changedetection.io's travel in an Apprise URL's
-# userinfo, where base64 would need percent-encoding.
+# userinfo, where base64 would need percent-encoding. n8n has none: its operator
+# creates one for the workflow that needs it, and a rotation leaves it as it is.
 #
 # A hook that copies the credential where its publisher reads it (its database,
 # its API, an env file of its own) is marked @ntfy in run-hooks.sh.

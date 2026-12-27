@@ -800,34 +800,27 @@ jobs:
             --entrypoint node "$(docker inspect --format '{{.Image}}' pi-n8n)" --input-type=module - \
             < tests/n8n-drive-paperless-contract.mjs
 
-      # The n8n template that imports bank transactions, against this Yuvomi and
-      # stand-ins for Enable Banking and ntfy. In an n8n of its own: it has to be
+      # The n8n template that imports bank transactions, against this Yuvomi, this
+      # ntfy and a stand-in for Enable Banking. In an n8n of its own: it has to be
       # running, and two cannot share pi-n8n's database.
-      - name: Check the bank import against n8n and Yuvomi
+      - name: Check the bank import against n8n, Yuvomi and ntfy
         if: matrix.group != 'others'
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          tls="$(mktemp -d)"
-          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-            -subj /CN=api.enablebanking.com -addext subjectAltName=DNS:api.enablebanking.com \
-            -keyout "$tls/key" -out "$tls/cert" 2>/dev/null
-          chmod -R a+rX "$tls"
           YUVOMI_TOKEN="$(PYTHONPATH=tests python3 - <<'PY'
           from importlib import import_module
           first_accounts = import_module("first-accounts")
-          admin, api = first_accounts.Browser(), f"https://family.{first_accounts.HOST_NAME}/api/v1/auth"
-          admin.sign_in(f"{api}/oidc/start")
-          admin.opener.addheaders.append(("X-CSRF-Token", admin.json(f"{api}/me")["csrfToken"]))
-          print(admin.json(f"{api}/api-tokens", {"name": "Bank import", "scopes": ["budget:write"]})["token"])
+          first_accounts.browse_through_traefik()
+          admin, _ = first_accounts.sign_in_to_yuvomi()
+          wanted = {"name": "Bank import", "scopes": ["budget:write"]}
+          print(admin.json(f"{first_accounts.YUVOMI}/auth/api-tokens", wanted)["token"])
           PY
           )"
-          export YUVOMI_TOKEN
-          docker run --rm -i --network frontend \
-            --add-host api.enablebanking.com:127.0.0.1 --add-host ntfy:127.0.0.1 \
-            -v "$tls:/tls:ro" -v "$PWD/config/n8n/bank-to-yuvomi.json:/workflow.json:ro" \
-            -e YUVOMI_TOKEN -e NODE_EXTRA_CA_CERTS=/tls/cert -e N8N_DIAGNOSTICS_ENABLED=false \
-            -e N8N_WEBHOOK_URL=https://n8n.example.com/ \
+          NTFY_TOKEN="$(docker compose exec -T ntfy ntfy token add --label="Bank import" n8n 2>&1 | grep -oE 'tk_[a-z0-9]+')"
+          export YUVOMI_TOKEN NTFY_TOKEN
+          docker run --rm -i --network frontend -v "$PWD/config/n8n/bank-to-yuvomi.json:/workflow.json:ro" \
+            -e YUVOMI_TOKEN -e NTFY_TOKEN -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_WEBHOOK_URL=https://n8n.example.com/ \
             --entrypoint node "$(docker inspect --format '{{.Image}}' pi-n8n)" --input-type=module - \
             < tests/n8n-bank-yuvomi-contract.mjs
 

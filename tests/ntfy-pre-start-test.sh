@@ -129,7 +129,7 @@ rm "$RENDERED"
 # --- rotation --------------------------------------------------------------------
 
 # What rotate-secret.sh's ntfy target leaves before it calls the hook.
-grep -v -E '^NTFY_[A-Z0-9_]*(PASSWORD|TOKEN|HASH)=' "$WORK/first" >"$RENDERED"
+grep -v '^NTFY_' "$WORK/first" >"$RENDERED"
 rm -f "$WORK/tokens"
 run_hook
 ok "a rotation keeps the Uptime Kuma admin password" "$(value_of UPTIME_KUMA_ADMIN_PASSWORD)" \

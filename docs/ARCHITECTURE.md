@@ -299,12 +299,12 @@ How it behaves:
 - **When something fails, `monitoring` says what**: a bank that does not answer, a transaction that Yuvomi refuses, which the next run sends again, or an authorization that has ended.
 - **An authorization lasts `consentDays`**, up to 180 days or what the bank allows. Once it has ended, tap the notification and authorize again, from the LAN or the tailnet: the import goes on where it stopped.
 - **A recurring entry of Yuvomi and its transaction count twice.** Remove the recurring ones that go through that account.
-- **CI runs the template on every pull request** (`tests/n8n-bank-yuvomi-contract.mjs`), in the pinned n8n against the pinned Yuvomi, with stand-ins for Enable Banking and ntfy. It covers neither the bank's side nor the copy you edited in n8n, which later changes to the file do not reach.
+- **CI runs the template on every pull request** (`tests/n8n-bank-yuvomi-contract.mjs`), in the pinned n8n against the pinned Yuvomi, with a stand-in for Enable Banking. It covers neither the bank's side nor the copy you edited in n8n, which later changes to the file do not reach.
 
 **Setup, once:**
 
 1. **Yuvomi**, as an administrator. Add the account in the budget, with its balance the day before the first transaction to import. Under **Settings → API Tokens**, create a token that may only write the budget.
-2. **Enable Banking.** In its [control panel](https://enablebanking.com/cp/applications), register an application for *Production* with the redirect URL `https://n8n.<HOST_NAME>/webhook/bank-to-yuvomi`, and let the browser generate the key: it downloads a file named after the application's ID. Then **Activate by linking accounts**, with the account to import: this [restricted mode](https://enablebanking.com/docs/api/linked-accounts/), for your own accounts and a non-commercial use, needs no contract and gives access to those accounts alone.
+2. **Enable Banking.** In its [control panel](https://enablebanking.com/cp/applications), register an application for *Production* with the redirect URL `https://n8n.<HOST_NAME>/webhook/bank-to-yuvomi`, and let the browser generate the key: it downloads a file named after the application's ID. The form also asks for a contact address and the URLs of a privacy policy and terms of service, shown to whoever authorizes the access: here, you. Then **Activate by linking accounts**, with the account to import: this [restricted mode](https://enablebanking.com/docs/api/linked-accounts/), for your own accounts and a non-commercial use, needs no contract and gives access to those accounts alone.
 3. **ntfy.** On the Pi, from the project directory, create a token that can only use `monitoring`:
 
    ```bash
@@ -321,16 +321,12 @@ How it behaves:
    docker compose exec -T n8n n8n import:workflow --input=/dev/stdin < config/n8n/bank-to-yuvomi.json
    ```
 
-6. **In n8n**, open *Bank transactions to Yuvomi* and fill in **Settings**, then publish it:
-   - `applicationId`, and `bank` by the name and country of [Enable Banking's list](https://enablebanking.com/open-banking-apis).
-   - `since`: the first day to import, after the last entry typed by hand.
-   - `accounts`: the last four characters of each IBAN, and the name of its account in Yuvomi. The workflow reads no other.
-   - `categories`: words to look for in a transaction, and the category they mean, by its name in Yuvomi; the first match counts. `otherwise` names those for the rest.
+6. **In n8n**, open *Bank transactions to Yuvomi* and fill in **Settings**, which its note explains, then publish it. The bank goes by its name and country in [Enable Banking's list](https://enablebanking.com/open-banking-apis), and `since` comes after the last entry typed by hand.
 7. **Open `https://n8n.<HOST_NAME>/webhook/bank-to-yuvomi`** in a browser, from the LAN or the tailnet. The bank asks for your agreement, then a page lists the accounts it opened, and the import runs.
 
-A step that fails in the browser only shows `Error in workflow`: the reason is in the notification, and under **Executions** in n8n. Never run the workflow from the editor, where it remembers nothing: it refuses to.
+A step that fails in the browser only shows `Error in workflow`: the reason is in the notification, and under **Executions** in n8n.
 
-To stop, unpublish the workflow, then withdraw the authorization on the bank's site and remove the application from Enable Banking's control panel.
+To stop, unpublish the workflow, then [revoke its access](SECURITY.md#secrets).
 
 ### The household organiser
 

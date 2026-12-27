@@ -62,6 +62,7 @@ KAVITA = f"https://kavita.{HOST_NAME}"
 LLDAP = f"https://lldap.{HOST_NAME}"
 NAVIDROME = f"https://music.{HOST_NAME}"
 OPEN_WEBUI = f"https://ai.{HOST_NAME}"
+YUVOMI = f"https://family.{HOST_NAME}/api/v1"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
 TIMEOUT_S = 60
 
@@ -187,6 +188,15 @@ def sign_in_to_open_webui(username=EMAIL, email=EMAIL, role="admin"):
     seen = (account["email"], account["role"])
     check(seen == (email, role), f"Open WebUI's account is the one signed in with, of role {role}: {seen}")
     return browser
+
+
+def sign_in_to_yuvomi(username=EMAIL):
+    """(a browser that may write there, the account Yuvomi gives it)."""
+    browser = Browser(username)
+    browser.sign_in(f"{YUVOMI}/auth/oidc/start")
+    session = browser.json(f"{YUVOMI}/auth/me")
+    browser.opener.addheaders.append(("X-CSRF-Token", session["csrfToken"]))
+    return browser, session["user"]
 
 
 def sign_in_to_homepage():

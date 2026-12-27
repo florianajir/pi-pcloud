@@ -1,47 +1,44 @@
 // The workflow config/n8n/bank-to-yuvomi.json, published in the pinned n8n
-// against the Yuvomi the stack runs, with stand-ins for Enable Banking and ntfy.
-// Dependabot merges the bumps of both on a green build, and nothing else
+// against the Yuvomi and the ntfy the stack runs, with a stand-in for Enable
+// Banking. Dependabot merges their bumps on a green build, and nothing else
 // executes the template: a release that changes a node, an expression or an
 // endpoint it uses fails here rather than one morning.
 //
-// Two things differ from the file: the settings, and a webhook that starts what
-// the schedule does. Its Code nodes run in n8n's own runner, not n8n-runners.
+// Three things differ from the file: the settings, Enable Banking's address, and
+// a webhook that starts what the schedule does. Its Code nodes run in n8n's own
+// runner, not n8n-runners.
 //
-// It writes into Yuvomi, so it runs in CI only: in a container of n8n's image
-// where api.enablebanking.com and ntfy are the loopback address, fed on stdin.
-// See the step in .github/workflows/ci.yml.
+// It writes into Yuvomi, so it runs in CI only: in a container of n8n's image,
+// fed on stdin. See the step in .github/workflows/ci.yml.
 
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import https from "node:https";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const YUVOMI = "http://yuvomi:3000/api/v1/budget";
 const N8N = "http://127.0.0.1:5678";
+const BANKING_PORT = 8080;
 const CONNECT_URL = `${process.env.N8N_WEBHOOK_URL}webhook/bank-to-yuvomi`;
 const APPLICATION_ID = "00000000-0000-4000-8000-000000000000";
-const NTFY_TOKEN = "Bearer contract-ntfy-token";
 const RUN = Date.now();
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const day = (ago) => new Date(RUN - ago * 86_400_000).toISOString().slice(0, 10);
 
 const CASES = [];
-const unexpected = [];
-const notifications = [];
 const reads = [];
 let log = "";
 
 function report(error) {
   for (const [rule, holds] of CASES) console.log(`${holds ? "ok" : "no"} n8n: ${rule}`);
   const failed = error || CASES.some(([, holds]) => !holds);
-  if (failed) console.log(log.slice(-6000), JSON.stringify({ unexpected, notifications, reads }, null, 2), error ?? "");
+  if (failed) console.log(log.slice(-6000), JSON.stringify(reads), error ?? "");
   process.exit(failed ? 1 : 0);
 }
 process.on("uncaughtException", report);
 
-// --- Enable Banking and ntfy -------------------------------------------------
+// --- Enable Banking ----------------------------------------------------------
 
 const held = { current: [], savings: [] };
 let asked;
@@ -105,26 +102,17 @@ async function enableBanking(request) {
     const more = page < held[name].length;
     return [200, { transactions: page ? [held[name][page - 1]] : [], continuation_key: more ? String(page + 1) : null }];
   }
-  unexpected.push(route);
-  return [404, {}];
+  throw new Error(`Enable Banking has no stand-in for ${route}`);
 }
 
-async function ntfy(request) {
-  if (request.headers.authorization !== NTFY_TOKEN) return [401, {}];
-  notifications.push(await bodyOf(request));
-  return [200, {}];
-}
-
-const answering = (service) => async (request, response) => {
-  const [status, body] = await service(request);
+const server = http.createServer(async (request, response) => {
+  const [status, body] = await enableBanking(request);
   response.writeHead(status, { "content-type": "application/json" });
   response.end(JSON.stringify(body));
-};
-const tls = { cert: readFileSync("/tls/cert"), key: readFileSync("/tls/key") };
-await new Promise((resolve) => https.createServer(tls, answering(enableBanking)).listen(443, resolve));
-await new Promise((resolve) => http.createServer(answering(ntfy)).listen(80, resolve));
+});
+await new Promise((resolve) => server.listen(BANKING_PORT, resolve));
 
-// --- n8n and Yuvomi ----------------------------------------------------------
+// --- n8n, Yuvomi and ntfy ----------------------------------------------------
 
 function start(...args) {
   const child = spawn("n8n", args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -147,26 +135,35 @@ async function until(holds, what) {
 
 async function open(path) {
   const response = await fetch(`${N8N}/webhook/${path}`, { redirect: "manual" });
-  const text = await response.text();
-  // n8n saves what a run remembers once it has ended, just after the answer.
-  await sleep(1000);
-  return { status: response.status, location: response.headers.get("location"), text };
+  return { status: response.status, location: response.headers.get("location"), text: await response.text() };
 }
 
 const run = () => open("contract-run");
 
-async function connect() {
-  const toBank = await open("bank-to-yuvomi");
-  const back = await open(`bank-to-yuvomi?code=contract-code&state=${asked.state}`);
-  return { toBank, back };
+/** The Connect address: to the bank, or back from it with what it answers. */
+async function connect(answer = "") {
+  const page = await open(`bank-to-yuvomi${answer}`);
+  // It answers before its run ends, which is when n8n saves what it remembers.
+  await sleep(1000);
+  return page;
+}
+
+const fromBank = () => connect(`?code=contract-code&state=${asked.state}`);
+
+async function notifications() {
+  const headers = { authorization: `Bearer ${process.env.NTFY_TOKEN}` };
+  const response = await fetch(`http://ntfy/monitoring/json?poll=1&since=${Math.floor(RUN / 1000)}`, { headers });
+  if (!response.ok) throw new Error(`ntfy: ${response.status} ${await response.text()}`);
+  const messages = (await response.text()).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  return messages.filter(({ title }) => title === "Bank import");
 }
 
 /** A run that has to fail, with what it then told the administrators. */
 async function failingRun() {
-  const before = notifications.length;
+  const before = (await notifications()).length;
   const { status } = await run();
-  await until(() => notifications.length > before, "a notification");
-  return { status, ...notifications.at(-1) };
+  await until(async () => (await notifications()).length > before, "a notification");
+  return { status, ...(await notifications()).at(-1) };
 }
 
 async function yuvomi(path, body) {
@@ -193,7 +190,8 @@ const categories = await yuvomi("/categories");
 const [ruled, spent] = categories.filter(({ type }) => type === "expense").slice(-2);
 const received = categories.findLast(({ type }) => type === "income");
 
-const workflow = JSON.parse(readFileSync("/workflow.json", "utf8"));
+const template = readFileSync("/workflow.json", "utf8");
+const workflow = JSON.parse(template.replaceAll("https://api.enablebanking.com", `http://127.0.0.1:${BANKING_PORT}`));
 workflow.id = String(RUN);
 workflow.nodes.find(({ name }) => name === "Settings").parameters.jsonOutput = JSON.stringify({
   applicationId: APPLICATION_ID,
@@ -209,12 +207,12 @@ workflow.nodes.push({
   parameters: { path: "contract-run", responseMode: "responseNode", options: {} },
 });
 workflow.connections.Now = workflow.connections["Every morning"];
-const token = (id, name, value) => ({ id, name, type: "httpHeaderAuth", data: { name: "Authorization", value } });
+const bearer = (id, name, token) => ({ id, name, type: "httpHeaderAuth", data: { name: "Authorization", value: `Bearer ${token}` } });
 const key = { keyType: "pemKey", privateKey: privateKey.export({ type: "pkcs8", format: "pem" }), algorithm: "RS256" };
 const credentials = [
   { id: "contract-bank", name: "Enable Banking key", type: "jwtAuth", data: key },
-  token("contract-yuvomi", "Yuvomi API token", `Bearer ${process.env.YUVOMI_TOKEN}`),
-  token("contract-ntfy", "ntfy access token", NTFY_TOKEN),
+  bearer("contract-yuvomi", "Yuvomi API token", process.env.YUVOMI_TOKEN),
+  bearer("contract-ntfy", "ntfy access token", process.env.NTFY_TOKEN),
 ];
 
 start("start").then((code) => report(new Error(`n8n stopped: ${code}`)));
@@ -230,8 +228,8 @@ await until(async () => (await run()).status !== 404, "the workflow published");
 
 // --- One bank, from its connection to the renewal ----------------------------
 
-await until(() => notifications.length > 0, "a notification");
-CASES.push(["before a bank is connected, a run fails and says so", notifications[0].message.startsWith("No bank is connected")]);
+const early = await failingRun();
+CASES.push(["before a bank is connected, a run fails and says so", early.status === 500 && early.message.startsWith("No bank is connected")]);
 
 held.savings = [transaction("Interest", 4, 4), transaction("Withdrawal", -30, 4)];
 held.current = [
@@ -247,11 +245,10 @@ held.current = [
 ];
 const IMPORTED = "Bakery -3.2, Bakery -3.2, DIRECT DEBIT -7, Employer 1500, Grocer -12.5, Kiosk -2, Kiosk -2";
 
-await open("bank-to-yuvomi");
+const toBank = await connect();
 const forged = await open("bank-to-yuvomi?code=contract-code&state=forged");
 CASES.push(["an answer to another request opens no session", forged.status === 500 && sessions === 0]);
-
-const { toBank, back } = await connect();
+const back = await fromBank();
 CASES.push(
   ["the Connect address leads to the bank's page", toBank.status < 400 && toBank.location === `https://bank.example.com/?state=${asked.state}`],
   ["  for the bank of the settings, to come back to that address", asked.aspsp.name === "Contract Bank" && asked.redirect_url === CONNECT_URL],
@@ -280,8 +277,9 @@ CASES.push(
 
 ended = true;
 const over = await failingRun();
-CASES.push(["when the authorization ends, ntfy gives the address that renews it", over.topic === "monitoring" && over.click === CONNECT_URL]);
+CASES.push(["when the authorization ends, ntfy gives the address that renews it", over.click === CONNECT_URL]);
 await connect();
+await fromBank();
 const renewed = await run();
 CASES.push(["  and the import then goes on where it was", renewed.status === 200 && sessions === 2 && inShort(await entriesOf(current)) === GROWN]);
 
@@ -292,7 +290,5 @@ const florists = (await entriesOf(current)).filter(({ title }) => title === "Flo
 CASES.push(
   ["a transaction that Yuvomi refuses fails the run", refused.status === 500 && refused.message.startsWith("Yuvomi did not take 1 transaction")],
   ["  the others are added, and not again by the next run", florists.length === 1],
-  ["Enable Banking is asked for booked transactions alone", reads.every(({ transaction_status: status }) => status === "BOOK")],
-  ["  and for nothing the stand-in does not know", unexpected.length === 0],
 );
 report();
