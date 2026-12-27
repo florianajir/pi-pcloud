@@ -941,7 +941,7 @@ services:
 
   trackhop:
     <<: *service-defaults
-    image: xlollx/trackhop:2.4.5@sha256:28e2c01a8bd3d3a36fbd74c1ec73d5be175c8b7a8dcfda68611922e347dcef7c
+    image: xlollx/trackhop:2.4.6@sha256:15b5ff87dceda72c90be01fb04ad416c8fa349f2dad87c9be005590041fdba7d
     container_name: pi-trackhop
     profiles: ["trackhop", "all"]
     networks:
