@@ -49,8 +49,11 @@ updates:
     # Patch and minor bumps merge on CI alone, so a release pulled for being
     # compromised has to be pulled before Dependabot offers it. Only Docker Hub
     # gives a push date: images from any other registry are offered at once.
+    # Three days and not a week, so that security patches do not wait: they cannot
+    # have a delay of their own, as GitHub ignores this whole file if a Docker
+    # entry sets semver-patch-days.
     cooldown:
-      default-days: 7
+      default-days: 3 # zizmor: ignore[dependabot-cooldown] it wants 7
       # n8n numbers its betas like its releases (3.7.0 was one) and only moves
       # `latest` to the stable version, which Dependabot never goes above. While
       # that one cools down, it would offer an older beta instead.
@@ -84,7 +87,7 @@ updates:
       time: "04:00"
     open-pull-requests-limit: 10
     cooldown:
-      default-days: 7
+      default-days: 3 # zizmor: ignore[dependabot-cooldown] it wants 7
     labels:
       - "dependencies"
     commit-message:
@@ -102,7 +105,7 @@ updates:
       time: "04:00"
     open-pull-requests-limit: 10
     cooldown:
-      default-days: 7
+      default-days: 3 # zizmor: ignore[dependabot-cooldown] it wants 7
     labels:
       - "dependencies"
     commit-message:
