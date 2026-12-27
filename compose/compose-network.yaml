@@ -160,7 +160,7 @@ services:
 
   headscale:
     <<: *service-defaults
-    image: headscale/headscale:v0.29.8
+    image: headscale/headscale:v0.29.9
     container_name: pi-headscale
     command: serve
     environment:
