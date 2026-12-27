@@ -17,7 +17,7 @@
 #     request from outside the ip allowlist — so the gate is known to be doing
 #     something rather than merely configured
 #   * each router behind the forward auth sends a request without a session to
-#     the portal
+#     the portal, from outside alone where Authelia lets the LAN through
 #   * TLS 1.2 accepts an AEAD suite and refuses CBC
 #   * Immich's share links, whose public router admits a path at a time: every
 #     operation the running image declares anonymous reaches it from outside,
@@ -265,7 +265,17 @@ auth_probed=0
 while read -r kind router host path gate portal; do
     [ "$kind" = AUTHPROBE ] || continue
     auth_probed=$((auth_probed + 1))
-    expect_portal "$router" "$host$path from the LAN" "$(auth_redirect traefik "$host" "$path")" "$portal"
+    inside="$(auth_redirect traefik "$host" "$path")"
+    if [ "$gate" = outside ]; then
+        # A reader or an app signs in to the service itself from there.
+        case "$inside" in
+            *" https://$portal/"*) probe_failed "$router: $host$path sends the LAN to the portal, which no app can pass" ;;
+            2*|3*) probe_ok "$router: $host$path from the LAN goes past the portal" ;;
+            *) probe_failed "$router: $host$path from the LAN answered '${inside:-nothing}', expected the service" ;;
+        esac
+    else
+        expect_portal "$router" "$host$path from the LAN" "$inside" "$portal"
+    fi
     [ "$gate" = lan ] \
         || expect_portal "$router" "$host$path from outside" "$(auth_redirect "$OUTSIDE_IP" "$host" "$path")" "$portal"
 done <"$RECORDS"

@@ -8,11 +8,16 @@
 {{- $groups := splitList "," (.Req.Header.Get "Remote-Groups") -}}
 {{- $profiles := splitList "," (nospace (env "COMPOSE_PROFILES")) -}}
 {{- $services := list -}}
+{{- /* Whether one of them needs the VPN: `without_vpn` is for its app- group alone. */ -}}
+{{- $vpn := false -}}
 {{- range mustFromJson (readFile "services.json") -}}
   {{- $runs := has "all" $profiles -}}
   {{- range .profiles }}{{ if has . $profiles }}{{ $runs = true }}{{ end }}{{ end -}}
-  {{- if and $runs (or (has "household" $groups) (has (print "app-" .host) $groups)) -}}
-    {{- $services = append $services . -}}
+  {{- $offered := has (print "app-" .host) $groups -}}
+  {{- if and $runs (or (has "household" $groups) $offered) -}}
+    {{- $direct := and $offered (hasKey . "without_vpn") -}}
+    {{- $services = append $services (set . "direct" $direct) -}}
+    {{- if not $direct }}{{ $vpn = true }}{{ end -}}
   {{- end -}}
 {{- end -}}
 {{- /* Read for everyone: the health check, no administrator, must fail on a broken list. */ -}}
@@ -64,6 +69,7 @@
     {{- end}}
   </section>
 {{- else}}
+  {{- if $vpn}}
   <section id="connection">
     <h2>{{if $fr}}Votre connexion{{else}}Your connection{{end}}</h2>
     {{- if $fr}}
@@ -100,6 +106,7 @@
       {{- end}}
     </details>
   </section>
+  {{- end}}
   <section>
     <h2>{{if $fr}}Vos services{{else}}Your services{{end}}</h2>
     <details>
@@ -120,7 +127,11 @@
       <li>
         <h3><a href="{{html $url}}">{{html (get .name $lang)}}</a></h3>
         <p>{{html (get .about $lang)}}</p>
-        {{- with .app}}
+        {{- if and $vpn .direct}}
+        <p>{{if $fr}}Dans le navigateur, il s'ouvre aussi sans le VPN.{{else}}In the browser, it also opens without the VPN.{{end}}</p>
+        {{- end}}
+        {{- /* An app cannot pass the portal: it is for who has the VPN. */}}
+        {{- with and $vpn .app}}
         {{- $ios := and (not $android) (get . "ios")}}
         {{- $play := and (not $iphone) (get . "android")}}
         {{- if or $ios $play}}

@@ -104,6 +104,21 @@ ok "a forward-auth router on a shared host is auth-probed on its path" \
     "$(printf '%s\n' "$records" | grep '^AUTHPROBE admin ')" \
     "AUTHPROBE admin h6.test /admin open auth.test"
 
+# Authelia's template lets the LAN through to Kavita, so only a visitor from
+# outside meets the portal; behind lan@docker nobody from outside would.
+records="$(project 10.199.0.250 "$(render '"kavita": {"image": "x:1", "labels": {
+  "traefik.http.routers.kavita.rule": "Host(`kavita.test`)",
+  "traefik.http.routers.kavita.entrypoints": "websecure",
+  "traefik.http.routers.kavita.middlewares": "authelia@docker"}},
+  "audiobooks": {"image": "x:1", "labels": {
+  "traefik.http.routers.audiobooks.rule": "Host(`audiobooks.test`)",
+  "traefik.http.routers.audiobooks.entrypoints": "websecure",
+  "traefik.http.routers.audiobooks.middlewares": "lan@docker,authelia@docker"}}')")"
+ok "a host Authelia lets the LAN through to meets the portal from outside alone" \
+    "$(printf '%s\n' "$records" | grep -E '^AUTHPROBE (kavita|audiobooks) ')" \
+    "AUTHPROBE audiobooks audiobooks.test / lan auth.test
+AUTHPROBE kavita kavita.test / outside auth.test"
+
 # --- a router that names no entrypoint is served on all of them --------------
 #
 # Traefik reads an absent `entrypoints` as every entrypoint, and

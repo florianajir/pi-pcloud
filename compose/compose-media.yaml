@@ -674,11 +674,12 @@ services:
       - "homepage.widget.key={{HOMEPAGE_FILE_KAVITA_API_KEY}}"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
-      # No authelia@docker: own accounts, and OPDS clients cannot pass the
-      # portal.
+      # No lan@docker: Authelia lets the same addresses through, since OPDS
+      # clients cannot pass the portal, and asks the app-kavita group to sign in
+      # from anywhere else.
       - "traefik.http.routers.kavita.rule=Host(`kavita.${HOST_NAME:-pi.lan}`)"
       - "traefik.http.routers.kavita.entrypoints=websecure"
-      - "traefik.http.routers.kavita.middlewares=frame-deny@docker,lan@docker"
+      - "traefik.http.routers.kavita.middlewares=frame-deny@docker,rate-limit-burst@docker,authelia@docker"
       - "traefik.http.routers.kavita.tls=true"
       - "traefik.http.services.kavita.loadbalancer.server.port=5000"
     healthcheck:
@@ -818,11 +819,11 @@ services:
       - "homepage.widget.key={{HOMEPAGE_FILE_AUDIOBOOKSHELF_API_KEY}}"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
-      # No authelia@docker: own accounts fed by OIDC, and the mobile apps cannot
-      # pass the portal.
+      # No lan@docker, as for Kavita: the mobile apps cannot pass the portal, and
+      # the group is app-audiobooks.
       - "traefik.http.routers.audiobookshelf.rule=Host(`audiobooks.${HOST_NAME:-pi.lan}`)"
       - "traefik.http.routers.audiobookshelf.entrypoints=websecure"
-      - "traefik.http.routers.audiobookshelf.middlewares=frame-deny@docker,lan@docker"
+      - "traefik.http.routers.audiobookshelf.middlewares=frame-deny@docker,rate-limit-burst@docker,authelia@docker"
       - "traefik.http.routers.audiobookshelf.tls=true"
       - "traefik.http.services.audiobookshelf.loadbalancer.server.port=80"
     healthcheck:

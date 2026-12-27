@@ -383,8 +383,12 @@ def project(service):
     }
 
 
+def uses(spec, middleware):
+    return f"{middleware}@docker" in [m.strip() for m in spec.get("middlewares", "").split(",")]
+
+
 def uses_forward_auth(spec):
-    return "authelia@docker" in [m.strip() for m in spec.get("middlewares", "").split(",")]
+    return uses(spec, "authelia")
 
 
 def openclaw_proxy_address(repo_dir):
@@ -1239,7 +1243,19 @@ def named_groups(access):
     return set().union(*(rule["groups"] for rule in access["rules"]), *itertools.chain(*policies))
 
 
-def ungrouped_access(access, routed_hosts):
+def open_without_vpn(access, routers):
+    """The hosts their app- group opens from the internet: a rule of Authelia's
+    names it, and every router of the host asks Authelia instead of lan@docker."""
+    named = {host for rule in access["rules"] for host in rule["hosts"] if f"app-{host}" in rule["groups"]}
+    serving = {host: [spec for spec in routers.values() if f"Host(`{host}." in spec.get("rule", "")] for host in named}
+    return {
+        host
+        for host, specs in serving.items()
+        if specs and all(uses_forward_auth(spec) and not uses(spec, "lan") for spec in specs)
+    }
+
+
+def ungrouped_access(access, routed_hosts, without_vpn):
     """Where Authelia's template lets in an account no group names. A misspelt
     group counts: it closes its service without a word, where Authelia refuses
     to start on a misspelt policy."""
@@ -1253,8 +1269,9 @@ def ungrouped_access(access, routed_hosts):
             unused -= rule["hosts"]
         elif rule["policy"] != "bypass":
             named.append((f"the rule for {', '.join(sorted(rule['hosts']))}", rule["groups"]))
-        elif rule["hosts"] != {"auth"}:
-            messages.append(f"{', '.join(sorted(rule['hosts']))} bypasses Authelia, which only the portal may")
+        elif rule["hosts"] != {"auth"} and not (rule["networks"] == {"inside"} and rule["hosts"] <= without_vpn):
+            messages.append(f"{', '.join(sorted(rule['hosts']))} bypasses Authelia, which only the portal may, and "
+                            "from inside a host its app- group opens without the VPN")  # fmt: skip
     messages += [f"OPEN_TO_ANY_ACCOUNT lists {host}, which no rule opens to every account" for host in sorted(unused)]
     messages += [f"{name} names no group, so it opens to every account" for name, groups in named if not groups]
     for client, spec in access["clients"].items():
@@ -1266,16 +1283,17 @@ def ungrouped_access(access, routed_hosts):
     for group in sorted(given - offered):
         messages.append(f"{group} is neither admin, household nor app-<host> for a host Traefik routes")
     vpn = access["policies"].get(access["clients"].get("headscale", {}).get("policy"), {"rules": []})
-    for group in sorted(given - set().union(*vpn["rules"])):
+    for group in sorted(given - set().union(*vpn["rules"]) - {f"app-{host}" for host in without_vpn}):
         messages.append(f"{group} cannot join the VPN, without which its service is out of reach away from home: "
                         "name it in the headscale client's policy")  # fmt: skip
     return messages
 
 
-def hub_gaps(repo_dir, services, routers, access):
+def hub_gaps(repo_dir, services, routers, access, without_vpn):
     """The hub's list against the services it links to. It shows one only while
-    a profile starting it is selected, and follows make enable and disable only
-    for those its reconfigure-on label names."""
+    a profile starting it is selected, follows make enable and disable only for
+    those its reconfigure-on label names, and sends to the VPN whoever is offered
+    one it does not mark as opening without it."""
     if "hub" not in services:
         return []
     messages = []
@@ -1291,6 +1309,8 @@ def hub_gaps(repo_dir, services, routers, access):
         elif not followed:
             messages.append(f"services.json shows {host} for {', '.join(entry['profiles'])}, which are not the "
                             f"profiles of {' or '.join(sorted(serving))}")  # fmt: skip
+        if entry.get("without_vpn", False) != (host in without_vpn):
+            messages.append(f"services.json must {'' if host in without_vpn else 'not '}mark {host} without_vpn")
     if shown != set(services["hub"]["reconfigure_on"]):
         messages.append(f"the pi-pcloud.reconfigure-on label must read: {' '.join(sorted(shown))}")
     opened = {group for group in named_groups(access or {"rules": [], "policies": {}}) if group.startswith("app-")}
@@ -1581,9 +1601,10 @@ def main():
             if rule["policy"] != "bypass":
                 report("AUTHRULE", f"access_control gates {host}.<HOST_NAME> with {rule['policy']}, "
                                    "but no authelia@docker router serves that host")
-    for message in ungrouped_access(access, routed_hosts) if access else []:
+    without_vpn = open_without_vpn(access, routers) if access else set()
+    for message in ungrouped_access(access, routed_hosts, without_vpn) if access else []:
         report("ACCESS", message)
-    for message in hub_gaps(repo_dir, services, routers, access):
+    for message in hub_gaps(repo_dir, services, routers, access, without_vpn):
         report("HUB", message)
 
     # Only the traefik.* labels are kept, so any at all is one too many.

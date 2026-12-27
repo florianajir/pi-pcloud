@@ -2,9 +2,9 @@
 """Post-start for Headscale: who reaches what on the VPN, from LLDAP's groups.
 
 Renders config/headscale/policy.hujson.template with the members of `household`
-and of each `app-` group, has the running Headscale check the result, puts it in
-place and reloads. A policy Headscale refuses never replaces the current one: a
-reload would ignore it, but the next start would stop on it.
+and of the `app-` groups Authelia lets join, has the running Headscale check the
+result, puts it in place and reloads. A policy Headscale refuses never replaces
+the current one: a reload would ignore it, but the next start would stop on it.
 
 After lldap-bootstrap.py, which creates the groups, and headscale-init.sh, whose
 own account is in the policy. Before Headscale starts, headscale-pre-start.sh
@@ -36,6 +36,7 @@ from pilib import (
 CONTAINER = "pi-headscale"
 POLICY_FILE = PROJECT_DIR / "config/headscale/policy.hujson"
 POLICY_TEMPLATE = PROJECT_DIR / "config/headscale/policy.hujson.template"
+AUTHELIA_TEMPLATE = PROJECT_DIR / "config/authelia/configuration.yml.template"
 READ_GROUPS = "{ groups { displayName users { id } } }"
 # The household in a rendered policy, as names() wrote it.
 HOUSEHOLD_LINE = re.compile(r'"group:household": \[(.*)\]')
@@ -44,6 +45,16 @@ HOUSEHOLD_LINE = re.compile(r'"group:household": \[(.*)\]')
 def lldap_groups() -> dict[str, list[str]]:
     groups = lldap_graphql(lldap_sign_in(), READ_GROUPS)["groups"]
     return {group["displayName"]: [user["id"] for user in group["users"]] for group in groups}
+
+
+def app_groups() -> list[str]:
+    """The app- groups Authelia's `vpn` policy names. The others open a service
+    that needs no VPN, and a device joined before must not reach more."""
+    template = AUTHELIA_TEMPLATE.read_text(encoding="utf-8")
+    policy = re.search(r"^      vpn:\n(?:        .*\n)+", template, re.MULTILINE)
+    if not policy:
+        die(f"{AUTHELIA_TEMPLATE.relative_to(PROJECT_DIR)} has no vpn policy; the VPN keeps its current one")
+    return re.findall(r"'group:(app-[a-z0-9-]+)'", policy[0])
 
 
 def names(accounts) -> str:
@@ -67,7 +78,7 @@ def household(members: list[str], current_policy: str) -> str:
 
 
 def render(groups: dict[str, list[str]], current_policy: str) -> str:
-    apps = [user for name, users in groups.items() if name.startswith("app-") for user in users]
+    apps = [user for name in app_groups() for user in groups.get(name, [])]
     values = {
         "__HOST_LAN_SUBNET__": get_env_value("HOST_LAN_SUBNET") or "192.168.1.0/24",
         "__HOST_LAN_IP__": get_env_value("HOST_LAN_IP"),

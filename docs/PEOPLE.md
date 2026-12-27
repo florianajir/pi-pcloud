@@ -7,16 +7,16 @@ The commands run on the Pi, in the project directory. `make people` applies LLDA
 ## Adding someone
 
 1. **Create their account** in LLDAP, under **Admin → Users**, with an email address that is theirs alone: Nextcloud names their account after it. The username is for life ([why](#never-give-a-username-to-someone-else)): at least two characters, starting with a letter, or Headscale refuses it, and not `stack`, the VPN's own account.
-2. **Add them to their groups**: `household` for someone who lives there. For anyone else, one `family-<name>` group, which you create for the first of them, and an `app-` group for each service: `app-immich`, `app-nextcloud`, `app-chat`. They open that service and [the VPN to reach it](TAILSCALE.md#who-reaches-what), and in Nextcloud people [find and share with their own family alone](SECURITY.md#keeping-families-apart).
+2. **Add them to their groups**: `household` for someone who lives there. For anyone else, one `family-<name>` group, which you create for the first of them, and an `app-` group for each service: `app-immich`, `app-nextcloud`, `app-chat`. They open that service and [the VPN to reach it](TAILSCALE.md#who-reaches-what). `app-kavita` and `app-audiobooks` open theirs [in the browser, without the VPN](SECURITY.md#kavita-and-audiobookshelf-open-without-the-vpn). In Nextcloud people [find and share with their own family alone](SECURITY.md#keeping-families-apart).
 3. **Run `make people`**, once for several people. Until then, or the next morning, their phone joins the VPN but reaches nothing.
 4. **Send them** `https://hub.<HOST_NAME>`, their username, and one instruction: choose a password with "Reset password" on the sign-in page. That needs [SMTP](EMAIL.md). Without it, set a first password in LLDAP and give it to them in person. The hub links to a page they should read first: who can see what, the VPN, backups, leaving.
-5. **Check with them**, on their phone and away from your Wi-Fi: the hub says "You are connected", and a photo they take arrives in Immich.
+5. **Check with them**, on their phone and away from your Wi-Fi: the hub says "You are connected", and a photo they take arrives in Immich. Someone in `app-kavita` or `app-audiobooks` alone sees neither: check that the service opens from the hub.
 
 ## Closing one service
 
 1. Remove them from its `app-` group. New sign-ins are refused, but the ones already open go on.
 2. Run `make people`. Without any `app-` group left, their devices reach nothing.
-3. Do the row of that service below: 3 for Nextcloud, 4 for Immich, 5 for the chat.
+3. Do the row of that service below: 3 for Nextcloud, 4 for Immich, 5 for the chat. Kavita and Audiobookshelf close from the internet within five minutes; if another group still gives them the VPN, also delete their account in the service.
 
 ## Removing someone
 
@@ -39,7 +39,7 @@ The public links to those files open again, under their new owner, who has to de
 | 5. Chat | In the room `#admins:chat.<HOST_NAME>`: `!admin users deactivate @<USERNAME>:chat.<HOST_NAME>` | Sessions, and every room, which they leave. Their messages stay | The command answers that the user has been deactivated |
 | 6. Devices | `docker compose exec headscale headscale nodes list`, then for each of theirs `docker compose exec headscale headscale nodes delete --identifier <ID>` | Their registration on the VPN: the device is signed out | The list no longer shows them |
 | 7. Second factor | `docker exec pi-authelia authelia storage user totp delete <USERNAME>`, then `docker exec pi-authelia authelia storage user webauthn delete <USERNAME> --all` | Their authenticator app and security keys, which would serve the next account of that name | The first command fails when they had no authenticator app |
-| 8. Accounts | `docker exec pi-nextcloud php occ user:delete <THEIR_EMAIL>`, then delete the account in LLDAP | Their Nextcloud data, and the session still open on the sign-in page, within five minutes | LLDAP no longer lists them |
+| 8. Accounts | `docker exec pi-nextcloud php occ user:delete <THEIR_EMAIL>`, delete their account in Kavita and Audiobookshelf if they had one, then the one in LLDAP | Their Nextcloud data, their reading progress, and the session still open on the sign-in page, within five minutes | LLDAP no longer lists them |
 
 - **When only LLDAP's `admin` is left in `household`**, step 2 takes the group for one emptied by mistake: the VPN stays open to its last members, and a warning names them. If they did leave, delete `config/headscale/policy.hujson`, then run `make people` again.
 - **Immich keeps the account seven days before it removes it**, and until then the links it shared stay open. No administrator can list or delete them, hence the immediate deletion, which cannot be undone.
@@ -57,6 +57,7 @@ The services recognise people by it, not by their address or their password. Som
 | Chat | The same account and its rooms. Refused if it was deactivated |
 | VPN | The same Headscale account: the devices the first person left there get the second one's access |
 | Sign-in page | The first person's second factor, unless step 7 deleted it. A session the first one left open there signs in as the second |
+| Kavita, Audiobookshelf | The first person's account and reading progress, if it was not deleted |
 | Yuvomi | The first person's account, unless an administrator removed it |
 | Assistant | The first person's [conversations, notes and reminders](AI.md#when-someone-leaves-the-household) |
 

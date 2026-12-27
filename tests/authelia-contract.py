@@ -56,21 +56,38 @@ PORTAL = f"https://auth.{HOST_NAME}"
 READY_S = 60
 ALERT_S = 15
 
-OPEN, REFUSED, SECOND_FACTOR = "opens", "is refused", "asks for a second factor"
+# Of someone who gave their password already, the portal asks for a second factor.
+OPEN, REFUSED, SIGN_IN = "opens", "is refused", "asks to sign in"
 
 # Everything not named here belongs to the household.
 ADMIN_CLIENTS = {"agentgateway", "beszel", "dockhand", "grafana", "headplane"}
 ADMIN_HOSTS = {"backrest", "grafana", "headscale", "lldap", "maigret", "openclaw", "pihole", "traefik", "vault"}
 # What someone outside the household can be given, as OIDC clients.
-OFFERED = {"app-chat": "tuwunel", "app-immich": "immich", "app-nextcloud": "nextcloud"}
+OFFERED = {
+    "app-audiobooks": "audiobookshelf",
+    "app-chat": "tuwunel",
+    "app-immich": "immich",
+    "app-kavita": "kavita",
+    "app-nextcloud": "nextcloud",
+}
+# The hosts that open without the VPN, and to whom.
+WITHOUT_VPN = {"audiobooks": "app-audiobooks", "kavita": "app-kavita"}
 GROUPS = ("admin", "household", *OFFERED)
+
+# What the ISP gives the line, next to the default ALLOW_IP_RANGES.
+LAN6, HAIRPIN = "2001:db8:1:2::", "198.51.100.7"
+INSIDE = ("192.168.1.20", "100.64.0.9", "172.30.11.1", f"{LAN6}20", HAIRPIN)
+OUTSIDE = ("203.0.113.9", "192.168.2.20", "198.51.100.8", "2001:db8:1:3::20")
+# What Kavita and Audiobookshelf send with each call to their API.
+APP_TOKEN = {"Authorization": "Bearer issued-by-the-service"}
 
 
 def write_project(project):
     template = project / AUTHELIA_TEMPLATE
     template.parent.mkdir(parents=True)
     shutil.copy(ROOT / AUTHELIA_TEMPLATE, template)
-    (project / ".env").write_text(f"DATA_LOCATION={project}/data\n")
+    settings = f"DATA_LOCATION={project}/data\nHOST_LAN_SUBNET6={LAN6}/64\nWAN_HAIRPIN_IP={HAIRPIN}/32\n"
+    (project / ".env").write_text(settings)
 
 
 def without_databases(rendered):
@@ -129,6 +146,19 @@ class Visitor:
         finally:
             connection.close()
 
+    def open_host(self, host, path="/", source=OUTSIDE[0], **headers):
+        asked = {
+            "X-Forwarded-Method": "GET",
+            "X-Forwarded-Host": f"{host}.{HOST_NAME}",
+            "X-Forwarded-URI": path,
+            "X-Forwarded-For": source,
+            **headers,
+        }
+        status, answered, _ = self.ask("/api/authz/forward-auth", **asked)
+        if (answered["Location"] or "").startswith(f"{PORTAL}/"):
+            return SIGN_IN
+        return {200: OPEN, 403: REFUSED}.get(status, f"answers {status}")
+
 
 class Session(Visitor):
     """Someone signed in to the portal with their password."""
@@ -159,7 +189,7 @@ class Session(Visitor):
     def sign_in_to(self, client_id, redirect_uri):
         status, location = self.authorize(client_id, redirect_uri, secrets.token_urlsafe(32))
         if location.startswith(f"{PORTAL}/"):
-            return SECOND_FACTOR
+            return SIGN_IN
         answer = parse_qs(urlsplit(location).query)
         if not location.startswith(redirect_uri):
             return f"answers {status}"
@@ -187,26 +217,21 @@ class Session(Visitor):
         id_token = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
         return id_token, json.loads(self.ask("/api/oidc/userinfo", **bearer)[2])
 
-    def open_host(self, host, path):
-        asked = {"X-Forwarded-Method": "GET", "X-Forwarded-Host": f"{host}.{HOST_NAME}", "X-Forwarded-URI": path}
-        status, headers, _ = self.ask("/api/authz/forward-auth", **asked)
-        if (headers["Location"] or "").startswith(f"{PORTAL}/"):
-            return SECOND_FACTOR
-        return {200: OPEN, 403: REFUSED}.get(status, f"answers {status}")
-
 
 def expected(group, opens_to):
     if group not in opens_to:
         return REFUSED
-    return SECOND_FACTOR if group == "admin" else OPEN
+    return SIGN_IN if group == "admin" else OPEN
 
 
 def check_access(session, group, access):
     """What one account gets everywhere, reported by service."""
     for client, spec in access["clients"].items():
         opens_to = {"admin"} if client in ADMIN_CLIENTS else {"household"}
-        # The VPN is how they reach what they are offered.
-        opens_to |= {offered for offered, service in OFFERED.items() if client in (service, "headscale")}
+        opens_to |= {offered for offered, service in OFFERED.items() if client == service}
+        if client == "headscale":
+            # How they reach the rest of what they are offered.
+            opens_to |= OFFERED.keys() - WITHOUT_VPN.values()
         found = session.sign_in_to(client, spec["redirect_uri"].replace("__HOST_NAME__", HOST_NAME))
         wanted = expected(group, opens_to)
         check(found == wanted, f"signing in to {client} from {group or 'no group'}: it {found}, expected: it {wanted}")
@@ -215,9 +240,30 @@ def check_access(session, group, access):
             continue
         for host in sorted(rule["hosts"]):
             found = session.open_host(host, "/admin" if rule["paths"] else "/")
-            opens_to = {"admin"} if host in ADMIN_HOSTS else {"household"}
+            opens_to = {"admin"} if host in ADMIN_HOSTS else {WITHOUT_VPN.get(host, "household")}
             wanted = OPEN if host in OPEN_TO_ANY_ACCOUNT else expected(group, opens_to)
             check(found == wanted, f"opening {host} from {group or 'no group'}: it {found}, expected: it {wanted}")
+    for host, offered in WITHOUT_VPN.items():
+        if group == offered:
+            found = session.open_host(host, "/api", **APP_TOKEN)
+            check(found == OPEN, f"{host}'s pages get through with its own token beside the session: it {found}")
+
+
+def check_inside(visitor, access):
+    """Someone signed out: let through from the addresses `lan` admits, to the
+    hosts that open without the VPN alone, and sent to the portal from any other."""
+    for rule in access["rules"]:
+        for host in sorted(rule["hosts"] - {"auth"}):
+            path = "/admin" if rule["paths"] else "/"
+            for source in (*INSIDE, *OUTSIDE):
+                found = visitor.open_host(host, path, source)
+                wanted = OPEN if host in WITHOUT_VPN and source in INSIDE else SIGN_IN
+                check(found == wanted, f"opening {host} from {source}, signed out: it {found}, expected: it {wanted}")
+    for host in WITHOUT_VPN:
+        found = visitor.open_host(host, "/api", INSIDE[0], **APP_TOKEN)
+        check(found == OPEN, f"an app with {host}'s own token gets through from inside: it {found}")
+        found = visitor.open_host(host, "/api", **APP_TOKEN)
+        check(found != OPEN, f"and not from outside: it {found}")
 
 
 def quota_claims(session, client, access, pilib):
@@ -386,6 +432,7 @@ def main():
                 session = Session(container_address(portal), name, password)
                 check_access(session, group, access)
                 check_quotas(session, group, access, pilib)
+            check_inside(Visitor(container_address(portal)), access)
             # Last: it gets an account banned.
             check_alerts(portal, password, project / "ntfy.env", pilib)
     finally:

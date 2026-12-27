@@ -1434,6 +1434,13 @@ render_template() {
     done | sed -f - "$_file"
 }
 
+# The fixed part of what Traefik's `lan` middleware admits, with its default.
+allow_ip_ranges() {
+    local ranges=""
+    ranges="$(get_env_value_clean ALLOW_IP_RANGES)"
+    printf '%s' "${ranges:-127.0.0.1/32,192.168.1.0/24,100.64.0.0/10,172.30.0.0/16,::1/128,fd7a:115c:a1e0::/48}"
+}
+
 sql_escape() {
     printf '%s' "$1" | sed "s/'/''/g"
 }

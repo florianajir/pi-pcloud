@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 from testlib import (
+    AUTHELIA_TEMPLATE,
     ROOT,
     check,
     docker,
@@ -178,6 +179,9 @@ def write_project(project):
     config.mkdir(parents=True)
     for template in ("policy.hujson.template", "config.yaml.template"):
         (config / template).write_text((ROOT / "config/headscale" / template).read_text())
+    authelia = project / AUTHELIA_TEMPLATE
+    authelia.parent.mkdir(parents=True)
+    authelia.write_text((ROOT / AUTHELIA_TEMPLATE).read_text())
     secret = project / "data/authelia-config/secrets/oidc_headscale_secret.txt"
     secret.parent.mkdir(parents=True)
     secret.write_text("unused\n")
@@ -252,6 +256,8 @@ def run(tailnet, project):
         check(seen == wanted, f"{device.partition('-')[2]} sees {sorted(wanted)}: {sorted(seen)}")
     follow(household=["alice"], app_chat=["guest"])
     expect("guest", SERVICES | {"LiveKit's media"}, "in app-chat")
+    follow(household=["alice"], app_kavita=["guest"])
+    expect("guest", set(), "in app-kavita, whose service needs no VPN")
     # Not empty: a household that lost everyone keeps them.
     follow(household=["bob"])
     expect("alice", set(), "in no group any more")

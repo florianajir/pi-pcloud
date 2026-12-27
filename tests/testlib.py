@@ -156,6 +156,7 @@ def authelia_access(repo):
             {
                 "hosts": set(re.findall(r"'([a-z0-9-]+)\.__HOST_NAME__'", rule)),
                 "paths": re.findall(r"'(\^[^']+)'", rule),
+                "networks": set(re.findall(r"'([^']+)'", one(r"^      networks:\n((?:        .*\n)+)", rule) or "")),
                 "groups": groups(rule),
                 "policy": one(r"^(?:      )?policy: '?(\w+)", rule),
             }

@@ -53,7 +53,13 @@ def members(policy, group):
 
 
 def check_groups():
-    groups = {"household": ["bob", "alice"], "app-immich": ["guest", "zoe"], "app-chat": ["guest"], "admin": ["root"]}
+    groups = {
+        "household": ["bob", "alice"],
+        "app-immich": ["guest", "zoe"],
+        "app-chat": ["guest"],
+        "app-kavita": ["reader"],
+        "admin": ["root"],
+    }
     status, messages, policy, reloaded = run(groups, first_policy())
     check((status, reloaded) == (0, True), f"new members reach Headscale: {messages}")
     seen = members(policy, "household")
@@ -61,6 +67,7 @@ def check_groups():
     check(members(policy, "apps") == ["guest@", "zoe@"], f"everyone offered a service, once: {members(policy, 'apps')}")
     check(members(policy, "app-chat") == ["guest@"], f"and who may call: {members(policy, 'app-chat')}")
     check("root@" not in policy, "the admin group gives nothing on the VPN")
+    check("reader@" not in policy, "nor does a group whose service needs no VPN")
     check("__" not in policy, "no placeholder is left")
 
     status, messages, again, reloaded = run(groups, policy)

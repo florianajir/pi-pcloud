@@ -49,6 +49,17 @@ print(f'\$pbkdf2-sha512\$310000\${s}\${d}')
 "
 }
 
+# Everything Traefik's `lan` middleware admits, as the items of a YAML list.
+inside_networks() {
+    local ranges="" key="" value=""
+    ranges="$(allow_ip_ranges)"
+    for key in HOST_LAN_SUBNET6 WAN_HAIRPIN_IP; do
+        value="$(get_env_value_clean "$key")"
+        ranges="$ranges${value:+,$value}"
+    done
+    printf '%s' "$ranges" | sed "s/[^,]\{1,\}/'&'/g; s/,/, /g"
+}
+
 # openssl writes progress to stderr; only the key on stdout matters here.
 openssl_genrsa_2048() {
     command -v openssl >/dev/null 2>&1 || {
@@ -110,7 +121,7 @@ main() {
     TMP_KEY_INDENTED="$(mktemp)"
     trap 'rm -f "$TMP_RENDERED" "$TMP_KEY_INDENTED"' EXIT INT TERM
 
-    render_template "$CONFIG_TEMPLATE" __HOST_NAME__ "$HOST_NAME" > "$TMP_RENDERED"
+    render_template "$CONFIG_TEMPLATE" __HOST_NAME__ "$HOST_NAME" __INSIDE__ "$(inside_networks)" > "$TMP_RENDERED"
     sed 's/^/          /' "$SECRETS_DIR/oidc_private_key.pem" > "$TMP_KEY_INDENTED"
 
     RENDERED=$(awk -v key_file="$TMP_KEY_INDENTED" '
