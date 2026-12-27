@@ -307,7 +307,7 @@ Yuvomi (`https://family.<HOST_NAME>`) holds one household: whoever signs in shar
 
 ### The hub
 
-`https://hub.<HOST_NAME>` is one page, for someone who has never seen the stack. Caddy's published image fills in `config/hub/site/index.html` with the name and groups Authelia sends: there is no code, account or data behind it.
+`https://hub.<HOST_NAME>` is one page, for someone who has never seen the stack. Caddy's published image fills in `config/hub/site/index.html` with the name and groups Authelia sends: there is no code, account or data behind it. The bare `https://<HOST_NAME>` redirects to it.
 
 - **The list is `config/hub/services.json`**: host, name and description in English and French, app, address to paste and the steps around it. It holds what people use day to day; administration stays on Homepage, but for the [ntfy topics](MONITORING.md#ntfy-topics): `config/hub/topics.json` lists them for the `admin` group, since subscribing is done on a phone. An app is listed only if its sign-in works with this stack on a current phone; for the other services, the page explains how to put them on the home screen. A service shows for `household` or `app-<host>`, and only while one of the `profiles` that start it is selected. The `hub` service names them all in its `pi-pcloud.reconfigure-on` label, so `make enable` and `make disable` update the page.
 - **It opens without the VPN**, since it explains how to join it, and to any account: without a service, it says whom to ask. No other access rule names no group ([Security](SECURITY.md#access-control-policies)).
