@@ -11,6 +11,8 @@ x-service-defaults: &service-defaults
     options:
       tag: "{{.Name}}"
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
 
 x-cpu-prio-critical: &cpu-prio-critical 4096
 x-cpu-prio-normal: &cpu-prio-normal 1024
@@ -245,8 +247,6 @@ services:
     read_only: true
     tmpfs:
       - /run
-    security_opt:
-      - no-new-privileges:true
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     healthcheck:

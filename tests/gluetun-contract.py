@@ -21,6 +21,7 @@ from pathlib import Path
 from testlib import (
     ROOT,
     check,
+    container_options,
     docker,
     ensure_image,
     finish,
@@ -118,7 +119,6 @@ class Lab:
     def start_gluetun(self):
         config = self.config_directory()
         environment = {
-            **self.gluetun["environment"],
             # What gluetun.env holds on a host.
             "VPN_SERVICE_PROVIDER": "custom",
             "VPN_TYPE": "openvpn",
@@ -128,7 +128,7 @@ class Lab:
             "SSL_CERT_FILE": "/tls/ca-cert.pem",
         }
         options = [
-            *(f"--env={name}={value}" for name, value in environment.items()),
+            *container_options(self.gluetun, **environment),
             *(f"--cap-add={capability}" for capability in self.gluetun["cap_add"]),
             *(f"--device={device['source']}" for device in self.gluetun["devices"]),
         ]

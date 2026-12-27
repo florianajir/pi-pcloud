@@ -11,6 +11,8 @@ x-service-defaults: &service-defaults
     options:
       tag: "{{.Name}}"
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
 
 x-cpu-prio-critical: &cpu-prio-critical 4096
 x-cpu-prio-normal: &cpu-prio-normal 1024
@@ -226,8 +228,6 @@ services:
       # the default.
       - BESZEL_TEMP_ALERT_VALUE=${BESZEL_TEMP_ALERT_VALUE:-}
     read_only: true
-    security_opt:
-      - no-new-privileges:true
     volumes:
       # rslave, or unplugging /mnt/usbdrive fails while this container runs.
       - type: bind
@@ -493,8 +493,6 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
     tmpfs:
       - /tmp:mode=1777
       # An explicit owner: a bare tmpfs comes back root-owned on `restart`, and

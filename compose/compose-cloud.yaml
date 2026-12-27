@@ -11,6 +11,8 @@ x-service-defaults: &service-defaults
     options:
       tag: "{{.Name}}"
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
 
 x-cpu-prio-critical: &cpu-prio-critical 4096
 x-cpu-prio-normal: &cpu-prio-normal 1024
@@ -313,8 +315,6 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
     # A fork-bomb ceiling, not a budget: tokio's blocking pool grows with
     # concurrent database queries.
     pids_limit: 128
@@ -610,8 +610,6 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
     cpu_shares: *cpu-prio-normal
     # ~160 MiB at rest, ~225 MiB with a calendar in sync.
     mem_limit: 512m
@@ -723,8 +721,6 @@ services:
       - ALL
     cap_add:
       - DAC_READ_SEARCH
-    security_opt:
-      - no-new-privileges:true
     # The first start after an upgrade can run a RocksDB migration, and a kill
     # half-way leaves a database no admin command repairs. A normal stop takes
     # under a second.
@@ -850,8 +846,6 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
     tmpfs:
       - /tmp
       - /var/cache/nginx
@@ -900,8 +894,6 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
     networks:
       - frontend
     expose:

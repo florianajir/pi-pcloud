@@ -26,6 +26,7 @@ from testlib import (
     SUITE,
     check,
     container_address,
+    container_options,
     docker,
     ensure_image,
     finish,
@@ -89,12 +90,10 @@ class Page(HTMLParser):
 
 def start(service, name, network, profiles, *options):
     """The hub as compose starts it, plus <options>."""
-    environment = {**service["environment"], "HOST_NAME": HOST_NAME, "COMPOSE_PROFILES": profiles}
-    options = [*options, *(f"--env={key}={value}" for key, value in environment.items())]
+    options = [*options, *container_options(service, HOST_NAME=HOST_NAME, COMPOSE_PROFILES=profiles)]
     options += [f"--user={service['user']}", f"--memory={service['mem_limit']}"]
     options += ["--read-only"] if service["read_only"] else []
     options += [f"--cap-drop={capability}" for capability in service["cap_drop"]]
-    options += [f"--security-opt={option}" for option in service["security_opt"]]
     options += [f"--tmpfs={mount}" for mount in service["tmpfs"]]
     options += [f"--volume={volume['source']}:{volume['target']}:ro" for volume in service["volumes"]]
     docker("run", "-d", "--name", name, "--network", network, *options, service["image"])

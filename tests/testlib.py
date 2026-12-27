@@ -219,6 +219,14 @@ def rendered_compose(profiles):
         sys.exit(f"{SUITE}: could not render compose.yaml for {profiles}")
 
 
+def container_options(service, **environment):
+    """What a contract passes docker to run <service> as compose does: its environment,
+    <environment> on top, and its security_opt."""
+    values = {**service["environment"], **environment}
+    options = [f"--env={name}={value}" for name, value in values.items()]
+    return options + [f"--security-opt={option}" for option in service["security_opt"]]
+
+
 def pinned_image(service, override):
     """The image compose.yaml pins for <service>, unless $<override> names one."""
     image = os.environ.get(override, "")

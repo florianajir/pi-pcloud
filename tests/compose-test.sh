@@ -172,6 +172,9 @@ none "every published port names a host address" PORT
 # events goes through socket-proxy; the rest are named with their reason.
 none "only the services listed in DOCKER_SOCKET mount the Docker socket" SOCKET
 
+# A service that sets its own security_opt replaces the shared default's list.
+none "only the services listed in GAINS_PRIVILEGES run without no-new-privileges" PRIVILEGES
+
 # An IPv6 subnet on a shared network reaches gluetun, and the two containers
 # sharing its namespace would then leave the VPN tunnel.
 none "only the two single-member networks enable IPv6" NETWORK
@@ -234,6 +237,12 @@ catches "a bind of a directory above the Docker socket" SOCKET '{"services": {
   "socket-proxy": {"image": "x:1"}, "dockhand": {"image": "x:1"}, "headplane": {"image": "x:1"},
   "beszel-agent": {"image": "x:1"}, "system-tools": {"image": "x:1"},
   "nosy": {"image": "x:1", "volumes": [{"type": "bind", "source": "/", "target": "/hostfs"}]}}}'
+
+catches "a service that lost no-new-privileges" PRIVILEGES '{"services": {
+  "lax": {"image": "x:1", "security_opt": ["seccomp=unconfined"]}}}'
+
+catches "a GAINS_PRIVILEGES entry that runs with no-new-privileges" PRIVILEGES '{"services": {
+  "pihole": {"image": "x:1", "security_opt": ["no-new-privileges:true"]}}}'
 
 catches "a moving tag" IMAGE '{"services": {"drifting": {"image": "somewhere/thing:latest"}}}'
 
