@@ -38,7 +38,7 @@ IMMICH = f"https://immich.{first_accounts.HOST_NAME}"
 NEXTCLOUD_SIGN_IN = f"https://nextcloud.{first_accounts.HOST_NAME}/index.php/apps/user_oidc/login/1"
 CHAT = f"chat.{first_accounts.HOST_NAME}"
 FORGEJO = f"https://git.{first_accounts.HOST_NAME}"
-YUVOMI = f"https://family.{first_accounts.HOST_NAME}/api/v1"
+YUVOMI = first_accounts.YUVOMI
 PAPERLESS = f"https://docs.{first_accounts.HOST_NAME}"
 
 
@@ -273,13 +273,11 @@ def add_to_family_calendar(title):
 def check_yuvomi():
     """It links the account its hook creates to EMAIL's first sign-in, by the
     address, and everyone there sees the one calendar the hook connected."""
-    admin, ann = Browser(), Browser("ann")
-    for browser, name, role in ((admin, pilib.LLDAP_ADMIN, "admin"), (ann, "ann", "member")):
-        browser.sign_in(f"{YUVOMI}/auth/oidc/start")
-        session = browser.json(f"{YUVOMI}/auth/me")
-        seen = (session["user"]["username"], session["user"]["role"])
+    admin, administrator = first_accounts.sign_in_to_yuvomi()
+    ann, member = first_accounts.sign_in_to_yuvomi("ann")
+    for account, name, role in ((administrator, pilib.LLDAP_ADMIN, "admin"), (member, "ann", "member")):
+        seen = (account["username"], account["role"])
         check(seen == (name, role), f"Yuvomi signs {name} in as {role}: {seen}")
-        browser.opener.addheaders.append(("X-CSRF-Token", session["csrfToken"]))
     offered = admin.json(f"{YUVOMI}/auth/oidc/config")["password_login_enabled"]
     check(offered is False, f"and takes no password once its administrator is linked: {offered}")
 

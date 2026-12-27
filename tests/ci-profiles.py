@@ -46,7 +46,7 @@ MIN_PROFILES = 15
 
 # The assistant and what its checks act on, plus n8n, whose Google Drive import
 # is checked against the same Paperless, and Yuvomi, which shows its Family
-# calendar. Whatever else these profiles start comes
+# calendar and takes n8n's bank import. Whatever else these profiles start comes
 # with them, and every service they leave out is in `others`, so a new one is
 # booted without being listed here.
 ASSISTANT = {

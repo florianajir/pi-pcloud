@@ -800,6 +800,30 @@ jobs:
             --entrypoint node "$(docker inspect --format '{{.Image}}' pi-n8n)" --input-type=module - \
             < tests/n8n-drive-paperless-contract.mjs
 
+      # The n8n template that imports bank transactions, against this Yuvomi, this
+      # ntfy and a stand-in for Enable Banking. In an n8n of its own: it has to be
+      # running, and two cannot share pi-n8n's database.
+      - name: Check the bank import against n8n, Yuvomi and ntfy
+        if: matrix.group != 'others'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          YUVOMI_TOKEN="$(PYTHONPATH=tests python3 - <<'PY'
+          from importlib import import_module
+          first_accounts = import_module("first-accounts")
+          first_accounts.browse_through_traefik()
+          admin, _ = first_accounts.sign_in_to_yuvomi()
+          wanted = {"name": "Bank import", "scopes": ["budget:write"]}
+          print(admin.json(f"{first_accounts.YUVOMI}/auth/api-tokens", wanted)["token"])
+          PY
+          )"
+          NTFY_TOKEN="$(docker compose exec -T ntfy ntfy token add --label="Bank import" n8n 2>&1 | grep -oE 'tk_[a-z0-9]+')"
+          export YUVOMI_TOKEN NTFY_TOKEN
+          docker run --rm -i --network frontend -v "$PWD/config/n8n/bank-to-yuvomi.json:/workflow.json:ro" \
+            -e YUVOMI_TOKEN -e NTFY_TOKEN -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_WEBHOOK_URL=https://n8n.example.com/ \
+            --entrypoint node "$(docker inspect --format '{{.Image}}' pi-n8n)" --input-type=module - \
+            < tests/n8n-bank-yuvomi-contract.mjs
+
       # Last, so the databases hold what the checks above wrote. In both halves:
       # each runs databases the other leaves empty.
       - name: Check that a backup restores

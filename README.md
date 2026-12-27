@@ -119,6 +119,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | Backups | Your S3 bucket, encrypted by restic before upload | If configured |
 | Password resets, 2FA enrolment, sharing and alert emails | Your SMTP provider ([who sends what](docs/EMAIL.md#who-sends-what)) | If `SMTP_HOST` is set |
 | A listing of the chosen Drive folders every 15 minutes, then a download of each new or edited file, and its removal to the trash when it sits in a `move` folder; nothing is uploaded | Google Drive, with your account's token ([details](docs/ARCHITECTURE.md#google-drive-folders-into-paperless)) | If you import the n8n workflow |
+| A request, every morning, for the transactions of the chosen bank accounts, whose amounts, dates and names pass through this aggregator | Enable Banking, then your bank ([details](docs/ARCHITECTURE.md#bank-transactions-into-yuvomi)) | If you import the n8n workflow |
 | The domain of each login saved in Vaultwarden, to fetch its icon (cached 30 days) | That site, from the Pi | If `vaultwarden` runs |
 | The chat's address, `chat.<HOST_NAME>` | Element's website, when someone taps the hub's link to Element X on a phone without the app | If `tuwunel` runs |
 | The country of Yuvomi's public holidays, `DEFAULT_LANGUAGE`'s unless someone changes it | OpenHolidays | If `yuvomi` runs |

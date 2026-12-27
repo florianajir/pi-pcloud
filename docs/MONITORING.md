@@ -19,7 +19,7 @@ One topic per reading mode, so each can be muted, scheduled or exempted from do-
 
 | Topic | Publishers | What lands there |
 |-------|------------|------------------|
-| `monitoring` | uptime-kuma, beszel, dockhand, backrest, update-check | Outages, thresholds, OOM kills, failed backups, a release to update to |
+| `monitoring` | uptime-kuma, beszel, dockhand, backrest, update-check, n8n | Outages, thresholds, OOM kills, failed backups, a release to update to, a [bank import](ARCHITECTURE.md#bank-transactions-into-yuvomi) that failed |
 | `downloads` | shelfmark, qbittorrent, prowlarr | Requested and completed downloads; Prowlarr's health issues and updates (not its grabs) |
 | `security` | authelia | Failed logins, unknown-user attempts, regulation bans, rejected OIDC grants |
 | `watches` | changedetection | A watched web page changed |

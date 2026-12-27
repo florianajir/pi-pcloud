@@ -131,6 +131,12 @@ Either way, if the copy is older than Yuvomi's
 [links to the other services](ARCHITECTURE.md#the-household-organiser), delete
 `DATA_LOCATION/yuvomi/connected.json` as well, and the next run makes them again.
 
+The [bank import](ARCHITECTURE.md#bank-transactions-into-yuvomi) does not add again what it
+had added since the copy, because n8n remembers it. Unpublish the workflow, import the
+template anew with `since` the day after the last transaction left in Yuvomi, and authorize
+the bank again. Restoring n8n's volume alone does the reverse: what was imported since that
+backup is added twice.
+
 ### Tuwunel's RocksDB
 
 restic reading a live RocksDB file by file would capture SST files a compaction is
