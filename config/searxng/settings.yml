@@ -110,21 +110,17 @@ engines:
   - name: wikidata
     disabled: true
 
-  # The general category ships three engines that return web results - brave,
-  # google cse and duckduckgo - and two of them drop out under a burst of
-  # searches: duckduckgo on a CAPTCHA, google cse on a 429 (it queries Google
-  # through a hardcoded third-party CX id). google cse is then suspended for
-  # `suspended_times.SearxEngineTooManyRequests`; duckduckgo is not suspended at
-  # all, it simply fails again on the next query, so brave carries the whole
-  # result set alone. bing covers duckduckgo's index, which comes from Bing.
-  - name: bing
+  # The two web engines upstream enables, duckduckgo and google cse, both refuse
+  # under a burst of searches; yahoo still answers then. Its index is Bing's, like
+  # duckduckgo's: it adds resilience rather than new pages.
+  - name: yahoo
     disabled: false
 
-# Measured and left off, so the next audit does not retry them: mojeek "access
-# denied", yahoo "parsing error", seznam timeout, qwant CAPTCHA after a single
-# query, mwmbl crawler noise then timeouts, yep an HTTP 404 from its API on every
-# query (upstream searxng#6961). google works but returns google cse's index a
-# second time, which would only score those URLs twice.
+# Measured and left off: bing (empty pages, with no error), mwmbl and fynd (often
+# miss the subject), seznam (Czech pages, 3 to 4 s), yandex (answers, but sending
+# it every search is for whoever runs the install to decide). brave waits for its
+# encrypted links to be readable: https://github.com/searxng/searxng/pull/7035.
+# google, qwant and the other general engines refused or failed.
 
 # No `ui.default_locale` and no `search.default_lang`. Unset, default_lang is
 # upstream's "auto", which is not the same as no filter: webadapter.py resolves
