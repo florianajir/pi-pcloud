@@ -575,6 +575,15 @@ services:
       - "traefik.http.routers.hub-inside.entrypoints=websecure"
       - "traefik.http.routers.hub-inside.middlewares=frame-deny@docker,hub-tcp@docker,hub-reconnect@docker,lan@docker"
       - "traefik.http.routers.hub-inside.tls=true"
+      # The bare domain leads here. noop, not hub: Caddy answers any host, and
+      # this router carries no authelia@docker.
+      - "traefik.http.routers.hub-apex.rule=Host(`${HOST_NAME:-pi.lan}`) && Path(`/`)"
+      - "traefik.http.routers.hub-apex.entrypoints=websecure"
+      - "traefik.http.routers.hub-apex.middlewares=frame-deny@docker,hub-apex-redirect@docker"
+      - "traefik.http.routers.hub-apex.tls=true"
+      - "traefik.http.routers.hub-apex.service=noop@internal"
+      - "traefik.http.middlewares.hub-apex-redirect.redirectregex.regex=.*"
+      - "traefik.http.middlewares.hub-apex-redirect.redirectregex.replacement=https://hub.${HOST_NAME:-pi.lan}/"
       # A browser keeps the connection it opened before the VPN was on, and with
       # it the refusal. This closes it after each answer, over TCP only: HTTP/3
       # ignores the header.
