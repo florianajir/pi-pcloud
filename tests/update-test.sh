@@ -20,7 +20,9 @@ trap 'rm -rf "$WORK"' EXIT
 
 CALLS="$WORK/calls"
 PULLS="$WORK/pulls"
-export CALLS PULLS
+HANGS="$WORK/hangs"
+REAL_TIMEOUT="$(command -v timeout)"
+export CALLS PULLS HANGS REAL_TIMEOUT
 
 # --- stubs on PATH ------------------------------------------------------------
 
@@ -30,11 +32,19 @@ cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >>"$CALLS"
 case "$*" in
+    "compose pull "*)
+        n=$(($(cat "$HANGS" 2>/dev/null || echo 0) + 1))
+        echo "$n" >"$HANGS"
+        [ "$n" -gt "${HANG_PASSES:-0}" ] || exec tail -f /dev/null ;;
+esac
+case "$*" in
     # The strict pass of pull-images.sh; the lenient one around it always succeeds.
     "compose pull --ignore-buildable --policy missing")
         n=$(($(cat "$PULLS" 2>/dev/null || echo 0) + 1))
         echo "$n" >"$PULLS"
         [ "$n" -gt "${FAIL_PULLS:-0}" ] ;;
+    "compose config --images") printf '%s\n' registry/stalled:2 registry/complete:1 pi-built-here:local ;;
+    "image inspect "*) [ "$3" = registry/complete:1 ] ;;
     "compose build --pull") [ -z "${FAIL_BUILD:-}" ] ;;
     *--force-recreate*) [ -z "${FAIL_RECREATE:-}" ] ;;
     *--wait*) [ -z "${FAIL_WAIT:-}" ] ;;
@@ -53,6 +63,12 @@ STUB
 cat >"$WORK/bin/sleep" <<'STUB'
 #!/bin/sh
 echo "sleep $*" >>"$CALLS"
+STUB
+
+cat >"$WORK/bin/timeout" <<'STUB'
+#!/bin/sh
+echo "timeout $*" >>"$CALLS"
+exec "$REAL_TIMEOUT" "$@"
 STUB
 
 cat >"$WORK/bin/sudo" <<'STUB'
@@ -126,7 +142,7 @@ run_update() {
     local mode="$1"
     shift
     : >"$CALLS"
-    rm -f "$PULLS"
+    rm -f "$PULLS" "$HANGS"
     rc=0
     if [ -n "$mode" ]; then
         out="$(cd "$APP" && env "$@" sh scripts/update.sh "$mode" 2>&1)" || rc=$?
@@ -254,6 +270,19 @@ run_update "" UNIT_ACTIVE=1 FAIL_PULLS=6
 ok "a sixth failed pull stops the update" "$failed" yes
 contains "  with the reason" "$out" "Image pull failed after 6 attempts"
 lacks "  before the host files are applied" "$calls" "install-system.sh"
+
+# Both passes of the first attempt hang, as a stalled download does.
+fresh_clone
+run_update "" UNIT_ACTIVE=1 PULL_PASS_TIMEOUT=2 HANG_PASSES=2
+ok "a pull that hangs is stopped and retried" "$rc" 0
+ok "  on the same backoff as one that fails" "$(grep '^sleep' "$CALLS")" "sleep 15"
+contains "  naming only the images still to download" "$out" "pull stopped after 2s; images still missing:
+    registry/stalled:2
+  ⚠ pull attempt 1/6"
+
+fresh_clone
+run_update "" UNIT_ACTIVE=1
+lacks "a pull has no time limit unless one is asked for" "$calls" "timeout"
 
 # --- a fetch that failed -----------------------------------------------------------
 

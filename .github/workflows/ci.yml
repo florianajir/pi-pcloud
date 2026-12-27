@@ -427,9 +427,12 @@ jobs:
       # The script `make update` pulls with, retry policy included. Capped well
       # above a normal pull (about four minutes) plus its eight minutes of
       # backoff, so a registry that never answers fails here, not at the job's
-      # timeout.
+      # timeout. PULL_PASS_TIMEOUT is past a slow pull, and leaves time for the
+      # passes that follow a stalled download.
       - name: Pull images
         timeout-minutes: 15
+        env:
+          PULL_PASS_TIMEOUT: 360
         run: |
           set -euo pipefail
           # Deliberately no COMPOSE_PROGRESS override: plain progress prints one

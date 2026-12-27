@@ -14,6 +14,11 @@
 # an update that does not move its image. One that is not local is retried, on
 # a backoff spanning about eight minutes: registries do go away that long.
 #
+# A download that stalls is no error, so nothing above would retry it. CI sets
+# PULL_PASS_TIMEOUT, in seconds, to stop such a pass and move on to the next one,
+# which keeps the images already complete. `make update` leaves it unset: on a
+# slow connection a first install is long without being stuck.
+#
 # --ignore-buildable: update.sh rebuilds the images built here with
 # `build --pull`.
 
@@ -21,12 +26,27 @@ set -eu
 
 MAX_ATTEMPTS=6
 
+name_missing_images() {
+    echo "  ⚠ pull stopped after ${PULL_PASS_TIMEOUT}s; images still missing:"
+    docker compose config --images | grep -v ':local$' | sort -u | while read -r image; do
+        docker image inspect "$image" >/dev/null 2>&1 || echo "    $image"
+    done
+}
+
+pull() {
+    status=0
+    ${PULL_PASS_TIMEOUT:+timeout "$PULL_PASS_TIMEOUT"} \
+        docker compose pull --ignore-buildable "$@" || status=$?
+    [ "$status" -ne 124 ] || name_missing_images
+    return "$status"
+}
+
 pull_what_it_can() {
-    docker compose pull --ignore-buildable --policy "$1" --ignore-pull-failures
+    pull --policy "$1" --ignore-pull-failures || [ $? -eq 124 ]
 }
 
 pull_what_is_missing() {
-    docker compose pull --ignore-buildable --policy missing
+    pull --policy missing
 }
 
 attempt=1
