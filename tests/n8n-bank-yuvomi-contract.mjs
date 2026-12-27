@@ -44,6 +44,7 @@ const held = { current: [], savings: [] };
 let asked;
 let sessions = 0;
 let ended = false;
+let lists = 0;
 let references = 0;
 
 function transaction(name, amount, ago, extra = {}) {
@@ -88,7 +89,7 @@ async function enableBanking(request) {
     ended = false;
     // A new session names the same accounts anew; only their hash stays.
     const account = (name, iban) => ({
-      uid: `${name}-${sessions}`, name, account_id: { iban }, identification_hash: `hash-of-${name}`, currency: "EUR",
+      uid: `${name}-${sessions}`, name, account_id: { iban }, identification_hash: `hash-of-${name}`,
     });
     const accounts = [account("current", "FR7600000000000000000001234"), account("savings", "FR7600000000000000000005678")];
     return [200, { session_id: "contract", access: asked.access, accounts }];
@@ -100,6 +101,7 @@ async function enableBanking(request) {
     // One per page, after an empty one: the API says that a page may be empty.
     const page = Number(url.searchParams.get("continuation_key") ?? 0);
     const more = page < held[name].length;
+    if (!more) lists += 1;
     return [200, { transactions: page ? [held[name][page - 1]] : [], continuation_key: more ? String(page + 1) : null }];
   }
   throw new Error(`Enable Banking has no stand-in for ${route}`);
@@ -148,7 +150,14 @@ async function connect(answer = "") {
   return page;
 }
 
-const fromBank = () => connect(`?code=contract-code&state=${asked.state}`);
+/** Back with an access, until the import that follows has read both accounts. */
+async function fromBank() {
+  const before = lists;
+  const page = await connect(`?code=contract-code&state=${asked.state}`);
+  await until(() => lists >= before + 2, "both accounts read");
+  await sleep(1000);
+  return page;
+}
 
 async function notifications() {
   const headers = { authorization: `Bearer ${process.env.NTFY_TOKEN}` };
@@ -198,6 +207,7 @@ workflow.nodes.find(({ name }) => name === "Settings").parameters.jsonOutput = J
   bank: { name: "Contract Bank", country: "FR" },
   consentDays: 180,
   since: day(20),
+  currency: "EUR",
   accounts: [{ lastFour: "5678", yuvomiAccount: savings.name }, { lastFour: "1234", yuvomiAccount: current.name }],
   categories: [{ words: ["florist", "GROCER"], category: ruled.label }],
   otherwise: { spent: spent.label, received: received.label },
@@ -239,29 +249,34 @@ held.current = [
   transaction("Kiosk", -2, 1, { entry_reference: null }),
   transaction("Kiosk", -2, 1, { entry_reference: null }),
   transaction("Employer", 1500, 15),
+  transaction("Abroad", -12, 6, { transaction_amount: { currency: "USD", amount: "12" } }),
   transaction("Pending", -9, 0, { status: "PDNG" }),
   transaction("Too old", -9, 25),
   transaction("", -7, 3, { creditor: null, remittance_information: ["DIRECT DEBIT"] }),
 ];
-const IMPORTED = "Bakery -3.2, Bakery -3.2, DIRECT DEBIT -7, Employer 1500, Grocer -12.5, Kiosk -2, Kiosk -2";
+const IMPORTED = "Abroad (-12 USD) 0, Bakery -3.2, Bakery -3.2, DIRECT DEBIT -7, Employer 1500, Grocer -12.5, Kiosk -2, Kiosk -2";
 
 const toBank = await connect();
 const forged = await open("bank-to-yuvomi?code=contract-code&state=forged");
 CASES.push(["an answer to another request opens no session", forged.status === 500 && sessions === 0]);
+const lure = "https://lure.example.com/";
+await open(`bank-to-yuvomi?error=access_denied&error_description=${lure}`);
+const cancelled = await connect(`?error=access_denied&error_description=Cancelled&state=${asked.state}`);
 const back = await fromBank();
 CASES.push(
   ["the Connect address leads to the bank's page", toBank.status < 400 && toBank.location === `https://bank.example.com/?state=${asked.state}`],
   ["  for the bank of the settings, to come back to that address", asked.aspsp.name === "Contract Bank" && asked.redirect_url === CONNECT_URL],
   ["  which then names the accounts", back.status === 200 && back.text.includes("current, 1234") && back.text.includes("savings, 5678")],
 );
-await until(async () => (await entriesOf(current)).length >= 7, "the first import");
+await until(async () => (await entriesOf(current)).length >= 8, "the first import");
+await sleep(1000);
 const first = await entriesOf(current);
 const categoryOf = (title) => first.find((entry) => entry.title === title)?.category;
 CASES.push(
   ["the import follows, with the booked transactions since the date set, equal ones included", inShort(first) === IMPORTED],
   ["  the other account's in its own", inShort(await entriesOf(savings)) === "Interest 4, Withdrawal -30"],
   ["  each in the category of its rule", categoryOf("Grocer") === ruled.key],
-  ["  or in the one for the rest", categoryOf("Bakery") === spent.key && categoryOf("Employer") === received.key],
+  ["  or in the one for the rest", categoryOf("Bakery") === spent.key && categoryOf("Abroad (-12 USD)") === spent.key && categoryOf("Employer") === received.key],
 );
 
 const second = await run();
@@ -290,5 +305,10 @@ const florists = (await entriesOf(current)).filter(({ title }) => title === "Flo
 CASES.push(
   ["a transaction that Yuvomi refuses fails the run", refused.status === 500 && refused.message.startsWith("Yuvomi did not take 1 transaction")],
   ["  the others are added, and not again by the next run", florists.length === 1],
+);
+const said = (await notifications()).map(({ message }) => message);
+CASES.push(
+  ["a refusal at the bank is notified", cancelled.status === 500 && said.some((message) => message.startsWith("The bank gave no access: Cancelled"))],
+  ["  but not the text of an answer nobody asked for", !said.some((message) => message.includes(lure))],
 );
 report();

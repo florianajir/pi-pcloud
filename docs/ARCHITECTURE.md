@@ -295,7 +295,8 @@ How it behaves:
 - **It only reads.** It asks for no right to pay, and you authorize it in the browser, with the bank: no bank password reaches the Pi.
 - **Booked transactions only**, since a pending one can still change. Each run reads the last ten days again, because a bank can book late, and catches up on the mornings it missed.
 - **Each one is added once**, two equal purchases on the same day included. What you then change or delete in Yuvomi stays that way. The workflow remembers what it added: a second copy of it, or one imported again, starts from `since` and adds everything again.
-- **The first import follows the authorization at once**, as many banks give more than 90 days of history only for about an hour after it.
+- **The first import follows the authorization at once**, as many banks give more than 90 days of history only for about an hour after it. It adds 250 transactions a minute and remembers them when it ends: until then, neither open the address again nor restart n8n, or they are added twice.
+- **A transaction in another currency than the budget's comes in at 0**, with its amount in the title: put in the one of the bank's statement.
 - **When something fails, `monitoring` says what**: a bank that does not answer, a transaction that Yuvomi refuses, which the next run sends again, or an authorization that has ended.
 - **An authorization lasts `consentDays`**, up to 180 days or what the bank allows. Once it has ended, tap the notification and authorize again, from the LAN or the tailnet: the import goes on where it stopped.
 - **A recurring entry of Yuvomi and its transaction count twice.** Remove the recurring ones that go through that account.
