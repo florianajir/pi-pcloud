@@ -194,8 +194,9 @@ def check_languages(name):
         seen = page(name, Accept_Language=header).lang
         check(seen == language, f"'{header}' reads the page in '{language}': '{seen}'")
     for entry in SERVICES:
-        app = entry.get("app", {})
+        app, device = entry.get("app", {}), entry.get("device")
         texts = [entry["name"], entry["about"], *(app[step] for step in ("where", "then") if step in app)]
+        texts += [device["name"], device["steps"]] if device else []
         told = all(text.keys() == {"en", "fr"} and all(text.values()) for text in texts)
         check(told, f"{entry['host']} is described in both languages")
 
@@ -217,6 +218,22 @@ def check_phones(name):
         browsers = [browser for browser in ("Safari", "Chrome") if browser in french.text]
         wanted = {IPHONE: ["Safari"], ANDROID: ["Chrome"], COMPUTER: ["Safari", "Chrome"]}[agent]
         check(browsers == wanted, f"and the steps of its own home screen: {browsers}")
+
+
+def check_devices(name):
+    """The steps for a device, to whoever is shown its service: it needs no VPN."""
+    listed = [entry for entry in SERVICES if "device" in entry]
+    check(listed, "a service has steps for a device")
+    for entry in listed:
+        steps = entry["device"]["steps"]
+        check(len(steps["en"]) == len(steps["fr"]), f"{entry['host']} has as many steps in both languages")
+        for language in ("en", "fr"):
+            texts = [entry["device"]["name"][language], *steps[language]]
+            told = {f"app-{entry['host']}": len(texts), "household": len(texts), "app-immich": 0}
+            for groups, wanted in told.items():
+                seen = page(name, groups=groups, Accept_Language=language).text
+                found = sum(text in seen for text in texts)
+                check(found == wanted, f"'{groups}' reads {wanted} lines on it, in '{language}': {found}")
 
 
 def check_alerts(name):
@@ -295,6 +312,7 @@ def main():
         check_names(everything)
         check_languages(everything)
         check_phones(everything)
+        check_devices(everything)
         check_alerts(everything)
         check_about(everything)
         check_served(everything)

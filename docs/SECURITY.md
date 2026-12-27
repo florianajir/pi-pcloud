@@ -48,7 +48,7 @@ sequenceDiagram
     end
 ```
 
-**The gate is probed, not assumed.** `make smoke` and CI's boot request every forward-auth router's host and path without a session, from the LAN and, for a router with no `lan` allowlist, from outside it, and expect a redirect to the portal; Kavita and Audiobookshelf must give one from outside alone. Hosts that several routers share (`vault.`/admin, `headscale.`/admin) are included: a router with a higher priority that answers the gated path fails the check.
+**The gate is probed, not assumed.** `make smoke` and CI's boot request every forward-auth router's host and path without a session, from the LAN and, for a router with no `lan` allowlist, from outside it, and expect a redirect to the portal; Kavita and Audiobookshelf must give one from outside alone, and Kavita's [Kobo Sync](#kobo-sync-skips-the-portal) paths must reach Kavita, which refuses an unknown key. Hosts that several routers share (`vault.`/admin, `headscale.`/admin) are included: a router with a higher priority that answers the gated path fails the check.
 
 ### OIDC — for services that can authenticate themselves
 
@@ -117,7 +117,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 | Open WebUI (`ai.`) | ✓ | — | OIDC | |
 | Agentgateway (`llm.`) | ✓ | — | OIDC, admin_only, UI only | The gateway runs OIDC itself, since forward-auth would intercept its `/oauth/callback`. `/v1`, the provider routes and `/mcp` need API keys ([AI](AI.md#three-surfaces-three-different-gates)) |
 | Dockhand | ✓ | — | OIDC only, admin_only | It mounts the Docker socket, so it sits on the two-member `dockhand` segment, not `frontend`. `dockhand-oidc-bootstrap.py` sets the provider through Dockhand's API, which encrypts the client secret, under a session it opens in Dockhand's database and closes when done. The local administrator it creates cannot sign in while `DISABLE_LOCAL_LOGIN` is set |
-| Kavita | — | from outside | OIDC + accounts | Public to `app-kavita` ([below](#kavita-and-audiobookshelf-open-without-the-vpn)). No portal from inside: OPDS clients cannot pass one |
+| Kavita | — | from outside | OIDC + accounts | Public to `app-kavita` ([below](#kavita-and-audiobookshelf-open-without-the-vpn)), and to a Kobo that has [its account's key](#kobo-sync-skips-the-portal). No portal from inside: OPDS clients cannot pass one |
 | Shelfmark | ✓ | — | OIDC only | `DISABLE_LOCAL_AUTH`, so requests and download history stay per-user. It parses third-party pages and unpacks third-party archives, so the container runs as uid 1000 with no capabilities. It sits on the `shelfmark` segment with Traefik, Prowlarr and gluetun, off `frontend`. From there gluetun answers on `8080` and `8888` only, and qBittorrent's `AuthSubnetWhitelist` excludes the subnet, so Shelfmark signs in like any client. It still holds Prowlarr's API key and qBittorrent's login, whose password is generated rather than `PASSWORD` |
 | Audiobookshelf (`audiobooks.`) | — | from outside | OIDC only | Public to `app-audiobooks` ([below](#kavita-and-audiobookshelf-open-without-the-vpn)). Local login is turned off once the bootstrap holds an API key. No portal from inside: the mobile apps have their own OIDC redirect |
 | Navidrome (`music.`) | ✓ | — | OIDC + accounts | OIDC comes from [a plugin](https://github.com/navidrome/oidc-plugin) of the Navidrome project, a sandboxed WebAssembly file that `navidrome-bootstrap.py` downloads and checks against a pinned SHA-256. Passwords still work: Subsonic apps have nothing else, so someone removed from LLDAP keeps their music until an admin deletes their Navidrome account. The admin is `ADMIN_USER` with `PASSWORD`, created by the bootstrap on first start. Reverse-proxy authentication stays off: Traefik passes a client's own `Remote-User` header through |
@@ -163,11 +163,21 @@ They do so for people outside the household who are not at ease with a VPN. Thei
 
 What it implies:
 
-- **Authelia is in front because the services' own sign-in is not enough there**: a flaw in one of them that needs no account would be open to the whole internet. As it is, only someone you added to the group can try it.
+- **Authelia is in front because the services' own sign-in is not enough there**: a flaw in one of them that needs no account would be open to the whole internet. As it is, only someone you added to the group can try it, but for [Kobo Sync](#kobo-sync-skips-the-portal).
 - **A stolen password opens the service**, to its reader's account. For a second factor, set `two_factor` in the two rules of `config/authelia/configuration.yml.template`.
 - **Each service shows its whole library** to whoever opens it. To narrow it for someone, change their account in the service.
 - **While Authelia is down, both answer `500`**, at home too.
 - **The two lists of addresses must agree.** `scripts/authelia-pre-start.sh` renders Authelia's `inside` from the settings `lan` reads, and `scripts/wan-allowlist-sync.sh` updates both when the line's addresses change.
+
+### Kobo Sync skips the portal
+
+A Kobo e-reader can open neither the portal nor the VPN, so Authelia lets `kavita.<HOST_NAME>/kobo/<KEY>/` through from anywhere, and Kavita alone checks the key. The [hub](ARCHITECTURE.md#the-hub) gives people the steps.
+
+- **The key is the whole sign-in**: eight random characters by default, without a second factor. It opens the books its account sees, with their reading progress, ratings and reviews, and nothing else from the internet: every other path of Kavita stays behind the portal.
+- **It works for every Kavita account**, the household's and the administrators' included, since Authelia cannot tell whose key it is.
+- **Leaving `app-kavita` does not end it.** Delete the account in Kavita ([People](PEOPLE.md#closing-one-service)), which can take fifteen minutes. If the key alone leaked, its owner replaces it in Kavita under **Account → Auth Keys / OPDS**.
+- **The key is in the URL**, so Traefik's access log holds it.
+- **Annotations do not sync from outside**, and some models may report a failed sync once the books have arrived: they call paths without the key, where Kavita recognises a Kobo by its device number alone, so these stay behind the portal.
 
 ### Trilium's SSO has to be enrolled by hand, once
 
@@ -234,6 +244,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | `uptime.*`, `homepage.*`, `qbittorrent.*`, `prowlarr.*`, `kapowarr.*`, `lidarr.*`, `ytdl.*`, `stremthru.*`, `changes.*` | `household` group | one_factor |
 | `hub.*` | any account | one_factor |
 | `kavita.*`, `audiobooks.*`, from an address `lan` admits | — | bypass ([why](#kavita-and-audiobookshelf-open-without-the-vpn)) |
+| `kavita.*`, paths `/kobo/<KEY>/` | — | bypass ([why](#kobo-sync-skips-the-portal)) |
 | `kavita.*` | `app-kavita` group | one_factor |
 | `audiobooks.*` | `app-audiobooks` group | one_factor |
 | `headscale.*`, path `/admin` | `admin` group | two_factor |
@@ -253,7 +264,7 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | `app-kavita`, `app-audiobooks` | The same, for a service that opens [without the VPN](#kavita-and-audiobookshelf-open-without-the-vpn), so these two do not open it |
 | `family-<name>` | The people of one family outside the household. You create it; it opens nothing, and [keeps them apart](#keeping-families-apart) from the others |
 
-An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule that asks for a sign-in and names no group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
+An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule that asks for a sign-in and names no group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other, and any path that skips the portal outside `OPEN_PATHS`. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
 
 **The family assistant is for `household` alone**: its members get an agent, an invitation to the family room and the Family calendar. Leaving the group takes effect the next morning or with [`make people`](PEOPLE.md), except in the family room, where the Matrix server's administrator has to remove them ([AI](AI.md#when-someone-leaves-the-household)).
 
@@ -262,7 +273,7 @@ An account in no group opens nothing that asks Authelia but the hub, which tells
 - **An OIDC service** keeps the person signed in: Authelia checks the policy at the sign-in alone, and a refresh token still works afterwards. The service's own session and app passwords live on too, until they are removed there.
 - **On the VPN**, their devices keep their access until the next morning or `make people`, then reach nothing, though they stay registered. `household` left with LLDAP's `admin` alone is the exception: its last members [keep theirs](TAILSCALE.md#who-reaches-what).
 - **Behind forward-auth**, Kavita and Audiobookshelf from the internet included, it takes up to five minutes, the time Authelia keeps a person's groups.
-- **Public links stay public**: Immich and Nextcloud shares, and Stremio add-on addresses.
+- **Public links stay public**: Immich and Nextcloud shares, Stremio add-on addresses, and the address a [Kobo](#kobo-sync-skips-the-portal) syncs with.
 
 Four consequences of the groups:
 

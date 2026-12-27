@@ -10,7 +10,7 @@
 # stopped backend gives, so the first half below asks Traefik itself rather than
 # guessing from a status code.
 #
-# Five parts:
+# Six parts:
 #   * every router Traefik loaded is enabled and carries no error, and every
 #     router compose.yaml declares is one Traefik loaded
 #   * each router answers a request from a LAN address, and refuses the same
@@ -18,6 +18,8 @@
 #     something rather than merely configured
 #   * each router behind the forward auth sends a request without a session to
 #     the portal, from outside alone where Authelia lets the LAN through
+#   * Kavita's Kobo Sync paths, which skip the portal, reach Kavita from outside,
+#     which refuses a key it does not know, and lead nowhere else
 #   * TLS 1.2 accepts an AEAD suite and refuses CBC
 #   * Immich's share links, whose public router admits a path at a time: every
 #     operation the running image declares anonymous reaches it from outside,
@@ -248,7 +250,7 @@ fi
 #
 # auth_redirect <target> <host> <path> : "<status> <redirect url>".
 auth_redirect() {
-    docker exec "$PROBER_CID" curl -sS -k -o /dev/null --max-time "$TIMEOUT" \
+    docker exec "$PROBER_CID" curl -sS -k -g --path-as-is -o /dev/null --max-time "$TIMEOUT" \
         -H 'Accept: text/html' --connect-to "$2:443:$1:443" \
         -w '%{http_code} %{redirect_url}' "https://$2$3" 2>/dev/null || true
 }
@@ -285,6 +287,26 @@ if [ "$auth_probed" = "$declared_auth" ]; then
     probe_ok "all $auth_probed routers behind the forward auth were probed"
 else
     probe_failed "only $auth_probed of $declared_auth forward-auth routers were probed; the loop stopped early"
+fi
+
+# --- Kavita's Kobo Sync, from outside ----------------------------------------
+#
+# The 401 is Kavita's, about the key: Authelia redirects a request that accepts
+# HTML. A bump that moves these paths would answer with a page or a 404.
+KOBO="$(awk '$1 == "AUTHPROBE" && $2 == "kavita" { print $3, $6; exit }' "$RECORDS")"
+if [ -z "$KOBO" ]; then
+    printf '  kavita is not in the render; its Kobo Sync paths are not probed\n'
+else
+    for path in /kobo/AAAAAAAA/v1/initialization /Kobo/AAAAAAAA/v1/library/sync; do
+        answer="$(auth_redirect "$OUTSIDE_IP" "${KOBO% *}" "$path")"
+        case "$answer" in
+            401*) probe_ok "kavita: $path from outside reaches Kavita, which refuses its key" ;;
+            *) probe_failed "kavita: $path from outside answered '${answer:-nothing}', expected Kavita's 401" ;;
+        esac
+    done
+    for path in /kobo/ /kobo/AAAAAAAA/../../api/health /kobo/AAAAAAAA/%2e%2e/%2e%2e/api/health; do
+        expect_portal kavita "$path from outside" "$(auth_redirect "$OUTSIDE_IP" "${KOBO% *}" "$path")" "${KOBO#* }"
+    done
 fi
 
 # --- TLS 1.2 suites (config/traefik/tls.yaml) --------------------------------

@@ -16,7 +16,7 @@ The commands run on the Pi, in the project directory. `make people` applies LLDA
 
 1. Remove them from its `app-` group. New sign-ins are refused, but the ones already open go on.
 2. Run `make people`. Without any `app-` group left, their devices reach nothing.
-3. Do the row of that service below: 3 for Nextcloud, 4 for Immich, 5 for the chat. Kavita and Audiobookshelf close from the internet within five minutes; if another group still gives them the VPN, also delete their account in the service.
+3. Do the row of that service below: 3 for Nextcloud, 4 for Immich, 5 for the chat. Kavita and Audiobookshelf close from the internet within five minutes; if another group still gives them the VPN, also delete their account in the service. In Kavita, delete it in any case: a Kobo [syncs with a key of its own](SECURITY.md#kobo-sync-skips-the-portal), which works until then.
 
 ## Removing someone
 
@@ -28,7 +28,7 @@ docker exec pi-nextcloud php occ files:transfer-ownership <THEIR_EMAIL> <OTHER_E
 
 The public links to those files open again, under their new owner, who has to delete them.
 
-**Then close, and only then delete.** Steps 1 to 7 end every access; the data goes with step 8, and with step 4 for the photos.
+**Then close, and only then delete.** Steps 1 to 7 end every access but a Kobo's, which ends with step 8; the data goes with step 8 too, and with step 4 for the photos.
 
 | Step | How | What it closes | Check |
 |------|-----|----------------|-------|
@@ -39,7 +39,7 @@ The public links to those files open again, under their new owner, who has to de
 | 5. Chat | In the room `#admins:chat.<HOST_NAME>`: `!admin users deactivate @<USERNAME>:chat.<HOST_NAME>` | Sessions, and every room, which they leave. Their messages stay | The command answers that the user has been deactivated |
 | 6. Devices | `docker compose exec headscale headscale nodes list`, then for each of theirs `docker compose exec headscale headscale nodes delete --identifier <ID>` | Their registration on the VPN: the device is signed out | The list no longer shows them |
 | 7. Second factor | `docker exec pi-authelia authelia storage user totp delete <USERNAME>`, then `docker exec pi-authelia authelia storage user webauthn delete <USERNAME> --all` | Their authenticator app and security keys, which would serve the next account of that name | The first command fails when they had no authenticator app |
-| 8. Accounts | `docker exec pi-nextcloud php occ user:delete <THEIR_EMAIL>`, delete their account in Kavita and Audiobookshelf if they had one, then the one in LLDAP | Their Nextcloud data, their reading progress, and the session still open on the sign-in page, within five minutes | LLDAP no longer lists them |
+| 8. Accounts | `docker exec pi-nextcloud php occ user:delete <THEIR_EMAIL>`, delete their account in Kavita and Audiobookshelf if they had one, then the one in LLDAP | Their Nextcloud data, their reading progress, their Kobo's sync, within fifteen minutes, and the session still open on the sign-in page, within five | LLDAP no longer lists them |
 
 - **When only LLDAP's `admin` is left in `household`**, step 2 takes the group for one emptied by mistake: the VPN stays open to its last members, and a warning names them. If they did leave, delete `config/headscale/policy.hujson`, then run `make people` again.
 - **Immich keeps the account seven days before it removes it**, and until then the links it shared stay open. No administrator can list or delete them, hence the immediate deletion, which cannot be undone.

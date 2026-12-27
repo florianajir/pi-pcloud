@@ -110,7 +110,7 @@ Give people one address, `https://hub.<HOST_NAME>`: it opens from anywhere, show
 `scripts/kavita-oidc-bootstrap.sh` configures Kavita's SSO through its settings API, which needs an admin account a fresh install does not have:
 
 1. Visit `https://kavita.<HOST_NAME>` and create the **admin account** by normal registration, before you add anyone to `app-kavita`: the first visitor gets it.
-2. Run `make update`, or wait for the next start. The hooks fill in the OIDC client, turn on auto-provisioning, keep role sync off so new SSO accounts get Kavita's default roles, and add the **Comics**, **Manga**, **Books** and **Magazines** libraries and the Homepage widget key. Promote another admin in **Settings → Users**.
+2. Run `make update`, or wait for the next start. The hooks fill in the OIDC client and Kavita's own address, turn on auto-provisioning, keep role sync off so new SSO accounts get Kavita's default roles, and add the **Comics**, **Manga**, **Books** and **Magazines** libraries and the Homepage widget key. Promote another admin in **Settings → Users**.
 3. Optionally, once an SSO login works, turn on **Disable password authentication** in **Settings → OpenID Connect**. The hook leaves it to you, since set too early it locks you out.
 
 ### 5. Shelfmark — optional sources
