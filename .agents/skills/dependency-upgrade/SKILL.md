@@ -26,7 +26,9 @@ gh pr diff <N>
 ```
 
 Name the image(s), the current and target versions, and why the PR stayed
-manual — the reason sets where to look first. The PR carries no label for it:
+manual — the reason sets where to look first. The `cooldown` label means that
+nothing is wrong: an image's minor bump waits four days before it merges alone.
+No other reason has a label:
 `gh pr view <N> --json autoMergeRequest` is `null` when auto-merge was not
 enabled, and Dependabot's `update-type` is printed only in the log of the
 "Enable auto-merge" job (`gh run view <run-id> --log | grep update-type`),
