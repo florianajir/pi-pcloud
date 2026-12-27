@@ -259,8 +259,8 @@ const IMPORTED = "Abroad (-12 USD) 0, Bakery -3.2, Bakery -3.2, DIRECT DEBIT -7,
 const toBank = await connect();
 const forged = await open("bank-to-yuvomi?code=contract-code&state=forged");
 CASES.push(["an answer to another request opens no session", forged.status === 500 && sessions === 0]);
-const lure = "https://lure.example.com/";
-await open(`bank-to-yuvomi?error=access_denied&error_description=${lure}`);
+const lure = "Someone else wrote this";
+await open(`bank-to-yuvomi?error=access_denied&error_description=${encodeURIComponent(lure)}`);
 const cancelled = await connect(`?error=access_denied&error_description=Cancelled&state=${asked.state}`);
 const back = await fromBank();
 CASES.push(
