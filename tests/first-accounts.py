@@ -65,15 +65,17 @@ OPEN_WEBUI = f"https://ai.{HOST_NAME}"
 YUVOMI = f"https://family.{HOST_NAME}/api/v1"
 CI_AUTHORITY = pilib.resolve_data_location_path() / "traefik/ci-tls/ca-cert.pem"
 TIMEOUT_S = 60
+# Of the codes given to Authelia so far.
+TOTP_PERIODS = set()
 
 
 def query_of(url):
     return dict(parse_qsl(urlsplit(url).query))
 
 
-def totp(key):
+def totp(key, period):
     """What an authenticator app shows for <key>, with the settings Authelia defaults to."""
-    digest = hmac.digest(base64.b32decode(key + "=" * (-len(key) % 8)), (int(time.time()) // 30).to_bytes(8), "sha1")
+    digest = hmac.digest(base64.b32decode(key + "=" * (-len(key) % 8)), period.to_bytes(8), "sha1")
     offset = digest[-1] & 15
     return f"{(int.from_bytes(digest[offset : offset + 4]) & 0x7FFFFFFF) % 10**6:06}"
 
@@ -138,7 +140,12 @@ class Browser:
         command = ("authelia", "storage", "user", "totp", "generate", self.username, "--force")
         made = docker("exec", "pi-authelia", *command, "--config", "/config/configuration.yml").stdout
         key = re.search(r"[?&]secret=([A-Z2-7]+)", made)[1]
-        return self.json(f"{AUTHELIA}/api/secondfactor/totp", {"token": totp(key), **flow})
+        # Authelia takes one code per account and period, even from a new key, and
+        # accepts the next period's: a second sign-in need not wait for it.
+        now = int(time.time()) // 30
+        period = now + 1 if now in TOTP_PERIODS else now
+        TOTP_PERIODS.add(period)
+        return self.json(f"{AUTHELIA}/api/secondfactor/totp", {"token": totp(key, period), **flow})
 
     def sign_in(self, login_url):
         refusal = self.try_to_sign_in(login_url)
