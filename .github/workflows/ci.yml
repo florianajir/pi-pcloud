@@ -281,7 +281,8 @@ jobs:
   smoke-test:
     name: Smoke Test (${{ matrix.group }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The image pull's own 15 minutes, plus about 19 for everything after it.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -427,9 +428,12 @@ jobs:
       # The script `make update` pulls with, retry policy included. Capped well
       # above a normal pull (about four minutes) plus its eight minutes of
       # backoff, so a registry that never answers fails here, not at the job's
-      # timeout.
+      # timeout. PULL_PASS_TIMEOUT is longer than a slow pull, and leaves time to
+      # fetch the rest after a stalled one.
       - name: Pull images
         timeout-minutes: 15
+        env:
+          PULL_PASS_TIMEOUT: 360
         run: |
           set -euo pipefail
           # Deliberately no COMPOSE_PROGRESS override: plain progress prints one
@@ -680,6 +684,21 @@ jobs:
       - name: Check Prometheus scrapes every running target
         timeout-minutes: 6
         run: python3 tests/prometheus-targets.py
+
+      # An image bump can turn an engine off, as it did Brave, or refuse to load
+      # one: searches then rest on fewer engines, with no error anywhere.
+      - name: Check that the web search keeps the engines it relies on
+        if: matrix.group != 'others'
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          missing="$(docker compose exec -T searxng wget -q -O - http://localhost:8080/config \
+            | jq -r '["duckduckgo", "google cse", "wikipedia", "yahoo"]
+                     - [.engines[] | select(.enabled) | .name] | join(", ")')"
+          if [ -n "$missing" ]; then
+            echo "::error::SearXNG no longer asks: ${missing}. Measure the engines again, then update config/searxng/settings.yml and this list"
+            exit 1
+          fi
 
       - name: Check Beszel's hub sees its agent, has its alerts and notifies through ntfy
         if: matrix.group != 'assistant'

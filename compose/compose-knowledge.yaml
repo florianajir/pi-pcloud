@@ -146,7 +146,7 @@ services:
   searxng:
     <<: *service-defaults
     # Upstream tags one build a day as <date>-<sha>; there is no semver release.
-    image: searxng/searxng:2026.12.18-f1f69fe65
+    image: searxng/searxng:2026.12.23-d8ac114e2
     container_name: pi-searxng
     # Started with open-webui and openclaw, whose web search calls it.
     profiles: ["searxng", "open-webui", "openclaw", "all"]
@@ -288,7 +288,7 @@ services:
   # feed: a price, a stock status, a school menu.
   changedetection:
     <<: *service-defaults
-    image: dgtlmoon/changedetection.io:0.71.4@sha256:444db9ddda32fbec09b1026d3f9664367209fa1376b7e4f6cb11660fff45eb05
+    image: dgtlmoon/changedetection.io:0.71.5@sha256:ec6510a6f983c9e472f88ab063c2b74b50d498b39ca57d0a1dd9c6051222b9be
     container_name: pi-changedetection
     profiles: ["changedetection", "all"]
     networks:
