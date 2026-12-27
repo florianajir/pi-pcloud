@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
-from testlib import AUTHELIA_TEMPLATE, OPEN_TO_ANY_ACCOUNT, authelia_access, authelia_clients, labels_of
+from testlib import AUTHELIA_TEMPLATE, OPEN_PATHS, OPEN_TO_ANY_ACCOUNT, authelia_access, authelia_clients, labels_of
 
 # The pre-start step itself, so BIND judges a render by the rules that apply it.
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
@@ -1263,16 +1263,22 @@ def ungrouped_access(access, routed_hosts, without_vpn):
     defaults = {"access_control": access["default"], **{name: policy["default"] for name, policy in policies.items()}}
     messages = [f"{name} does not deny by default" for name, default in defaults.items() if default != "deny"]
     named = [(name, groups) for name, policy in policies.items() for groups in policy["rules"]]
-    unused = set(OPEN_TO_ANY_ACCOUNT)
+    unused, unused_paths = set(OPEN_TO_ANY_ACCOUNT), set(OPEN_PATHS)
     for rule in access["rules"]:
         if rule["policy"] == "one_factor" and not rule["groups"] and rule["hosts"] <= set(OPEN_TO_ANY_ACCOUNT):
             unused -= rule["hosts"]
         elif rule["policy"] != "bypass":
             named.append((f"the rule for {', '.join(sorted(rule['hosts']))}", rule["groups"]))
-        elif rule["hosts"] != {"auth"} and not (rule["networks"] == {"inside"} and rule["hosts"] <= without_vpn):
-            messages.append(f"{', '.join(sorted(rule['hosts']))} bypasses Authelia, which only the portal may, and "
-                            "from inside a host its app- group opens without the VPN")  # fmt: skip
+        elif rule["hosts"] != {"auth"}:
+            listed = rule["paths"] and rule["hosts"] <= set(OPEN_PATHS)
+            if listed:
+                unused_paths -= rule["hosts"]
+            if not ((listed or rule["networks"] == {"inside"}) and rule["hosts"] <= without_vpn):
+                messages.append(f"{', '.join(sorted(rule['hosts']))} bypasses Authelia, which only the portal may, and "
+                                "a host its app- group opens without the VPN: from inside, or for the paths "
+                                "OPEN_PATHS explains")  # fmt: skip
     messages += [f"OPEN_TO_ANY_ACCOUNT lists {host}, which no rule opens to every account" for host in sorted(unused)]
+    messages += [f"OPEN_PATHS lists {host}, none of whose paths bypasses Authelia" for host in sorted(unused_paths)]
     messages += [f"{name} names no group, so it opens to every account" for name, groups in named if not groups]
     for client, spec in access["clients"].items():
         if spec["policy"] not in access["policies"]:

@@ -157,6 +157,16 @@
         </details>
         {{- end}}
         {{- end}}
+        {{- with .device}}
+        <details>
+          <summary>{{html (get .name $lang)}}</summary>
+          <ol>
+            {{- range get .steps $lang}}
+            <li>{{html .}}</li>
+            {{- end}}
+          </ol>
+        </details>
+        {{- end}}
       </li>
     {{- end}}
     </ul>

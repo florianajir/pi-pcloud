@@ -269,6 +269,23 @@ def check_inside(visitor, access):
         check(found != OPEN, f"and not from outside: it {found}")
 
 
+def check_kobo(visitor):
+    """A Kobo, which has no session: let through from outside to the paths of
+    Kavita that carry a key, and to nothing else."""
+    key, guid = "AbCd1234", "0f8fad5b-d9cb-469f-a165-70867728950e"
+    for path in (f"/kobo/{key}/v1/initialization", f"/Kobo/{key}/v1/library/sync?Filter=ALL", f"/kobo/{guid}/v1/x"):
+        for method in ("GET", "PUT", "POST", "DELETE"):
+            found = visitor.open_host("kavita", path, **{"X-Forwarded-Method": method})
+            check(found == OPEN, f"a Kobo's {method} of {path} reaches Kavita from outside: it {found}")
+    others = ("/", "/kobo", "/kobo/", f"/kobo/{key}", "/kobo/short/v1/x", f"/kobo/{key}%2F../api", f"/x/kobo/{key}/",
+              f"/api/opds/{key}", f"/api/reader/pdf?apiKey={key}", f"/api/book?next=/kobo/{key}/")  # fmt: skip
+    for path in others:
+        found = visitor.open_host("kavita", path)
+        check(found == SIGN_IN, f"but not {path}: it {found}")
+    found = visitor.open_host("audiobooks", f"/kobo/{key}/v1/initialization")
+    check(found == SIGN_IN, f"nor the same path of another host: it {found}")
+
+
 def quota_claims(session, client, access, pilib):
     """What <client> reads at a sign-in, asking as it does: Immich for the scopes
     of its configuration, then UserInfo; Nextcloud's user_oidc for those of its
@@ -436,6 +453,7 @@ def main():
                 check_access(session, group, access)
                 check_quotas(session, group, access, pilib)
             check_inside(Visitor(container_address(portal)), access)
+            check_kobo(Visitor(container_address(portal)))
             # Last: it gets an account banned.
             check_alerts(portal, password, project / "ntfy.env", pilib)
     finally:

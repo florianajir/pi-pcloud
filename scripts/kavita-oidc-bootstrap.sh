@@ -9,7 +9,8 @@
 #   - the database holds the *behaviour* - account provisioning, role sync, default
 #     roles - and nothing copies it from disk. Reachable only through /api/Settings,
 #     so without this hook a rebuilt host comes back with Kavita's defaults. Its
-#     usage statistics, on by default, are turned off on the same call.
+#     usage statistics, on by default, are turned off on the same call, and its own
+#     address is set: Kobo Sync shows nobody their address without it.
 #
 # A post-start hook (scripts/stack-up.sh). Safe to run multiple times: appsettings.json
 # is written (and Kavita restarted) only when it actually changed, and the API is called
@@ -58,8 +59,9 @@ CUSTOM_SCOPES='[]'
 
 # Reconciles the OIDC settings that live in Kavita's database. Skipped on a fresh
 # install, which has no admin, so no API key, so no way to reach the API at all.
+# Usage: sync_oidc_policy <Kavita's own address>
 sync_oidc_policy() {
-    local token="" settings="" desired="" code=""
+    local address="$1" token="" settings="" desired="" code=""
 
     token="$(kavita_token "$KAVITA_CONTAINER")" ||
         die "Kavita's admin API key could not be read, or gets no token; its provisioning and role settings are not applied"
@@ -76,19 +78,19 @@ sync_oidc_policy() {
     # back in when it receives that same run - so the whole payload can be round-tripped
     # without this script ever handling the secret. Anything not in $DESIRED_OIDC_POLICY
     # keeps its current value, including the fields the admin UI owns.
-    desired="$(printf '%s' "$settings" | jq -c --argjson p "$DESIRED_OIDC_POLICY" \
-        '.oidcConfig += $p | .allowStatCollection = false')"
+    desired="$(printf '%s' "$settings" | jq -c --argjson p "$DESIRED_OIDC_POLICY" --arg address "$address" \
+        '.oidcConfig += $p | .allowStatCollection = false | .hostName = $address')"
 
     if [ "$(printf '%s' "$settings" | jq -S -c .)" = "$(printf '%s' "$desired" | jq -S -c .)" ]; then
-        log_debug "Kavita OIDC policy and usage statistics already as wanted"
+        log_debug "Kavita OIDC policy, address and usage statistics already as wanted"
         return 0
     fi
 
     code="$(printf '%s' "$desired" | docker_curl_send_json POST -H "Authorization: Bearer $token" \
         "$KAVITA_URL_DOCKER/api/Settings")"
     case "$code" in
-        20*) log "Applied Kavita settings (role sync off, no Admin in default roles, usage statistics off)" ;;
-        *)   die "Updating Kavita's provisioning, role and usage statistics settings returned HTTP $code" ;;
+        20*) log "Applied Kavita settings (role sync off, no Admin in default roles, its address, usage statistics off)" ;;
+        *)   die "Updating Kavita's provisioning, role, address and usage statistics settings returned HTTP $code" ;;
     esac
 }
 
@@ -154,7 +156,7 @@ main() {
     # re-seeded from disk on the restart above, so the API round-trip below has to
     # happen after it or it would POST the pre-restart values straight back.
     sync_appsettings "$authority" "$secret"
-    sync_oidc_policy
+    sync_oidc_policy "https://kavita.${host_name}"
 
     log_debug "Kavita OIDC bootstrap complete"
 }

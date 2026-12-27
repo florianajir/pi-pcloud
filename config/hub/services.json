@@ -91,6 +91,33 @@
     "about": {
       "en": "Read in the browser, on a phone too.",
       "fr": "Lire dans le navigateur, sur un téléphone aussi."
+    },
+    "device": {
+      "name": {"en": "On a Kobo e-reader", "fr": "Sur une liseuse Kobo"},
+      "steps": {
+        "en": [
+          "Open Books and comics on a computer, then its settings and, under “Account”, “Kobo Sync”.",
+          "Under “Sync Sources”, turn on “Libraries” or “Collections” and choose what you want on the Kobo: the whole library would take very long.",
+          "Copy the address under “Kobo Sync url”. It opens your books without a password: give it to nobody.",
+          "Plug the Kobo into the computer and tap “Connect” on its screen.",
+          "Show the hidden files: in Windows Explorer, “View”, “Show”, then “Hidden items”; on a Mac, Command, Shift and the full stop key together.",
+          "On the Kobo, open the folder “.kobo”, then “Kobo”, and the file “Kobo eReader.conf” with Notepad or TextEdit.",
+          "Find the line that starts with “api_endpoint=”, and replace what follows the equals sign with the address you copied. If there is none, add it just below “[OneStoreServices]”. Save.",
+          "Eject the Kobo, unplug it and start a sync on it. Any Wi-Fi will do, without the VPN.",
+          "To go back to the Kobo store alone, write “https://storeapi.kobo.com” there instead."
+        ],
+        "fr": [
+          "Sur un ordinateur, ouvrez Livres et BD, puis ses paramètres et, sous «\u00a0Compte\u00a0», «\u00a0Kobo Sync\u00a0».",
+          "Sous «\u00a0Sync Sources\u00a0», activez «\u00a0Libraries\u00a0» ou «\u00a0Collections\u00a0» et choisissez ce que vous voulez sur la liseuse\u00a0: toute la bibliothèque prendrait très longtemps.",
+          "Copiez l'adresse sous «\u00a0Kobo Sync url\u00a0». Elle ouvre vos livres sans mot de passe\u00a0: ne la donnez à personne.",
+          "Branchez la liseuse à l'ordinateur et touchez «\u00a0Connecter\u00a0» sur son écran.",
+          "Affichez les fichiers cachés\u00a0: dans l'Explorateur Windows, «\u00a0Afficher\u00a0», «\u00a0Afficher\u00a0», puis «\u00a0Éléments masqués\u00a0»\u00a0; sur un Mac, les touches Commande, Majuscule et point ensemble.",
+          "Sur la liseuse, ouvrez le dossier «\u00a0.kobo\u00a0», puis «\u00a0Kobo\u00a0», et le fichier «\u00a0Kobo eReader.conf\u00a0» avec le Bloc-notes ou TextEdit.",
+          "Cherchez la ligne qui commence par «\u00a0api_endpoint=\u00a0» et remplacez ce qui suit le signe égal par l'adresse copiée. Si elle n'existe pas, ajoutez-la juste sous «\u00a0[OneStoreServices]\u00a0». Enregistrez.",
+          "Éjectez la liseuse, débranchez-la et lancez une synchronisation. N'importe quel Wi-Fi convient, sans le VPN.",
+          "Pour revenir à la seule boutique Kobo, remettez-y «\u00a0https://storeapi.kobo.com\u00a0»."
+        ]
+      }
     }
   },
   {

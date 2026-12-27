@@ -33,7 +33,7 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 - **One login for everything.** Authelia SSO + LLDAP directory, with 2FA on the admin surfaces. Services speak OIDC where they can, forward-auth where they can't.
 - **Real HTTPS, everywhere.** Traefik terminates TLS with wildcard Let's Encrypt certificates issued over the Cloudflare DNS challenge, so nothing but `443` (TCP, plus UDP for HTTP/3) ever has to reach the internet.
 - **Private DNS.** Pi-hole filters ads and trackers for your whole LAN; Unbound resolves recursively from the root servers, so most queries reach no DNS provider.
-- **Reachable from anywhere, exposed to no one.** Headscale runs your own Tailscale control plane; everything but the login portal and the page that shows people how to join is restricted to your LAN and your tailnet. Two exceptions wait for you to name someone: [books and audiobooks](docs/SECURITY.md#kavita-and-audiobookshelf-open-without-the-vpn), behind the portal.
+- **Reachable from anywhere, exposed to no one.** Headscale runs your own Tailscale control plane; everything but the login portal and the page that shows people how to join is restricted to your LAN and your tailnet. Two exceptions wait for you to name someone: [books and audiobooks](docs/SECURITY.md#kavita-and-audiobookshelf-open-without-the-vpn), behind the portal, but for [a Kobo e-reader](docs/SECURITY.md#kobo-sync-skips-the-portal), which has a key.
 - **A page to start from.** `hub.<HOST_NAME>` shows each person the services they can open, the app to install for each one, and how to put their phone on the VPN, in English or French.
 - **Backups you can restore.** Backrest (restic) snapshots app data and databases nightly, encrypted and deduplicated, to any S3-compatible bucket.
 - **Alerts on your phone.** Beszel watches the hardware, Uptime Kuma watches the services *through* Traefik, Prometheus records what they were doing at the time, and everything pushes to ntfy — split into muteable topics.
@@ -136,6 +136,7 @@ Your files, photos, passwords and chat stay on the Pi. These are the exceptions:
 | A request for the current list of VPN servers | Your VPN provider, through the tunnel | If Gluetun runs, after each day of uptime |
 | Stream lookups from Stremio | Your debrid service and the add-ons AIOStreams queries | If `aiostreams` runs |
 | Book titles and authors searched in Shelfmark | Open Library, plus Google Books and Hardcover when their keys are set; through the VPN when Gluetun runs | If `shelfmark` runs |
+| The start of each sync of a Kobo with Kavita, and what the e-reader asks its store, with its sign-in there; only the start once its owner turns off “Forward to Kobo” | Kobo's store, from the Pi | If `kavita` runs and someone syncs a Kobo |
 | Artist and album searches, and the MusicBrainz IDs of followed artists | Lidarr's metadata server and the cover-art hosts it links, from the Pi | If `lidarr` runs |
 | The artists and albums browsed, for biographies and similar artists; what a person plays, if they link a scrobbling account | Deezer, ListenBrainz; Last.fm for whoever links it | If `navidrome` runs |
 | The playlists of each connected streaming account, and the title and artist of the songs being matched | The connected services (YouTube Data API for YouTube Music), Deezer's catalogue, MusicBrainz | If `trackhop` runs |

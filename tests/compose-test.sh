@@ -512,11 +512,20 @@ ok "one that bypasses it from anywhere is reported" \
 ok "so is one whose router still wants the LAN, or no longer asks Authelia" \
     "$(without_vpn "" "lan@docker,authelia@docker"; without_vpn "" "frame-deny@docker")" \
     "ACCESS audiobooks, kavita bypasses Authelia
+ACCESS kavita bypasses Authelia
 ACCESS app-audiobooks cannot join the VPN
 ACCESS app-kavita cannot join the VPN
 ACCESS audiobooks, kavita bypasses Authelia
+ACCESS kavita bypasses Authelia
 ACCESS app-audiobooks cannot join the VPN
 ACCESS app-kavita cannot join the VPN"
+ok "one whose paths bypass it from anywhere is reported once they are not named, or not expected there" \
+    "$(without_vpn "/^      resources:/{N;/obo/d}" "authelia@docker"
+    without_vpn "/^    - domain: 'kavita/{N;/resources/s/kavita/audiobooks/}" "authelia@docker")" \
+    "ACCESS kavita bypasses Authelia
+ACCESS OPEN_PATHS lists kavita, none of whose paths bypasses Authelia
+ACCESS audiobooks bypasses Authelia
+ACCESS OPEN_PATHS lists kavita, none of whose paths bypasses Authelia"
 
 hub_tree="$(authelia_tree "")"
 mkdir -p "$hub_tree/config/hub"

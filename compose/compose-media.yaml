@@ -676,7 +676,7 @@ services:
       - "traefik.docker.network=frontend"
       # No lan@docker: Authelia lets the same addresses through, since OPDS
       # clients cannot pass the portal, and asks the app-kavita group to sign in
-      # from anywhere else.
+      # from anywhere else, but for the Kobo Sync paths, which carry a key.
       - "traefik.http.routers.kavita.rule=Host(`kavita.${HOST_NAME:-pi.lan}`)"
       - "traefik.http.routers.kavita.entrypoints=websecure"
       - "traefik.http.routers.kavita.middlewares=frame-deny@docker,rate-limit-burst@docker,authelia@docker"

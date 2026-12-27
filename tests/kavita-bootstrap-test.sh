@@ -171,6 +171,7 @@ fresh
 bootstrap oidc
 ok "a new Kavita takes the settings" "$rc $calls" "0 POST Settings"
 ok "  usage statistics off" "$(jq .allowStatCollection "$WORK/kavita/settings")" false
+ok "  its own address, which Kobo Sync shows people" "$(jq -r .hostName "$WORK/kavita/settings")" https://kavita.test.local
 ok "  the client secret Authelia has" "$(jq -r .OpenIdConnectSettings.Secret "$WORK/kavita/appsettings.json")" "$AWKWARD"
 ok "  and its own keys kept on disk" "$(jq -r .TokenKey "$WORK/kavita/appsettings.json")" kept
 bootstrap oidc

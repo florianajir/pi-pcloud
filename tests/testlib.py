@@ -126,6 +126,11 @@ OPEN_TO_ANY_ACCOUNT = {
     "hub": "it shows each account its own services, and one without any whom to ask",
 }
 
+# Hosts with paths that bypass Authelia from anywhere, and why.
+OPEN_PATHS = {
+    "kavita": "Kobo Sync: an e-reader cannot pass the portal, and Kavita checks the key in the path",
+}
+
 
 def authelia_access(repo):
     """Who Authelia's template lets in where, or None without a template: its

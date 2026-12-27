@@ -113,6 +113,14 @@ access_control:
         - 'inside'
       policy: bypass
 
+    # Kobo Sync: an e-reader cannot pass the portal, and Kavita checks the key in
+    # the path, whoever's it is. Kavita writes both spellings; without a key, it
+    # answers with its own pages.
+    - domain: 'kavita.__HOST_NAME__'
+      resources:
+        - '^/[Kk]obo/[0-9A-Za-z-]{8,36}/'
+      policy: bypass
+
     - domain: 'kavita.__HOST_NAME__'
       subject:
         - 'group:app-kavita'
