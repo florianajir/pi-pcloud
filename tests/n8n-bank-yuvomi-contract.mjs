@@ -195,7 +195,9 @@ const inShort = (entries) => entries.map(({ title, amount }) => `${title} ${amou
 
 const current = await yuvomi("/accounts", { name: `Contract current ${RUN}` });
 const savings = await yuvomi("/accounts", { name: `Contract savings ${RUN}` });
-const categories = await yuvomi("/categories");
+// Not the household's language, which is what Yuvomi answers in by itself.
+const LANGUAGE = "de";
+const categories = await yuvomi(`/categories?lang=${LANGUAGE}`);
 const [ruled, spent] = categories.filter(({ type }) => type === "expense").slice(-2);
 // Not the first one, which Yuvomi puts by itself.
 const part = ruled.subcategories.at(-1);
@@ -211,6 +213,7 @@ workflow.nodes.find(({ name }) => name === "Settings").parameters.jsonOutput = J
   since: day(20),
   currency: "EUR",
   accounts: [{ lastFour: "5678", yuvomiAccount: savings.name }, { lastFour: "1234", yuvomiAccount: current.name }],
+  language: LANGUAGE,
   categories: [{ words: ["florist", "GROCER"], category: `${ruled.label} > ${part.label}` }],
   otherwise: { spent: spent.label, received: received.label },
 });
