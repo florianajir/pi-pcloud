@@ -14,10 +14,9 @@
 # an update that does not move its image. One that is not local is retried, on
 # a backoff spanning about eight minutes: registries do go away that long.
 #
-# A download that stalls is no error, so nothing above would retry it. CI sets
-# PULL_PASS_TIMEOUT, in seconds, to stop such a pass and move on to the next one,
-# which keeps the images already complete. `make update` leaves it unset: on a
-# slow connection a first install is long without being stuck.
+# A stalled download is no error, so nothing above would retry it: CI stops a
+# pass after PULL_PASS_TIMEOUT seconds, and the next one keeps the complete
+# images. `make update` sets no limit, since a slow connection is not stuck.
 #
 # --ignore-buildable: update.sh rebuilds the images built here with
 # `build --pull`.

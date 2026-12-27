@@ -20,9 +20,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 CALLS="$WORK/calls"
 PULLS="$WORK/pulls"
-HANGS="$WORK/hangs"
 REAL_TIMEOUT="$(command -v timeout)"
-export CALLS PULLS HANGS REAL_TIMEOUT
+export CALLS PULLS REAL_TIMEOUT
 
 # --- stubs on PATH ------------------------------------------------------------
 
@@ -33,9 +32,8 @@ cat >"$WORK/bin/docker" <<'STUB'
 echo "docker $*" >>"$CALLS"
 case "$*" in
     "compose pull "*)
-        n=$(($(cat "$HANGS" 2>/dev/null || echo 0) + 1))
-        echo "$n" >"$HANGS"
-        [ "$n" -gt "${HANG_PASSES:-0}" ] || exec tail -f /dev/null ;;
+        [ "$(grep -c '^docker compose pull' "$CALLS")" -gt "${HANG_PASSES:-0}" ] ||
+            exec tail -f /dev/null ;;
 esac
 case "$*" in
     # The strict pass of pull-images.sh; the lenient one around it always succeeds.
@@ -142,7 +140,7 @@ run_update() {
     local mode="$1"
     shift
     : >"$CALLS"
-    rm -f "$PULLS" "$HANGS"
+    rm -f "$PULLS"
     rc=0
     if [ -n "$mode" ]; then
         out="$(cd "$APP" && env "$@" sh scripts/update.sh "$mode" 2>&1)" || rc=$?
@@ -263,6 +261,7 @@ contains "  refreshing every image first" "$calls" \
     "compose pull --ignore-buildable --policy always --ignore-pull-failures"
 contains "  then fetching only what is missing, without one failure cancelling the rest" "$calls" \
     "compose pull --ignore-buildable --policy missing --ignore-pull-failures"
+lacks "  with no time limit, since none was asked for" "$calls" "timeout"
 
 fresh_clone
 run_update "" UNIT_ACTIVE=1 FAIL_PULLS=6
@@ -279,10 +278,6 @@ ok "  on the same backoff as one that fails" "$(grep '^sleep' "$CALLS")" "sleep 
 contains "  naming only the images still to download" "$out" "pull stopped after 2s; images still missing:
     registry/stalled:2
   ⚠ pull attempt 1/6"
-
-fresh_clone
-run_update "" UNIT_ACTIVE=1
-lacks "a pull has no time limit unless one is asked for" "$calls" "timeout"
 
 # --- a fetch that failed -----------------------------------------------------------
 
