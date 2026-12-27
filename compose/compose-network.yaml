@@ -79,7 +79,7 @@ services:
 
   pihole:
     <<: *service-defaults
-    image: pihole/pihole:2026.11.0
+    image: pihole/pihole:2026.12.0
     container_name: pi-pihole
     # FTL gets SYS_NICE, which its priority needs, from the capabilities
     # start.sh puts on its binary.
