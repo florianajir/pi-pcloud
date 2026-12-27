@@ -80,6 +80,15 @@ services:
   immich-server: *trust-ci-ca
   yuvomi: *trust-ci-ca
   paperless: *trust-ci-ca
+  freshrss:
+    # mod_auth_openidc reads none of these variables, only libcurl's own bundle.
+    volumes:
+      - type: bind
+        source: ${DATA_LOCATION:-./data}/traefik/ci-tls/ca-cert.pem
+        target: /etc/ssl/certs/ca-certificates.crt
+        read_only: true
+        bind:
+          create_host_path: false
 
   # --- beszel-agent: reach the hub through CI's Traefik ---
   beszel-agent:
