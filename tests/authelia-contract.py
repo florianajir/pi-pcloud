@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Who opens what: one account per LLDAP group, against every OIDC client and
 every gated host of Authelia's template, and the quota Immich and Nextcloud read.
+Then what authelia-ntfy-watch.sh makes of the log lines Authelia writes.
 
 Boots the pinned LLDAP and Authelia on a network with no way out, with the
 configuration authelia-pre-start.sh renders and the groups lldap-bootstrap.py
@@ -11,6 +12,7 @@ Touches nothing of the running stack. Run with `make authelia-check`.
 """
 
 import base64
+import contextlib
 import hashlib
 import http.client
 import json
@@ -18,6 +20,8 @@ import os
 import re
 import secrets
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -27,6 +31,7 @@ from testlib import (
     AUTHELIA_TEMPLATE,
     OPEN_TO_ANY_ACCOUNT,
     ROOT,
+    JsonStub,
     authelia_access,
     check,
     container_address,
@@ -42,12 +47,14 @@ from testlib import (
     print_logs,
     rendered_compose,
     run_sh,
+    serve,
     wait_until,
 )
 
 HOST_NAME = "contract.test"
 PORTAL = f"https://auth.{HOST_NAME}"
 READY_S = 60
+ALERT_S = 15
 
 OPEN, REFUSED, SECOND_FACTOR = "opens", "is refused", "asks for a second factor"
 
@@ -91,16 +98,18 @@ def wait_healthy(service, name):
     return ready
 
 
-class Session:
-    """Someone signed in to the portal with their password."""
+class Visitor:
+    """Someone in front of the portal."""
 
-    def __init__(self, address, username, password):
+    def __init__(self, address):
         self.address, self.cookie = address, ""
+
+    def sign_in(self, username, password, **headers):
         body = {"username": username, "password": password, "keepMeLoggedIn": False}
-        status, headers, _ = self.ask("/api/firstfactor", json.dumps(body))
-        if status != 200:
-            sys.exit(f"authelia-contract: {username} could not sign in to the portal: {status}")
-        self.cookie = headers["Set-Cookie"].partition(";")[0]
+        status, answered, _ = self.ask("/api/firstfactor", json.dumps(body), **headers)
+        if status == 200:
+            self.cookie = answered["Set-Cookie"].partition(";")[0]
+        return status
 
     def ask(self, path, body=None, **headers):
         """(status, headers, body) of one call, redirects not followed. Traefik's headers, as it is not there."""
@@ -119,6 +128,16 @@ class Session:
             return response.status, response.headers, response.read()
         finally:
             connection.close()
+
+
+class Session(Visitor):
+    """Someone signed in to the portal with their password."""
+
+    def __init__(self, address, username, password):
+        super().__init__(address)
+        status = self.sign_in(username, password)
+        if status != 200:
+            sys.exit(f"authelia-contract: {username} could not sign in to the portal: {status}")
 
     def authorize(self, client_id, redirect_uri, verifier, **asked):
         """(status, the address it sends the browser to)."""
@@ -227,6 +246,66 @@ def check_quotas(session, group, access, pilib):
             check(found == wanted, f"{client} reads a quota of {found!r} for {group}, expected: {wanted!r}")
 
 
+@contextlib.contextmanager
+def login_alerts(portal, credentials):
+    """What authelia-ntfy-watch.sh publishes from <portal>'s log: a list of (title, message)."""
+    published = []
+
+    class Ntfy(JsonStub):
+        def do_POST(self):
+            published.append((self.headers["Title"], self.body()))
+            self.answer(200, {})
+
+    credentials.write_text("NTFY_AUTHELIA_PASSWORD=contract\n")
+    settings = {"AUTHELIA_CONTAINER": portal, "NTFY_ENV_FILE": str(credentials), "NTFY_URL": serve(Ntfy)}
+    # In a group of its own: `docker logs -f` would outlive the shell that runs it.
+    watcher = subprocess.Popen(
+        ["sh", str(ROOT / "scripts/authelia-ntfy-watch.sh")],
+        env={**os.environ, **settings}, stderr=subprocess.DEVNULL, start_new_session=True,
+    )  # fmt: skip
+    try:
+        yield published
+    finally:
+        os.killpg(watcher.pid, signal.SIGTERM)
+        watcher.wait()
+
+
+def check_alerts(portal, password, credentials, pilib):
+    """One alert for each kind of line the script reads, as this image words it."""
+    visitor = Visitor(container_address(portal))
+    dead_grant = {
+        "grant_type": "refresh_token",
+        "refresh_token": "dead",
+        "client_id": "nextcloud",
+        "client_secret": pilib.get_oidc_secret("nextcloud"),
+    }
+    form = {"Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-For": "203.0.113.3"}
+    unknown = {"X-Forwarded-For": "203.0.113.1"}
+    with login_alerts(portal, credentials) as published:
+        # The script reads new lines only, and makes one alert of all these.
+        if wait_until(lambda: visitor.sign_in("nobody", password, **unknown) and published, ALERT_S):
+            # The template bans at the third failure.
+            for _ in range(4):
+                visitor.sign_in("household", "wrong", **{"X-Forwarded-For": "203.0.113.2"})
+            visitor.ask("/api/oidc/token", urlencode(dead_grant), **form)
+            wait_until(lambda: "OIDC" in published[-1][0], ALERT_S)
+
+    sign_in, at = "Endpoint: /api/firstfactor", r"Time: \S+"
+    wanted = {
+        "unknown user login attempt": ["User: nobody", r"IP: 203\.0\.113\.1", sign_in, at],
+        "failed login": ["User: household", r"IP: 203\.0\.113\.2", "Method: 1FA", sign_in, at],
+        "user banned": ["User: household", r"IP: 203\.0\.113\.2", "Method: 1FA", sign_in, at, r"Banned until: \d.+"],
+        # Without the sentence that opens every invalid_grant.
+        "OIDC grant rejected": [
+            r"IP: 203\.0\.113\.3", "Endpoint: /api/oidc/token", at, "Reason: (?!<unparsed>|The provided auth).+",
+        ],
+    }  # fmt: skip
+    for event, lines in wanted.items():
+        found = [message for title, message in published if title == f"Authelia: {event}"]
+        complete = len(found) == 1 and re.fullmatch("\n".join(lines), found[0])
+        check(complete, f"authelia-ntfy-watch.sh makes one alert of '{event}', with every field: {found}")
+
+
 def load_bootstrap(project, network, lldap):
     """lldap-bootstrap.py, aimed at the contract's LLDAP by name and by address:
     looking for it by name would find the stack's on this host."""
@@ -307,6 +386,8 @@ def main():
                 session = Session(container_address(portal), name, password)
                 check_access(session, group, access)
                 check_quotas(session, group, access, pilib)
+            # Last: it gets an account banned.
+            check_alerts(portal, password, project / "ntfy.env", pilib)
     finally:
         docker("rm", "--force", "--volumes", directory, portal, check=False)
         docker("network", "rm", network, check=False)
