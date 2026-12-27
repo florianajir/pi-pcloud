@@ -327,8 +327,7 @@ rotate_nextcloud_admin_password() {
 #
 # The new password reaches both through `docker exec -e` by name. Spelled out on
 # the exec's own argv it would sit in the *host* process table; this way only the
-# container's php argv carries it, and FreshRSS's CLI has no env-var or stdin
-# variant to do better.
+# container's php argv carries it.
 
 rotate_freshrss() {
     FRESHRSS_ROLE_OK=0

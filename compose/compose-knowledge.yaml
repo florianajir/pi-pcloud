@@ -56,7 +56,7 @@ services:
     <<: *service-defaults
     # The Debian image: mod_auth_openidc is only built into this variant, and
     # OIDC_ENABLED makes Apache refuse to start without it.
-    image: freshrss/freshrss:1.31.0@sha256:31b0acfcb8e11600aa6ce697ff8d9d7ea620c85d766e5e764f487b433d20d066
+    image: freshrss/freshrss:1.31.1@sha256:53369190b19f3df7a1eff4fbc950b32fb4adf38562869161ce4d6311c9d00c43
     container_name: pi-freshrss
     profiles: ["freshrss", "all"]
     networks:
@@ -66,24 +66,6 @@ services:
       - rss
     expose:
       - 80
-    # Neither OIDC secret has a *_FILE variant: Apache expands both from its own
-    # environment while parsing its config. `$$@` is compose's escape for `$@`,
-    # passing `command:` through to the image's entrypoint.
-    entrypoint:
-      - sh
-      - -c
-      - 'export OIDC_CLIENT_SECRET="$(cat /run/secrets/oidc_freshrss_secret)" OIDC_CLIENT_CRYPTO_KEY="$(cat /run/secrets/freshrss_oidc_crypto_key)" && exec ./Docker/entrypoint.sh "$$@"'
-      - sh
-    # An `entrypoint:` clears the image's CMD, and the image entrypoint ends in
-    # `exec "$@"`: without this the container exits 0 silently. This is the
-    # image's CMD with its conditionals resolved (CRON_MIN set, OIDC on);
-    # re-check it on an image bump.
-    command:
-      - /bin/bash
-      - -o
-      - pipefail
-      - -c
-      - 'cron && . /etc/apache2/envvars && exec apache2 -D FOREGROUND -D OIDC_ENABLED'
     environment:
       - TZ=${TIMEZONE:-Europe/Paris}
       # Feed refresh, off the hour: no crontab is installed without it. It also
@@ -98,6 +80,8 @@ services:
       - OIDC_ENABLED=1
       - OIDC_PROVIDER_METADATA_URL=https://auth.${HOST_NAME:-pi.lan}/.well-known/openid-configuration
       - OIDC_CLIENT_ID=freshrss
+      - OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc_freshrss_secret
+      - OIDC_CLIENT_CRYPTO_KEY_FILE=/run/secrets/freshrss_oidc_crypto_key
       # No `groups`: FreshRSS takes no roles. Every sign-in is auto-registered
       # as a user, so Authelia's policy is the real gate.
       - OIDC_SCOPES=openid profile email
@@ -238,8 +222,8 @@ services:
       - -c
       - 'export TRILIUM_MULTIFACTORAUTHENTICATION_OAUTHCLIENTSECRET="$(cat /run/secrets/oidc_trilium_secret)" && exec docker-entrypoint.sh "$$@"'
       - sh
-    # An `entrypoint:` clears the image's CMD, as for freshrss. Re-check it on
-    # an image bump.
+    # The image's CMD, which an `entrypoint:` clears. Re-check it on an image
+    # bump.
     command:
       - sh
       - ./start-docker.sh
