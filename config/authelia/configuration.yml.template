@@ -250,11 +250,12 @@ __OIDC_PRIVATE_KEY__
             subject: ['group:household', 'group:app-audiobooks']
       # Everyone offered a service that only the VPN reaches. Its policy
       # (config/headscale/policy.hujson.template) opens nothing else to them;
-      # scripts/headscale-policy-bootstrap.py reads their groups here.
+      # scripts/headscale-policy-bootstrap.py reads their groups here. Two factors:
+      # anyone on the internet can start a registration.
       vpn:
         default_policy: 'deny'
         rules:
-          - policy: 'one_factor'
+          - policy: 'two_factor'
             subject: ['group:household', 'group:app-chat', 'group:app-immich', 'group:app-nextcloud']
     claims_policies:
       # digarr names an account after these and never calls UserInfo, where

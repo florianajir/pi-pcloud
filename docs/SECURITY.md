@@ -79,7 +79,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 | `beszel` | openid profile email | client_secret_basic | S256 | **admin_only** | |
 | `dockhand` | openid profile email groups | client_secret_post | — | **admin_only** | |
 | `headplane` | openid profile email offline_access | client_secret_basic | — | **admin_only** | |
-| `headscale` | openid profile email | client_secret_basic | — | vpn | VPN device registration ([accepted risk](#accepted-risks)); the same groups then decide [what the device reaches](TAILSCALE.md#who-reaches-what) |
+| `headscale` | openid profile email | client_secret_basic | — | vpn | VPN device registration, with [two factors](#two-factor-authentication); the same groups then decide [what the device reaches](TAILSCALE.md#who-reaches-what) |
 | `open-webui` | openid profile email | client_secret_basic | — | household | |
 | `agentgateway` | openid profile email | client_secret_basic | S256 | **admin_only** | Gates the UI only ([AI](AI.md#three-surfaces-three-different-gates)) |
 | `vaultwarden` | openid profile email offline_access | client_secret_basic | — | household | The master password is still required |
@@ -302,7 +302,7 @@ People who must not know that the others exist need an instance of their own.
 
 ## Two-factor authentication
 
-Required for the `admin` group on every admin surface: through forward-auth on Traefik, Pi-hole, Backrest, LLDAP, Grafana, Maigret, the OpenClaw Control UI, Headplane and Vaultwarden's `/admin`, and through the `admin_only` OIDC policy on Beszel, Dockhand, Headplane, Agentgateway and Grafana. Beszel's PocketBase console is the exception ([Per-service protection](#per-service-protection)). Users enrol TOTP or WebAuthn at the portal, which first emails them a code ([without SMTP](INSTALLATION.md#1-create-your-users-in-lldap)). Passkey sign-in is enabled (`webauthn.enable_passkey_login`).
+Required for the `admin` group on every admin surface: through forward-auth on Traefik, Pi-hole, Backrest, LLDAP, Grafana, Maigret, the OpenClaw Control UI, Headplane and Vaultwarden's `/admin`, and through the `admin_only` OIDC policy on Beszel, Dockhand, Headplane, Agentgateway and Grafana. Beszel's PocketBase console is the exception ([Per-service protection](#per-service-protection)). Adding a device to the VPN takes two factors too, for everyone, since anyone on the internet can start a registration and a household device reaches the whole LAN. Users enrol TOTP or WebAuthn at the portal, which first emails them a code ([without SMTP](INSTALLATION.md#1-create-your-users-in-lldap)). Passkey sign-in is enabled (`webauthn.enable_passkey_login`).
 
 ## Vaultwarden
 
@@ -464,7 +464,7 @@ Deliberate trade-offs, written down so they are not rediscovered as findings.
 
 **Pi-hole's public upstreams see a share of normal traffic.** dnsmasq spreads queries across Unbound and the public resolvers, and `strict-order` would leave DNSSEC-bogus domains unanswered ([Networking](NETWORKING.md#the-dns-pipeline)). Both public resolvers validate DNSSEC, so the cost is privacy, not integrity.
 
-**The VPN and the download tooling are one-factor.** With a password alone, anyone in `household` can join a device to the tailnet, reach the whole LAN from it, and open qBittorrent, Prowlarr, Kapowarr, Lidarr and yubal, where Prowlarr exposes indexer credentials and its API key. To change it, set the `vpn` policy to `two_factor`, and move those domains to a `two_factor` rule.
+**The download tooling is one-factor.** From the LAN or the VPN, a `household` password alone opens qBittorrent, Prowlarr, Kapowarr, Lidarr and yubal, where Prowlarr exposes indexer credentials and its API key. To change it, move those domains to a `two_factor` rule.
 
 **`ALLOW_IP_RANGES` includes `172.30.0.0/16`.** Every container passes `lan`, so a compromised one reaches any `lan`-gated router through Traefik. Narrowing it means pinning addresses for Uptime Kuma's probes and the tailnet and host gateways; most services behind those routers have their own login, so the gain is judged smaller than the breakage risk. The Docker networks have no IPv6 counterpart in the list ([Configuration](CONFIGURATION.md#network)).
 

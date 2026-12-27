@@ -20,7 +20,7 @@ The Pi's node runs with `TS_EXTRA_ARGS` `--accept-dns=true --advertise-exit-node
    ```
 
    On a phone, open `https://hub.<HOST_NAME>`: it gives the steps for iPhone or Android, with the address to paste.
-3. Open the URL it prints: it leads to Authelia, then asks to confirm the device.
+3. Open the URL it prints: it leads to Authelia, which wants a [second factor](SECURITY.md#two-factor-authentication), then asks to confirm the device. A device already on the VPN is not asked again until it has to sign in.
 
 A device that joins but reaches nothing belongs to someone in no group, or put in one since the last start: [apply the groups](#who-reaches-what).
 

@@ -37,7 +37,7 @@
 {{- define "last steps" -}}
         <li>{{if .fr}}Collez cette adresse&nbsp;:{{else}}Paste this address:{{end}}
           {{template "address" .}}</li>
-        <li>{{if .fr}}Identifiez-vous avec le même compte que sur cette page, puis revenez ici.{{else}}Sign in with the account you used for this page, then come back here.{{end}}</li>
+        <li>{{if .fr}}Identifiez-vous avec le même compte que sur cette page. Une seconde vérification est demandée&nbsp;: la première fois, choisissez-la (clé d'accès ou application de codes) avec le code reçu par e-mail. Puis revenez ici.{{else}}Sign in with the account you used for this page. It asks for a second check: the first time, set one up (a passkey or an authenticator app) with the code you get by email. Then come back here.{{end}}</li>
 {{- end -}}
 <!doctype html>
 <html lang="{{$lang}}">
