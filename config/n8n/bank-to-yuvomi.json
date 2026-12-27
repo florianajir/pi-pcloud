@@ -1,0 +1,775 @@
+{
+  "name": "Bank transactions to Yuvomi",
+  "nodes": [
+    {
+      "id": "f00e66d1-8f8e-5e6c-8574-c44f81a6fd1b",
+      "name": "Connect",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "path": "bank-to-yuvomi",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "b6846649-7109-5365-893c-604b58826567"
+    },
+    {
+      "id": "8a4314b6-c356-5e58-a98a-5024ed71ab1b",
+      "name": "Every morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 7,
+              "triggerAtMinute": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b95d524a-ed2d-529f-aedd-169b8e50ea14",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"applicationId\": \"PASTE-THE-APPLICATION-ID\",\n  \"bank\": {\n    \"name\": \"PASTE-THE-BANK-NAME\",\n    \"country\": \"FR\"\n  },\n  \"consentDays\": 180,\n  \"since\": \"YYYY-MM-DD\",\n  \"accounts\": [\n    {\n      \"lastFour\": \"1234\",\n      \"yuvomiAccount\": \"Joint account\"\n    }\n  ],\n  \"categories\": [\n    {\n      \"words\": [\n        \"supermarket\",\n        \"bakery\"\n      ],\n      \"category\": \"Food\"\n    }\n  ],\n  \"otherwise\": {\n    \"spent\": \"Financial Services and Other\",\n    \"received\": \"Other Income\"\n  }\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "823e878c-8629-593e-82de-75c1494df9da",
+      "name": "Random state",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "action": "generate",
+        "dataPropertyName": "state",
+        "encodingType": "uuid"
+      }
+    },
+    {
+      "id": "facfffc8-98be-583b-ac86-72fa2ad9798c",
+      "name": "Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// A run from the editor saves nothing it learnt, so the next one would add the\n// same transactions again.\nif ($execution.mode !== 'production') {\n  throw new Error('Publish this workflow, then open the production URL of its Connect node: a run from the editor remembers nothing');\n}\n\nconst settings = $('Settings').first().json;\nconst missing = [\n  [/^[0-9a-f-]{36}$/i.test(settings.applicationId), 'applicationId (the ID of the Enable Banking application)'],\n  [settings.bank?.name && !settings.bank.name.startsWith('PASTE'), 'bank.name (as Enable Banking lists it)'],\n  [/^[A-Z]{2}$/.test(settings.bank?.country), 'bank.country (two capital letters)'],\n  [settings.consentDays >= 1, 'consentDays (a number)'],\n  [/^\\d{4}-\\d\\d-\\d\\d$/.test(settings.since), 'since (a date, YYYY-MM-DD)'],\n  [settings.accounts?.length && settings.accounts.every((one) => /^\\w{4}$/.test(one.lastFour) && one.yuvomiAccount), 'accounts (a lastFour and a yuvomiAccount each)'],\n  [settings.categories?.every((one) => one.words?.length && one.category), 'categories (words and a category each, or an empty list)'],\n  [settings.otherwise?.spent && settings.otherwise.received, 'otherwise (a category for spent and one for received)'],\n].filter(([valid]) => !valid).map(([, setting]) => setting);\nif (missing.length) throw new Error(`Fill in Settings: ${missing.join(', ')}`);\n\nif (!$('Connect').isExecuted) return [{ json: { step: 'import' } }];\n\nconst state = $getWorkflowStaticData('global');\nconst { query, webhookUrl } = $('Connect').first().json;\nif (query.error) throw new Error(`The bank gave no access: ${query.error_description ?? query.error}`);\nif (query.code) {\n  if (!state.asked || query.state !== state.asked) {\n    throw new Error(`This is not the answer to the last request. To make another: ${webhookUrl}`);\n  }\n  delete state.asked;\n  return [{ json: { step: 'connect', code: query.code } }];\n}\n\nstate.url = webhookUrl;\nstate.asked = $input.first().json.state;\n// A minute less than the days asked for: the bank's maximum is refused as soon\n// as this clock is ahead of the aggregator's.\nconst until = new Date(Date.now() + settings.consentDays * 86400000 - 60000);\nreturn [{\n  json: {\n    step: 'ask',\n    request: {\n      access: { valid_until: until.toISOString() },\n      aspsp: { name: settings.bank.name, country: settings.bank.country },\n      state: state.asked,\n      redirect_url: webhookUrl,\n      psu_type: 'personal',\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "429c3cdc-2497-5ec6-aba4-7cfb4f1a69b9",
+      "name": "Sign the request",
+      "type": "n8n-nodes-base.jwt",
+      "typeVersion": 1,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "useJson": true,
+        "claimsJson": "={{ JSON.stringify({ iss: 'enablebanking.com', aud: 'api.enablebanking.com', iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 }) }}",
+        "options": {
+          "algorithm": "RS256",
+          "kid": "={{ $('Settings').first().json.applicationId }}"
+        }
+      },
+      "credentials": {
+        "jwtAuth": {
+          "id": null,
+          "name": "Enable Banking key"
+        }
+      }
+    },
+    {
+      "id": "63c6bbf7-4d25-5b05-bb98-d3cf978c0a61",
+      "name": "Which step?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ask",
+                    "leftValue": "={{ $('Check').first().json.step }}",
+                    "rightValue": "ask",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ask"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "connect",
+                    "leftValue": "={{ $('Check').first().json.step }}",
+                    "rightValue": "connect",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "connect"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "import",
+                    "leftValue": "={{ $('Check').first().json.step }}",
+                    "rightValue": "import",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "import"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d70fa3a2-5e1f-549c-a5e7-d5488c1c58bc",
+      "name": "Ask for the bank's page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.enablebanking.com/auth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Sign the request').first().json.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Check').first().json.request) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "5b0b6985-95cb-56de-8357-d82a842b86bc",
+      "name": "Go to the bank",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        -100
+      ],
+      "parameters": {
+        "respondWith": "redirect",
+        "redirectURL": "={{ $json.url }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "280130b9-3da4-53d2-9416-9ba1a32a0656",
+      "name": "Open the session",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.enablebanking.com/sessions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Sign the request').first().json.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ code: $('Check').first().json.code }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "5096e786-68f0-5aa4-8d3b-8d25ed91f0ca",
+      "name": "Keep the session",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const { access, accounts } = $input.first().json;\nconst state = $getWorkflowStaticData('global');\n// `uid` lasts as long as the session; `identification_hash` names the account\n// from one session to the next.\nstate.session = {\n  until: access.valid_until,\n  accounts: accounts.map((account) => ({\n    uid: account.uid,\n    id: account.identification_hash,\n    lastFour: (account.account_id?.iban ?? account.account_id?.other?.identification ?? '').slice(-4),\n    name: account.name ?? account.product ?? 'Account',\n    currency: account.currency,\n  })),\n};\nconst found = state.session.accounts.map(({ name, lastFour }) => `- ${name}, ${lastFour}`).join('\\n');\nreturn [{ json: { message: `Connected until ${access.valid_until.slice(0, 10)}. The bank gives access to:\\n${found}\\n\\nThe import is running. If it fails, ntfy tells why.\\n` } }];"
+      }
+    },
+    {
+      "id": "6db92242-fb32-5684-8653-d36793b89a8c",
+      "name": "Say so",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        100
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.message }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "9550082e-9374-5421-9ad1-a0ed325f6c94",
+      "name": "Yuvomi accounts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://yuvomi:3000/api/v1/budget/accounts",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Yuvomi API token"
+        }
+      }
+    },
+    {
+      "id": "49e82678-30e8-5719-8859-6826bca06b4a",
+      "name": "Yuvomi categories",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://yuvomi:3000/api/v1/budget/categories",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Yuvomi API token"
+        }
+      }
+    },
+    {
+      "id": "83d73b73-a5f6-517e-b72a-ec5aa9bcfa63",
+      "name": "Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const settings = $('Settings').first().json;\nconst state = $getWorkflowStaticData('global');\nif (!state.session) throw new Error('No bank is connected yet: open the production URL of the Connect node');\nif (Date.parse(state.session.until) <= Date.now()) {\n  throw new Error(`The bank's authorization has ended. To give it again: ${state.url}`);\n}\n\nconst labels = $('Yuvomi categories').first().json.data.map(({ label }) => label);\nconst wanted = [...settings.categories.map(({ category }) => category), settings.otherwise.spent, settings.otherwise.received];\nconst unknown = wanted.filter((category) => !labels.includes(category));\nif (unknown.length) throw new Error(`Yuvomi has no category ${unknown.join(', ')}, only ${labels.join(', ')}`);\n\nconst budgetAccounts = $('Yuvomi accounts').first().json.data.accounts;\nreturn settings.accounts.map(({ lastFour, yuvomiAccount }) => {\n  const matches = state.session.accounts.filter((account) => account.lastFour === lastFour);\n  if (matches.length !== 1) {\n    throw new Error(`${matches.length} bank accounts end in ${lastFour}, among ${state.session.accounts.map((account) => account.lastFour).join(', ')}`);\n  }\n  const target = budgetAccounts.find(({ name }) => name === yuvomiAccount);\n  if (!target) throw new Error(`Yuvomi has no account ${yuvomiAccount}, only ${budgetAccounts.map(({ name }) => name).join(', ')}`);\n  const [{ uid, id, currency }] = matches;\n  return { json: { uid, id, currency, from: state.from?.[id] ?? settings.since, accountId: target.id } };\n});"
+      }
+    },
+    {
+      "id": "5198c8ed-64dc-569d-bf32-76bfbd493793",
+      "name": "Read the transactions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.enablebanking.com/accounts/{{ $json.uid }}/transactions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Sign the request').first().json.token }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "date_from",
+              "value": "={{ $json.from }}"
+            },
+            {
+              "name": "transaction_status",
+              "value": "BOOK"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "continuation_key",
+                    "value": "={{ $response.body.continuation_key }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.continuation_key }}"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "5c9722eb-554a-5b31-a08a-a9e780cc8f1f",
+      "name": "New entries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Each run reads the last days again: a bank can book a transaction late.\nconst OVERLAP_DAYS = 10;\nconst settings = $('Settings').first().json;\nconst categories = $('Yuvomi categories').first().json.data;\nconst accounts = $('Plan').all().map((item) => item.json);\nconst state = $getWorkflowStaticData('global');\nstate.from ??= {};\nstate.seen ??= {};\nstate.toAdd ??= [];\n\nconst refused = $input.all().find((page) => page.json.statusCode !== 200)?.json;\nif (refused) {\n  const { error, message } = refused.body ?? {};\n  if (['EXPIRED_SESSION', 'REVOKED_SESSION', 'CLOSED_SESSION'].includes(error)) {\n    throw new Error(`The bank's authorization has ended. To give it again: ${state.url}`);\n  }\n  throw new Error(`Enable Banking answered ${refused.statusCode}: ${error ?? ''} ${message ?? ''}`);\n}\n\n// n8n does not link a page to the account it was asked for. They come account\n// after account, and the last page of each announces no other.\nconst pages = $input.all().map((page) => page.json.body);\nconst overlap = new Date(Date.now() - OVERLAP_DAYS * 86400000).toISOString().slice(0, 10);\nfor (const { id, from, currency } of accounts) {\n  const last = pages.findIndex((page) => !page.continuation_key);\n  if (last < 0) throw new Error('Enable Banking left the list of transactions unfinished');\n  const transactions = pages.splice(0, last + 1).flatMap((page) => page.transactions);\n\n  // How often each transaction came in this run, against how often it has ever\n  // come: two equal purchases on one day are two transactions.\n  const seen = state.seen[id] ?? {};\n  const now = {};\n  for (const transaction of transactions) {\n    const date = transaction.booking_date ?? transaction.value_date ?? transaction.transaction_date;\n    if (transaction.status !== 'BOOK' || date < from) continue;\n    const { amount: absolute, currency: paidIn } = transaction.transaction_amount;\n    if (paidIn !== currency) throw new Error(`A transaction in ${paidIn} on an account in ${currency}`);\n    const spent = transaction.credit_debit_indicator === 'DBIT';\n    const amount = spent ? -Math.abs(absolute) : Math.abs(absolute);\n    const who = (spent ? transaction.creditor : transaction.debtor)?.name ?? '';\n    const details = (transaction.remittance_information ?? []).join(' ');\n\n    // Some banks give no reference.\n    const key = [date, amount, transaction.entry_reference || `${who} ${details}`].join('|');\n    now[key] = (now[key] ?? 0) + 1;\n    if (now[key] <= (seen[key] ?? 0)) continue;\n    seen[key] = now[key];\n    state.toAdd.push({ id, date, amount, title: (who || details || 'Bank transaction').slice(0, 200), text: `${who} ${details}`.toLowerCase() });\n  }\n\n  state.from[id] = from > overlap ? from : overlap;\n  state.seen[id] = Object.fromEntries(Object.entries(seen).filter(([key]) => key.slice(0, 10) >= state.from[id]));\n}\n\n// They wait here until Yuvomi has taken them: what it refuses is sent again at\n// the next run, by the settings of that day.\nstate.toAdd = state.toAdd.filter((entry) => accounts.some(({ id }) => id === entry.id));\nreturn state.toAdd.map(({ id, date, amount, title, text }, place) => {\n  const rule = settings.categories.find(({ words }) => words.some((word) => text.includes(word.toLowerCase())));\n  const label = rule?.category ?? (amount < 0 ? settings.otherwise.spent : settings.otherwise.received);\n  const category = categories.find((one) => one.label === label).key;\n  const account_id = accounts.find((account) => account.id === id).accountId;\n  return { json: { place, entry: { title, amount, date, account_id, category } } };\n});"
+      }
+    },
+    {
+      "id": "2b62b3d5-876b-5c5f-9e81-1a2913dda2b3",
+      "name": "Add to Yuvomi",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://yuvomi:3000/api/v1/budget",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.entry) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 50,
+              "batchInterval": 15000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Yuvomi API token"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8ddf0f1d-065d-5b27-86f7-7c59888938a9",
+      "name": "Added",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const state = $getWorkflowStaticData('global');\nconst added = new Set($input.all().map((_, index) => $('New entries').itemMatching(index).json.place));\nstate.toAdd = state.toAdd.filter((_, place) => !added.has(place));\nreturn [{ json: { added: added.size } }];"
+      }
+    },
+    {
+      "id": "65c6bf22-fd69-5183-a028-fb360a0e8fd6",
+      "name": "Fail on what Yuvomi refused",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        400
+      ],
+      "parameters": {
+        "errorMessage": "=Yuvomi did not take {{ $input.all().length }} transaction(s), which the next run sends again: {{ $json.error.message ?? $json.error }}"
+      }
+    },
+    {
+      "id": "257faf56-be89-5688-9d8d-66e904ac9774",
+      "name": "When it fails",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a13eb16f-120f-54f7-ab26-5b9d0d55cd9d",
+      "name": "Tell the administrators",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://ntfy",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: 'monitoring', title: 'Bank import', tags: ['bank'], message: [$json.execution.error.message.replace(/ \\[line \\d+]$/, ''), $json.execution.error.description].filter(Boolean).join('\\n'), click: $json.execution.error.message.match(/https:\\S+/)?.[0] ?? $json.execution.url }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "ntfy access token"
+        }
+      }
+    },
+    {
+      "id": "e5c1b9fc-ab1d-5427-8063-2dadc3afa89d",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -340
+      ],
+      "parameters": {
+        "content": "## Bank transactions to Yuvomi\nFill in **Settings**, publish, then open the production URL of **Connect** in a browser to authorize the bank. The same address renews the authorization when ntfy says that it has ended.\n\n- `accounts`: the last four characters of each IBAN to read, and the Yuvomi account it goes to. No other is read.\n- `since`: the first day to import. It counts once, at the first import.\n- `categories`: the first rule with a word of the transaction gives its category, by its name in Yuvomi; `otherwise`, for the rest.\n\nDo not run it from the editor. Setup and behaviour: docs/ARCHITECTURE.md, \"Bank transactions into Yuvomi\", in the pi-pcloud repository.",
+        "height": 300,
+        "width": 520
+      }
+    }
+  ],
+  "connections": {
+    "Connect": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every morning": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Random state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Random state": {
+      "main": [
+        [
+          {
+            "node": "Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check": {
+      "main": [
+        [
+          {
+            "node": "Sign the request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign the request": {
+      "main": [
+        [
+          {
+            "node": "Which step?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which step?": {
+      "main": [
+        [
+          {
+            "node": "Ask for the bank's page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Open the session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Yuvomi accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask for the bank's page": {
+      "main": [
+        [
+          {
+            "node": "Go to the bank",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open the session": {
+      "main": [
+        [
+          {
+            "node": "Keep the session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep the session": {
+      "main": [
+        [
+          {
+            "node": "Say so",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Say so": {
+      "main": [
+        [
+          {
+            "node": "Yuvomi accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Yuvomi accounts": {
+      "main": [
+        [
+          {
+            "node": "Yuvomi categories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Yuvomi categories": {
+      "main": [
+        [
+          {
+            "node": "Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan": {
+      "main": [
+        [
+          {
+            "node": "Read the transactions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the transactions": {
+      "main": [
+        [
+          {
+            "node": "New entries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New entries": {
+      "main": [
+        [
+          {
+            "node": "Add to Yuvomi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add to Yuvomi": {
+      "main": [
+        [
+          {
+            "node": "Added",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fail on what Yuvomi refused",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When it fails": {
+      "main": [
+        [
+          {
+            "node": "Tell the administrators",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {}
+}

@@ -424,7 +424,7 @@ echo "run-hooks $*" >>"$CALLS"
 [ "$1" != pre-start ] || printf 'TOKEN=new\n' >"$(dirname "$0")/../config/shelfmark/shelfmark.env"
 STUB
 mkdir -p "$ROT/config/shelfmark" "$ROT/config/authelia"
-printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nUPTIME_KUMA_ADMIN_PASSWORD=kept\n' \
+printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nNTFY_N8N_PASSWORD=old\nUPTIME_KUMA_ADMIN_PASSWORD=kept\n' \
     >"$ROT/config/ntfy/ntfy.env"
 printf 'TOKEN=old\n' >"$ROT/config/shelfmark/shelfmark.env"
 printf 'KEY=same\n' >"$ROT/config/authelia/authelia.env"
@@ -458,7 +458,7 @@ unfinished() {
 run env FAIL_UP=1 sh "$ROT/scripts/rotate-secret.sh" ntfy --yes
 ok "an ntfy rotation that cannot recreate fails" "$rc" 1
 ok "  and puts the old credentials back" "$(cat "$ROT/config/ntfy/ntfy.env")" \
-    "$(printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nUPTIME_KUMA_ADMIN_PASSWORD=kept')"
+    "$(printf 'NTFY_BACKREST_PASSWORD=old\nNTFY_BACKREST_HASH=h\nNTFY_N8N_PASSWORD=old\nUPTIME_KUMA_ADMIN_PASSWORD=kept')"
 ok "  the publisher's own copy too" "$(cat "$ROT/config/shelfmark/shelfmark.env")" "TOKEN=old"
 ok "  leaving no other copy of them" "$(backups)" 0
 

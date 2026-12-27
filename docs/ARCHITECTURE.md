@@ -284,6 +284,54 @@ jq --arg who Alice '.name += " (" + $who + ")" | (.nodes[].credentials | objects
 
 Their documents then belong to their Paperless account; Nextcloud's `Paperless` folder is mounted for the `admin` group only.
 
+### Bank transactions into Yuvomi
+
+`config/n8n/bank-to-yuvomi.json` is an n8n workflow that adds the transactions of a bank account to Yuvomi's budget every morning. It is a template, imported once and then edited in n8n, and needs `yuvomi`, `n8n` and `n8n-runners`. It reads the bank through [Enable Banking](https://enablebanking.com/docs/), a regulated aggregator that has to cover the bank.
+
+**Everyone in Yuvomi sees every account of its budget**: connect one the household shares, not a personal one.
+
+How it behaves:
+
+- **It only reads.** It asks for no right to pay, and you authorize it in the browser, with the bank: no bank password reaches the Pi.
+- **Booked transactions only**, since a pending one can still change. Each run reads the last ten days again, because a bank can book late, and catches up on the mornings it missed.
+- **Each one is added once**, two equal purchases on the same day included. What you then change or delete in Yuvomi stays that way. The workflow remembers what it added: a second copy of it, or one imported again, starts from `since` and adds everything again.
+- **The first import follows the authorization at once**, as many banks give more than 90 days of history only for about an hour after it.
+- **When something fails, `monitoring` says what**: a bank that does not answer, a transaction that Yuvomi refuses, which the next run sends again, or an authorization that has ended.
+- **An authorization lasts `consentDays`**, up to 180 days or what the bank allows. Once it has ended, tap the notification and authorize again, from the LAN or the tailnet: the import goes on where it stopped.
+- **A recurring entry of Yuvomi and its transaction count twice.** Remove the recurring ones that go through that account.
+- **CI runs the template on every pull request** (`tests/n8n-bank-yuvomi-contract.mjs`), in the pinned n8n against the pinned Yuvomi, with stand-ins for Enable Banking and ntfy. It covers neither the bank's side nor the copy you edited in n8n, which later changes to the file do not reach.
+
+**Setup, once:**
+
+1. **Yuvomi**, as an administrator. Add the account in the budget, with its balance the day before the first transaction to import. Under **Settings → API Tokens**, create a token that may only write the budget.
+2. **Enable Banking.** In its [control panel](https://enablebanking.com/cp/applications), register an application for *Production* with the redirect URL `https://n8n.<HOST_NAME>/webhook/bank-to-yuvomi`, and let the browser generate the key: it downloads a file named after the application's ID. Then **Activate by linking accounts**, with the account to import: this [restricted mode](https://enablebanking.com/docs/api/linked-accounts/), for your own accounts and a non-commercial use, needs no contract and gives access to those accounts alone.
+3. **ntfy.** On the Pi, from the project directory, create a token that can only use `monitoring`:
+
+   ```bash
+   docker compose exec ntfy ntfy token add --label="Bank import" n8n
+   ```
+
+4. **n8n credentials**, named exactly as here so the import links them:
+   - `Enable Banking key` (*JWT Auth*): key type *PEM Key*, the content of the downloaded file as the private key, algorithm *RS256*. Then delete the file.
+   - `Yuvomi API token` (*Header Auth*): name `Authorization`, value `Bearer <the token>`.
+   - `ntfy access token` (*Header Auth*): name `Authorization`, value `Bearer <the token>`.
+5. **Import**, on the Pi, from the project directory:
+
+   ```bash
+   docker compose exec -T n8n n8n import:workflow --input=/dev/stdin < config/n8n/bank-to-yuvomi.json
+   ```
+
+6. **In n8n**, open *Bank transactions to Yuvomi* and fill in **Settings**, then publish it:
+   - `applicationId`, and `bank` by the name and country of [Enable Banking's list](https://enablebanking.com/open-banking-apis).
+   - `since`: the first day to import, after the last entry typed by hand.
+   - `accounts`: the last four characters of each IBAN, and the name of its account in Yuvomi. The workflow reads no other.
+   - `categories`: words to look for in a transaction, and the category they mean, by its name in Yuvomi; the first match counts. `otherwise` names those for the rest.
+7. **Open `https://n8n.<HOST_NAME>/webhook/bank-to-yuvomi`** in a browser, from the LAN or the tailnet. The bank asks for your agreement, then a page lists the accounts it opened, and the import runs.
+
+A step that fails in the browser only shows `Error in workflow`: the reason is in the notification, and under **Executions** in n8n. Never run the workflow from the editor, where it remembers nothing: it refuses to.
+
+To stop, unpublish the workflow, then withdraw the authorization on the bank's site and remove the application from Enable Banking's control panel.
+
 ### The household organiser
 
 Yuvomi (`https://family.<HOST_NAME>`) holds one household: whoever signs in shares its lists, meals, chores and budget with everyone else in it, so its sign-in is for the `household` group alone. It keeps everything in an encrypted SQLite database of its own.
@@ -291,6 +339,7 @@ Yuvomi (`https://family.<HOST_NAME>`) holds one household: whoever signs in shar
 - **Its administrators are those of LLDAP.** Yuvomi reads no role from Authelia, and makes an administrator of whoever opens its setup page first. So `scripts/yuvomi-bootstrap.py` creates that first account, for LLDAP's `admin`, with a random password it does not keep: Yuvomi links it to the first sign-in with `EMAIL`'s address. Everyone else gets a member's account at their first sign-in, and the hook promotes whoever is in LLDAP's `admin` group, if [both username and address match](TROUBLESHOOTING.md#yuvomi): the next morning, at the next start, or at once with [`make people`](PEOPLE.md). Leaving the group does not take the role back: another administrator does, under **Settings → Household → Members**. Password sign-in closes once an administrator has signed in through Authelia.
 - **Its calendar and Nextcloud's go both ways, over CalDAV, every 15 minutes.** The hook connects the assistant's [Family calendar](AI.md#the-family-calendar), with an app password of the account that owns it: that opens the Family calendar and those people show the family room, where a person's would open their whole Nextcloud. Another calendar is [connected by hand](INSTALLATION.md#9-the-other-one-time-steps). An event created in Yuvomi goes to Nextcloud only when that calendar is its target, chosen in the event or as each person's default.
 - **Its contacts are the address books people share with "Family assistant"** in Nextcloud Contacts, read with that same account: nobody else's reach it, and what is changed in Yuvomi does not go back. One shared since appears the next morning, at the next start, or after [`make people`](PEOPLE.md), and the lists Nextcloud generates, of its accounts and of whom someone wrote to, stay off. When someone stops sharing one, the contacts already there stay until they are deleted in Yuvomi; shared again, it has to be turned on under **Settings → Household → Contact sync**.
+- **Its budget is typed in by hand**, or filled from a bank account by [an n8n workflow](#bank-transactions-into-yuvomi).
 - **People's photos come from LLDAP**: a sign-in brings none, so the hook gives each person theirs, once, and never over one they chose in Yuvomi. Yuvomi refuses one over 575 KB, and the hook's log then says whose.
 - **Everyone in Yuvomi sees what it syncs**, an event marked private in the connected account's own calendar included: the Family calendar's are hidden from the others in Nextcloud, and not here.
 - **Reminders set in Nextcloud stay there**: Yuvomi has its own, and neither shows nor changes the others.

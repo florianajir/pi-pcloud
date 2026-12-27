@@ -844,7 +844,7 @@ rotate_ntfy() {
     # deletes at the end.
     if [ -s "$_nf" ]; then
         _keep="$(mktemp "${_nf}.XXXXXX")" || fail "mktemp failed"
-        grep -v -E '^NTFY_[A-Z_]*(PASSWORD|TOKEN|HASH)=' "$_nf" > "$_keep" || true
+        grep -v -E '^NTFY_[A-Z0-9_]*(PASSWORD|TOKEN|HASH)=' "$_nf" > "$_keep" || true
         chmod 600 "$_keep"
         mv "$_keep" "$_nf"
         fix_ownership "$_nf"

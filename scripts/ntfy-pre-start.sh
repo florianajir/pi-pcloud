@@ -35,6 +35,7 @@ authelia|security|
 shelfmark|downloads|Shelfmark download notifications
 changedetection|watches|changedetection.io page-change notifications
 update-check|monitoring|
+n8n|monitoring|
 '
 
 # uptime-kuma -> UPTIME_KUMA, the stem of the user's keys.

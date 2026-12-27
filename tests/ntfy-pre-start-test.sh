@@ -71,7 +71,7 @@ expected_keys() {
 }
 
 credential_keys() {
-    grep -oE '^NTFY_[A-Z_]+_(PASSWORD|HASH|TOKEN)=' "$RENDERED" | tr -d = | grep -vx NTFY_ADMIN_HASH | sort
+    grep -oE '^NTFY_[A-Z0-9_]+_(PASSWORD|HASH|TOKEN)=' "$RENDERED" | tr -d = | grep -vx NTFY_ADMIN_HASH | sort
 }
 
 ok "the hub lists every topic of the table, and no other" \
@@ -85,11 +85,11 @@ ok "a fresh install gets a credential for every publisher in the table" \
     "$(credential_keys | tr '\n' ' ')" "$(expected_keys | tr '\n' ' ')"
 expected_keys >"$WORK/expected"
 ok "  and the other scripts read none it does not have" \
-    "$(grep -ohE --exclude=ntfy-pre-start.sh 'NTFY_[A-Z_]+_(PASSWORD|TOKEN)' "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/*.py |
+    "$(grep -ohE --exclude=ntfy-pre-start.sh 'NTFY_[A-Z0-9_]+_(PASSWORD|TOKEN)' "$REPO_DIR"/scripts/*.sh "$REPO_DIR"/scripts/*.py |
         sort -u | grep -vxFf "$WORK/expected" || true)" ""
 contains "  and the admin's hash" "$(cat "$RENDERED")" 'NTFY_ADMIN_HASH=$$2y$$10$$test-placeholder-password'
 ok "  its topic, the one it may write to" \
-    "$(grep -oE '^NTFY_[A-Z_]+_TOPIC=.*' "$RENDERED" | sed 's/^NTFY_//; s/_TOPIC=/:/' | tr 'A-Z_' 'a-z-' | sort)" \
+    "$(grep -oE '^NTFY_[A-Z0-9_]+_TOPIC=.*' "$RENDERED" | sed 's/^NTFY_//; s/_TOPIC=/:/' | tr 'A-Z_' 'a-z-' | sort)" \
     "$(value_of NTFY_AUTH_ACCESS | tr ',' '\n' | sed 's/:rw$//' | sort)"
 ok "  readable by its owner only" "$(stat -c %a "$RENDERED")" 600
 ok "  from one compose render" "$(calls_matching 'compose config')" 1
@@ -129,7 +129,7 @@ rm "$RENDERED"
 # --- rotation --------------------------------------------------------------------
 
 # What rotate-secret.sh's ntfy target leaves before it calls the hook.
-grep -v -E '^NTFY_[A-Z_]*(PASSWORD|TOKEN|HASH)=' "$WORK/first" >"$RENDERED"
+grep -v -E '^NTFY_[A-Z0-9_]*(PASSWORD|TOKEN|HASH)=' "$WORK/first" >"$RENDERED"
 rm -f "$WORK/tokens"
 run_hook
 ok "a rotation keeps the Uptime Kuma admin password" "$(value_of UPTIME_KUMA_ADMIN_PASSWORD)" \
