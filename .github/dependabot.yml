@@ -49,8 +49,12 @@ updates:
     # Patch and minor bumps merge on CI alone, so a release pulled for being
     # compromised has to be pulled before Dependabot offers it. Only Docker Hub
     # gives a push date: images from any other registry are offered at once.
+    # Patches, which carry most security fixes, wait less. GitHub's reference
+    # lists semver-*-days as unsupported for Docker, but the updater applies them:
+    # https://github.com/dependabot/dependabot-core/blob/main/docker/lib/dependabot/docker/update_checker.rb
     cooldown:
       default-days: 7
+      semver-patch-days: 2
       # n8n numbers its betas like its releases (3.7.0 was one) and only moves
       # `latest` to the stable version, which Dependabot never goes above. While
       # that one cools down, it would offer an older beta instead.
@@ -85,6 +89,7 @@ updates:
     open-pull-requests-limit: 10
     cooldown:
       default-days: 7
+      semver-patch-days: 2
     labels:
       - "dependencies"
     commit-message:
@@ -103,6 +108,7 @@ updates:
     open-pull-requests-limit: 10
     cooldown:
       default-days: 7
+      semver-patch-days: 2
     labels:
       - "dependencies"
     commit-message:
