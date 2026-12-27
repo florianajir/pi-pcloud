@@ -234,6 +234,9 @@ def check_access(session, group, access):
             opens_to |= OFFERED.keys() - WITHOUT_VPN.values()
         found = session.sign_in_to(client, spec["redirect_uri"].replace("__HOST_NAME__", HOST_NAME))
         wanted = expected(group, opens_to)
+        if client == "headscale" and wanted == OPEN:
+            # A password alone adds no device to the VPN.
+            wanted = SIGN_IN
         check(found == wanted, f"signing in to {client} from {group or 'no group'}: it {found}, expected: it {wanted}")
     for rule in access["rules"]:
         if rule["policy"] == "bypass":
