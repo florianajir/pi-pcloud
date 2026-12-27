@@ -3,7 +3,8 @@ set -eu
 
 # Keeps the two entries of the `lan@docker` allowlist that the ISP owns - and
 # so expire without warning - equal to what the line presents right now, in
-# .env and in the running Traefik:
+# .env, in the running Traefik, and in Authelia, which takes the same addresses
+# for the inside:
 #
 #   WAN_HAIRPIN_IP    this line's public IPv4, as a /32
 #   HOST_LAN_SUBNET6  the IPv6 prefix delegated to the LAN
@@ -234,6 +235,10 @@ if PREFIXES6="$(lan_prefixes6)"; then
 fi
 
 [ -n "$NEEDS_APPLY" ] || exit 0
+
+# Before Traefik, whose label is what the next run compares: a failure here is
+# then tried again.
+sh "$PROJECT_DIR/scripts/authelia-pre-start.sh" || die "could not give Authelia the new addresses"
 
 # --no-deps so this touches Traefik and nothing else, and `up` rather than
 # `restart` because Traefik reads middleware definitions from container labels,

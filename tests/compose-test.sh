@@ -480,7 +480,7 @@ reports "a policy that names no group" \
 reports "a policy that lets in who its rules leave out" \
     "$(authelia_tree "/^      immich:/,/rules/s/'deny'/'one_factor'/")" '^ACCESS the immich policy does not deny by default'
 reports "a client open to any account" \
-    "$(authelia_tree "/client_id: kavita/,/consent_mode/s/policy: household/policy: one_factor/")" '^ACCESS the kavita client uses one_factor'
+    "$(authelia_tree "/client_id: kavita/,/consent_mode/s/policy: kavita/policy: one_factor/")" '^ACCESS the kavita client uses one_factor'
 reports "a service that bypasses Authelia" \
     "$(authelia_tree "s/^    - domain: 'auth\\./    - domain: 'grafana./")" '^ACCESS grafana bypasses Authelia'
 reports "the hub's exception taken by another host" \
@@ -491,21 +491,53 @@ reports "a misspelt group" "$(authelia_tree "s/'group:household'/'group:houshold
 reports "a group the VPN leaves out" \
     "$(authelia_tree "s/, 'group:app-immich', /, /")" '^ACCESS app-immich cannot join the VPN'
 
+# What the checker says of Kavita and Audiobookshelf, over a template that went
+# through a sed expression, with these middlewares on both.
+# Usage: without_vpn <expression> <middlewares>
+without_vpn() {
+    _tree="$(authelia_tree "$1")"
+    printf '{"services": {
+      "kavita": {"image": "x:1", "labels": {"traefik.http.routers.a.rule": "Host(`kavita.pi.lan`)", "traefik.http.routers.a.middlewares": "%s"}},
+      "audiobooks": {"image": "x:1", "labels": {"traefik.http.routers.b.rule": "Host(`audiobooks.pi.lan`)", "traefik.http.routers.b.middlewares": "%s"}}}}' "$2" "$2" \
+        | python3 "$TESTS_DIR/compose-invariants.py" "$_tree" \
+        | grep -E '^ACCESS .*(kavita|audiobooks)' | sed 's/, \(without \)*which.*//' || true
+    rm -rf "$_tree"
+}
+
+ok "a service its group opens without the VPN bypasses Authelia from inside alone" \
+    "$(without_vpn "" "authelia@docker")" ""
+ok "one that bypasses it from anywhere is reported" \
+    "$(without_vpn "/^      networks:/,/'inside'/d" "authelia@docker")" \
+    "ACCESS audiobooks, kavita bypasses Authelia"
+ok "so is one whose router still wants the LAN, or no longer asks Authelia" \
+    "$(without_vpn "" "lan@docker,authelia@docker"; without_vpn "" "frame-deny@docker")" \
+    "ACCESS audiobooks, kavita bypasses Authelia
+ACCESS app-audiobooks cannot join the VPN
+ACCESS app-kavita cannot join the VPN
+ACCESS audiobooks, kavita bypasses Authelia
+ACCESS app-audiobooks cannot join the VPN
+ACCESS app-kavita cannot join the VPN"
+
 hub_tree="$(authelia_tree "")"
 mkdir -p "$hub_tree/config/hub"
 printf '%s' '[{"host": "photos", "profiles": ["photos"]}, {"host": "chat", "profiles": ["chat"]},
-  {"host": "music", "profiles": ["music"]}, {"host": "gone", "profiles": ["gone"]}]' >"$hub_tree/config/hub/services.json"
+  {"host": "music", "profiles": ["music"], "without_vpn": true}, {"host": "gone", "profiles": ["gone"]},
+  {"host": "kavita", "profiles": ["kavita"]}]' >"$hub_tree/config/hub/services.json"
 hub_out="$(printf '%s' '{"services": {
-  "hub": {"image": "x:1", "labels": {"pi-pcloud.reconfigure-on": "photos disk"}},
+  "hub": {"image": "x:1", "labels": {"pi-pcloud.reconfigure-on": "photos kavita disk"}},
+  "kavita": {"image": "x:1", "profiles": ["kavita", "all"], "labels": {"traefik.http.routers.d.rule": "Host(`kavita.pi.lan`)", "traefik.http.routers.d.middlewares": "authelia@docker"}},
   "photos": {"image": "x:1", "profiles": ["photos", "all"], "labels": {"traefik.http.routers.a.rule": "Host(`photos.pi.lan`)"}},
   "chat": {"image": "x:1", "profiles": ["chat", "assistant", "all"], "labels": {"traefik.http.routers.b.rule": "Host(`chat.pi.lan`)"}},
   "player": {"image": "x:1", "profiles": ["music", "all"], "labels": {"traefik.http.routers.c.rule": "Host(`music.pi.lan`)"}}}}' \
     | python3 "$TESTS_DIR/compose-invariants.py" "$hub_tree" | grep '^HUB ' || true)"
 rm -rf "$hub_tree"
-ok "a hub entry without a router or with another profile, a stale label and an unlisted app- group are reported" "$hub_out" \
+ok "a hub entry without a router, with another profile or wrong about the VPN, a stale label and an unlisted app- group are reported" "$hub_out" \
     "HUB services.json shows chat for chat, which are not the profiles of chat
+HUB services.json must not mark music without_vpn
 HUB services.json links to gone.<HOST_NAME>, which no router serves
-HUB the pi-pcloud.reconfigure-on label must read: photos player
+HUB services.json must mark kavita without_vpn
+HUB the pi-pcloud.reconfigure-on label must read: kavita photos player
+HUB services.json does not list what Authelia opens to app-audiobooks
 HUB services.json does not list what Authelia opens to app-immich
 HUB services.json does not list what Authelia opens to app-nextcloud"
 

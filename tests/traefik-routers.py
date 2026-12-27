@@ -27,7 +27,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-from testlib import labels_of
+from testlib import ROOT, authelia_access, labels_of
 
 # Entrypoints that are not published to the LAN, so a router there is reachable
 # by nothing a probe can be: `traefik` serves api@internal to Homepage's widget.
@@ -211,6 +211,11 @@ def main():
         else:
             findings.append(f"could not work out which host the {middleware} forward auth's portal answers on")
 
+    # The hosts Authelia lets through from the LAN: only a visitor from outside
+    # meets the portal there.
+    bypassed_inside = {
+        host for rule in authelia_access(ROOT)["rules"] if rule["networks"] == {"inside"} for host in rule["hosts"]
+    }
     auth_probes = 0
     for name, router in sorted(published.items()):
         auth = [m for m in middlewares_of(router) if m in portals]
@@ -218,6 +223,8 @@ def main():
         if not auth or not host:
             continue
         gate = "lan" if any(m in allowlists for m in middlewares_of(router)) else "open"
+        if gate == "open" and host.split(".")[0] in bypassed_inside:
+            gate = "outside"
         out.append(f"AUTHPROBE {name} {host} {path} {gate} {portals[auth[0]]}")
         auth_probes += 1
 

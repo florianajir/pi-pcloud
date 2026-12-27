@@ -1,8 +1,9 @@
 #!/bin/sh
 # Tests for scripts/wan-allowlist-sync.sh: which answers of the IP echo services
-# and which prefixes of the LAN link reach the `lan` allowlist, and when Traefik
-# is recreated. Stubs stand for curl, ip and docker, so neither the network nor
-# a container is touched. Run with `make test`.
+# and which prefixes of the LAN link reach the `lan` allowlist, and when Authelia
+# gets them and Traefik is recreated. Stubs stand for curl, ip, docker and
+# Authelia's hook, so neither the network nor a container is touched. Run with
+# `make test`.
 set -eu
 
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -39,6 +40,12 @@ case "$*" in
 esac
 STUB
 
+cat >"$WORK/app/scripts/authelia-pre-start.sh" <<'STUB'
+#!/bin/sh
+echo authelia >>"$WORK/calls"
+exit "${AUTHELIA_FAILS:-0}"
+STUB
+
 cat >"$WORK/bin/docker" <<'STUB'
 #!/bin/sh
 case "$1" in
@@ -51,7 +58,8 @@ chmod +x "$WORK/bin/"*
 PATH="$WORK/bin:$PATH"
 export PATH
 
-APPLY="compose up -d --no-deps traefik"
+APPLY="authelia
+compose up -d --no-deps traefik"
 
 # Runs the script over a .env holding these two values, $hairpin and the lines of
 # $WORK/ranges, and sets $rc, $ip4 and $ip6 to what it leaves there, and $calls.
@@ -139,6 +147,9 @@ ok "a value Traefik does not carry yet is applied" "$rc $calls" "0 $APPLY"
 
 sync "" "" ECHO=203.0.113.7 UP_FAILS=1
 ok "a Traefik that cannot be recreated fails the run" "$rc" 1
+
+sync "" "" ECHO=203.0.113.7 AUTHELIA_FAILS=1
+ok "an Authelia that cannot get them does too, and leaves Traefik for the next run" "$rc $calls" "1 authelia"
 
 sync "" "" ECHO=203.0.113.7 RUNNING=pi-other
 ok "a stopped Traefik leaves everything as it is" "$rc $ip4 $calls" "0  "

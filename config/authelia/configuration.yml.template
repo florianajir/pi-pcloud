@@ -65,6 +65,10 @@ authentication_backend:
 # theirs at every sign-in, over what an admin set there by hand.
 {{ $outsiders_gib := 50 }}
 definitions:
+  network:
+    # What Traefik's `lan` middleware admits: scripts/authelia-pre-start.sh reads
+    # the same settings.
+    inside: [__INSIDE__]
   user_attributes:
     immich_quota:
       expression: '"household" in groups ? -1 : {{ $outsiders_gib }}'
@@ -97,6 +101,26 @@ access_control:
     # The one rule that names no group: the page shows the services of the
     # groups it is handed, and says so to someone who has none.
     - domain: 'hub.__HOST_NAME__'
+      policy: one_factor
+
+    # Open without the VPN, to those they are offered to: the household has the
+    # VPN. From inside, their own sign-in is the only one, since a reader or an
+    # app cannot pass the portal.
+    - domain:
+        - 'kavita.__HOST_NAME__'
+        - 'audiobooks.__HOST_NAME__'
+      networks:
+        - 'inside'
+      policy: bypass
+
+    - domain: 'kavita.__HOST_NAME__'
+      subject:
+        - 'group:app-kavita'
+      policy: one_factor
+
+    - domain: 'audiobooks.__HOST_NAME__'
+      subject:
+        - 'group:app-audiobooks'
       policy: one_factor
 
     - domain: 'headscale.__HOST_NAME__'
@@ -214,8 +238,19 @@ __OIDC_PRIVATE_KEY__
         rules:
           - policy: 'one_factor'
             subject: ['group:household', 'group:app-chat']
-      # Everyone a service is offered to: they reach it over the VPN, whose policy
-      # (config/headscale/policy.hujson.template) opens nothing else to them.
+      kavita:
+        default_policy: 'deny'
+        rules:
+          - policy: 'one_factor'
+            subject: ['group:household', 'group:app-kavita']
+      audiobooks:
+        default_policy: 'deny'
+        rules:
+          - policy: 'one_factor'
+            subject: ['group:household', 'group:app-audiobooks']
+      # Everyone offered a service that only the VPN reaches. Its policy
+      # (config/headscale/policy.hujson.template) opens nothing else to them;
+      # scripts/headscale-policy-bootstrap.py reads their groups here.
       vpn:
         default_policy: 'deny'
         rules:
@@ -546,7 +581,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Kavita
         client_secret: '{{ secret "/config/secrets/oidc_kavita_secret_hash" }}'
         public: false
-        authorization_policy: household
+        authorization_policy: kavita
         consent_mode: implicit
         redirect_uris:
           - 'https://kavita.__HOST_NAME__/signin-oidc'
@@ -573,7 +608,7 @@ __OIDC_PRIVATE_KEY__
         client_name: Audiobookshelf
         client_secret: '{{ secret "/config/secrets/oidc_audiobookshelf_secret_hash" }}'
         public: false
-        authorization_policy: household
+        authorization_policy: audiobooks
         consent_mode: implicit
         redirect_uris:
           - 'https://audiobooks.__HOST_NAME__/auth/openid/callback'

@@ -137,6 +137,7 @@ def check_accounts(name):
         "app-immich": ["immich"],
         "admin,app-immich": ["immich"],
         "app-chat,app-nextcloud": ["nextcloud", "chat"],
+        "app-audiobooks,app-kavita": ["kavita", "audiobooks"],
         "": [],
         "admin": [],
         "households": [],
@@ -155,6 +156,22 @@ def check_accounts(name):
         alone = page(name, groups="", Accept_Language=language)
         check(message in alone.text, f"an account with no service is told so in '{language}'")
         check(alone.links == [ABOUT] and "headscale" not in alone.text, "and is not sent to install the VPN")
+
+
+def check_without_vpn(name):
+    """What the page says of the VPN, to who can do without it and to who cannot."""
+    told = {"en": "it also opens without the VPN", "fr": "il s'ouvre aussi sans le VPN"}
+    accounts = {
+        # (the steps to join, the services said to open without it, the app to install)
+        "app-audiobooks,app-kavita": (False, 0, False),
+        "app-audiobooks,app-immich": (True, 1, True),
+        "household": (True, 0, True),
+    }
+    for groups, wanted in accounts.items():
+        for language, words in told.items():
+            text = page(name, groups=groups, Accept_Language=language).text
+            seen = ("headscale" in text, text.count(words), "Audiobookshelf" in text)
+            check(seen == wanted, f"'{groups}' reads of the VPN what concerns them, in '{language}': {seen}")
 
 
 def check_names(name):
@@ -274,6 +291,7 @@ def main():
         start(service, everything, network, "all")
         check(healthy(service, everything), "its health check passes")
         check_accounts(everything)
+        check_without_vpn(everything)
         check_names(everything)
         check_languages(everything)
         check_phones(everything)

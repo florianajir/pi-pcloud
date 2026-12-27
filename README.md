@@ -33,7 +33,7 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 - **One login for everything.** Authelia SSO + LLDAP directory, with 2FA on the admin surfaces. Services speak OIDC where they can, forward-auth where they can't.
 - **Real HTTPS, everywhere.** Traefik terminates TLS with wildcard Let's Encrypt certificates issued over the Cloudflare DNS challenge, so nothing but `443` (TCP, plus UDP for HTTP/3) ever has to reach the internet.
 - **Private DNS.** Pi-hole filters ads and trackers for your whole LAN; Unbound resolves recursively from the root servers, so most queries reach no DNS provider.
-- **Reachable from anywhere, exposed to no one.** Headscale runs your own Tailscale control plane; everything but the login portal and the page that shows people how to join is restricted to your LAN and your tailnet.
+- **Reachable from anywhere, exposed to no one.** Headscale runs your own Tailscale control plane; everything but the login portal and the page that shows people how to join is restricted to your LAN and your tailnet. Two exceptions wait for you to name someone: [books and audiobooks](docs/SECURITY.md#kavita-and-audiobookshelf-open-without-the-vpn), behind the portal.
 - **A page to start from.** `hub.<HOST_NAME>` shows each person the services they can open, the app to install for each one, and how to put their phone on the VPN, in English or French.
 - **Backups you can restore.** Backrest (restic) snapshots app data and databases nightly, encrypted and deduplicated, to any S3-compatible bucket.
 - **Alerts on your phone.** Beszel watches the hardware, Uptime Kuma watches the services *through* Traefik, Prometheus records what they were doing at the time, and everything pushes to ntfy — split into muteable topics.

@@ -86,6 +86,7 @@
   {
     "host": "kavita",
     "profiles": ["kavita"],
+    "without_vpn": true,
     "name": {"en": "Books and comics", "fr": "Livres et BD"},
     "about": {
       "en": "Read in the browser, on a phone too.",
@@ -104,6 +105,7 @@
   {
     "host": "audiobooks",
     "profiles": ["audiobookshelf"],
+    "without_vpn": true,
     "name": {"en": "Audiobooks", "fr": "Livres audio"},
     "about": {
       "en": "Listen, and pick up where you left off.",

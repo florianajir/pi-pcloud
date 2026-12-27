@@ -27,7 +27,7 @@ make logs       # follow every container
 
 ## Access
 
-**A service returns 403.** The `lan` allowlist refused the source address: you are outside your LAN and tailnet, or the request hairpinned through the router and arrived from the WAN address. Traefik's access log names the refused address in `"ClientHost"`:
+**A service returns 403.** The `lan` allowlist refused the source address: you are outside your LAN and tailnet, or the request hairpinned through the router and arrived from the WAN address. For the same reason, Kavita and Audiobookshelf show the sign-in portal at home, then refuse the household. Traefik's access log names the refused address in `"ClientHost"`:
 
 ```bash
 journalctl -t pi-traefik -n 200 | grep '"DownstreamStatus":403' | tail

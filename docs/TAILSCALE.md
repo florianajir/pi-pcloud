@@ -62,12 +62,12 @@ The DNS settings Headscale pushes: [Networking → DNS on the VPN](NETWORKING.md
 | [Group](SECURITY.md#access-control-policies) of the device's owner | Reaches |
 |---|---|
 | `household` | The household's devices, the Pi, the LAN, and the internet through the exit node |
-| An `app-` group | The Pi's HTTPS and the VPN's DNS server; with `app-chat`, also LiveKit's [media ports](NETWORKING.md#ports), for calls |
-| None | Nothing |
+| Any other `app-` group | The Pi's HTTPS and the VPN's DNS server; with `app-chat`, also LiveKit's [media ports](NETWORKING.md#ports), for calls |
+| None, or only `app-kavita` or `app-audiobooks`, whose services [open without the VPN](SECURITY.md#kavita-and-audiobookshelf-open-without-the-vpn) | Nothing |
 
 `scripts/headscale-policy-bootstrap.py` copies the groups from LLDAP into Headscale's policy at each start and every morning, and at once when you run [`make people`](PEOPLE.md).
 
-- **The VPN does not tell the services apart**, since they share port 443: Authelia does. Someone in an `app-` group therefore also reaches every host that has no `authelia` in [Security's table](SECURITY.md#per-service-protection): SearXNG, which has no sign-in, and the sign-in pages of the others.
+- **The VPN does not tell the services apart**, since they share port 443: Authelia does. Someone whose `app-` group opens the VPN therefore also reaches every host that has no `authelia`, or has it from outside alone, in [Security's table](SECURITY.md#per-service-protection): SearXNG, which has no sign-in, and the sign-in pages of the others.
 - **When LLDAP does not answer, the groups stay as they were.** So does the household's part of it while `household` has nobody but LLDAP's `admin`: a group emptied by mistake would otherwise lock everyone out. The hook then logs who still has access, and how to end it.
 - **A device stays registered after its owner has left every group**, and reaches nothing. Delete it, in Headplane or with [the command](#managing-users-and-devices).
 

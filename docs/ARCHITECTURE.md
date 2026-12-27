@@ -1,6 +1,6 @@
 # Architecture
 
-One Raspberry Pi, one Docker Compose project, started by one systemd unit (`pi-pcloud.service`). Traefik is the only web entry point; the only other ports worth forwarding from the internet are the VPN's ([Networking → Ports](NETWORKING.md#ports)). Everything else is reachable only from the LAN, the tailnet, or another container.
+One Raspberry Pi, one Docker Compose project, started by one systemd unit (`pi-pcloud.service`). Traefik is the only web entry point; the only other ports worth forwarding from the internet are the VPN's ([Networking → Ports](NETWORKING.md#ports)). But for [a few public routes](SECURITY.md#per-service-protection), everything is reachable only from the LAN, the tailnet, or another container.
 
 ## The shape of it
 
@@ -44,7 +44,7 @@ flowchart LR
   Tailscale <--> Headscale
 ```
 
-Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for the public routers listed in Security (the Authelia portal, the hub, Headscale, share links, the Stremio addons). Behind that sits forward-auth to Authelia, the service's own OIDC login, or its own accounts where its clients cannot pass a portal. The rules per service are in [Security](SECURITY.md#per-service-protection).
+Every routed service gets TLS at Traefik and the `lan` IP allowlist, except for the public routers listed in Security (the Authelia portal, the hub, Headscale, Kavita, Audiobookshelf, share links, the Stremio addons). Behind that sits forward-auth to Authelia, the service's own OIDC login, or its own accounts where its clients cannot pass a portal. The rules per service are in [Security](SECURITY.md#per-service-protection).
 
 ## What each service is for
 
@@ -310,7 +310,8 @@ Yuvomi (`https://family.<HOST_NAME>`) holds one household: whoever signs in shar
 `https://hub.<HOST_NAME>` is one page, for someone who has never seen the stack. Caddy's published image fills in `config/hub/site/index.html` with the name and groups Authelia sends: there is no code, account or data behind it. The bare `https://<HOST_NAME>` redirects to it.
 
 - **The list is `config/hub/services.json`**: host, name and description in English and French, app, address to paste and the steps around it. It holds what people use day to day; administration stays on Homepage, but for the [ntfy topics](MONITORING.md#ntfy-topics): `config/hub/topics.json` lists them for the `admin` group, since subscribing is done on a phone. An app is listed only if its sign-in works with this stack on a current phone; for the other services, the page explains how to put them on the home screen. A service shows for `household` or `app-<host>`, and only while one of the `profiles` that start it is selected. The `hub` service names them all in its `pi-pcloud.reconfigure-on` label, so `make enable` and `make disable` update the page.
-- **It opens without the VPN**, since it explains how to join it, and to any account: without a service, it says whom to ask. No other access rule names no group ([Security](SECURITY.md#access-control-policies)).
+- **It opens without the VPN**, since it explains how to join it, and to any account: without a service, it says whom to ask. No other rule that asks for a sign-in names no group ([Security](SECURITY.md#access-control-policies)).
+- **It speaks of the VPN only to who needs it.** `without_vpn` marks a service that its `app-` group opens [from the internet](SECURITY.md#kavita-and-audiobookshelf-open-without-the-vpn). Someone offered nothing else sees neither the steps to join nor the apps, which cannot pass the portal.
 - **"Connected" means that `/inside` answered**, a path on a router of its own behind `lan`. So it is true at home too, without the VPN. Traefik closes the connection after each answer and keeps this host off HTTP/3: a browser would otherwise go on using the one it opened before the VPN was on, and stay refused.
 - **Every account gets a link to `about.html`**, what people should know: who can see their data, what the VPN sends through the Pi, backups, no guarantee, how to leave.
 - **The language is the browser's**, English unless French comes first. A phone sees the steps and the store of its own system, a computer both.

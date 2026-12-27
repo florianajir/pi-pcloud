@@ -133,8 +133,13 @@ Behind `authelia@docker`, add the host to a rule of `access_control` in
 `config/authelia/configuration.yml.template`: the one of the `household` group, or
 the one of `admin` for an admin tool. No rule means a bare 403.
 
-Services with their own account system (Immich, Kavita) use `lan@docker` alone —
+Services with their own account system (Immich, Paperless-ngx) use `lan@docker` alone —
 do not stack forward-auth on top.
+
+Opening a service without the VPN is the maintainer's decision, for one that works
+whole in a browser. Copy Kavita: `authelia@docker` in place of `lan@docker`, a
+`bypass` rule for the `inside` network, then a rule for its `app-` group alone, a
+policy of its own for its OIDC client, and `without_vpn` in `config/hub/services.json`.
 
 `tls=true` is not optional: `websecure` sets `http.tls.certresolver=cloudflare`,
 which Traefik applies only to routers declaring no TLS config of their own. Omit

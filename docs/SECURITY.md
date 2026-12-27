@@ -10,7 +10,7 @@ A request meets five layers, in this order:
 4. **SSO**: Authelia, as forward-auth or as an OIDC provider.
 5. **LLDAP**: one directory of users and groups behind both.
 
-The deliberate exceptions to layer 2 — the Authelia portal, the hub, Headscale, and the public share and addon paths of a few services — are listed in [Per-service protection](#per-service-protection), each with its reason.
+The deliberate exceptions to layer 2 — the Authelia portal, the hub, Headscale, [Kavita and Audiobookshelf](#kavita-and-audiobookshelf-open-without-the-vpn), and the public share and addon paths of a few services — are listed in [Per-service protection](#per-service-protection), each with its reason.
 
 ## How a login works
 
@@ -48,7 +48,7 @@ sequenceDiagram
     end
 ```
 
-**The gate is probed, not assumed.** `make smoke` and CI's boot request every forward-auth router's host and path without a session, from the LAN and, for a router with no `lan` allowlist, from outside it, and expect a redirect to the portal. Hosts that several routers share (`vault.`/admin, `headscale.`/admin) are included: a router with a higher priority that answers the gated path fails the check.
+**The gate is probed, not assumed.** `make smoke` and CI's boot request every forward-auth router's host and path without a session, from the LAN and, for a router with no `lan` allowlist, from outside it, and expect a redirect to the portal; Kavita and Audiobookshelf must give one from outside alone. Hosts that several routers share (`vault.`/admin, `headscale.`/admin) are included: a router with a higher priority that answers the gated path fails the check.
 
 ### OIDC — for services that can authenticate themselves
 
@@ -70,7 +70,7 @@ Signing out of any other client leaves the portal session standing, so the next 
 
 **The LDAP bind tolerates a stalled host.** `authentication_backend.ldap` sets `timeout: 15s` and pools connections (5 connections, 2 retries, `10s` to get one), because a bind that times out during a token grant reaches the client as a `500`, and for a refresh grant loses the token being rotated. The cost: with LLDAP wedged, a forward-auth request can hang about 25 s before failing, while Authelia's health check stays green. To fail fast instead, lower `timeout` and keep pooling.
 
-**Registered clients**, all confidential and `consent_mode: implicit`, in `config/authelia/configuration.yml.template`, whose comments record why each auth method, PKCE setting and scope list is what it is. Each names a policy that denies by default and lets [groups](#access-control-policies) in: `admin_only` the `admin` group with two factors, `household` the `household` group with one, `immich`, `nextcloud` and `chat` that group or the `app-` group of the service, with one, and `vpn` that group or any `app-` group, with one.
+**Registered clients**, all confidential and `consent_mode: implicit`, in `config/authelia/configuration.yml.template`, whose comments record why each auth method, PKCE setting and scope list is what it is. Each names a policy that denies by default and lets [groups](#access-control-policies) in: `admin_only` the `admin` group with two factors, `household` the `household` group with one, `immich`, `nextcloud`, `chat`, `kavita` and `audiobooks` that group or the `app-` group of the service, with one, and `vpn` that group or the `app-` group of a service that only the VPN reaches, with one.
 
 | Client | Scopes | Auth method | PKCE | Policy | Notes |
 |--------|--------|-------------|:----:|--------|-------|
@@ -86,8 +86,8 @@ Signing out of any other client leaves the portal session standing, so the next 
 | `shelfmark` | openid profile email groups | client_secret_basic | S256 | household | The `admin` group is Shelfmark's admin |
 | `aiostreams` | openid profile email groups | client_secret_post | S256 | household | Deny-by-default: only `admin` maps to a permission (`AIOSTREAMS_OIDC_GROUP_PERMISSIONS`), so without the scope nobody signs in |
 | `aiometadata` | openid profile email groups | client_secret_basic | S256 | household | Same deny-by-default mapping (`OIDC_GROUP_PERMISSIONS`) |
-| `kavita` | openid profile email offline_access | client_secret_post | — | household | No `groups`: role sync is off, roles come from `DefaultRoles`, admin is set in Kavita |
-| `audiobookshelf` | openid profile email | client_secret_basic | S256 | household | No `groups`: it reads the claim as a role and refuses anyone outside admin/user/guest |
+| `kavita` | openid profile email offline_access | client_secret_post | — | kavita | No `groups`: role sync is off, roles come from `DefaultRoles`, admin is set in Kavita |
+| `audiobookshelf` | openid profile email | client_secret_basic | S256 | audiobooks | No `groups`: it reads the claim as a role and refuses anyone outside admin/user/guest |
 | `navidrome` | openid profile email | client_secret_basic | S256 | household | No `groups`: its plugin reads no role and never creates an admin. It opens the account that has the `preferred_username`, or creates it |
 | `freshrss` | openid profile email | client_secret_basic | S256 | household | Runs in Apache's `mod_auth_openidc`. No roles, so the policy is the whole access decision |
 | `trilium` | openid profile email | client_secret_basic | S256 | household | Single owner: binds the first `sub` that enrolls ([below](#triliums-sso-has-to-be-enrolled-by-hand-once)) |
@@ -117,9 +117,9 @@ Signing out of any other client leaves the portal session standing, so the next 
 | Open WebUI (`ai.`) | ✓ | — | OIDC | |
 | Agentgateway (`llm.`) | ✓ | — | OIDC, admin_only, UI only | The gateway runs OIDC itself, since forward-auth would intercept its `/oauth/callback`. `/v1`, the provider routes and `/mcp` need API keys ([AI](AI.md#three-surfaces-three-different-gates)) |
 | Dockhand | ✓ | — | OIDC only, admin_only | It mounts the Docker socket, so it sits on the two-member `dockhand` segment, not `frontend`. `dockhand-oidc-bootstrap.py` sets the provider through Dockhand's API, which encrypts the client secret, under a session it opens in Dockhand's database and closes when done. The local administrator it creates cannot sign in while `DISABLE_LOCAL_LOGIN` is set |
-| Kavita | ✓ | — | OIDC + accounts | No forward-auth: OPDS clients cannot pass a portal |
+| Kavita | — | from outside | OIDC + accounts | Public to `app-kavita` ([below](#kavita-and-audiobookshelf-open-without-the-vpn)). No portal from inside: OPDS clients cannot pass one |
 | Shelfmark | ✓ | — | OIDC only | `DISABLE_LOCAL_AUTH`, so requests and download history stay per-user. It parses third-party pages and unpacks third-party archives, so the container runs as uid 1000 with no capabilities. It sits on the `shelfmark` segment with Traefik, Prowlarr and gluetun, off `frontend`. From there gluetun answers on `8080` and `8888` only, and qBittorrent's `AuthSubnetWhitelist` excludes the subnet, so Shelfmark signs in like any client. It still holds Prowlarr's API key and qBittorrent's login, whose password is generated rather than `PASSWORD` |
-| Audiobookshelf (`audiobooks.`) | ✓ | — | OIDC only | Local login is turned off once the bootstrap holds an API key. No forward-auth: the mobile apps have their own OIDC redirect |
+| Audiobookshelf (`audiobooks.`) | — | from outside | OIDC only | Public to `app-audiobooks` ([below](#kavita-and-audiobookshelf-open-without-the-vpn)). Local login is turned off once the bootstrap holds an API key. No portal from inside: the mobile apps have their own OIDC redirect |
 | Navidrome (`music.`) | ✓ | — | OIDC + accounts | OIDC comes from [a plugin](https://github.com/navidrome/oidc-plugin) of the Navidrome project, a sandboxed WebAssembly file that `navidrome-bootstrap.py` downloads and checks against a pinned SHA-256. Passwords still work: Subsonic apps have nothing else, so someone removed from LLDAP keeps their music until an admin deletes their Navidrome account. The admin is `ADMIN_USER` with `PASSWORD`, created by the bootstrap on first start. Reverse-proxy authentication stays off: Traefik passes a client's own `Remote-User` header through |
 | Trackhop (`playlists.`) | ✓ | — | accounts | One account per person, each seeing only their own syncs; the admin is `ADMIN_USER` with `PASSWORD`. Each person's data folder holds their streaming-service sign-ins and the Lidarr API key; a removed person's folder stays, in backups too, until deleted by hand |
 | yubal (`ytdl.`) | ✓ | ✓ | — | No accounts: anyone signed in manages the playlists, and `frontend` members reach its API at `pi-yubal:8000` without the portal. It has no CSRF protection, so `yubal-cross-site` refuses any write without `Sec-Fetch-Site: same-origin`, and `YUBAL_CORS_ORIGINS` stops other subdomains reading its answers |
@@ -152,7 +152,22 @@ Signing out of any other client leaves the portal session standing, so the next 
 | Gluetun HTTP proxy | — | — | — | Not routed. `gluetun:8888` is unauthenticated and reachable from `frontend` and `shelfmark`; Shelfmark sends its downloads through it. The exposure is VPN egress, not data |
 | Not routed | — | — | — | llama-cpp, Piper, Parakeet, system-tools, Immich's machine learning, n8n's runners, socket-proxy, Postgres, Redis, ddns-updater, beszel-agent, Unbound, Tailscale: reachable only from their own Docker networks ([segmentation](#network-segmentation)); system-tools is an [accepted risk](#accepted-risks) |
 
-**Forward-auth goes only where every client is a browser.** Services whose apps or API clients cannot complete a portal (Immich, Kavita, Shelfmark, Audiobookshelf, FreshRSS, Trilium, Forgejo, Paperless-ngx, Tuwunel, Navidrome, Trackhop, digarr, Yuvomi) rely on their own login behind `lan`. Homepage, Headplane and Grafana stack both, and so does Vaultwarden's `/admin`, the one vault path no client opens. A router that adds `authelia@docker` needs an access-control rule for its host, or every request is refused; `tests/compose-test.sh` checks it.
+**Forward-auth goes only where every client is a browser.** Services whose apps or API clients cannot complete a portal (Immich, Shelfmark, FreshRSS, Trilium, Forgejo, Paperless-ngx, Tuwunel, Navidrome, Trackhop, digarr, Yuvomi) rely on their own login behind `lan`. Kavita and Audiobookshelf do too, from inside. Homepage, Headplane and Grafana stack both, and so does Vaultwarden's `/admin`, the one vault path no client opens. A router that adds `authelia@docker` needs an access-control rule for its host, or every request is refused; `tests/compose-test.sh` checks it.
+
+### Kavita and Audiobookshelf open without the VPN
+
+They do so for people outside the household who are not at ease with a VPN. Their two routers carry `authelia` without `lan`, and Authelia tells the two sides apart:
+
+- **From inside**, which is every address `lan` admits, Authelia lets the request through, and the service's own sign-in is the only one.
+- **From the internet**, only a member of `app-kavita` or `app-audiobooks` passes the portal, each for that service alone, with one factor and in a browser: the mobile apps and OPDS clients need the inside. The household is refused there, since it has the VPN.
+
+What it implies:
+
+- **Authelia is in front because the services' own sign-in is not enough there**: a flaw in one of them that needs no account would be open to the whole internet. As it is, only someone you added to the group can try it.
+- **A stolen password opens the service**, to its reader's account. For a second factor, set `two_factor` in the two rules of `config/authelia/configuration.yml.template`.
+- **Each service shows its whole library** to whoever opens it. To narrow it for someone, change their account in the service.
+- **While Authelia is down, both answer `500`**, at home too.
+- **The two lists of addresses must agree.** `scripts/authelia-pre-start.sh` renders Authelia's `inside` from the settings `lan` reads, and `scripts/wan-allowlist-sync.sh` updates both when the line's addresses change.
 
 ### Trilium's SSO has to be enrolled by hand, once
 
@@ -199,7 +214,7 @@ Every `websecure` request passes the entrypoint's middlewares (`compress`, `secu
 | Middleware | Average, burst | Routers | Sized for |
 |------------|----------------|---------|-----------|
 | `rate-limit-auth` | 10/s, 20 | `lldap` (before forward-auth), `aiostreams-public`, `aiometadata-public` | Credential stuffing on LLDAP; the upstream fan-out of a stream or addon request |
-| `rate-limit-burst` | 100/s, 200 | `immich-public`, `aiostreams-catalog`, `aiometadata-art` | Pages that pull hundreds of locally cached images or catalogues at once |
+| `rate-limit-burst` | 100/s, 200 | `immich-public`, `aiostreams-catalog`, `aiometadata-art`, `kavita`, `audiobookshelf` | Pages that pull hundreds of locally cached images or catalogues at once |
 | `rate-limit-portal` | 20/s, 200 | `authelia`, `hub` | One portal load fires up to 60 requests at once, and a browser restoring several tabs multiplies that. Caps floods, not guesses |
 | `immich-share-limit` | 30/min, 20, per IPv6 `/64` | `immich-share-auth` | Share-password guessing; the `/64` bucket stops a client that picks a fresh address per request |
 
@@ -218,6 +233,9 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | `auth.*` | — | bypass (the portal itself) |
 | `uptime.*`, `homepage.*`, `qbittorrent.*`, `prowlarr.*`, `kapowarr.*`, `lidarr.*`, `ytdl.*`, `stremthru.*`, `changes.*` | `household` group | one_factor |
 | `hub.*` | any account | one_factor |
+| `kavita.*`, `audiobooks.*`, from an address `lan` admits | — | bypass ([why](#kavita-and-audiobookshelf-open-without-the-vpn)) |
+| `kavita.*` | `app-kavita` group | one_factor |
+| `audiobooks.*` | `app-audiobooks` group | one_factor |
 | `headscale.*`, path `/admin` | `admin` group | two_factor |
 | `vault.*`, path `/admin` | `admin` group | two_factor |
 | `backrest.*`, `pihole.*`, `traefik.*`, `lldap.*`, `grafana.*`, `maigret.*`, `openclaw.*` | `admin` group | two_factor |
@@ -232,9 +250,10 @@ Authelia's rules in evaluation order (`config/authelia/configuration.yml.templat
 | `admin` | Your administrators: the `admin` rows above and the `admin_only` clients, and nothing else |
 | `household` | Everyone who lives in the household, administrators included: the `household` row and every other client |
 | `app-immich`, `app-nextcloud`, `app-chat` | Someone outside it who gets one service, named after its host, and the VPN to reach it, which opens neither the LAN nor anyone's device ([VPN](TAILSCALE.md#who-reaches-what)) |
+| `app-kavita`, `app-audiobooks` | The same, for a service that opens [without the VPN](#kavita-and-audiobookshelf-open-without-the-vpn), so these two do not open it |
 | `family-<name>` | The people of one family outside the household. You create it; it opens nothing, and [keeps them apart](#keeping-families-apart) from the others |
 
-An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule without a group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
+An account in no group opens nothing that asks Authelia but the hub, which tells it so: the only rule that asks for a sign-in and names no group, listed in `OPEN_TO_ANY_ACCOUNT` (`tests/testlib.py`): `tests/compose-invariants.py` refuses any other. SearXNG, which has no sign-in, and the services with accounts of their own (n8n, Navidrome, ntfy, Trackhop) ask no group. `make authelia-check` signs one account per group in to every client and every host above, and CI runs it on every pull request.
 
 **The family assistant is for `household` alone**: its members get an agent, an invitation to the family room and the Family calendar. Leaving the group takes effect the next morning or with [`make people`](PEOPLE.md), except in the family room, where the Matrix server's administrator has to remove them ([AI](AI.md#when-someone-leaves-the-household)).
 
@@ -242,7 +261,7 @@ An account in no group opens nothing that asks Authelia but the hub, which tells
 
 - **An OIDC service** keeps the person signed in: Authelia checks the policy at the sign-in alone, and a refresh token still works afterwards. The service's own session and app passwords live on too, until they are removed there.
 - **On the VPN**, their devices keep their access until the next morning or `make people`, then reach nothing, though they stay registered. `household` left with LLDAP's `admin` alone is the exception: its last members [keep theirs](TAILSCALE.md#who-reaches-what).
-- **Behind forward-auth**, it takes up to five minutes, the time Authelia keeps a person's groups.
+- **Behind forward-auth**, Kavita and Audiobookshelf from the internet included, it takes up to five minutes, the time Authelia keeps a person's groups.
 - **Public links stay public**: Immich and Nextcloud shares, and Stremio add-on addresses.
 
 Four consequences of the groups:
@@ -451,7 +470,7 @@ Deliberate trade-offs, written down so they are not rediscovered as findings.
 
 **The IPv6 surface is one container.** Only Traefik has an IPv6 address, so no other container is reachable over IPv6 whatever the router allows ([Networking → IPv6](NETWORKING.md#ipv6)). The host's own `[::]` listeners (Tailscale's WireGuard, typically SSH) have no NAT in front of them, so a router rule for IPv6 must name port `443`, never the host.
 
-**`WAN_HAIRPIN_IP` allowlists the line's own public address**, so a LAN client that resolves through the router rather than Pi-hole, and gets hairpinned with its source rewritten to that address, passes `lan` ([Networking](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)). On a line whose address is not shared it admits no new source. What remains is staleness: after the address moves, whoever inherits it passes `lan` until `pi-pcloud-wan-allowlist.timer` (every 15 minutes) updates it, or for as long as neither IP echo service answers. **On a shared line (CGNAT) it admits the other subscribers** wherever the provider forwards them a way in, and the script cannot tell: the echo services see the provider's public address. If your router's WAN address is not the one a "what is my IP" page shows, the line is shared, unless a second router of yours stands in between; where a provider splits one address by port ranges, the two are the same and only the provider can say. Set `WAN_HAIRPIN=false` in `.env` there, or anywhere to remove the risk: the timer clears the entry and leaves `HOST_LAN_SUBNET6` alone, and every LAN client then has to resolve through Pi-hole.
+**`WAN_HAIRPIN_IP` allowlists the line's own public address**, so a LAN client that resolves through the router rather than Pi-hole, and gets hairpinned with its source rewritten to that address, passes `lan`, and counts as inside for [Kavita and Audiobookshelf](#kavita-and-audiobookshelf-open-without-the-vpn) ([Networking](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)). On a line whose address is not shared it admits no new source. What remains is staleness: after the address moves, whoever inherits it passes `lan` until `pi-pcloud-wan-allowlist.timer` (every 15 minutes) updates it, or for as long as neither IP echo service answers. **On a shared line (CGNAT) it admits the other subscribers** wherever the provider forwards them a way in, and the script cannot tell: the echo services see the provider's public address. If your router's WAN address is not the one a "what is my IP" page shows, the line is shared, unless a second router of yours stands in between; where a provider splits one address by port ranges, the two are the same and only the provider can say. Set `WAN_HAIRPIN=false` in `.env` there, or anywhere to remove the risk: the timer clears the entry and leaves `HOST_LAN_SUBNET6` alone, and every LAN client then has to resolve through Pi-hole.
 
 **Pi-hole does not block iCloud Private Relay** (`FTLCONF_dns_specialDomains_iCloudPrivateRelay: "false"`). Safari traffic on Apple devices then leaves through Apple's relay, unfiltered and resolved by Apple, though local names still resolve through Pi-hole. The block surfaces on Apple devices as a warning that invites router changes which would take every client off Pi-hole. The two other anti-bypass defaults stay on. Set the variable back to `"true"` in `compose/compose-network.yaml` to restore the block.
 

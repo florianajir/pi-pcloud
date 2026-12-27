@@ -30,7 +30,7 @@ print(",".join(str(net) for net in kept))
 }
 
 main() {
-    local allow_ip_ranges user config_dir config_file
+    local whitelist user config_dir config_file
 
     ensure_env_secrets "$QBITTORRENT_ENV_FILE" QBITTORRENT_PASSWORD ||
         die "could not generate the qBittorrent WebUI password"
@@ -48,19 +48,17 @@ main() {
     user="$(get_env_value ADMIN_USER)"
     [ -n "$user" ] || die "ADMIN_USER is not set in .env"
 
-    allow_ip_ranges="$(get_env_value ALLOW_IP_RANGES)"
-    allow_ip_ranges="${allow_ip_ranges:-127.0.0.1/32,192.168.1.0/24,100.64.0.0/10,172.30.0.0/16,::1/128,fd7a:115c:a1e0::/48}"
-    allow_ip_ranges="$(subnets_without "$allow_ip_ranges" "$NO_BYPASS_SUBNET")"
-    [ -n "$allow_ip_ranges" ] || die "could not derive qBittorrent's AuthSubnetWhitelist"
+    whitelist="$(subnets_without "$(allow_ip_ranges)" "$NO_BYPASS_SUBNET")"
+    [ -n "$whitelist" ] || die "could not derive qBittorrent's AuthSubnetWhitelist"
     # qBittorrent INI format uses ", " (comma + space) as the list separator
-    allow_ip_ranges_ini="$(printf '%s' "$allow_ip_ranges" | sed 's/,/, /g')"
+    whitelist="$(printf '%s' "$whitelist" | sed 's/,/, /g')"
 
     mkdir -p "$config_dir"
 
     # qBittorrent writes the WebUI password hash back into this file, so it must
     # not be world-readable.
     render_template "$QB_CONFIG_TEMPLATE" \
-        __ALLOW_IP_RANGES__ "$allow_ip_ranges_ini" \
+        __ALLOW_IP_RANGES__ "$whitelist" \
         __USER__ "$user" | write_secret_file "$config_file" ||
         die "could not render $config_file"
     fix_ownership "$config_file"

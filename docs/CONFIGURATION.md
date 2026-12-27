@@ -50,7 +50,7 @@ The installer detects the first four and puts the detected LAN into `ALLOW_IP_RA
 | `HOST_LAN_SUBNET` | `192.168.1.0/24` | LAN CIDR |
 | `HOST_LAN_GATEWAY` | `192.168.1.1` | Router address |
 | `PIHOLE_IP` | `192.168.1.250` | Pi-hole's own LAN address: inside the subnet, outside the router's DHCP range |
-| `ALLOW_IP_RANGES` | `127.0.0.1/32,192.168.1.0/24,100.64.0.0/10,172.30.0.0/16,::1/128,fd7a:115c:a1e0::/48` | Sources Traefik's `lan` middleware admits ([Security](SECURITY.md#per-service-protection)): loopback, the LAN, the tailnet, the Docker networks, then loopback and the tailnet over IPv6 |
+| `ALLOW_IP_RANGES` | `127.0.0.1/32,192.168.1.0/24,100.64.0.0/10,172.30.0.0/16,::1/128,fd7a:115c:a1e0::/48` | Sources Traefik's `lan` middleware admits ([Security](SECURITY.md#per-service-protection)), and Authelia takes for the inside: loopback, the LAN, the tailnet, the Docker networks, then loopback and the tailnet over IPv6 |
 | `PIHOLE_DNS_UPSTREAMS` | `172.30.53.53#5335;1.1.1.1;9.9.9.9` | Semicolon-separated. dnsmasq spreads queries across all of them, so keep only the Unbound entry if no third party should see any query ([why](NETWORKING.md#the-dns-pipeline)) |
 | `HOST_LAN_SUBNET6` | *(empty)* | The IPv6 prefix your ISP delegates to the LAN, appended to `ALLOW_IP_RANGES`. Kept current by `pi-pcloud-wan-allowlist.timer`; the line is required, its value left to the timer ([IPv6](NETWORKING.md#ipv6)) |
 | `WAN_HAIRPIN_IP` | *(empty)* | The line's public IPv4 as a `/32`, appended to `ALLOW_IP_RANGES` so LAN clients a router hairpins are not refused ([why](NETWORKING.md#routers-that-cannot-set-the-dhcp-dns-option)). The same timer keeps it equal to the line's public IPv4; the line is required, its value left to the timer |
