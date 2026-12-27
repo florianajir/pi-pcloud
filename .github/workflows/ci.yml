@@ -281,7 +281,8 @@ jobs:
   smoke-test:
     name: Smoke Test (${{ matrix.group }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The image pull's own 15 minutes, plus about 19 for everything after it.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
