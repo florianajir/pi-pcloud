@@ -146,7 +146,7 @@ services:
   searxng:
     <<: *service-defaults
     # Upstream tags one build a day as <date>-<sha>; there is no semver release.
-    image: searxng/searxng:2026.12.18-f1f69fe65
+    image: searxng/searxng:2026.12.23-d8ac114e2
     container_name: pi-searxng
     # Started with open-webui and openclaw, whose web search calls it.
     profiles: ["searxng", "open-webui", "openclaw", "all"]
