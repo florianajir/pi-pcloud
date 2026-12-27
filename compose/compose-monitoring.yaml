@@ -425,8 +425,8 @@ services:
       - -c
       - 'export HOMEPAGE_AUTH_SECRET="$(cat /run/secrets/homepage_auth_secret)" HOMEPAGE_OIDC_CLIENT_SECRET="$(cat /run/secrets/oidc_homepage_secret)" && exec /usr/local/bin/docker-entrypoint.sh "$$@"'
       - sh
-    # An `entrypoint:` clears the image's CMD, as for freshrss. Re-check it on
-    # an image bump.
+    # The image's CMD, which an `entrypoint:` clears. Re-check it on an image
+    # bump.
     command: ["node", "server.js"]
     environment:
       - TZ=${TIMEZONE:-Europe/Paris}

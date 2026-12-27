@@ -11,8 +11,8 @@ Usage: first-accounts.py create   before the hooks: those two accounts, an
                                   asks LLDAP's admin for a second factor, which
                                   opens Dockhand, refuses Beszel and Dockhand
                                   to who is no admin, finds or creates their
-                                  account in Navidrome, tells the hub who asks,
-                                  and lets a device join the VPN
+                                  account in Navidrome and FreshRSS, tells the
+                                  hub who asks, and lets a device join the VPN
 
 Every page is asked of Traefik, as a browser does. It writes accounts, so it
 only runs where tests/ci-tls-store.sh has issued the certificate it trusts.
@@ -54,6 +54,7 @@ EMAIL, PASSWORD = pilib.get_env_value("EMAIL"), pilib.get_env_value("PASSWORD")
 AUTHELIA = f"https://auth.{HOST_NAME}"
 BESZEL = f"https://beszel.{HOST_NAME}"
 DOCKHAND = f"https://dockhand.{HOST_NAME}"
+FRESHRSS = f"https://rss.{HOST_NAME}"
 HEADSCALE = f"https://headscale.{HOST_NAME}"
 HOMEPAGE = f"https://homepage.{HOST_NAME}"
 HUB = f"https://hub.{HOST_NAME}"
@@ -366,6 +367,14 @@ def check_navidrome():
     check(seen == ("visitor", False), f"and creates one for who has none, no admin: {seen}")
 
 
+def check_freshrss():
+    browser = Browser("visitor")
+    # mod_auth_openidc redirects only who takes HTML; anyone else gets a 401.
+    browser.sign_in(urllib.request.Request(f"{FRESHRSS}/i/", headers={"Accept": "text/html"}))
+    seen = re.findall(r'<span class="signout">\((.+?)\)</span>', browser.page)
+    check(seen == ["visitor"], f"FreshRSS creates the account that has the name of who signs in: {seen}")
+
+
 def check_lldap():
     browser = Browser(pilib.LLDAP_ADMIN)
     browser.first_factor()
@@ -488,6 +497,7 @@ def main():
             check_open_webui,
             check_kavita,
             check_navidrome,
+            check_freshrss,
             check_lldap,
             check_admins_only,
             check_dockhand,
