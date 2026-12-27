@@ -281,7 +281,8 @@ jobs:
   smoke-test:
     name: Smoke Test (${{ matrix.group }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The image pull's own 15 minutes, plus about 19 for everything after it.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -427,9 +428,12 @@ jobs:
       # The script `make update` pulls with, retry policy included. Capped well
       # above a normal pull (about four minutes) plus its eight minutes of
       # backoff, so a registry that never answers fails here, not at the job's
-      # timeout.
+      # timeout. PULL_PASS_TIMEOUT is longer than a slow pull, and leaves time to
+      # fetch the rest after a stalled one.
       - name: Pull images
         timeout-minutes: 15
+        env:
+          PULL_PASS_TIMEOUT: 360
         run: |
           set -euo pipefail
           # Deliberately no COMPOSE_PROGRESS override: plain progress prints one
