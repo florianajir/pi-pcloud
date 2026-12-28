@@ -52,7 +52,7 @@ def run_main(reindex_status, refused=(), rooms=True, nextcloud=True):
             "fix_ownership": lambda _path: None,
             "ensure_household_rules": step("rules"),
             "ensure_nextcloud_app_passwords": step("nextcloud"),
-            "ensure_family_calendar": step("calendar"),
+            "ensure_family_collections": step("calendar"),
             "ensure_assistant_rooms": step("rooms", ({}, rooms)),
             "sync_from_lldap": step("people", False),
             "delete_departed_secrets": step("departed"),
@@ -70,13 +70,13 @@ def run_main(reindex_status, refused=(), rooms=True, nextcloud=True):
 
 
 class FakeNextcloud:
-    """The family calendar's CalDAV answers, and the writes it was sent."""
+    """One family collection's CalDAV answers, and the writes it was sent."""
 
     CROWD = tuple(f"member{number}@example.com" for number in range(12))
     ACCOUNTS = ("alice@example.com", "bob@example.com", "Carol@example.com", *CROWD)
 
     def __init__(self):
-        self.shares, self.writes = None, []
+        self.shares, self.writes, self.made = None, [], ""
 
     def __call__(self, secret, method, body):
         if secret != "app-password":
@@ -85,7 +85,7 @@ class FakeNextcloud:
             return (404, "") if self.shares is None else (207, self.invites())
         self.writes.append(method)
         if method == "MKCALENDAR":
-            self.shares = {}
+            self.shares, self.made = {}, body
             return 201, ""
         changes = re.findall(r"<oc:(set|remove)><d:href>principal:principals/users/([^<]+)</d:href>(.*?)</oc:", body)
         if len(changes) > 10:
@@ -120,10 +120,14 @@ def check_family_calendar():
         for agent in ("family", "alice", "bob", "carol", "deleted"):
             (secrets / agent).write_text("app-password", encoding="utf-8")
         (Path(work) / "family-room.json").write_text(json.dumps({"room_id": "!family"}), encoding="utf-8")
-        nextcloud = FakeNextcloud()
+        nextcloud, tasks = FakeNextcloud(), FakeNextcloud()
+        selected = set()
         bootstrap.assistant_data_dir = lambda: Path(work)
         bootstrap.assistant_secret_dir = lambda _plugin: secrets
-        bootstrap.family_calendar = nextcloud
+        bootstrap.family_dav = lambda collection, *sent: (
+            nextcloud if collection == bootstrap.FAMILY_CALENDAR else tasks
+        )(*sent)
+        bootstrap.pilib.service_enabled = lambda service: service in selected
         occ_calls = []
 
         def occ(*args):
@@ -136,7 +140,7 @@ def check_family_calendar():
             """(whether nothing failed, what Nextcloud was sent)."""
             nextcloud.writes.clear()
             bootstrap.FAILURES.clear()
-            bootstrap.ensure_family_calendar(people)
+            bootstrap.ensure_family_collections(people)
             return not bootstrap.FAILURES, list(nextcloud.writes)
 
         both = {"alice@example.com": True, "bob@example.com": True}
@@ -147,14 +151,22 @@ def check_family_calendar():
         check(occ_calls == [default], f"and made the room's default calendar: {occ_calls}")
         result = run([alice, bob])
         check(result == (True, []), f"a second run writes nothing: {result}")
+        check(tasks.shares is None, "without Yuvomi, there is no list of tasks")
+        selected.add("yuvomi")
+        result = run([alice, bob, newcomer])
+        check((result, tasks.shares) == ((True, []), both), f"with it, one is shared with the same: {tasks.shares}")
+        check("VTODO" in tasks.made and "VEVENT" in nextcloud.made, f"for tasks, not events: {tasks.made}")
+        check(occ_calls == [default], f"and the calendar stays the room's default: {occ_calls}")
         nextcloud.shares["bob@example.com"] = False
         run([alice, bob])
         check(nextcloud.shares == both, f"a read-only share is made writable again: {nextcloud.shares}")
         nextcloud.shares["Carol@example.com"] = True
         result = run([alice, bob, carol])
         check(result == (True, []), f"an account spelled in another case is left alone: {result}")
+        selected.clear()
         run([bob, carol])
-        check("alice@example.com" not in nextcloud.shares, f"someone gone from LLDAP loses it: {nextcloud.shares}")
+        left = [*nextcloud.shares, *tasks.shares]
+        check("alice@example.com" not in left, f"someone gone from LLDAP loses both, even without Yuvomi: {left}")
         result = run([bob, carol, deleted])
         check(result == (True, ["POST"]), f"an account Nextcloud no longer has does not fail the run: {result}")
         crowd = [{"id": email, "agent": email.split("@")[0], "email": email} for email in FakeNextcloud.CROWD]
@@ -165,6 +177,10 @@ def check_family_calendar():
         check(set(FakeNextcloud.CROWD) <= set(nextcloud.shares), f"none of them left out: {nextcloud.shares}")
         result = run([])
         check(result == (True, []), f"an empty people list unshares nothing: {result}")
+        kept = (dict(nextcloud.shares), dict(tasks.shares))
+        result = run([{"id": "admin", "agent": "admin", "email": "admin@example.com"}])
+        seen = (nextcloud.shares, tasks.shares)
+        check((result, seen) == ((True, []), kept), f"nor does LLDAP's admin alone, added to an empty group: {seen}")
         (secrets / "family").write_text("revoked", encoding="utf-8")
         result = run([alice, bob])
         check(result == (False, []), f"a refused app password is reported: {result}")

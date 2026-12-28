@@ -241,11 +241,11 @@ The list is read from LLDAP at post-start and cached in `${DATA_LOCATION}/opencl
 Removing someone from `household` takes effect the next morning, or at once with [`make people`](PEOPLE.md#removing-someone):
 
 - **The assistant** stops answering them, in direct chats and in the family room. Their reminders stay scheduled but are skipped.
-- **The Family calendar** is no longer shared with them. The events they added stay, and so does a calendar of theirs [shown to the room](#the-family-calendar), until they stop sharing it.
+- **The Family calendar and tasks** are no longer shared with them. The events and tasks they added stay, and so does a calendar of theirs [shown to the room](#the-family-calendar), until they stop sharing it.
 - **Their Nextcloud app password, Immich key and Paperless token** are deleted. Each file is the only live copy: the names left in their Nextcloud and Immich settings open nothing. The Paperless token is the account's own, and still works in the apps they signed in with.
 - **Their morning photos** are deleted, and so is the record of [the weekly check](#the-weekly-check), at its next run.
 
-Someone who returns gets all of it again the same way, except that record. A group left empty, to which the next run adds LLDAP's `admin` account, deletes nothing of anyone's.
+Someone who returns gets all of it again the same way, except that record. A group left empty, to which the next run adds LLDAP's `admin` account, deletes nothing of anyone's and unshares neither the calendar nor the tasks.
 
 Two things are left to you:
 
@@ -291,7 +291,7 @@ The image's entrypoint is bypassed: its `openclaw doctor --fix` refreshes plugin
 | Check | When | What it proves |
 |-------|------|----------------|
 | `make openclaw-check` | CI, on a pull request touching the image, the renderer or the plugins | The rendered config validates against the pinned image and its doctor would change nothing (else it prints what, path by path); a tool loop completes against `tests/openclaw-fake-upstream.mjs`, a stand-in for [the Gemini route](#the-model-behind-assistant); every tool that turn offers the model, and every tool a throwaway gateway lists, is denied or accepted; every module the plugins import from the image is there; the reminder guard's rules, which family room messages reach the model, the `system_status` topics per agent, and the Immich and Paperless-ngx plugins against stand-ins |
-| CI's stack boot | every pull request | Calendars, the Family calendar's sharing included, and contacts against the pinned Nextcloud (`tests/openclaw-calendar-contract.mjs`, `tests/openclaw-contacts-contract.mjs`); the Immich key minted with exactly its permissions; a Paperless-ngx document found and read through the gateway with the handed-over token; Yuvomi's lists, chores and meals written, read back and ticked off the same way, its pantry and waste pickups read |
+| CI's stack boot | every pull request | Calendars, the sharing of the Family calendar and tasks included, and contacts against the pinned Nextcloud (`tests/openclaw-calendar-contract.mjs`, `tests/openclaw-contacts-contract.mjs`); the Immich key minted with exactly its permissions; a Paperless-ngx document found and read through the gateway with the handed-over token; Yuvomi's lists, chores and meals written, read back and ticked off the same way, its pantry and waste pickups read |
 | `make smoke` | CI's stack boot | The running Immich's API document still carries every operation, permission and field the plugin uses |
 | `make maigret-check` | CI, when the maigret image or plugin changes | maigret's undocumented scan API, against the pinned image |
 
@@ -356,6 +356,7 @@ The bootstrap creates a Nextcloud account for the family room's agent, `family-a
 
 - **Why an account of its own.** The room reads every reply, and its memory is shared: with the members' app passwords, anyone in the room could ask what another member has planned, and each password opens a whole Nextcloud.
 - **The sharing follows LLDAP's `household` group**, every morning and at every start: a new member gets the calendar once they have signed in to Nextcloud, and someone who leaves loses it, since their Nextcloud sessions and app passwords outlive that. Events they added stay. A member who removes the calendar from their list gets it back at the next start.
+- **A list of tasks, "Family tasks", comes with it** when Yuvomi runs, shared with the same people in the same way, and [synced with Yuvomi's tasks](ARCHITECTURE.md#the-household-organiser). The assistant reads and adds them [in Yuvomi](#the-households-lists).
 - **Showing the room a personal calendar** is the member's choice: in Nextcloud Calendar, share it with "Family assistant". Everyone in the room can then ask about it. Nextcloud never shows the room an event marked private; one marked confidential shows as "Busy" in a read-only share, but in full in a share that allows editing, which also lets the room add events. The Family calendar is the room's own, so there it reads every event in full, one marked private included, which Nextcloud hides from everyone else, its author too.
 - **An address book shared with "Family assistant"**, in Nextcloud Contacts, goes to [Yuvomi](ARCHITECTURE.md#the-household-organiser), which shows its contacts to the whole household. The room's agent has the calendar's tools alone, and does not read it.
 - **Nobody signs in to the account**: Nextcloud generates its password and shows it to no one. The agent's app password sits beside the others, in `secrets/nextcloud/family`; delete that file and restart the stack for a new one. [Yuvomi](ARCHITECTURE.md#the-household-organiser) has two others, both named "Yuvomi", to show the household the calendar and those contacts.
@@ -411,6 +412,7 @@ When Yuvomi runs, `yuvomi_read` gives what is left to buy, the chores waiting, t
 
 - **One token for everyone, the family room included**: Yuvomi shares all of it with the whole household. It belongs to a member of its own, "Assistant", so what the assistant adds carries that name, and a task someone keeps private does not reach it. Removing that member in Yuvomi cuts it off, and so does removing or demoting the administrator who made the token: LLDAP's `admin`, for the one the hook made.
 - **It opens the shopping lists, the tasks, the meals and the recipes** (Yuvomi keeps those last two under one right), **and reads the pantry and the waste pickups, nothing else**: not Yuvomi's calendar, budget, documents or accounts. The assistant cannot change or delete an entry; people do, in Yuvomi.
+- **A chore it adds goes to the [Family tasks](#the-family-calendar) list** once Yuvomi is connected to it, and so to people's phones.
 - **Waste collection is off in Yuvomi** until an administrator turns it on, under **Settings → Modules → Active modules**, and enters the pickups.
 - **`scripts/yuvomi-bootstrap.py` hands it over once**, at [Yuvomi's first start](ARCHITECTURE.md#the-household-organiser), if the assistant is enabled by then. For an assistant that came later, or before removing LLDAP's `admin` from Yuvomi, sign in there as an administrator who stays, add a member named "Assistant" if there is none (**Settings → Household → Members**), then create an API token that acts as them, with write access to the shopping lists, the tasks and the meals, read access to the pantry and the waste collection, and no expiration date. A token's rights cannot be changed afterwards: the assistant says when one is missing, and a new token replaces the old one, to revoke then. Write it to `${DATA_LOCATION}/openclaw/secrets/yuvomi/family`, owned by uid 1000, mode `0600`.
 

@@ -154,8 +154,8 @@ n8n,n8n-runners:n8n-pre-start.sh
 # which gives whoever has a key their morning job. paperless-bootstrap.py after
 # openclaw-bootstrap.py too, for the same people list. yuvomi-bootstrap.py after
 # those whose service it connects: openclaw-bootstrap.py creates the Family
-# calendar. grafana-bootstrap.sh last: it restarts Grafana for the keys the hooks
-# before it wrote.
+# calendar and tasks. grafana-bootstrap.sh last: it restarts Grafana for the keys
+# the hooks before it wrote.
 # postgres-bootstrap.sh is @enable although it runs after the start here: a
 # service enabled later finds Postgres already up, and its container could only
 # crash-loop until the hook has created its role.

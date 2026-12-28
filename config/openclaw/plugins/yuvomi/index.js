@@ -79,7 +79,8 @@ class Yuvomi {
       if (response.status === 403 && !reason) {
         throw new Error("The assistant's token does not open this in Yuvomi: an administrator replaces it (docs/AI.md).");
       }
-      throw new Error(`Yuvomi answered ${response.status}${error ? `: ${error}` : ""}`);
+      const refusal = new Error(`Yuvomi answered ${response.status}${error ? `: ${error}` : ""}`);
+      throw Object.assign(refusal, { status: response.status });
     }
     return response.json();
   }
@@ -92,6 +93,13 @@ class Yuvomi {
   async toBuy(list) {
     const items = (await this.call("GET", `/shopping/${list.id}/items`))?.data ?? [];
     return items.filter((item) => !item.is_checked);
+  }
+
+  /** The list the family's tasks share with Nextcloud, for people's phones, once Yuvomi is connected to it. */
+  async sharedTasks(ending) {
+    const { caldav } = (await this.call("GET", "/tasks/sync-targets")).data;
+    const list = caldav.find(({ listUrl }) => listUrl.endsWith(ending));
+    return list && `caldav:${list.accountId}|${list.listUrl}`;
   }
 
   /** The member a name means: in full, or by its beginning when only one starts so. */
@@ -215,12 +223,17 @@ const ADD = {
     ];
   },
 
-  async tasks(yuvomi, params) {
+  async tasks(yuvomi, params, config) {
     const [due, time] = [dateFrom(params, false), given(params, "time")];
     if (time && !(due && TIME.test(time))) throw new Error("A time is given as 18:00, with the date it goes with.");
     const person = given(params, "person");
     const member = person ? await yuvomi.member(person) : null;
-    const task = { title: given(params, "title"), due_date: due || null, due_time: time || null };
+    const task = {
+      title: given(params, "title"),
+      due_date: due || null,
+      due_time: time || null,
+      sync_target: await yuvomi.sharedTasks(config.taskList),
+    };
     const { data } = await yuvomi.call("POST", "/tasks", member ? { ...task, assigned_to: [member.id] } : task);
     const facts = [
       `Added the task "${data.title}" [${data.id}]`,
@@ -299,7 +312,7 @@ function addTool(config) {
     async execute(_id, params) {
       const topic = oneOf(params, "topic", Object.keys(ADD));
       if (!given(params, "title")) throw new Error("Say what to add, in title.");
-      const said = await ADD[topic](await Yuvomi.open(config), params);
+      const said = await ADD[topic](await Yuvomi.open(config), params, config);
       return textResult(said.filter(Boolean).join("\n"));
     },
   };
@@ -329,17 +342,24 @@ function doneTool(config) {
       const yuvomi = await Yuvomi.open(config);
       const person = topic === "tasks" ? given(params, "person") : "";
       const doer = person ? { done_by_user_id: (await yuvomi.member(person)).id } : {};
-      const [done, unknown] = [[], []];
+      const [done, unknown, refused] = [[], [], []];
       for (const number of numbers) {
-        const answer =
-          topic === "tasks"
-            ? await yuvomi.call("PATCH", `/tasks/${number}/status`, { status: "done", ...doer })
-            : await yuvomi.call("PATCH", `/shopping/items/${number}`, { is_checked: true });
-        (answer ? done : unknown).push(number);
+        try {
+          const answer =
+            topic === "tasks"
+              ? await yuvomi.call("PATCH", `/tasks/${number}/status`, { status: "done", ...doer })
+              : await yuvomi.call("PATCH", `/shopping/items/${number}`, { is_checked: true });
+          (answer ? done : unknown).push(number);
+        } catch (error) {
+          // That task alone: one a phone repeats by a rule Yuvomi cannot follow.
+          if (error.status !== 409) throw error;
+          refused.push(`${number} (${error.message})`);
+        }
       }
       const said = [
         done.length && `Ticked off ${topic === "tasks" ? "tasks" : "items"} ${done.join(", ")}.`,
         unknown.length && `Nothing there has the number ${unknown.join(", ")}: read the ${topic} again.`,
+        refused.length && `Not ticked off: ${refused.join(", ")}.`,
       ];
       return textResult(said.filter(Boolean).join("\n"), { done: done.length });
     },

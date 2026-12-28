@@ -156,6 +156,7 @@ FAMILY_AGENT = "family"
 # creates. A person's account id is their email, so no person can hold it.
 FAMILY_NEXTCLOUD_ACCOUNT = "family-assistant"
 FAMILY_CALENDAR_URI = "family"
+FAMILY_TASKS_URI = "family-tasks"
 
 NEXTCLOUD = "pi-nextcloud"
 APP_PASSWORD = re.compile(r"^[A-Za-z0-9-]{20,}$")
