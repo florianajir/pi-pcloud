@@ -217,7 +217,8 @@ them. The sheets also carry the restore commands used below.
 
 You get two sheets to store in **two different places**: sheet A the S3 access, sheet B
 the repository password. Neither reads the backup alone, but sheet A *can delete* it if
-the key may delete objects and the bucket has no versioning: the split protects
+the key may delete objects and the bucket
+[has no versioning](#when-the-pi-itself-is-compromised): the split protects
 confidentiality, not availability. Never store them in Vaultwarden, which is itself
 restored *from* this repository. The pairing code changes on every run, so after a
 rotation reprint and replace **both** halves.
@@ -234,8 +235,69 @@ as long as `config.json` holds no login, Backrest does not start. Backrest is al
 ([Security](SECURITY.md#per-service-protection),
 [Networking](NETWORKING.md#network-isolation)).
 
-Whoever holds the S3 key can delete every snapshot unless the key is restricted or the
-bucket versioned — see [Configuration](CONFIGURATION.md#backrest-restic-backups).
+## When the Pi itself is compromised
+
+Snapshots undo a mistake, not an intruder: the weekly prune needs a key that deletes
+objects, and whoever takes the Pi has that key. Versioning closes the gap, provided the
+key cannot delete versions: a deleted or overwritten object then stays recoverable for as
+long as the bucket keeps its old versions.
+
+Set these at the provider, in this order:
+
+1. **Versioning** on the bucket.
+2. **A lifecycle rule** on the whole bucket that expires *non-current* versions after 30
+   days. Never expire *current* versions: that deletes the repository.
+3. **A key of its own for the Pi**, not one of your account's, limited to the bucket
+   actions below. Then [rotate to it](CONFIGURATION.md#s3-storage) and reprint
+   [the recovery kit](#the-recovery-kit).
+
+On Scaleway the key belongs to an IAM application holding `ObjectStorageBucketsRead`,
+`ObjectStorageObjectsRead`, `ObjectStorageObjectsWrite` and `ObjectStorageObjectsDelete`.
+That last set also allows deleting versions, so a bucket policy has to narrow it. The
+policy refuses whatever it does not list, your own account included, hence the first
+statement:
+
+```json
+{
+  "Version": "2023-04-17",
+  "Id": "pi-pcloud-backup",
+  "Statement": [
+    {
+      "Sid": "owner",
+      "Effect": "Allow",
+      "Principal": { "SCW": "user_id:<USER_ID>" },
+      "Action": "s3:*",
+      "Resource": ["<S3_BUCKET>", "<S3_BUCKET>/*"]
+    },
+    {
+      "Sid": "pi",
+      "Effect": "Allow",
+      "Principal": { "SCW": "application_id:<APPLICATION_ID>" },
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads",
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": ["<S3_BUCKET>", "<S3_BUCKET>/*"]
+    }
+  ]
+}
+```
+
+To go back to before an attack, copy the repository as it was, from another computer and
+with your own key, then restore from the copy:
+
+```bash
+rclone copy <REMOTE>:<S3_BUCKET>/restic ./restic --s3-version-at "<YYYY-MM-DD HH:MM:SS>"
+```
+
+This does not cover the loss of the provider account itself, nor an attack noticed after
+the old versions have expired.
 
 ## Before an uninstall
 

@@ -84,7 +84,7 @@ Backrest takes them, with `BACKREST_S3_REPO_PASSWORD`, only when `scripts/backre
 
 For a local-only setup, add a repository under `/repos` (`${DATA_LOCATION}/backrest/repos`, where `/repos/env` is taken) in the Backrest UI. See [Backups](BACKUP.md#what-is-backed-up).
 
-**Restrict the S3 key.** A key that can delete objects, on a bucket without versioning or object lock, lets anything that reads it destroy every snapshot. Give Backrest a key without `s3:DeleteObject`; the weekly prune then fails until it runs under a second, privileged key, which is the deliberate trade.
+**Protect the bucket from the Pi's own key.** Backrest's key has to delete objects for the weekly prune, so on a plain bucket anything that reads it can destroy every snapshot. Turn on versioning and keep the key from deleting versions: [When the Pi itself is compromised](BACKUP.md#when-the-pi-itself-is-compromised).
 
 ### Beszel
 
