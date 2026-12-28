@@ -281,15 +281,19 @@ def check_yuvomi():
     offered = admin.json(f"{YUVOMI}/auth/oidc/config")["password_login_enabled"]
     check(offered is False, f"and takes no password once its administrator is linked: {offered}")
 
-    connected = [
-        calendar["calendarName"]
+    calendars = [
+        calendar
         for account in admin.json(f"{YUVOMI}/calendar/caldav/accounts")["data"]
         for calendar in admin.json(f"{YUVOMI}/calendar/caldav/accounts/{account['id']}/calendars")["data"]
-        if calendar["enabled"]
     ]
+    connected = [calendar["calendarName"] for calendar in calendars if calendar["enabled"]]
     check(connected == [assistant.FAMILY_CALENDAR_NAME], f"Its hook connected the Family calendar alone: {connected}")
     books = address_books(admin)
     check(len(books) > 0 and not any(books.values()), f"and its contacts, none of Nextcloud's own lists: {books}")
+    # Yuvomi knows them by their address: another one turns the calendar off and
+    # adds every contact again.
+    found = [calendar["calendarUrl"] for calendar in calendars] + list(books)
+    check(all(url.startswith("https://") for url in found), f"and both by Nextcloud's https:// address: {found}")
     add_to_family_calendar("CI picnic")
     admin.json(f"{YUVOMI}/calendar/caldav/sync", {})
     titles = [event["title"] for event in ann.json(f"{YUVOMI}/calendar")["data"]]
