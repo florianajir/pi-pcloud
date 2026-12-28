@@ -275,7 +275,7 @@ def check_new_install():
     handed = (token_file.read_text(encoding="utf-8"), oct(token_file.stat().st_mode & 0o777))
     check(handed == ("token-2", "0o600"), f"it hands the assistant a token: {handed}")
     wanted = {"name": "Family assistant", "subject_user_id": 2}
-    wanted["scopes"] = ["meals:write", "shopping:write", "tasks:write"]
+    wanted["scopes"] = ["meals:write", "pantry:read", "shopping:write", "tasks:write", "waste:read"]
     check(yuvomi.tokens["token-2"] == wanted, f"  for what its tools do: {yuvomi.tokens['token-2']}")
     check(yuvomi.roles() == {"admin": "admin", "assistant": "member"}, f"  of a member: {yuvomi.roles()}")
 

@@ -314,9 +314,9 @@ def paperless_plugin(people, host_name):
 
 
 def yuvomi_plugin(people, host_name, family_room):
-    """The household's shopping lists, chores and meals, for everyone's agent
-    and the family room's: Yuvomi shares them with the whole household, so one
-    token, of an account of the assistant's own, does for all."""
+    """The household's lists, for everyone's agent and the family room's: Yuvomi
+    shares them with the whole household, so one token, of an account of the
+    assistant's own, does for all."""
     return {
         "enabled": True,
         "config": {

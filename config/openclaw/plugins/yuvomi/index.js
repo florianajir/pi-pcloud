@@ -1,7 +1,7 @@
 /**
- * What the household keeps in Yuvomi: its shopping lists, its chores and its
- * meals. yuvomi_read shows them, yuvomi_add adds to them, yuvomi_done ticks
- * off what is bought or done.
+ * What the household keeps in Yuvomi: its shopping lists, its chores, its
+ * meals, its pantry and its waste pickups. yuvomi_read shows them, yuvomi_add
+ * adds to the first three, yuvomi_done ticks off what is bought or done.
  *
  * Every agent uses the same token, the family room's included: Yuvomi shares
  * all this with the whole household. It belongs to an account of the
@@ -72,6 +72,9 @@ class Yuvomi {
       signal: AbortSignal.timeout(REQUEST_MS),
     });
     if (response.status === 401) throw new Error("Yuvomi refused the assistant's token; it may have been revoked.");
+    if (response.status === 403) {
+      throw new Error("The assistant's token does not open this in Yuvomi: an administrator replaces it (docs/AI.md).");
+    }
     if (response.status === 404) return null;
     if (!response.ok) {
       const { error } = await response.json().catch(() => ({}));
@@ -145,12 +148,39 @@ const READ = {
         .join(" - "),
     );
   },
+
+  async pantry(yuvomi) {
+    const { data, products } = await yuvomi.call("GET", "/pantry");
+    const low = products.filter(({ min_quantity: least, total_quantity: left }) => least !== null && left <= least);
+    const stock = data.map((item) =>
+      [
+        `- ${item.name} (${item.quantity}${item.unit ? ` ${item.unit}` : ""})`,
+        // In German for the places Yuvomi comes with: only its pages translate them.
+        item.location_name && `in ${item.location_name}`,
+        item.expires_on && `best before ${item.expires_on}`,
+        low.some((product) => product.id === item.product_id) && "running low",
+        item.notes,
+      ]
+        .filter(Boolean)
+        .join(" - "),
+    );
+    const gone = products.filter((product) => product.batch_count === 0);
+    return [...stock, ...gone.map((product) => `- ${product.name}: none left`)];
+  },
+
+  async waste(yuvomi) {
+    const { data } = await yuvomi.call("GET", "/waste/occurrences/next");
+    const pickups = data.filter(({ next }) => next).map(({ type, next }) => `- ${next.date_key}: ${type.name}`);
+    return pickups.sort();
+  },
 };
 
 const NOTHING = {
   shopping: "There is no shopping list in Yuvomi yet.",
   tasks: "No task is waiting in Yuvomi.",
   meals: "No meal is planned in Yuvomi that week.",
+  pantry: "Nothing is listed in Yuvomi's pantry.",
+  waste: "No waste pickup is planned in Yuvomi.",
 };
 
 const ADD = {
@@ -214,12 +244,13 @@ function readTool(config) {
     name: "yuvomi_read",
     label: "Yuvomi: read the household's lists",
     description:
-      "What the household still has to buy (shopping), its chores waiting (tasks: due date, who they are for), or " +
-      "its meals planned for a week (meals). The number in brackets is what yuvomi_done takes.",
+      "What the household still has to buy (shopping), its chores waiting (tasks: due date, who they are for), " +
+      "its meals planned for a week (meals), the food it has in stock (pantry), or the next pickup of each kind of " +
+      "waste, to know which bin to take out (waste). The number in brackets is what yuvomi_done takes.",
     parameters: {
       type: "object",
       properties: {
-        topic: { type: "string", description: "shopping, tasks or meals." },
+        topic: { type: "string", description: "shopping, tasks, meals, pantry or waste." },
         date: { type: "string", description: "For meals: a day of the week wanted, 2026-03-31. Default: this week." },
       },
       required: ["topic"],
@@ -318,7 +349,7 @@ const TOOLS = { yuvomi_read: readTool, yuvomi_add: addTool, yuvomi_done: doneToo
 export default {
   id: "yuvomi",
   name: "Yuvomi",
-  description: "The household's shopping lists, chores and meals in Yuvomi.",
+  description: "The household's shopping lists, chores, meals, pantry and waste pickups in Yuvomi.",
   register(api) {
     const config = api.pluginConfig;
     for (const [name, build] of Object.entries(TOOLS)) {

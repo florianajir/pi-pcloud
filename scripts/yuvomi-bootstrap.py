@@ -73,7 +73,7 @@ ASSISTANT_BY_HAND = "give the assistant a token of Yuvomi by hand (docs/AI.md)"
 IMMICH_NAME = "Yuvomi"
 IMMICH_PERMISSIONS = "asset.read,asset.view,album.create"
 # Reading comes with writing.
-ASSISTANT_SCOPES = ["meals:write", "shopping:write", "tasks:write"]
+ASSISTANT_SCOPES = ["meals:write", "pantry:read", "shopping:write", "tasks:write", "waste:read"]
 CONTACTS = f"{API}/contacts/cardav"
 # The address books Nextcloud makes in every account: all its accounts, and whom
 # the person wrote to lately.
@@ -377,7 +377,7 @@ def connect_assistant(session: tuple[str, ...]) -> None:
     # Already 0600: write_file_atomic writes through mkstemp.
     write_file_atomic(token_file, token)
     hand_to_gateway(token_file, "Yuvomi's token")
-    log("Connected the assistant to Yuvomi's lists, tasks and meals")
+    log("Connected the assistant to Yuvomi")
 
 
 # Each answers whether Yuvomi has it, connected by hand included.

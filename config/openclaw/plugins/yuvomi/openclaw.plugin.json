@@ -1,7 +1,7 @@
 {
   "id": "yuvomi",
   "name": "Yuvomi",
-  "description": "The household's shopping lists, chores and meals in Yuvomi.",
+  "description": "The household's shopping lists, chores, meals, pantry and waste pickups in Yuvomi.",
   "categories": ["tools"],
   "activation": {
     "onStartup": true
