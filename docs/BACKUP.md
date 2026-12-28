@@ -246,8 +246,7 @@ Set these at the provider, in this order:
 
 1. **Versioning** on the bucket.
 2. **A lifecycle rule** on the whole bucket that expires *non-current* versions after 30
-   days, and delete markers that have no non-current version left. Never expire *current*
-   versions: that deletes the repository.
+   days. Never expire *current* versions: that deletes the repository.
 3. **A key of its own for the Pi**, not one of your account's, limited to the bucket
    actions below. Then [rotate to it](CONFIGURATION.md#s3-storage) and reprint
    [the recovery kit](#the-recovery-kit).
