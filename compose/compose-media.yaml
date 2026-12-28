@@ -981,9 +981,9 @@ services:
       <<: *healthcheck-default
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
     cpu_shares: *cpu-prio-batch
-    # Idle RSS is ~60 MB plus ~30 MB per person, ~140 MB during a sync. Java
-    # caps its heap at about a quarter of this limit.
-    mem_limit: 512m
+    # Java caps the heap that everyone shares at a quarter of this limit, and
+    # exits when it is full: 128 MB is too little for several syncs at once.
+    mem_limit: 1g
     oom_score_adj: *oom-score-deprioritize
 
   yubal:
