@@ -72,12 +72,13 @@ class Yuvomi {
       signal: AbortSignal.timeout(REQUEST_MS),
     });
     if (response.status === 401) throw new Error("Yuvomi refused the assistant's token; it may have been revoked.");
-    if (response.status === 403) {
-      throw new Error("The assistant's token does not open this in Yuvomi: an administrator replaces it (docs/AI.md).");
-    }
     if (response.status === 404) return null;
     if (!response.ok) {
-      const { error } = await response.json().catch(() => ({}));
+      const { error, reason } = await response.json().catch(() => ({}));
+      // With a reason, it is the member's rights that refuse: a new token would not help.
+      if (response.status === 403 && !reason) {
+        throw new Error("The assistant's token does not open this in Yuvomi: an administrator replaces it (docs/AI.md).");
+      }
       throw new Error(`Yuvomi answered ${response.status}${error ? `: ${error}` : ""}`);
     }
     return response.json();
@@ -164,7 +165,8 @@ const READ = {
         .filter(Boolean)
         .join(" - "),
     );
-    const gone = products.filter((product) => product.batch_count === 0);
+    // Yuvomi keeps a product nobody stocks any more, or renamed: only a minimum says it is missed.
+    const gone = products.filter((product) => product.batch_count === 0 && product.min_quantity > 0);
     return [...stock, ...gone.map((product) => `- ${product.name}: none left`)];
   },
 

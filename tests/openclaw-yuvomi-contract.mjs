@@ -46,10 +46,10 @@ async function run(name, params) {
 }
 
 const token = readFileSync(rendered.tokenFile, "utf8").trim();
-async function call(pathname, sent, bearer) {
+async function call(pathname, sent, bearer, method = sent ? "POST" : "GET") {
   const headers = { authorization: `Bearer ${bearer}`, "content-type": "application/json" };
-  const request = sent ? { method: "POST", headers, body: JSON.stringify(sent) } : { headers };
-  const response = await fetch(`${rendered.baseUrl}/api/v1${pathname}`, request);
+  const body = sent ? JSON.stringify(sent) : undefined;
+  const response = await fetch(`${rendered.baseUrl}/api/v1${pathname}`, { method, headers, body });
   return { status: response.status, body: await response.json().catch(() => null) };
 }
 const get = (pathname) => call(pathname, null, token);
@@ -91,6 +91,10 @@ const unknown = await run("yuvomi_done", { topic: "tasks", numbers: "999999" });
 const nothing = [await run("yuvomi_read", { topic: "pantry" }), await run("yuvomi_read", { topic: "waste" })];
 await fill("/pantry", { name: "Contract milk", quantity: 2, unit: "l", expires_on: PICKUP });
 await fill("/pantry", { name: "Contract rice", quantity: 1, unit: "kg", min_quantity: 1 });
+for (const usedUp of [{ name: "Contract flour", min_quantity: 1 }, { name: "Contract saffron" }]) {
+  const { id } = await fill("/pantry", usedUp);
+  await call(`/pantry/${id}`, null, process.env.YUVOMI_ADMIN_TOKEN, "DELETE");
+}
 const pantry = await run("yuvomi_read", { topic: "pantry" });
 const [glass] = [await fill("/waste/types", { name: "Contract glass" }), await fill("/waste/types", { name: "Rare" })];
 await fill("/waste/pickups", { type_id: glass.id, date: PICKUP });
@@ -116,6 +120,8 @@ const CASES = {
   "an empty pantry and no pickup are said to be": () => has(nothing[0], "Nothing") && has(nothing[1], "No waste"),
   "the pantry is read, with what runs out": () =>
     has(pantry, `- Contract milk (2 l) - best before ${PICKUP}`, "- Contract rice (1 kg) - running low"),
+  "a product used up is missed when it has a minimum, and only then": () =>
+    has(pantry, "- Contract flour: none left") && !has(pantry, "saffron"),
   "the next pickup is read, for the waste that has one": () =>
     has(pickups, `- ${PICKUP}: Contract glass`) && !has(pickups, "Rare"),
   "the token changes neither of the two": () => kept.every(({ status }) => status === 403),
