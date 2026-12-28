@@ -481,6 +481,13 @@ def check_quick_links():
     check(len(yuvomi.quick_links) == 4, f"  one removed does not come back: {yuvomi.quick_links}")
     check(yuvomi.preferences["dashboard_widgets_default"] is None, "  nor do they all, once hidden from the home")
 
+    # Without Immich, whose link is gone, and Navidrome, whose link stays.
+    run(yuvomi, enabled=("nextcloud",))
+    status, _ = run(yuvomi, enabled=("immich-server", "nextcloud", "navidrome"))
+    seen = sorted(link["name"] for link in yuvomi.quick_links)
+    wanted = ["Fichiers et agenda", "Messages", "Musique", "Photos", "Recherche web"]
+    check((status, seen) == (0, wanted), f"a service enabled again has its link, once: {seen}")
+
     # Every one of them, in a language the hub lacks.
     everything = {
         profile for service in bootstrap.read_json(bootstrap.HUB_SERVICES, []) for profile in service["profiles"]

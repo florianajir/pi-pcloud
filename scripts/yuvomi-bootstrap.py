@@ -188,15 +188,21 @@ def give_photos(auth: tuple[str, ...], photos: dict[tuple[str, str], str], recor
 
 def add_quick_links(auth: tuple[str, ...], record: Path) -> None:
     """One on Yuvomi's home for each service of the hub that is enabled. Once
-    each: one they remove does not come back."""
+    each: one they remove does not come back, unless its service was disabled
+    since."""
     added = read_json(record, [])
-    missing = [
-        service
-        for service in read_json(HUB_SERVICES, [])
-        if f"quick link to {service['host']}" not in added
-        and "yuvomi" not in service["profiles"]
-        and service_enabled(",".join(service["profiles"]))
-    ]
+    missing, disabled = [], []
+    for service in read_json(HUB_SERVICES, []):
+        if "yuvomi" in service["profiles"]:
+            continue
+        link = f"quick link to {service['host']}"
+        enabled = service_enabled(",".join(service["profiles"]))
+        if enabled and link not in added:
+            missing.append(service)
+        elif not enabled and link in added:
+            disabled.append(link)
+    if disabled:
+        write_record(record, [done for done in added if done not in disabled])
     if not missing:
         return
     links = f"{API}/quick-links"
@@ -445,9 +451,13 @@ def attempt(step, *args) -> tuple[bool, bool | None]:
     return False, None
 
 
-def remember(record: Path, done: str) -> None:
-    write_file_atomic(record, json.dumps([*read_json(record, []), done]))
+def write_record(record: Path, done: list[str]) -> None:
+    write_file_atomic(record, json.dumps(done))
     fix_ownership(record)
+
+
+def remember(record: Path, done: str) -> None:
+    write_record(record, [*read_json(record, []), done])
 
 
 def connect_services(auth: tuple[str, ...], administrators: list[dict], record: Path) -> bool:
