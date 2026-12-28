@@ -138,8 +138,13 @@ services:
       - "traefik.docker.network=frontend"
       # Nextcloud's own check wants SAMEORIGIN exactly; frame-deny sends DENY.
       - "traefik.http.middlewares.nextcloud-frame.headers.customresponseheaders.X-Frame-Options=SAMEORIGIN"
+      # Apache, behind Traefik, redirects these two to http://. Yuvomi keeps the
+      # address it is sent to, and takes what it finds at another for new.
+      - "traefik.http.middlewares.nextcloud-dav.redirectregex.regex=^https://([^/]+)/[.]well-known/(card|cal)dav/?$$"
+      - "traefik.http.middlewares.nextcloud-dav.redirectregex.replacement=https://$${1}/remote.php/dav/"
+      - "traefik.http.middlewares.nextcloud-dav.redirectregex.permanent=true"
       - "traefik.http.routers.nextcloud.rule=Host(`nextcloud.${HOST_NAME:-pi.lan}`)"
-      - "traefik.http.routers.nextcloud.middlewares=nextcloud-frame@docker,lan@docker"
+      - "traefik.http.routers.nextcloud.middlewares=nextcloud-frame@docker,lan@docker,nextcloud-dav@docker"
       - "traefik.http.routers.nextcloud.entrypoints=websecure"
       - "traefik.http.routers.nextcloud.tls=true"
       - "traefik.http.routers.nextcloud.priority=10"
