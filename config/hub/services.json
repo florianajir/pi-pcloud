@@ -2,6 +2,7 @@
   {
     "host": "immich",
     "profiles": ["immich-server"],
+    "icon": "image",
     "name": {"en": "Photos", "fr": "Photos"},
     "about": {
       "en": "Back up the photos on your phone, find them again and share them.",
@@ -16,6 +17,7 @@
   {
     "host": "nextcloud",
     "profiles": ["nextcloud"],
+    "icon": "folder",
     "name": {"en": "Files and calendar", "fr": "Fichiers et agenda"},
     "about": {
       "en": "Your files, calendars and contacts.",
@@ -39,6 +41,7 @@
   {
     "host": "chat",
     "profiles": ["tuwunel", "openclaw"],
+    "icon": "message-circle",
     "name": {"en": "Messages", "fr": "Messages"},
     "about": {
       "en": "Write to each other and call, on this server only.",
@@ -55,6 +58,7 @@
   {
     "host": "vault",
     "profiles": ["vaultwarden"],
+    "icon": "key-round",
     "name": {"en": "Passwords", "fr": "Mots de passe"},
     "about": {
       "en": "Keep your passwords in one safe place, behind a master password of its own.",
@@ -77,6 +81,7 @@
   {
     "host": "docs",
     "profiles": ["paperless"],
+    "icon": "file-text",
     "name": {"en": "Documents", "fr": "Documents"},
     "about": {
       "en": "Letters, bills and scans, found again by any word in them. After your first sign-in, ask for access.",
@@ -86,6 +91,7 @@
   {
     "host": "kavita",
     "profiles": ["kavita"],
+    "icon": "book-open",
     "without_vpn": true,
     "name": {"en": "Books and comics", "fr": "Livres et BD"},
     "about": {
@@ -123,6 +129,7 @@
   {
     "host": "shelfmark",
     "profiles": ["shelfmark"],
+    "icon": "book-plus",
     "name": {"en": "Add a book", "fr": "Ajouter un livre"},
     "about": {
       "en": "Look for a book that the library does not have yet.",
@@ -132,6 +139,7 @@
   {
     "host": "audiobooks",
     "profiles": ["audiobookshelf"],
+    "icon": "headphones",
     "without_vpn": true,
     "name": {"en": "Audiobooks", "fr": "Livres audio"},
     "about": {
@@ -146,6 +154,7 @@
   {
     "host": "music",
     "profiles": ["navidrome"],
+    "icon": "music",
     "name": {"en": "Music", "fr": "Musique"},
     "about": {
       "en": "Listen to the music library.",
@@ -155,6 +164,7 @@
   {
     "host": "ai",
     "profiles": ["open-webui"],
+    "icon": "bot",
     "name": {"en": "AI chat", "fr": "Discuter avec une IA"},
     "about": {
       "en": "Ask a question, or get help with a text.",
@@ -164,6 +174,7 @@
   {
     "host": "search",
     "profiles": ["searxng", "open-webui", "openclaw"],
+    "icon": "search",
     "name": {"en": "Web search", "fr": "Recherche web"},
     "about": {
       "en": "Search several engines at once, without an account.",
@@ -173,6 +184,7 @@
   {
     "host": "rss",
     "profiles": ["freshrss"],
+    "icon": "rss",
     "name": {"en": "News", "fr": "Actualités"},
     "about": {
       "en": "Follow the sites you like in one place.",

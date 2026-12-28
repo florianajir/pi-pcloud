@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Post-start for Yuvomi: creates its first administrator, through the endpoint
 its setup page posts to, then makes LLDAP's administrators its own, brings
-everyone's photo from there, and connects what else the stack runs: the Family
-calendar, the contacts people share, an Immich album for the screensaver,
-Paperless, the assistant, and the public holidays of DEFAULT_LANGUAGE's country.
+everyone's photo from there, and connects what else the stack runs: a quick link
+to each service of the hub, the Family calendar, the contacts people share, an
+Immich album for the screensaver, Paperless, the assistant, and the public
+holidays of DEFAULT_LANGUAGE's country.
 
 Until an account exists, that page makes an administrator of whoever opens it
 first. The one made here is LLDAP's `admin`: Yuvomi links it to the first
@@ -66,6 +67,7 @@ API = "http://pi-yuvomi:3000/api/v1"
 JSON = ("-H", "Content-Type: application/json")
 # Yuvomi sets its session cookie on a secure connection alone.
 OVER_TLS = ("-H", "X-Forwarded-Proto: https")
+HUB_SERVICES = pilib.PROJECT_DIR / "config" / "hub" / "services.json"
 TOKEN_BY_HAND = "give it another (docs/TROUBLESHOOTING.md, Yuvomi)"
 ASSISTANT_BY_HAND = "give the assistant a token of Yuvomi by hand (docs/AI.md)"
 # The name of its key and of its album, in an administrator's Immich account.
@@ -182,6 +184,33 @@ def give_photos(auth: tuple[str, ...], photos: dict[tuple[str, str], str], recor
         docker_curl(*auth, "-X", "PATCH", f"{API}/auth/users/{account['id']}", body=json.dumps({"avatar_data": photo}))
         remember(record, f"photo of {name}")
         log(f"Gave {name} their photo of LLDAP in Yuvomi")
+
+
+def add_quick_links(auth: tuple[str, ...], record: Path) -> None:
+    """One on Yuvomi's home for each service of the hub that is enabled. Once
+    each: one they remove does not come back."""
+    added = read_json(record, [])
+    missing = [
+        service
+        for service in read_json(HUB_SERVICES, [])
+        if f"quick link to {service['host']}" not in added
+        and "yuvomi" not in service["profiles"]
+        and service_enabled(",".join(service["profiles"]))
+    ]
+    if not missing:
+        return
+    links = f"{API}/quick-links"
+    by_hand = [link["url"] for link in docker_curl_json(*auth, links)["data"]]
+    language = pilib.get_env_value("DEFAULT_LANGUAGE").partition("-")[0]
+    for service in missing:
+        host, name = service["host"], service["name"]
+        # With the slash Yuvomi adds.
+        url = f"https://{host}.{required('HOST_NAME')}/"
+        if url not in by_hand:
+            link = {"name": name.get(language, name["en"]), "url": url, "icon_name": service["icon"]}
+            docker_curl(*auth, links, body=json.dumps(link))
+            log(f"Added a quick link to {host} to Yuvomi's home")
+        remember(record, f"quick link to {host}")
 
 
 def yuvomi_reaches(url: str) -> bool:
@@ -357,6 +386,18 @@ def show_public_holidays(auth: tuple[str, ...], _owners: list[dict]) -> bool:
     return True
 
 
+def show_quick_links(auth: tuple[str, ...], _owners: list[dict]) -> bool:
+    """On the home of whoever has not arranged theirs: Yuvomi hides them."""
+    preferences = f"{API}/preferences"
+    if docker_curl_json(*auth, preferences)["data"]["dashboard_widgets_default"]:
+        return True
+    # Yuvomi's page adds the widgets left out, each as it is by default.
+    layout = [{"id": "quicklinks", "visible": True, "size": "2x1"}]
+    docker_curl(*auth, "-X", "PUT", preferences, body=json.dumps({"dashboard_widgets_default": layout}))
+    log("Showed the quick links on Yuvomi's home")
+    return True
+
+
 def connect_assistant(session: tuple[str, ...]) -> None:
     """With an account of its own, and a token limited to what its tools do: an
     administrator's would show it the tasks they keep private."""
@@ -387,6 +428,7 @@ LINKS = {
     "immich": connect_immich,
     "paperless": connect_paperless,
     "holidays": show_public_holidays,
+    "quick links": show_quick_links,
 }
 
 
@@ -449,6 +491,7 @@ def bring_up_to_date(token: str, record: Path) -> bool:
     done = [
         attempt(promote_administrators, auth, administrators)[0],
         attempt(give_photos, auth, photos, record)[0],
+        attempt(add_quick_links, auth, record)[0],
         attempt(find_address_books, auth)[0],
         connect_services(auth, administrators, record),
     ]

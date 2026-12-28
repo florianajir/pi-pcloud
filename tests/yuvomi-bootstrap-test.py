@@ -53,7 +53,8 @@ class Yuvomi:
         # The address books Nextcloud shows the account, and those Yuvomi knows.
         self.cardav, self.shared, self.books = [], ["house_shared_by_ben/"], []
         self.screensaver = {"enabled": False}
-        self.preferences = {"holiday_country": None, "holiday_show_public": False}
+        self.preferences = {"holiday_country": None, "holiday_show_public": False, "dashboard_widgets_default": None}
+        self.quick_links = []
         self.argv, self.writes = [], []
 
     def add_account(self, username, email=None, role="member", deactivated_at=None, sso_only=True):
@@ -171,6 +172,10 @@ class Yuvomi:
             if method == "POST":
                 self.dms.append(sent)
             return {"data": self.dms}
+        if route == "/quick-links":
+            if method == "POST":
+                self.quick_links.append(sent | {"url": sent["url"].removesuffix("/") + "/"})
+            return {"data": self.quick_links}
         if route == "/preferences":
             if method == "PUT":
                 self.preferences |= sent
@@ -198,7 +203,7 @@ class Yuvomi:
     def links(self):
         """What is connected, in the order the hook does it."""
         found = (self.shown_calendars(), self.cardav, self.screensaver["enabled"], self.dms)
-        found += (self.preferences["holiday_country"],)
+        found += (self.preferences["holiday_country"], self.preferences["dashboard_widgets_default"])
         return [name for name, link in zip(bootstrap.LINKS, found, strict=True) if link]
 
 
@@ -215,6 +220,7 @@ def run(
     # {LLDAP's username: their photo there}
     photos=(),
     token_dir=True,
+    enabled=("immich-server", "nextcloud"),
     **settings,
 ):
     yuvomi.argv, yuvomi.writes = [], []
@@ -243,7 +249,8 @@ def run(
     bootstrap.docker = lambda *args: subprocess.CompletedProcess(args, 0 if routed else 1, "", "")
     bootstrap.occ = lambda *args: subprocess.CompletedProcess(args, 0 if assistant else 1, "", "")
     bootstrap.mint_app_password = lambda _account, _name: app_password
-    bootstrap.service_enabled = lambda _name: assistant
+    selected = {*enabled, *(["openclaw"] if assistant else [])}
+    bootstrap.service_enabled = lambda names: not selected.isdisjoint(names.split(","))
     bootstrap.assistant_secret_dir = lambda _plugin: yuvomi.data / "assistant" if token_dir else None
     bootstrap.hand_to_gateway = lambda _path, _what: True
     bootstrap.lldap_sign_in = lambda: "lldap-token"
@@ -284,8 +291,8 @@ def check_new_install():
     wanted = ("https://nextcloud.example.com/remote.php/dav", "family-assistant", "app-password")
     check(seen == wanted, f"it connects Nextcloud with the assistant's account: {seen}")
     check(yuvomi.shown_calendars() == [f"{CALENDARS}family/"], f"  and shows the Family calendar alone: {account}")
-    wanted = {"holiday_country": "FR", "holiday_show_public": True}
-    check(yuvomi.preferences == wanted, f"  and the country's holidays: {yuvomi.preferences}")
+    seen = (yuvomi.preferences["holiday_country"], yuvomi.preferences["holiday_show_public"])
+    check(seen == ("FR", True), f"  and the country's holidays: {seen}")
     [account] = yuvomi.cardav
     seen = (account["cardavUrl"], account["username"], account["password"])
     wanted = ("https://nextcloud.example.com/remote.php/dav", "family-assistant", "app-password")
@@ -293,7 +300,8 @@ def check_new_install():
     shown = yuvomi.shown_books()
     check(shown == ["house_shared_by_ben/"], f"  those people share, not the ones Nextcloud generates: {shown}")
     links = yuvomi.links()
-    check(links == ["calendar", "contacts", "holidays"], f"  the others once someone has an account: {links}")
+    wanted = ["calendar", "contacts", "holidays", "quick links"]
+    check(links == wanted, f"  the others once someone has an account: {links}")
     for secret in (yuvomi.password, "app-password", "token-1", "token-2"):
         check(secret not in log and secret not in yuvomi.argv, "  no secret shown")
     return yuvomi
@@ -360,9 +368,9 @@ def check_new_install_variants():
     status, log = run(yuvomi, signed_in=[ADMIN["email"]])
     check((status, yuvomi.links()) == (0, [*bootstrap.LINKS]), f"alone, `admin` lends its accounts: {yuvomi.links()}")
     for name, options, left in (
-        ("without Nextcloud", {"running": EVERYTHING[1:]}, ["immich", "paperless", "holidays"]),
-        ("without the assistant", {"assistant": False}, ["immich", "paperless", "holidays"]),
-        ("with nothing else", {"running": ()}, ["holidays"]),
+        ("without Nextcloud", {"running": EVERYTHING[1:]}, ["immich", "paperless", "holidays", "quick links"]),
+        ("without the assistant", {"assistant": False}, ["immich", "paperless", "holidays", "quick links"]),
+        ("with nothing else", {"running": ()}, ["holidays", "quick links"]),
     ):
         yuvomi = Yuvomi()
         status, log = run(yuvomi, signed_in=[ADMIN["email"]], **options)
@@ -373,13 +381,16 @@ def check_new_install_variants():
         yuvomi = Yuvomi()
         status, _ = run(yuvomi, DEFAULT_LANGUAGE=language)
         done = (status, yuvomi.links())
-        check(done == (0, ["calendar", "contacts"]), f"'{language}' names no country to show the holidays of: {done}")
+        wanted = (0, ["calendar", "contacts", "quick links"])
+        check(done == wanted, f"'{language}' names no country to show the holidays of: {done}")
 
     yuvomi = Yuvomi()
     run(yuvomi, running=(), DEFAULT_LANGUAGE="")
     by_hand = {"id": 1, "username": "zoe@example.com", "calendars": []}
     yuvomi.caldav, yuvomi.dms, yuvomi.cardav = [by_hand], [{"name": "Mine"}], [{"id": 1, "username": "zoe"}]
-    yuvomi.screensaver, yuvomi.preferences = {"enabled": True}, {"holiday_country": "BE"}
+    arranged = [{"id": "notes", "visible": True}]
+    yuvomi.screensaver = {"enabled": True}
+    yuvomi.preferences = {"holiday_country": "BE", "dashboard_widgets_default": arranged}
     status, _ = run(yuvomi, signed_in=[ADMIN["email"]])
     written = {route for _, route, _ in yuvomi.writes}
     check(
@@ -451,6 +462,43 @@ def check_photos():
     check(done == (1, [*bootstrap.LINKS]), f"a photo Yuvomi refuses fails the hook, not the links: {done}")
 
 
+def check_quick_links():
+    yuvomi = Yuvomi()
+    status, log = run(yuvomi)
+    seen = {link["url"]: link["name"] for link in yuvomi.quick_links}
+    wanted = {"https://immich.example.com/": "Photos", "https://nextcloud.example.com/": "Fichiers et agenda"}
+    # Started by the assistant's profile as well as by their own.
+    wanted |= {"https://chat.example.com/": "Messages", "https://search.example.com/": "Recherche web"}
+    check((status, seen) == (0, wanted), f"a quick link to each of the hub's services that is enabled: {seen} {log}")
+    [layout] = yuvomi.preferences["dashboard_widgets_default"]
+    check((layout["id"], layout["visible"]) == ("quicklinks", True), f"  on everyone's home: {layout}")
+
+    yuvomi.quick_links = yuvomi.quick_links[1:]
+    yuvomi.preferences["dashboard_widgets_default"] = None
+    status, _ = run(yuvomi, enabled=("immich-server", "nextcloud", "navidrome", "yuvomi"))
+    seen = [link["url"] for link in yuvomi.quick_links[3:]]
+    check((status, seen) == (0, ["https://music.example.com/"]), f"one enabled since gets its own: {seen}")
+    check(len(yuvomi.quick_links) == 4, f"  one removed does not come back: {yuvomi.quick_links}")
+    check(yuvomi.preferences["dashboard_widgets_default"] is None, "  nor do they all, once hidden from the home")
+
+    # Every one of them, in a language the hub lacks.
+    everything = {
+        profile for service in bootstrap.read_json(bootstrap.HUB_SERVICES, []) for profile in service["profiles"]
+    }
+    yuvomi = Yuvomi()
+    yuvomi.refused = {"/quick-links": REFUSED}
+    status, _ = run(yuvomi, enabled=everything, DEFAULT_LANGUAGE="de-DE")
+    done = (status, yuvomi.links())
+    check(done == (1, ["calendar", "contacts", "holidays", "quick links"]), f"one refused fails the hook alone: {done}")
+    yuvomi.refused = {}
+    yuvomi.quick_links = [{"name": "Mine", "url": "https://immich.example.com/"}]
+    status, _ = run(yuvomi, enabled=everything, DEFAULT_LANGUAGE="de-DE")
+    names = [link["name"] for link in yuvomi.quick_links]
+    check(names[:2] == ["Mine", "Files and calendar"], f"  and the next run adds them, but one made by hand: {names}")
+    unknown = [link for link in yuvomi.quick_links[1:] if not re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", link["icon_name"])]
+    check(status == 0 and not unknown, f"  each with an icon: {status} {unknown}")
+
+
 def check_failures():
     """Each fails the run but not the other links, and the next one makes it."""
     timeout = subprocess.TimeoutExpired(["curl", "paperless-token"], 30)
@@ -465,7 +513,7 @@ def check_failures():
         ("a Paperless that is not healthy", "paperless", {}, {"healthy": EVERYTHING[:2]}),
         ("a Paperless Yuvomi refuses", "paperless", {"/documents/dms/accounts": REFUSED}, {}),
         ("an error the hook did not expect", "paperless", {"/documents/dms/accounts": timeout}, {}),
-        ("a country Yuvomi refuses", "holidays", {"/preferences": REFUSED}, {}),
+        ("preferences Yuvomi refuses", "holidays quick links", {"/preferences": REFUSED}, {}),
     ):
         yuvomi = Yuvomi()
         yuvomi.refused = broken
@@ -483,7 +531,10 @@ def check_failures():
     check((status, yuvomi.shown_calendars()) == (1, []), f"a Nextcloud without the Family calendar fails: {log}")
     yuvomi = Yuvomi()
     status, log = run(yuvomi, routed=False, signed_in=[ADMIN["email"]])
-    check((status, yuvomi.links()) == (1, ["holidays"]), f"nor is what Yuvomi cannot reach: {yuvomi.links()} {log}")
+    check(
+        (status, yuvomi.links()) == (1, ["holidays", "quick links"]),
+        f"nor is what Yuvomi cannot reach: {yuvomi.links()} {log}",
+    )
 
     yuvomi = Yuvomi()
     yuvomi.refused = {"/auth/api-tokens": REFUSED}
@@ -512,7 +563,7 @@ def check_failures():
         yuvomi.refused = broken
         status, log = run(yuvomi, **options)
         done = (status, yuvomi.open_sessions, yuvomi.links(), "docs/AI.md" in log)
-        wanted = (1, 0, ["calendar", "contacts", "holidays"], True)
+        wanted = (1, 0, ["calendar", "contacts", "holidays", "quick links"], True)
         check(done == wanted, f"{name} costs the assistant's token alone: {done} {log}")
 
 
@@ -521,5 +572,6 @@ if __name__ == "__main__":
     check_new_install_variants()
     check_address_books()
     check_photos()
+    check_quick_links()
     check_failures()
     finish()

@@ -294,6 +294,13 @@ def check_yuvomi():
     # adds every contact again.
     found = [calendar["calendarUrl"] for calendar in calendars] + list(books)
     check(all(url.startswith("https://") for url in found), f"and both by Nextcloud's https:// address: {found}")
+    services = pilib.read_json(yuvomi.HUB_SERVICES, [])
+    enabled = [entry["host"] for entry in services if pilib.service_enabled(",".join(entry["profiles"]))]
+    linked = [link["url"] for link in ann.json(f"{YUVOMI}/quick-links")["data"]]
+    wanted = [f"https://{host}.{first_accounts.HOST_NAME}/" for host in enabled if host != "family"]
+    check(linked == wanted, f"and gave ann a quick link to each of the hub's other services: {linked}")
+    shown = [widget["id"] for widget in ann.json(f"{YUVOMI}/preferences")["data"]["dashboard_widgets"]]
+    check(shown == ["quicklinks"], f"which ann's home shows, unlike Yuvomi's by default: {shown}")
     add_to_family_calendar("CI picnic")
     admin.json(f"{YUVOMI}/calendar/caldav/sync", {})
     titles = [event["title"] for event in ann.json(f"{YUVOMI}/calendar")["data"]]
