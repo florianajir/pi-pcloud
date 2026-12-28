@@ -53,12 +53,35 @@ jobs:
       #
       # An image's minor release waits longer than its patches, which carry the
       # security fixes, and GitHub allows a Docker entry of dependabot.yml only
-      # one delay for both: the job below adds the difference.
+      # one delay for both: the job below adds the difference. A minor whose notes
+      # cite a vulnerability does not wait.
+      - name: Check out the script that reads the release notes
+        if: >-
+          steps.metadata.outputs.update-type == 'version-update:semver-minor' &&
+          startsWith(github.head_ref, 'dependabot/docker')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Look for a security fix in an image's minor bump
+        id: security
+        if: >-
+          steps.metadata.outputs.update-type == 'version-update:semver-minor' &&
+          startsWith(github.head_ref, 'dependabot/docker')
+        run: |
+          fixes="$(python3 scripts/security-release.py "$PR_URL")"
+          echo "Vulnerabilities cited: ${fixes:-none}"
+          echo "fixes=$fixes" >> "$GITHUB_OUTPUT"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Enable auto-merge for patch and minor bumps
         if: >-
           steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
           (steps.metadata.outputs.update-type == 'version-update:semver-minor' &&
-          !startsWith(github.head_ref, 'dependabot/docker'))
+          (!startsWith(github.head_ref, 'dependabot/docker') || steps.security.outputs.fixes))
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
@@ -67,7 +90,7 @@ jobs:
       - name: Have an image's minor bump wait
         if: >-
           steps.metadata.outputs.update-type == 'version-update:semver-minor' &&
-          startsWith(github.head_ref, 'dependabot/docker')
+          startsWith(github.head_ref, 'dependabot/docker') && !steps.security.outputs.fixes
         run: |
           gh label create cooldown --repo "$GITHUB_REPOSITORY" --force --color fbca04 \
             --description "Minor image bump, merged once it has waited; remove to keep it open"
