@@ -2,9 +2,9 @@
 """Post-start for Yuvomi: creates its first administrator, through the endpoint
 its setup page posts to, then makes LLDAP's administrators its own, brings
 everyone's photo from there, and connects what else the stack runs: a quick link
-to each service of the hub, the Family calendar, the contacts people share, an
-Immich album for the screensaver, Paperless, the assistant, and the public
-holidays of DEFAULT_LANGUAGE's country.
+to each service of the hub, the Family calendar and tasks, the contacts people
+share, an Immich album for the screensaver, Paperless, the assistant, and the
+public holidays of DEFAULT_LANGUAGE's country.
 
 Until an account exists, that page makes an administrator of whoever opens it
 first. The one made here is LLDAP's `admin`: Yuvomi links it to the first
@@ -30,6 +30,7 @@ from openclaw_lib import (
     FAMILY_AGENT,
     FAMILY_CALENDAR_URI,
     FAMILY_NEXTCLOUD_ACCOUNT,
+    FAMILY_TASKS_URI,
     NEXTCLOUD,
     assistant_secret_dir,
     hand_to_gateway,
@@ -76,6 +77,7 @@ IMMICH_NAME = "Yuvomi"
 IMMICH_PERMISSIONS = "asset.read,asset.view,album.create"
 # Reading comes with writing.
 ASSISTANT_SCOPES = ["meals:write", "pantry:read", "shopping:write", "tasks:write", "waste:read"]
+CALDAV_ACCOUNTS = f"{API}/calendar/caldav/accounts"
 CONTACTS = f"{API}/contacts/cardav"
 # The address books Nextcloud makes in every account: all its accounts, and whom
 # the person wrote to lately.
@@ -254,21 +256,28 @@ def family_login() -> dict[str, str]:
     return {"name": "Nextcloud", "username": FAMILY_NEXTCLOUD_ACCOUNT, "password": password}
 
 
+def family_accounts(auth: tuple[str, ...]) -> list[tuple[int, bool]]:
+    """(id, whether it shows a calendar) of Yuvomi's CalDAV accounts for the
+    family room's agent."""
+    found = []
+    for account in docker_curl_json(*auth, CALDAV_ACCOUNTS)["data"]:
+        if account["username"] == FAMILY_NEXTCLOUD_ACCOUNT:
+            calendars = docker_curl_json(*auth, f"{CALDAV_ACCOUNTS}/{account['id']}/calendars")["data"]
+            found.append((account["id"], any(calendar["enabled"] for calendar in calendars)))
+    return found
+
+
 def connect_family_calendar(auth: tuple[str, ...], _owners: list[dict]) -> bool:
-    accounts = f"{API}/calendar/caldav/accounts"
-    for account in docker_curl_json(*auth, accounts)["data"]:
-        if account["username"] != FAMILY_NEXTCLOUD_ACCOUNT:
-            continue
-        calendars = docker_curl_json(*auth, f"{accounts}/{account['id']}/calendars")["data"]
-        if any(calendar["enabled"] for calendar in calendars):
+    for account, shows_one in family_accounts(auth):
+        if shows_one:
             return True
         # Left by a run that broke off: Yuvomi adds an account with none shown.
-        docker_curl(*auth, "-X", "DELETE", f"{accounts}/{account['id']}")
+        docker_curl(*auth, "-X", "DELETE", f"{CALDAV_ACCOUNTS}/{account}")
     nextcloud = family_nextcloud()
     if not nextcloud:
         return False
     account = family_login() | {"caldavUrl": f"{nextcloud}/remote.php/dav"}
-    added = docker_curl_json(*auth, accounts, body=json.dumps(account))["data"]
+    added = docker_curl_json(*auth, CALDAV_ACCOUNTS, body=json.dumps(account))["data"]
     # The account also sees the calendars people show the family room, which
     # they did not choose to show here.
     path = f"/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_CALENDAR_URI}/"
@@ -276,8 +285,29 @@ def connect_family_calendar(auth: tuple[str, ...], _owners: list[dict]) -> bool:
     if not family:
         die("Yuvomi found no Family calendar in Nextcloud")
     choice = json.dumps({"calendarUrl": family, "enabled": True})
-    docker_curl(*auth, "-X", "PATCH", f"{accounts}/{added['accountId']}/calendars", body=choice)
+    docker_curl(*auth, "-X", "PATCH", f"{CALDAV_ACCOUNTS}/{added['accountId']}/calendars", body=choice)
     log("Connected Yuvomi to the Family calendar")
+    return True
+
+
+def connect_family_tasks(auth: tuple[str, ...], _owners: list[dict]) -> bool:
+    """In the account that shows the calendar: the next run removes one that
+    shows none, and the tasks with it."""
+    account = next((account for account, shows_one in family_accounts(auth) if shows_one), None)
+    # openclaw-bootstrap.py makes the list.
+    if account is None or not service_enabled("openclaw") or not family_nextcloud():
+        return False
+    lists = f"{CALDAV_ACCOUNTS}/{account}/reminder-lists"
+    path = f"/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_TASKS_URI}/"
+    found = docker_curl_json(*auth, f"{lists}?refresh=true")["data"]
+    family = next((entry for entry in found if entry["listUrl"].endswith(path)), None)
+    if not family:
+        die("Yuvomi found no list of the family's tasks in Nextcloud")
+    if not family["enabled"]:
+        # The others are lists people show the family room.
+        choice = {"listUrl": family["listUrl"], "enabled": True, "targetModule": "tasks"}
+        docker_curl(*auth, "-X", "PATCH", lists, body=json.dumps(choice))
+        log("Connected Yuvomi to the family's tasks in Nextcloud")
     return True
 
 
@@ -430,6 +460,7 @@ def connect_assistant(session: tuple[str, ...]) -> None:
 # Each answers whether Yuvomi has it, connected by hand included.
 LINKS = {
     "calendar": connect_family_calendar,
+    "tasks": connect_family_tasks,
     "contacts": connect_contacts,
     "immich": connect_immich,
     "paperless": connect_paperless,

@@ -42,6 +42,8 @@ class Yuvomi:
             (self.data / name).mkdir()
         self.token_file = self.data / "yuvomi" / "secrets" / "admin-token"
         self.languages, self.keeps_email, self.calendars = languages, keeps_email, calendars
+        # Someone's, shown to the family room, and the family's own.
+        self.lists = ["chores_shared_by_ben/", "family-tasks/"]
         # {route: the error it answers}
         self.refused = {}
         self.password = None
@@ -138,7 +140,8 @@ class Yuvomi:
             if method == "GET":
                 return {"data": self.caldav}
             found = [{"url": CALENDARS + name, "enabled": False} for name in self.calendars]
-            self.caldav.append(sent | {"id": 7, "calendars": found})
+            lists = [{"listUrl": CALENDARS + name, "enabled": False, "targetModule": "tasks"} for name in self.lists]
+            self.caldav.append(sent | {"id": 7, "calendars": found, "lists": lists})
             return {"data": {"accountId": 7, "calendars": found}}
         if route == "/calendar/caldav/accounts/7":
             self.caldav = [account for account in self.caldav if account["id"] != 7]
@@ -151,6 +154,12 @@ class Yuvomi:
                 if calendar["url"] == sent["calendarUrl"]:
                     calendar["enabled"] = sent["enabled"]
             return {}
+        if route.startswith("/calendar/caldav/accounts/7/reminder-lists"):
+            [account] = [account for account in self.caldav if account["id"] == 7]
+            for entry in account["lists"]:
+                if method == "PATCH" and entry["listUrl"] == sent["listUrl"]:
+                    entry |= sent
+            return {"data": account["lists"]}
         if route == "/contacts/cardav/accounts":
             if method == "POST":
                 self.cardav.append(sent | {"id": 5})
@@ -200,9 +209,12 @@ class Yuvomi:
     def shown_calendars(self):
         return [calendar["url"] for account in self.caldav for calendar in account["calendars"] if calendar["enabled"]]
 
+    def shown_lists(self):
+        return [entry["listUrl"] for account in self.caldav for entry in account.get("lists", []) if entry["enabled"]]
+
     def links(self):
         """What is connected, in the order the hook does it."""
-        found = (self.shown_calendars(), self.cardav, self.screensaver["enabled"], self.dms)
+        found = (self.shown_calendars(), self.shown_lists(), self.cardav, self.screensaver["enabled"], self.dms)
         found += (self.preferences["holiday_country"], self.preferences["dashboard_widgets_default"])
         return [name for name, link in zip(bootstrap.LINKS, found, strict=True) if link]
 
@@ -291,6 +303,7 @@ def check_new_install():
     wanted = ("https://nextcloud.example.com/remote.php/dav", "family-assistant", "app-password")
     check(seen == wanted, f"it connects Nextcloud with the assistant's account: {seen}")
     check(yuvomi.shown_calendars() == [f"{CALENDARS}family/"], f"  and shows the Family calendar alone: {account}")
+    check(yuvomi.shown_lists() == [f"{CALENDARS}family-tasks/"], f"  and the family's tasks alone: {account}")
     seen = (yuvomi.preferences["holiday_country"], yuvomi.preferences["holiday_show_public"])
     check(seen == ("FR", True), f"  and the country's holidays: {seen}")
     [account] = yuvomi.cardav
@@ -300,7 +313,7 @@ def check_new_install():
     shown = yuvomi.shown_books()
     check(shown == ["house_shared_by_ben/"], f"  those people share, not the ones Nextcloud generates: {shown}")
     links = yuvomi.links()
-    wanted = ["calendar", "contacts", "holidays", "quick links"]
+    wanted = ["calendar", "tasks", "contacts", "holidays", "quick links"]
     check(links == wanted, f"  the others once someone has an account: {links}")
     for secret in (yuvomi.password, "app-password", "token-1", "token-2"):
         check(secret not in log and secret not in yuvomi.argv, "  no secret shown")
@@ -381,7 +394,7 @@ def check_new_install_variants():
         yuvomi = Yuvomi()
         status, _ = run(yuvomi, DEFAULT_LANGUAGE=language)
         done = (status, yuvomi.links())
-        wanted = (0, ["calendar", "contacts", "quick links"])
+        wanted = (0, ["calendar", "tasks", "contacts", "quick links"])
         check(done == wanted, f"'{language}' names no country to show the holidays of: {done}")
 
     yuvomi = Yuvomi()
@@ -395,7 +408,7 @@ def check_new_install_variants():
     written = {route for _, route, _ in yuvomi.writes}
     check(
         {route for route in written if "contacts" not in route}
-        == {"/calendar/caldav/accounts", "/calendar/caldav/accounts/7/calendars"},
+        == {f"/calendar/caldav/accounts{part}" for part in ("", "/7/calendars", "/7/reminder-lists")},
         f"a link made by hand is left alone: {written}",
     )
     check(
@@ -496,7 +509,10 @@ def check_quick_links():
     yuvomi.refused = {"/quick-links": REFUSED}
     status, _ = run(yuvomi, enabled=everything, DEFAULT_LANGUAGE="de-DE")
     done = (status, yuvomi.links())
-    check(done == (1, ["calendar", "contacts", "holidays", "quick links"]), f"one refused fails the hook alone: {done}")
+    check(
+        done == (1, ["calendar", "tasks", "contacts", "holidays", "quick links"]),
+        f"one refused fails the hook alone: {done}",
+    )
     yuvomi.refused = {}
     yuvomi.quick_links = [{"name": "Mine", "url": "https://immich.example.com/"}]
     status, _ = run(yuvomi, enabled=everything, DEFAULT_LANGUAGE="de-DE")
@@ -510,10 +526,11 @@ def check_failures():
     """Each fails the run but not the other links, and the next one makes it."""
     timeout = subprocess.TimeoutExpired(["curl", "paperless-token"], 30)
     for name, lost, broken, options in (
-        ("a Nextcloud that is not healthy", "calendar contacts", {}, {"healthy": EVERYTHING[1:]}),
-        ("an app password Nextcloud refuses", "calendar contacts", {}, {"app_password": ""}),
-        ("a Nextcloud account Yuvomi refuses", "calendar", {"/calendar/caldav/accounts": REFUSED}, {}),
-        ("a calendar Yuvomi refuses", "calendar", {"/calendar/caldav/accounts/7/calendars": REFUSED}, {}),
+        ("a Nextcloud that is not healthy", "calendar tasks contacts", {}, {"healthy": EVERYTHING[1:]}),
+        ("an app password Nextcloud refuses", "calendar tasks contacts", {}, {"app_password": ""}),
+        ("a Nextcloud account Yuvomi refuses", "calendar tasks", {"/calendar/caldav/accounts": REFUSED}, {}),
+        ("a calendar Yuvomi refuses", "calendar tasks", {"/calendar/caldav/accounts/7/calendars": REFUSED}, {}),
+        ("a list Yuvomi refuses", "tasks", {"/calendar/caldav/accounts/7/reminder-lists": REFUSED}, {}),
         ("a Nextcloud whose contacts Yuvomi refuses", "contacts", {"/contacts/cardav/accounts": REFUSED}, {}),
         ("an Immich that is not healthy", "immich", {}, {"healthy": EVERYTHING[::2]}),
         ("a screensaver Yuvomi refuses", "immich", {"/screensaver/config": REFUSED}, {}),
@@ -536,6 +553,10 @@ def check_failures():
     yuvomi = Yuvomi(calendars=("personal/",))
     status, log = run(yuvomi)
     check((status, yuvomi.shown_calendars()) == (1, []), f"a Nextcloud without the Family calendar fails: {log}")
+    yuvomi = Yuvomi()
+    yuvomi.lists = ["chores_shared_by_ben/"]
+    status, log = run(yuvomi)
+    check((status, yuvomi.shown_lists()) == (1, []), f"  and so does one without the family's tasks: {log}")
     yuvomi = Yuvomi()
     status, log = run(yuvomi, routed=False, signed_in=[ADMIN["email"]])
     check(
@@ -570,7 +591,7 @@ def check_failures():
         yuvomi.refused = broken
         status, log = run(yuvomi, **options)
         done = (status, yuvomi.open_sessions, yuvomi.links(), "docs/AI.md" in log)
-        wanted = (1, 0, ["calendar", "contacts", "holidays", "quick links"], True)
+        wanted = (1, 0, ["calendar", "tasks", "contacts", "holidays", "quick links"], True)
         check(done == wanted, f"{name} costs the assistant's token alone: {done} {log}")
 
 

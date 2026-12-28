@@ -3,8 +3,8 @@
 of another. In Nextcloud each finds and shares with their own alone, only the
 second has a limited space, the household keeps its calendar and its albums, and
 nobody finds a stranger in the chat. Forgejo opens to who signs in, never to a
-password, Yuvomi shows the household its Family calendar, Paperless the documents
-that are nobody's, and the first reaches the second, and Immich.
+password, Yuvomi shows the household its Family calendar and tasks, Paperless
+the documents that are nobody's, and the first reaches the second, and Immich.
 
 They sign in through Authelia, with the browser of tests/first-accounts.py, so it
 only runs on CI's stack.
@@ -162,14 +162,16 @@ def check_nextcloud():
         check(seen == wanted, f"Nextcloud gives {name} a quota of {wanted}: {seen}")
 
 
-def check_family_calendar():
-    """As openclaw-bootstrap.py shares it, with someone who has just joined."""
+def check_family_collections():
+    """As openclaw-bootstrap.py shares them, with someone who has just joined."""
     secret = assistant.mint_app_password(assistant.FAMILY_NEXTCLOUD_ACCOUNT, "CI")
     ann = email_of("ann")
     [body] = assistant.share_requests([ann], [])
-    status, _ = assistant.family_calendar(secret, "POST", body)
-    _, shares = assistant.read_family_shares(secret)
-    check((status, shares.get(ann)) == (200, True), f"the Family calendar is shared with ann: {status} {shares}")
+    for collection in (assistant.FAMILY_CALENDAR, assistant.FAMILY_TASKS):
+        status, _ = assistant.family_dav(collection, secret, "POST", body)
+        _, shares = assistant.read_family_shares(collection, secret)
+        seen = (status, shares.get(ann))
+        check(seen == (200, True), f"'{collection.name}' is shared with ann: {seen} {shares}")
 
 
 def sign_in_to_immich(name):
@@ -264,10 +266,30 @@ def add_to_family_calendar(title):
         "END:VEVENT", "END:VCALENDAR", "",
     ]  # fmt: skip
     headers = [f"Authorization: Basic {credentials}", "Content-Type: text/calendar"]
-    url = f"{assistant.FAMILY_CALENDAR_URL}families.ics"
+    url = f"{assistant.FAMILY_CALENDAR.url}families.ics"
     status, answer = pilib.docker_curl_status("PUT", url, headers, "\r\n".join(event))
     if status != 201:
         sys.exit(f"families: Nextcloud answered {status} to an event in the Family calendar: {answer[:500]}")
+
+
+def check_family_tasks(admin, ann):
+    """Both ways between Yuvomi and ann's own Nextcloud, which a phone reads.
+    The chore is the one the assistant added and ticked off in
+    tests/openclaw-yuvomi-contract.mjs, run before this."""
+    nextcloud = NextcloudAccount("ann")
+    tasks = f"/remote.php/dav/calendars/{nextcloud.uid}/{assistant.FAMILY_TASKS.uri}_shared_by_family-assistant/"
+    task = [
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//CI//families//EN", "BEGIN:VTODO", "UID:families-task",
+        f"DTSTAMP:{datetime.date.today():%Y%m%d}T000000Z", "SUMMARY:CI bins", "END:VTODO", "END:VCALENDAR", "",
+    ]  # fmt: skip
+    status, answer = nextcloud.ask("PUT", f"{tasks}families-task.ics", "\r\n".join(task), "text/calendar")
+    check(status == 201, f"ann adds a task to the family's, in Nextcloud: {status} {answer[:200]}")
+    admin.json(f"{YUVOMI}/calendar/caldav/reminders/sync", {})
+    titles = [task["title"] for task in ann.json(f"{YUVOMI}/tasks")["data"]]
+    check("CI bins" in titles, f"and finds it in Yuvomi: {titles}")
+    listed = nextcloud.answer("GET", f"{tasks}?export").split("BEGIN:VTODO")
+    done = ["STATUS:COMPLETED" in entry for entry in listed if "SUMMARY:Contract chore" in entry]
+    check(done == [True], f"and in Nextcloud the assistant's chore, done: {done} of {len(listed) - 1}")
 
 
 def check_yuvomi():
@@ -287,7 +309,7 @@ def check_yuvomi():
         for calendar in admin.json(f"{YUVOMI}/calendar/caldav/accounts/{account['id']}/calendars")["data"]
     ]
     connected = [calendar["calendarName"] for calendar in calendars if calendar["enabled"]]
-    check(connected == [assistant.FAMILY_CALENDAR_NAME], f"Its hook connected the Family calendar alone: {connected}")
+    check(connected == [assistant.FAMILY_CALENDAR.name], f"Its hook connected the Family calendar alone: {connected}")
     books = address_books(admin)
     check(len(books) > 0 and not any(books.values()), f"and its contacts, none of Nextcloud's own lists: {books}")
     # Yuvomi knows them by their address: another one turns the calendar off and
@@ -305,6 +327,7 @@ def check_yuvomi():
     admin.json(f"{YUVOMI}/calendar/caldav/sync", {})
     titles = [event["title"] for event in ann.json(f"{YUVOMI}/calendar")["data"]]
     check("CI picnic" in titles, f"and ann finds there an event added in Nextcloud: {titles}")
+    check_family_tasks(admin, ann)
     return admin
 
 
@@ -412,7 +435,7 @@ def main():
     create_people()
     check_nextcloud_groups()
     check_nextcloud()
-    check_family_calendar()
+    check_family_collections()
     check_immich()
     check_chat()
     check_forgejo()

@@ -45,6 +45,7 @@ from openclaw_lib import (
     FAMILY_AGENT,
     FAMILY_NEXTCLOUD_ACCOUNT,
     FAMILY_ROOM_FILE,
+    FAMILY_TASKS_URI,
     MATRIX_PASSWORD,
     OPENCLAW_ENV_FILE,
     OPENCLAW_STATE_DIR,
@@ -324,6 +325,8 @@ def yuvomi_plugin(people, host_name, family_room):
             "baseUrl": "http://yuvomi:3000",
             "tokenFile": f"{YUVOMI_TOKENS}/{FAMILY_AGENT}",
             "webUrl": f"https://family.{host_name}",
+            # Where Yuvomi's list of the family's tasks ends, whatever comes before.
+            "taskList": f"/{FAMILY_NEXTCLOUD_ACCOUNT}/{FAMILY_TASKS_URI}/",
             "agents": [*(person["agent"] for person in people), *([FAMILY_AGENT] if people and family_room else [])],
         },
     }

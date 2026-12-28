@@ -13,11 +13,12 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["baseUrl", "tokenFile", "webUrl", "agents"],
+    "required": ["baseUrl", "tokenFile", "webUrl", "taskList", "agents"],
     "properties": {
       "baseUrl": { "type": "string" },
       "tokenFile": { "type": "string" },
       "webUrl": { "type": "string" },
+      "taskList": { "type": "string" },
       "agents": { "type": "array", "items": { "type": "string" } }
     }
   }

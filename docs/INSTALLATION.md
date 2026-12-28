@@ -154,6 +154,8 @@ The first account to sign in to `https://chat.<HOST_NAME>` becomes the Matrix se
 
   The [Family calendar](AI.md#the-family-calendar) is connected by itself when the assistant and Nextcloud run. For another calendar, create an app password in Nextcloud (**Settings → Security**), then, in Yuvomi's **Settings → Household → Calendar sync**, add a CalDAV account at `https://nextcloud.<HOST_NAME>/remote.php/dav` and turn on only the calendars the whole household may read. Each person then chooses, in their own settings, the calendar their new events go to.
 
+  The household's tasks are [in Nextcloud too](ARCHITECTURE.md#the-household-organiser), in a list named "Family tasks". To tick them off in a phone's own app, such as Reminders on an iPhone or Tasks.org on Android, each person adds there a CalDAV account at `https://nextcloud.<HOST_NAME>/remote.php/dav`, with an app password of their own. For the tasks they add in Yuvomi to go there, they choose that list under **Settings → Modules → Tasks → Task defaults**.
+
   For Yuvomi to show the household some contacts, their owner shares the address book with "Family assistant" in Nextcloud Contacts.
 - **Prowlarr** starts with no indexer: the ones you add at `https://prowlarr.<HOST_NAME>` reach the services that search through it.
 - **Downloads** need the VPN credentials file — see [Configuration](CONFIGURATION.md#download-vpn-gluetun).
