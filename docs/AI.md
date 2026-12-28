@@ -195,7 +195,7 @@ An update can be one-way: a gateway may refuse to start on a database a newer ve
 | [Files, calendars and contacts](#nextcloud) in the person's Nextcloud | `nextcloud_*`, `calendar_*`, `contacts_search` | `nextcloud` |
 | [Photo search](#photo-search) and [photos from a year ago](#photos-from-a-year-ago) in the person's Immich | `immich_search`, `immich_on_this_day` | `immich-server` |
 | [Document search](#document-search) in Paperless-ngx | `paperless_search`, `paperless_document` | `paperless` |
-| [Shopping lists, chores and meals](#the-households-lists) in Yuvomi | `yuvomi_read`, `yuvomi_add`, `yuvomi_done` | `yuvomi` |
+| [Shopping lists, chores, meals, pantry and waste pickups](#the-households-lists) in Yuvomi | `yuvomi_read`, `yuvomi_add`, `yuvomi_done` | `yuvomi` |
 | [Reminders](#reminders), in the conversation or a family member's | `automations` | — |
 | [Web search](#web-search-and-prompt-injection) through SearXNG | `web_search` | — |
 | [The server's status](#the-servers-status) | `system_status` | `system-tools` |
@@ -291,7 +291,7 @@ The image's entrypoint is bypassed: its `openclaw doctor --fix` refreshes plugin
 | Check | When | What it proves |
 |-------|------|----------------|
 | `make openclaw-check` | CI, on a pull request touching the image, the renderer or the plugins | The rendered config validates against the pinned image and its doctor would change nothing (else it prints what, path by path); a tool loop completes against `tests/openclaw-fake-upstream.mjs`, a stand-in for [the Gemini route](#the-model-behind-assistant); every tool that turn offers the model, and every tool a throwaway gateway lists, is denied or accepted; every module the plugins import from the image is there; the reminder guard's rules, which family room messages reach the model, the `system_status` topics per agent, and the Immich and Paperless-ngx plugins against stand-ins |
-| CI's stack boot | every pull request | Calendars, the Family calendar's sharing included, and contacts against the pinned Nextcloud (`tests/openclaw-calendar-contract.mjs`, `tests/openclaw-contacts-contract.mjs`); the Immich key minted with exactly its permissions; a Paperless-ngx document found and read through the gateway with the handed-over token; Yuvomi's lists, chores and meals written, read back and ticked off the same way |
+| CI's stack boot | every pull request | Calendars, the Family calendar's sharing included, and contacts against the pinned Nextcloud (`tests/openclaw-calendar-contract.mjs`, `tests/openclaw-contacts-contract.mjs`); the Immich key minted with exactly its permissions; a Paperless-ngx document found and read through the gateway with the handed-over token; Yuvomi's lists, chores and meals written, read back and ticked off the same way, its pantry and waste pickups read |
 | `make smoke` | CI's stack boot | The running Immich's API document still carries every operation, permission and field the plugin uses |
 | `make maigret-check` | CI, when the maigret image or plugin changes | maigret's undocumented scan API, against the pinned image |
 
@@ -407,11 +407,12 @@ When Paperless-ngx runs, `paperless_search` finds a person's documents by the wo
 
 ### The household's lists
 
-When Yuvomi runs, `yuvomi_read` gives what is left to buy, the chores waiting and the meals of a week, `yuvomi_add` adds to them and `yuvomi_done` ticks off what is bought or done (`config/openclaw/plugins/yuvomi`).
+When Yuvomi runs, `yuvomi_read` gives what is left to buy, the chores waiting, the meals of a week, what the pantry holds and the next pickup of each kind of waste, `yuvomi_add` adds to the first three and `yuvomi_done` ticks off what is bought or done (`config/openclaw/plugins/yuvomi`).
 
 - **One token for everyone, the family room included**: Yuvomi shares all of it with the whole household. It belongs to a member of its own, "Assistant", so what the assistant adds carries that name, and a task someone keeps private does not reach it. Removing that member in Yuvomi cuts it off, and so does removing or demoting the administrator who made the token: LLDAP's `admin`, for the one the hook made.
-- **It opens the shopping lists, the tasks, the meals and the recipes** (Yuvomi keeps those last two under one right), **nothing else**: not Yuvomi's calendar, budget, documents or accounts. The assistant cannot change or delete an entry; people do, in Yuvomi.
-- **`scripts/yuvomi-bootstrap.py` hands it over once**, at [Yuvomi's first start](ARCHITECTURE.md#the-household-organiser), if the assistant is enabled by then. For an assistant that came later, or before removing LLDAP's `admin` from Yuvomi, sign in there as an administrator who stays, add a member named "Assistant" if there is none (**Settings → Household → Members**), then create an API token that acts as them, with write access to the shopping lists, the tasks and the meals and no expiration date. Write it to `${DATA_LOCATION}/openclaw/secrets/yuvomi/family`, owned by uid 1000, mode `0600`.
+- **It opens the shopping lists, the tasks, the meals and the recipes** (Yuvomi keeps those last two under one right), **and reads the pantry and the waste pickups, nothing else**: not Yuvomi's calendar, budget, documents or accounts. The assistant cannot change or delete an entry; people do, in Yuvomi.
+- **Waste collection is off in Yuvomi** until an administrator turns it on, under **Settings → Modules → Active modules**, and enters the pickups.
+- **`scripts/yuvomi-bootstrap.py` hands it over once**, at [Yuvomi's first start](ARCHITECTURE.md#the-household-organiser), if the assistant is enabled by then. For an assistant that came later, or before removing LLDAP's `admin` from Yuvomi, sign in there as an administrator who stays, add a member named "Assistant" if there is none (**Settings → Household → Members**), then create an API token that acts as them, with write access to the shopping lists, the tasks and the meals, read access to the pantry and the waste collection, and no expiration date. A token's rights cannot be changed afterwards: the assistant says when one is missing, and a new token replaces the old one, to revoke then. Write it to `${DATA_LOCATION}/openclaw/secrets/yuvomi/family`, owned by uid 1000, mode `0600`.
 
 ### The weekly check
 
