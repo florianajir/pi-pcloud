@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What scripts/lidarr-bootstrap.py writes to Lidarr's qBittorrent client.
-Lidarr's API is a stand-in that records the writes."""
+"""What scripts/lidarr-bootstrap.py writes to Lidarr's qBittorrent client and
+naming settings. Lidarr's API is a stand-in that records the writes."""
 
 from testlib import check, exit_and_stderr, finish, load_script
 
@@ -9,6 +9,7 @@ bootstrap.lidarr_api_key = lambda: "key"
 bootstrap.wait_for_health = lambda _container: True
 bootstrap.service_enabled = lambda service: service == "qbittorrent"
 bootstrap.ensure_root_folder = lambda _key: None
+ensure_track_renaming, bootstrap.ensure_track_renaming = bootstrap.ensure_track_renaming, lambda _key: None
 bootstrap.pilib.get_env_value = lambda _key: "admin"
 bootstrap.pilib.read_env_value_from_file = lambda _path, _key: "rotated"
 
@@ -43,6 +44,20 @@ def run(clients, refuse=False, running=True):
     bootstrap.log = messages.append
     status, _ = exit_and_stderr(bootstrap.main)
     return status, messages, writes
+
+
+def renaming_writes(naming):
+    writes = []
+
+    def api(_base, _key, method, path, body=None):
+        if method == "GET":
+            return naming
+        writes.append((method, path, body))
+
+    bootstrap.api = api
+    bootstrap.log = lambda _message: None
+    ensure_track_renaming("key")
+    return writes
 
 
 def requests(writes):
@@ -100,6 +115,15 @@ def main():
 
     status, _, writes = run([stored], running=False)
     check(status == 0 and writes == [], f"a stopped Lidarr is left for its next start: {status} {writes}")
+
+    naming = {"id": 1, "renameTracks": False, "multiDiscTrackFormat": "own"}
+    writes = renaming_writes(naming)
+    check(
+        writes == [("PUT", "config/naming/1", {**naming, "renameTracks": True})],
+        f"track renaming is turned on, the formats left as they were: {writes}",
+    )
+    writes = renaming_writes({**naming, "renameTracks": True})
+    check(writes == [], f"  and not written again once on: {writes}")
 
     finish()
 

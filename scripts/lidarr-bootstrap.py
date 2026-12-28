@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Post-start for Lidarr: the music root folder, qBittorrent as its download
-client, and Lidarr as an application in Prowlarr, which then pushes it every
-indexer. Idempotent: each is created when missing and corrected where a field
-this script owns differs. The download client is written on every start: Lidarr
-returns its password masked, so one rotated since cannot be told from the
+"""Post-start for Lidarr: the music root folder, track renaming, qBittorrent as
+its download client, and Lidarr as an application in Prowlarr, which then pushes
+it every indexer. Idempotent: each is created when missing and corrected where a
+field this script owns differs. The download client is written on every start:
+Lidarr returns its password masked, so one rotated since cannot be told from the
 current one.
 
 The download client and the application are built from the live schemas, so
@@ -97,6 +97,17 @@ def ensure_root_folder(key: str) -> None:
     log(f"Added Lidarr root folder {ROOT_FOLDER}")
 
 
+def ensure_track_renaming(key: str) -> None:
+    """Off by default in Lidarr, which then imports files under their own names,
+    flat in the artist's folder: the discs of an album overwrite each other."""
+    naming = api(LIDARR, key, "GET", "config/naming")
+    if naming["renameTracks"]:
+        log_debug("Lidarr already renames tracks")
+        return
+    api(LIDARR, key, "PUT", f"config/naming/{naming['id']}", {**naming, "renameTracks": True})
+    log("Turned on Lidarr's track renaming")
+
+
 def ensure_download_client(key: str) -> None:
     user = pilib.get_env_value("ADMIN_USER")
     password = pilib.read_env_value_from_file(QB_ENV_FILE, "QBITTORRENT_PASSWORD")
@@ -173,7 +184,7 @@ def main() -> int:
 
     # A disabled service is never registered: both servers test a connection
     # before they save one.
-    steps = [ensure_root_folder]
+    steps = [ensure_root_folder, ensure_track_renaming]
     if service_enabled("qbittorrent"):
         steps.append(ensure_download_client)
     else:
