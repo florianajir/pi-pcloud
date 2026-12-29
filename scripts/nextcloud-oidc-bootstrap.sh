@@ -74,16 +74,16 @@ ensure_user_oidc_app() {
     return 1
 }
 
-# Only when Nextcloud does not have it: one an administrator disabled stays so.
+# Nextcloud records a version once an install is complete: without one, the app is
+# missing or half installed. With one, an app an administrator disabled stays so.
 ensure_notes_app() {
-    local apps=""
-
-    apps="$(docker exec "$NEXTCLOUD_CONTAINER" php occ app:list --output=json 2>/dev/null)"
-    if printf '%s' "$apps" | jq -e '[.[] | objects | has("notes")] | any' >/dev/null 2>&1; then
+    if docker exec "$NEXTCLOUD_CONTAINER" php occ config:app:get notes installed_version >/dev/null 2>&1; then
         log_debug "Notes app already installed"
         return 0
     fi
-    docker exec "$NEXTCLOUD_CONTAINER" php occ app:install notes >/dev/null 2>&1 || return 1
+    docker exec "$NEXTCLOUD_CONTAINER" php occ app:install notes >/dev/null 2>&1 \
+        || docker exec "$NEXTCLOUD_CONTAINER" php occ app:enable notes >/dev/null 2>&1 \
+        || return 1
     log "Installed the Notes app"
 }
 
