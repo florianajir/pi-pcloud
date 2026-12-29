@@ -15,6 +15,12 @@ from testlib import ROOT, check, container_options, ensure_image, finish, pinned
 
 # yt-dlp puts a guest's limit at about 300 videos an hour.
 GUEST_LIMIT_PER_HOUR = 300
+# As the pinned yt-dlp words them (yt_dlp/extractor/youtube/_video.py).
+REFUSALS = [
+    "Sign in to confirm you\u2019re not a bot",
+    "This content isn't available, try again later. The current session has been rate-limited by YouTube",
+    "Video unavailable. YouTube is requiring a captcha challenge before playback",
+]
 # Run in the container, where nothing is imported from this file.
 PROBE = """
 import json, time
@@ -22,12 +28,12 @@ import yt_dlp
 from yt_dlp.extractor.youtube import YoutubeIE as upstream
 from yt_dlp.utils import ExtractorError
 
-sleeps, requests, refuse = [], [], True
+sleeps, requests, refusal = [], [], ""
 
 def answer(self, url):
     requests.append(url)
-    if refuse:
-        raise ExtractorError("Sign in to confirm you\\u2019re not a bot", expected=True)
+    if refusal:
+        raise ExtractorError(refusal, expected=True)
     return {"id": "x", "title": "x", "url": "http://localhost/x", "ext": "webm"}
 
 upstream._real_extract = answer
@@ -43,15 +49,16 @@ def ask():
         return str(error)
     return ""
 
-refuse = False
 served = ask()
-refuse = True
-errors = [ask() for _ in range(10)]
-refused = len(requests) - 1
-now += 24 * 3600
-refuse = False
-resumed = ask()
-print(json.dumps({"served": served, "sleeps": sleeps, "refused": refused, "last": errors[-1], "resumed": resumed}))
+rounds = []
+for refusal in json.loads(REFUSALS):
+    before = len(requests)
+    errors = [ask() for _ in range(10)]
+    sent = len(requests) - before
+    now += 24 * 3600
+    refusal_seen, refusal = refusal, ""
+    rounds.append({"refusal": refusal_seen, "sent": sent, "last": errors[-1], "resumed": ask()})
+print(json.dumps({"served": served, "sleeps": sleeps, "rounds": rounds}))
 """
 
 
@@ -67,7 +74,7 @@ def main():
     run = subprocess.run(
         ["docker", "run", "-i", "--rm", "--network=none", "--user=1000:1000", "--entrypoint=python",
          *container_options(service), *mounts, image, "-"],
-        input=PROBE, capture_output=True, text=True,
+        input=f"REFUSALS = {json.dumps(REFUSALS)!r}\n{PROBE}", capture_output=True, text=True,
     )  # fmt: skip
     check(run.returncode == 0, f"the probe runs in the image: {run.stderr[-1500:]}")
     if run.returncode == 0:
@@ -77,9 +84,11 @@ def main():
             bool(seen["sleeps"]) and min(seen["sleeps"]) >= 3600 / GUEST_LIMIT_PER_HOUR,
             f"each request waits long enough to stay under the guest limit: {seen['sleeps']}",
         )
-        check(seen["refused"] == 3, f"requests stop at the third refusal in a row: {seen['refused']} sent")
-        check("Sign in" in seen["last"], f"a song skipped by the pause fails the way yubal expects: {seen['last']}")
-        check(seen["resumed"] == "", f"requests resume a day later: {seen['resumed']}")
+        for refusal in seen["rounds"]:
+            name = refusal["refusal"]
+            check(refusal["sent"] == 3, f"requests stop at the third refusal in a row: {refusal['sent']} sent [{name}]")
+            check("Sign in" in refusal["last"], f"a skipped song fails as yubal expects: {refusal['last']} [{name}]")
+            check(refusal["resumed"] == "", f"requests resume a day later: {refusal['resumed']} [{name}]")
     finish()
 
 

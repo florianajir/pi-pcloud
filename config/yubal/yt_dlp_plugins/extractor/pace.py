@@ -13,6 +13,8 @@ from yt_dlp.utils import ExtractorError
 DELAY_S = 15
 MAX_REFUSALS = 3
 COOLDOWN_S = 12 * 3600
+# What yt-dlp says of a refusal aimed at the address, not at the song.
+REFUSALS = ("not a bot", "rate-limited by YouTube", "captcha challenge")
 
 _refusals = 0
 _resume_at = 0.0
@@ -24,12 +26,13 @@ class _PacedYoutubeIE(YoutubeIE, plugin_name="pace"):
         global _refusals, _resume_at
         if time.monotonic() < _resume_at:
             # yubal fails a song at once, without a traceback, on "Sign in".
-            raise ExtractorError("Sign in check met earlier: YouTube is left alone for now", expected=True)
+            message = "YouTube refused the last songs (Sign in check, captcha or rate limit): left alone for now"
+            raise ExtractorError(message, expected=True)
         time.sleep(DELAY_S)
         try:
             result = super()._real_extract(url)
         except ExtractorError as error:
-            if "not a bot" in str(error):
+            if any(refusal in str(error) for refusal in REFUSALS):
                 _refusals += 1
                 if _refusals >= MAX_REFUSALS:
                     _refusals = 0
