@@ -1,4 +1,4 @@
-.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check hub-check maigret-check qbittorrent-check kapowarr-check gluetun-check headscale-check speech-check agentgateway-check openclaw-check lint services enable disable config people headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
+.PHONY: help install install-system uninstall pg-upgrade start stop restart update update-images status logs doctor preflight check-env test smoke authelia-check hub-check maigret-check qbittorrent-check kapowarr-check yubal-check gluetun-check headscale-check speech-check agentgateway-check openclaw-check lint services enable disable config people headscale-register headscale-reset rotate-password rotate-password-full rotate-secret check-secrets recovery-kit api-keys
 
 MAKEFLAGS += --no-print-directory
 
@@ -203,6 +203,9 @@ qbittorrent-check: ## [image=<ref>] | Run qBittorrent's two hooks against the pi
 
 kapowarr-check: ## [image=<ref>] | Run Kapowarr's hook against the pinned image, next to the pinned qBittorrent: root folders, settings and download client read back from its API, nothing left to change on a second run
 	@KAPOWARR_CONTRACT_IMAGE="$(image)" python3 tests/kapowarr-contract.py
+
+yubal-check: ## [image=<ref>] | Check that yubal's pinned image loads the plugin that paces its downloads: the wait before each song, the stop after three refusals, the resumption
+	@YUBAL_CONTRACT_IMAGE="$(image)" python3 tests/yubal-contract.py
 
 authelia-check: ## [image=<ref>] | Sign in to every OIDC client and open every gated host with one account per LLDAP group, against the pinned Authelia and LLDAP: each group opens what it should, and nothing else, with the right quotas, and failed logins still raise their alerts
 	@AUTHELIA_CONTRACT_IMAGE="$(image)" python3 tests/authelia-contract.py
