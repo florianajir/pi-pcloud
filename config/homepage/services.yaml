@@ -27,7 +27,7 @@
             - digarr (disabled): {icon: mdi-music-note-plus, description: "Artist and album suggestions, sent to Lidarr once approved", server: my-docker, container: pi-digarr}
             - Navidrome (disabled): {icon: navidrome.png, description: "Music streaming, web player and Subsonic apps", server: my-docker, container: pi-navidrome}
             - Trackhop (disabled): {icon: mdi-playlist-music, description: "Daily sync of streaming playlists into Navidrome", server: my-docker, container: pi-trackhop}
-            - yubal (disabled): {icon: mdi-youtube, description: "Daily download of YouTube Music playlists into Navidrome", server: my-docker, container: pi-yubal}
+            - yubal (disabled): {icon: mdi-youtube, description: "Download of YouTube Music playlists into Navidrome", server: my-docker, container: pi-yubal}
         - Notes:
             - Trilium (disabled): {icon: trilium.png, description: "Personal knowledge base and notes", server: my-docker, container: pi-trilium}
             - Yuvomi (disabled): {icon: yuvomi.png, description: "Household organiser: lists, meals, chores, budget", server: my-docker, container: pi-yuvomi}

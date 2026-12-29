@@ -220,10 +220,11 @@ jobs:
           # All of compose-media.yaml and lib.sh: a mount or a line of the hash
           # check need not name its service, and both tests take seconds.
           if ! git diff --quiet "${BASE_SHA}...HEAD" -- \
-              compose/compose-media.yaml config/qbittorrent/ \
+              compose/compose-media.yaml config/qbittorrent/ config/yubal/ \
               scripts/qbittorrent-pre-start.sh scripts/qbittorrent-bootstrap.sh \
               scripts/kapowarr-bootstrap.sh scripts/kapowarr-bootstrap.py scripts/lib.sh \
-              tests/qbittorrent-login-contract.py tests/kapowarr-contract.py tests/testlib.py; then
+              tests/qbittorrent-login-contract.py tests/kapowarr-contract.py \
+              tests/yubal-contract.py tests/testlib.py; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
@@ -238,6 +239,11 @@ jobs:
       - name: Run Kapowarr's hook against the pinned image
         if: steps.scope.outputs.changed == 'true'
         run: python3 tests/kapowarr-contract.py
+
+      # In this job too: it needs no service, and takes seconds.
+      - name: Check yubal's download pacing against the pinned image
+        if: steps.scope.outputs.changed == 'true'
+        run: python3 tests/yubal-contract.py
 
   # The boot below leaves out Piper and Parakeet, both built on the host: a base
   # image with no wheel for onnxruntime would surface at the next `make update`.

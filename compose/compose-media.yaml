@@ -1002,18 +1002,25 @@ services:
       # Playlists also hold plain YouTube videos (live sets, clips, uploads),
       # skipped by default; they land in _Unofficial/.
       - YUBAL_DOWNLOAD_UGC=true
+      - YUBAL_SCHEDULER_CRON=0 0 * * 1,4
+      # Songs get their ReplayGain tags once their whole playlist is downloaded,
+      # which takes hours at the pace set below.
+      - YUBAL_JOB_TIMEOUT_SECONDS=43200
+      # Where yt-dlp finds the plugin that paces the downloads.
+      - PYTHONPATH=/plugins
       # The default, any origin with credentials, lets a page on another
       # subdomain read the API's answers with the visitor's Authelia session.
       - 'YUBAL_CORS_ORIGINS=["https://ytdl.${HOST_NAME:-pi.lan}"]'
     volumes:
       - ${DATA_LOCATION:-./data}/download/youtube-music:/app/data
       - ${DATA_LOCATION:-./data}/yubal:/app/config
+      - ./config/yubal:/plugins:ro
     labels:
       - "homepage.group=Music"
       - "homepage.name=yubal"
       - "homepage.icon=mdi-youtube"
       - "homepage.href=https://ytdl.${HOST_NAME:-pi.lan}"
-      - "homepage.description=Daily download of YouTube Music playlists into Navidrome"
+      - "homepage.description=Download of YouTube Music playlists into Navidrome"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
       # yubal has no accounts: the portal is its only gate.
