@@ -8,11 +8,13 @@
       "en": "Back up the photos on your phone, find them again and share them.",
       "fr": "Sauvegarder les photos de votre téléphone, les retrouver et les partager."
     },
-    "app": {
-      "name": "Immich",
-      "ios": "https://apps.apple.com/app/id1613945652",
-      "android": "https://play.google.com/store/apps/details?id=app.alextran.immich"
-    }
+    "apps": [
+      {
+        "name": "Immich",
+        "ios": "https://apps.apple.com/app/id1613945652",
+        "android": "https://play.google.com/store/apps/details?id=app.alextran.immich"
+      }
+    ]
   },
   {
     "host": "nextcloud",
@@ -20,14 +22,46 @@
     "icon": "folder",
     "name": {"en": "Files and calendar", "fr": "Fichiers et agenda"},
     "about": {
-      "en": "Your files, calendars and contacts.",
-      "fr": "Vos fichiers, vos agendas et vos contacts."
+      "en": "Your files, calendars, contacts, tasks and notes.",
+      "fr": "Vos fichiers, vos agendas, vos contacts, vos tâches et vos notes."
     },
-    "app": {
-      "name": "Nextcloud",
-      "ios": "https://apps.apple.com/app/id1125420102",
-      "android": "https://play.google.com/store/apps/details?id=com.nextcloud.client"
-    }
+    "apps": [
+      {
+        "name": "Nextcloud",
+        "ios": "https://apps.apple.com/app/id1125420102",
+        "android": "https://play.google.com/store/apps/details?id=com.nextcloud.client"
+      },
+      {
+        "name": "Tasks.org",
+        "android": "https://f-droid.org/packages/org.tasks/",
+        "prepare": {
+          "url": "https://nextcloud.<HOST_NAME>/settings/user/security",
+          "name": {"en": "Create an app password", "fr": "Créer un mot de passe d'application"},
+          "then": {
+            "en": "At the very bottom of that page, type a name for the phone and tap “Create new app password”. Keep the page open: it shows the username and the password only once.",
+            "fr": "Tout en bas de cette page, saisissez un nom pour le téléphone et touchez «\u00a0Créer un nouveau mot de passe d'application\u00a0». Gardez la page ouverte\u00a0: elle n'affiche l'identifiant et le mot de passe qu'une fois."
+          }
+        },
+        "where": {
+          "en": "In the settings of Tasks.org, tap “Add account”, then “CalDAV”, and paste this address in “URL”:",
+          "fr": "Dans les paramètres de Tasks.org, touchez «\u00a0Ajouter un compte\u00a0», puis «\u00a0CalDAV\u00a0», et collez cette adresse dans «\u00a0Adresse web\u00a0»\u00a0:"
+        },
+        "server": "https://nextcloud.<HOST_NAME>/remote.php/dav",
+        "then": {
+          "en": "Enter the username and the password Nextcloud showed you, not those of your account.",
+          "fr": "Saisissez l'identifiant et le mot de passe affichés par Nextcloud, et non ceux de votre compte."
+        }
+      },
+      {
+        "name": "Nextcloud Notes",
+        "android": "https://play.google.com/store/apps/details?id=it.niedermann.owncloud.notes",
+        "server": "",
+        "then": {
+          "en": "Sign in to the Nextcloud app first. Then open Nextcloud Notes, choose the same account and allow the access.",
+          "fr": "Identifiez-vous d'abord dans l'application Nextcloud. Ouvrez ensuite Nextcloud Notes, choisissez le même compte et autorisez l'accès."
+        }
+      }
+    ]
   },
   {
     "host": "family",
@@ -47,13 +81,15 @@
       "en": "Write to each other and call, on this server only.",
       "fr": "S'écrire et s'appeler, sur ce serveur seulement."
     },
-    "app": {
-      "name": "Element X",
-      "ios": "https://apps.apple.com/app/id1631335820",
-      "android": "https://play.google.com/store/apps/details?id=io.element.android.x",
-      "server": "chat.<HOST_NAME>",
-      "open": "https://mobile.element.io/element/?account_provider=chat.<HOST_NAME>"
-    }
+    "apps": [
+      {
+        "name": "Element X",
+        "ios": "https://apps.apple.com/app/id1631335820",
+        "android": "https://play.google.com/store/apps/details?id=io.element.android.x",
+        "server": "chat.<HOST_NAME>",
+        "open": "https://mobile.element.io/element/?account_provider=chat.<HOST_NAME>"
+      }
+    ]
   },
   {
     "host": "vault",
@@ -64,19 +100,21 @@
       "en": "Keep your passwords in one safe place, behind a master password of its own.",
       "fr": "Garder vos mots de passe en lieu sûr, derrière un mot de passe principal à part."
     },
-    "app": {
-      "name": "Bitwarden",
-      "ios": "https://apps.apple.com/app/id1137397744",
-      "android": "https://play.google.com/store/apps/details?id=com.x8bit.bitwarden",
-      "where": {
-        "en": "Below the email address, tap “bitwarden.com” and choose “Self-hosted”, then paste this address and save:",
-        "fr": "Sous l'adresse e-mail, touchez «\u00a0bitwarden.com\u00a0» et choisissez «\u00a0Auto-hébergé\u00a0», puis collez cette adresse et enregistrez\u00a0:"
-      },
-      "then": {
-        "en": "Enter your email address, tap “Continue”, then “Enterprise single sign-on”. Sign in with the account you used for this page.",
-        "fr": "Saisissez votre adresse e-mail, touchez «\u00a0Continuer\u00a0», puis «\u00a0Portail de connexion unique d'entreprise\u00a0». Identifiez-vous avec le même compte que sur cette page."
+    "apps": [
+      {
+        "name": "Bitwarden",
+        "ios": "https://apps.apple.com/app/id1137397744",
+        "android": "https://play.google.com/store/apps/details?id=com.x8bit.bitwarden",
+        "where": {
+          "en": "Below the email address, tap “bitwarden.com” and choose “Self-hosted”, then paste this address and save:",
+          "fr": "Sous l'adresse e-mail, touchez «\u00a0bitwarden.com\u00a0» et choisissez «\u00a0Auto-hébergé\u00a0», puis collez cette adresse et enregistrez\u00a0:"
+        },
+        "then": {
+          "en": "Enter your email address, tap “Continue”, then “Enterprise single sign-on”. Sign in with the account you used for this page.",
+          "fr": "Saisissez votre adresse e-mail, touchez «\u00a0Continuer\u00a0», puis «\u00a0Portail de connexion unique d'entreprise\u00a0». Identifiez-vous avec le même compte que sur cette page."
+        }
       }
-    }
+    ]
   },
   {
     "host": "docs",
@@ -146,10 +184,12 @@
       "en": "Listen, and pick up where you left off.",
       "fr": "Écouter, et reprendre où vous en étiez."
     },
-    "app": {
-      "name": "Audiobookshelf",
-      "android": "https://play.google.com/store/apps/details?id=com.audiobookshelf.app"
-    }
+    "apps": [
+      {
+        "name": "Audiobookshelf",
+        "android": "https://play.google.com/store/apps/details?id=com.audiobookshelf.app"
+      }
+    ]
   },
   {
     "host": "music",

@@ -131,30 +131,39 @@
         <p>{{if $fr}}Dans le navigateur, il s'ouvre aussi sans le VPN.{{else}}In the browser, it also opens without the VPN.{{end}}</p>
         {{- end}}
         {{- /* An app cannot pass the portal: it is for who has the VPN. */}}
-        {{- with and $vpn .app}}
+        {{- if $vpn}}
+        {{- range .apps}}
         {{- $ios := and (not $android) (get . "ios")}}
         {{- $play := and (not $iphone) (get . "android")}}
+        {{- $shop := ternary "F-Droid" "Google Play" (contains "//f-droid.org/" (get . "android"))}}
         {{- if or $ios $play}}
         <details>
           <summary>{{if $fr}}L'application {{html .name}}{{else}}The {{html .name}} app{{end}}</summary>
           <ol>
             <li>{{if $fr}}Installez {{html .name}}&nbsp;:{{else}}Install {{html .name}}:{{end}}
               {{if $ios}}<a href="{{html $ios}}">App Store<span class="unseen"> ({{html .name}})</span></a>{{end}}
-              {{if $play}}<a href="{{html $play}}">Google Play<span class="unseen"> ({{html .name}})</span></a>{{end}}</li>
+              {{if $play}}<a href="{{html $play}}">{{$shop}}<span class="unseen"> ({{html .name}})</span></a>{{end}}</li>
+            {{- with get . "prepare"}}
+            <li><a href="{{html (replace "<HOST_NAME>" $host .url)}}">{{html (get .name $lang)}}</a>. {{html (get .then $lang)}}</li>
+            {{- end}}
             {{- $open := and (or $iphone $android) (get . "open")}}
             {{- if $open}}
             <li><a href="{{html (replace "<HOST_NAME>" $host $open)}}">{{if $fr}}Ouvrir {{html .name}} sur ce serveur{{else}}Open {{html .name}} on this server{{end}}</a></li>
             {{- end}}
+            {{- $server := replace "<HOST_NAME>" $host (hasKey . "server" | ternary (get . "server") $url)}}
+            {{- if $server}}
             <li>
               {{- if hasKey . "where"}}{{html (get .where $lang)}}
               {{- else}}{{if $fr}}Si l'application demande un serveur, collez cette adresse&nbsp;:{{else}}If the app asks for a server, paste this address:{{end}}
               {{- end}}
-              {{template "address" dict "fr" $fr "value" (replace "<HOST_NAME>" $host (default $url (get . "server")))}}</li>
+              {{template "address" dict "fr" $fr "value" $server}}</li>
+            {{- end}}
             {{- with get . "then"}}
             <li>{{html (get . $lang)}}</li>
             {{- end}}
           </ol>
         </details>
+        {{- end}}
         {{- end}}
         {{- end}}
         {{- with .device}}

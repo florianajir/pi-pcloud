@@ -1,5 +1,6 @@
 #!/bin/sh
-# Configure Nextcloud OIDC provider for Authelia integration.
+# Configure Nextcloud OIDC provider for Authelia integration, and install the
+# app that the hub's Nextcloud Notes signs in to.
 # A post-start hook (scripts/stack-up.sh), so it runs after docker compose up.
 # Safe to run multiple times (idempotent).
 
@@ -71,6 +72,19 @@ ensure_user_oidc_app() {
 
     log_error "Unable to install or enable Nextcloud app 'user_oidc'"
     return 1
+}
+
+# Nextcloud records a version once an install is complete: without one, the app is
+# missing or half installed. With one, an app an administrator disabled stays so.
+ensure_notes_app() {
+    if docker exec "$NEXTCLOUD_CONTAINER" php occ config:app:get notes installed_version >/dev/null 2>&1; then
+        log_debug "Notes app already installed"
+        return 0
+    fi
+    docker exec "$NEXTCLOUD_CONTAINER" php occ app:install notes >/dev/null 2>&1 \
+        || docker exec "$NEXTCLOUD_CONTAINER" php occ app:enable notes >/dev/null 2>&1 \
+        || return 1
+    log "Installed the Notes app"
 }
 
 # Unconditional, and it has to stay that way. `occ user_oidc:provider <id>
@@ -191,6 +205,8 @@ main() {
         configure_oidc_only_login
         verify_oidc_only_login || die "OIDC-only login verification failed"
     fi
+
+    ensure_notes_app || die "Could not install Nextcloud's Notes app"
 
     log_debug "Nextcloud OIDC configured successfully"
 }
