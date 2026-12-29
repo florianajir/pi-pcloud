@@ -1020,7 +1020,7 @@ services:
       - "homepage.name=yubal"
       - "homepage.icon=mdi-youtube"
       - "homepage.href=https://ytdl.${HOST_NAME:-pi.lan}"
-      - "homepage.description=Twice-weekly download of YouTube Music playlists into Navidrome"
+      - "homepage.description=Download of YouTube Music playlists into Navidrome"
       - "traefik.enable=true"
       - "traefik.docker.network=frontend"
       # yubal has no accounts: the portal is its only gate.
