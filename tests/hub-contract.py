@@ -46,6 +46,7 @@ IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605
 ANDROID = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile"
 COMPUTER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0.0.0"
 APP_STORE, GOOGLE_PLAY, ELEMENT = "apps.apple.com", "play.google.com", "mobile.element.io"
+F_DROID = "f-droid.org"
 
 ABOUT = "/about.html"
 NO_SERVICE = {"en": "Your account has no service yet", "fr": "Votre compte n'a encore aucun service"}
@@ -194,15 +195,20 @@ def check_languages(name):
         seen = page(name, Accept_Language=header).lang
         check(seen == language, f"'{header}' reads the page in '{language}': '{seen}'")
     for entry in SERVICES:
-        app, device = entry.get("app", {}), entry.get("device")
-        texts = [entry["name"], entry["about"], *(app[step] for step in ("where", "then") if step in app)]
+        apps, device = entry.get("apps", []), entry.get("device")
+        texts = [entry["name"], entry["about"]]
+        for app in apps:
+            steps = [app, app["prepare"]] if "prepare" in app else [app]
+            texts += [text for step in steps for text in step.values() if isinstance(text, dict) and "url" not in text]
         texts += [device["name"], device["steps"]] if device else []
         told = all(text.keys() == {"en", "fr"} and all(text.values()) for text in texts)
         check(told, f"{entry['host']} is described in both languages")
 
 
 def check_phones(name):
-    for agent, stores in ((IPHONE, {APP_STORE}), (ANDROID, {GOOGLE_PLAY}), (COMPUTER, {APP_STORE, GOOGLE_PLAY})):
+    listed = [app for entry in SERVICES for app in entry.get("apps", [])]
+    android = {GOOGLE_PLAY, F_DROID}
+    for agent, stores in ((IPHONE, {APP_STORE}), (ANDROID, android), (COMPUTER, {APP_STORE, *android})):
         french, english = (page(name, User_Agent=agent, Accept_Language=language) for language in ("fr", "en"))
         check(french.links == english.links, f"both languages lead to the same places: {agent}")
         check(ABOUT in french.links, "and to what people should know")
@@ -213,8 +219,19 @@ def check_phones(name):
         pasted = (f"https://headscale.{HOST_NAME}", f"https://immich.{HOST_NAME}", f"chat.{HOST_NAME}")
         check(all(server in french.text for server in pasted), "with the addresses to paste")
         check("<HOST_NAME>" not in french.text + "".join(french.links), "and no placeholder left")
-        last = [entry["app"]["then"]["fr"] for entry in SERVICES if "then" in entry.get("app", {})]
-        check(last and all(step in french.text for step in last), "and what to do once they are pasted")
+        systems = {IPHONE: ("ios",), ANDROID: ("android",), COMPUTER: ("ios", "android")}[agent]
+        for app in listed:
+            offered = any(system in app for system in systems)
+            seen = f"L'application {app['name']}\n" in french.text
+            check(seen == offered, f"and the steps of {app['name']} if this phone has it: {seen}")
+            if offered and "then" in app:
+                check(app["then"]["fr"] in french.text, f"and its last one, for {app['name']}")
+            if offered and app.get("server"):
+                server = app["server"].replace("<HOST_NAME>", HOST_NAME)
+                check(server in french.text, f"and the address {app['name']} asks for")
+            if offered and "prepare" in app:
+                url = app["prepare"]["url"].replace("<HOST_NAME>", HOST_NAME)
+                check(url in french.links, f"and the page {app['name']} needs first")
         browsers = [browser for browser in ("Safari", "Chrome") if browser in french.text]
         wanted = {IPHONE: ["Safari"], ANDROID: ["Chrome"], COMPUTER: ["Safari", "Chrome"]}[agent]
         check(browsers == wanted, f"and the steps of its own home screen: {browsers}")
