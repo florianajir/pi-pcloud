@@ -406,7 +406,7 @@ services:
   # docs/AI.md#the-gateway-agentgateway.
   agentgateway:
     <<: *service-defaults
-    image: cr.agentgateway.dev/agentgateway:v1.8.1
+    image: cr.agentgateway.dev/agentgateway:v1.9.0
     container_name: pi-agentgateway
     # Started with open-webui and openclaw, which have no model without it.
     profiles: ["agentgateway", "open-webui", "openclaw", "all"]
