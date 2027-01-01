@@ -20,7 +20,7 @@ gh workflow run claude.yml -f issue=123 -f paths="config/ntfy scripts/ntfy-*.sh 
 
 Claude reads what the maintainers wrote on the issue, and nothing of what others did: anybody can write on a public repository. On someone else's issue, state the task in a comment first.
 
-**On a failed bump.** Nothing to do. Claude gets the bump, its description and the end of the failed jobs' logs. It opens a pull request of its own, which holds the bump and the repair; Dependabot closes its own once that one is merged. Claude never pushes to Dependabot's branch, where [auto-merge](../CONTRIBUTING.md) would take the repair in without a review.
+**On a failed bump.** Nothing to do. Claude gets the bump, its description, the end of the failed jobs' logs and those of the containers that failed. It opens a pull request of its own, which holds the bump and the repair; Dependabot closes its own once that one is merged. Claude never pushes to Dependabot's branch, where [auto-merge](../CONTRIBUTING.md) would take the repair in without a review.
 
 **Then.** A comment on the issue or the bump tells when a session started and how it ended: a pull request, a diagnosis without a change, or a failure, each with a link to the run. In the pull request:
 
@@ -45,7 +45,7 @@ The model's instructions ask it to behave. These do not depend on them:
 - **Which bumps.** The run must be CI's, started by Dependabot, for an open pull request of its own, from this repository, to `main`. Every commit must be Dependabot's, signed by GitHub, and change only the files that hold versions. Anything else, a fork's pull request first, is refused.
 - **One attempt.** The comment is written before the session starts, and a bump that has one gets no other, rebased or not: a new failure adds a line to it. Claude's own pull requests are not Dependabot's, so they start nothing.
 - **What Claude can do.** Read and edit files in the checkout. It has no shell, no network tool and no MCP server, so neither the token nor a file outside the checkout is within its reach. Hidden characters, HTML comments and whatever looks like a credential are removed from what it reads.
-- **What gets out.** A change is refused whole if it touches `.github/`, `CODEOWNERS`, the agents' instructions, the linters' entry point or a script that a workflow runs with a token that can write; if it holds the Claude token, a binary file or a link; or if it exceeds 40 files or 3000 lines. A repair is also refused if it changes a version or a test, or exceeds 8 files or 300 lines. GitHub itself refuses a push that changes a workflow with this token.
+- **What gets out.** A change is refused whole if it touches `.github/`, `CODEOWNERS`, the agents' instructions, the linters' entry point or a script that a workflow runs with a token that can write; if it holds the Claude token, a binary file or a link; or if it exceeds 40 files or 3000 lines. A repair is also refused if it changes a version, a test or the linters' settings, or exceeds 8 files or 300 lines. GitHub itself refuses a push that changes a workflow with this token.
 - **How much.** Six sessions a day for both cases together, 120 turns and 45 minutes each.
 
 What remains is the change itself: wrong, or harmful in a way that passes the tests. The review is what stops it.

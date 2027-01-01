@@ -73,7 +73,7 @@ jobs:
           steps.metadata.outputs.update-type == 'version-update:semver-minor' &&
           startsWith(github.head_ref, 'dependabot/docker')
         run: |
-          fixes="$(python3 scripts/security-release.py "$PR_URL")"
+          fixes="$(python3 -I scripts/security-release.py "$PR_URL")"
           echo "Vulnerabilities cited: ${fixes:-none}"
           echo "fixes=$fixes" >> "$GITHUB_OUTPUT"
         env:

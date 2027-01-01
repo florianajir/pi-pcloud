@@ -35,8 +35,10 @@ GITHUB_ACTIONS = 41898282
 
 BASE_BRANCH = "main"
 CI_WORKFLOW = ".github/workflows/ci.yml"
+WORKFLOW = "claude.yml"
 ENVIRONMENT = "claude"
 SESSIONS_PER_DAY = 6
+GUARD_TO_AGENT = timedelta(minutes=10)
 
 # No session changes these: what runs with a token, what reviews the code, what
 # instructs the agents. In fnmatch as in Claude Code's rules, `**` crosses directories.
@@ -48,13 +50,22 @@ PROTECTED = (
 )  # fmt: skip
 # Nor does a repair change what told that the bump was broken.
 PROTECTED_FROM_REPAIRS = (
-    "tests/**", "compose.test.yaml", "Makefile", "requirements-lint.txt", "ruff.toml", ".yamllint", ".hadolint.yaml",
+    "tests/**", "compose.test.yaml", "Makefile", "requirements-lint.txt", ".yamllint", ".hadolint.y*ml", "zizmor.y*ml",
+    "**/ruff.toml", "**/.ruff.toml", "**/pyproject.toml", "**/.shellcheckrc", "**/shellcheckrc",
 )  # fmt: skip
 # The manifests .github/dependabot.yml covers, but for the workflows.
 BUMPED_FILE = re.compile(
     r"compose/compose-[\w-]+\.yaml|config/[\w-]+/Dockerfile|(config/[\w-]+/)?requirements[\w-]*\.txt"
 )
-PIN = re.compile(r"^[+-]\s*(?:image:|FROM\s|[\w.-]+(?:\[[\w,-]+\])?==)|^[+-].*@sha256:", re.MULTILINE)
+PIN = re.compile(
+    r"""^[+-]\s*(?:[-{]\s*)?["']?image["']?\s*:"""
+    r"""|^[+-]\s*(?i:from)\s+(?!\S+\s+import\b)"""
+    r"""|^[+-]\s*(?i:arg)\s+\w*VERSION"""
+    r"""|^[+-]\s*[\w.-]+(?:\[[\w,-]+\])?\s*[=~<>!]=\s*\d"""
+    r"""|^[+-].*["'][\w.-]+(?:\[[\w,-]+\])?\s*[=~<>!]=\s*[\d$]"""
+    r"""|^[+-].*@sha256:""",
+    re.MULTILINE,
+)
 LIMITS = {"issue": (40, 3000), "repair": (8, 300)}  # files, lines
 REGULAR_FILE = {"000000", "100644", "100755"}
 
@@ -95,9 +106,9 @@ def get_all(path, key=None):
     return [item for page in pages for item in (page[key] if key else page)]
 
 
-def job_log(job):
+def job_log(job, part="--log-failed"):
     # `gh api` refuses a log's escape sequences, unless given a flag that older versions do not know.
-    return run("gh", "run", "view", "--repo", os.environ["GITHUB_REPOSITORY"], "--job", str(job), "--log-failed")
+    return run("gh", "run", "view", "--repo", os.environ["GITHUB_REPOSITORY"], "--job", str(job), part)
 
 
 def site():
@@ -187,19 +198,36 @@ def sanitize(text, limit=TEXT_CHARS, keep_end=False):
 
 
 def inert(text, limit=6000):
-    """The model's words, fit for GitHub: they mention nobody, close nothing, and hold neither markup nor image."""
+    """The model's words, fit for GitHub: they mention nobody, close nothing, skip no CI, and hold neither
+    markup nor image."""
     text = sanitize(str(text or ""), limit)
     return re.sub(
-        r"[@#](?=\w)|<(?=[\w/!?])|!(?=\[)|\bgithub(?=\.com/)", lambda found: f"{found[0]}\u200b", text
+        r"[@#](?=\w)|<(?=[\w/!?])|!(?=\[)|\bgithub(?=\.com/)|\bgh(?=-\d)"
+        r"|\[(?=(?:skip ci|ci skip|no ci|skip actions|actions skip)\])",
+        lambda found: f"{found[0]}\u200b",
+        text,
+        flags=re.IGNORECASE,
     ).strip()
+
+
+def lines_of(log):
+    # <job>\t<step>\t<time> <text>
+    return [re.sub(r"^(?:[^\t]*\t){0,2}\ufeff?\d{4}-\S+Z ", "", line) for line in log.split("\n")]
 
 
 def failure_of(log):
     """The end of a job's log up to its last error, without the timestamps and the clean-up that follows."""
-    # <job>\t<step>\t<time> <text>
-    lines = [re.sub(r"^(?:[^\t]*\t){0,2}\ufeff?\d{4}-\S+Z ", "", line) for line in log.split("\n")]
+    lines = lines_of(log)
     last = max((at for at, line in enumerate(lines) if "##[error]" in line), default=len(lines) - 1)
     return sanitize("\n".join(lines[max(0, last + 1 - LOG_LINES) : last + 1]), LOG_CHARS, keep_end=True)
+
+
+def unhealthy_in(log):
+    """The logs of the containers that failed, from a job's whole log: ci.yml prints them in a step that succeeds."""
+    lines = lines_of(log)
+    start = next((at for at, line in enumerate(lines) if line.startswith("##[error]not healthy:")), len(lines))
+    end = next((at for at in range(start, len(lines)) if lines[at].startswith("##[group]")), len(lines))
+    return sanitize("\n".join(lines[start:end]), LOG_CHARS, keep_end=True)
 
 
 # --- guard --------------------------------------------------------------------
@@ -211,15 +239,21 @@ def require(condition, reason):
 
 
 def check_quota():
-    since = datetime.now(UTC) - timedelta(days=1)
+    now = datetime.now(UTC)
     # Every job that receives the Claude token enters the environment, which GitHub
     # records as a deployment.
-    recent = [
+    spent = [
         deployment
         for deployment in get(f"deployments?environment={ENVIRONMENT}&per_page=100")
-        if datetime.fromisoformat(deployment["created_at"]) > since
+        if datetime.fromisoformat(deployment["created_at"]) > now - timedelta(days=1)
     ]
-    require(len(recent) < SESSIONS_PER_DAY, f"{len(recent)} sessions in the last 24 hours, the most allowed")
+    # A run that came just before may have passed this check and not be there yet.
+    # Counting one twice refuses a session too many, never the reverse.
+    lately = f"{now - GUARD_TO_AGENT:%Y-%m-%dT%H:%M:%SZ}"
+    runs = get_all(f"actions/workflows/{WORKFLOW}/runs?created=%3E%3D{lately}&per_page=100", "workflow_runs")
+    ahead = [run for run in runs if run["status"] != "completed" and run["id"] < int(os.environ["GITHUB_RUN_ID"])]
+    sessions = len(spent) + len(ahead)
+    require(sessions < SESSIONS_PER_DAY, f"{sessions} sessions in the last 24 hours, the most allowed")
 
 
 def authorize_issue(event, context):
@@ -299,7 +333,9 @@ def authorize_repair(event, context):
     jobs = [job for job in jobs if job["conclusion"] == "failure"]
     require(jobs, "no job of that run failed")
     failures = "\n\n".join(
-        f"## {sanitize(job['name'], 200)}\n\n{failure_of(job_log(job['id']))}" for job in jobs[:FAILED_JOBS]
+        f"## {sanitize(job['name'], 200)}\n\n{failure_of(job_log(job['id']))}\n\n"
+        f"{unhealthy_in(job_log(job['id'], '--log'))}".strip()
+        for job in jobs[:FAILED_JOBS]
     )
     (context / "failures.md").write_text(failures, encoding="utf-8")
     (context / "pull-request.md").write_text(
@@ -329,6 +365,10 @@ def authorize(event, context):
     return session
 
 
+def digest_of(session):
+    return hashlib.sha256(json.dumps(session).encode()).hexdigest()
+
+
 def guard(folder):
     """Write the session and its context under <folder>, once the attempt is recorded."""
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -344,7 +384,7 @@ def guard(folder):
     about = f" on {session['head_sha']} ([failed run]({session['failed_run']}))" if session["mode"] == "repair" else ""
     record(session["mode"], session["number"], f"[Session started]({run_url()}){about}.")
     summarize(f"Session started: {session['mode']} #{session['number']}.")
-    output(eligible="true", mode=session["mode"], number=session["number"])
+    output(eligible="true", mode=session["mode"], number=session["number"], session=digest_of(session))
 
 
 # --- the change ---------------------------------------------------------------
@@ -419,7 +459,9 @@ def prepare(folder):
 def package(folder):
     """Write <folder>/change.json: the session, its patch and its report."""
     session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
-    report = json.loads(os.environ["REPORT"])
+    # Not from the environment, which the runner prints in the public log before this check.
+    messages = json.loads(Path(os.environ["EXECUTION_FILE"]).read_text(encoding="utf-8"))
+    report = next(message["structured_output"] for message in reversed(messages) if message["type"] == "result")
     for path in report.pop("delete", []):
         git("rm", "--quiet", "--force", "--", path)
     git("add", "--all")
@@ -442,6 +484,9 @@ def apply(folder):
     change = (folder / "change.json").read_bytes()
     require(hashlib.sha256(change).hexdigest() == os.environ["DIGEST"], "the change is not the one the session left")
     change = json.loads(change)
+    # Its bump is applied unchecked, and its mode and scope are what the check goes by.
+    started = digest_of(change["session"]) == os.environ["SESSION_DIGEST"]
+    require(started, "the session is not the one the guard job started")
     if change["patch"]:
         apply_bump(change["session"])
         apply_patch(change["patch"])
@@ -515,16 +560,16 @@ def publish(folder):
     title, branch = title_of(report, session), f"claude/{mode}-{number}-{os.environ['GITHUB_RUN_ID']}"
     if mode == "repair":
         git("reset", "--quiet", "--soft", os.environ["GITHUB_SHA"])
-    commit(f"{title}\n\n{inert(report.get('summary'))}\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
     login = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
-    git(*login, "push", "--quiet", f"{site()}.git", f"HEAD:refs/heads/{branch}")
     try:
+        commit(f"{title}\n\n{inert(report.get('summary'))}\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
+        git(*login, "push", "--quiet", f"{site()}.git", f"HEAD:refs/heads/{branch}")
         pull = json.loads(gh(f"{repo()}/pulls", body={
             "title": title, "body": body_of(report, session, checks), "head": branch, "base": BASE_BRANCH,
             "draft": set(checks.values()) != {"passed"},
         }))  # fmt: skip
-    except subprocess.CalledProcessError:
-        record(mode, number, f"The {ended} pushed `{branch}`, but GitHub refused its pull request.")
+    except subprocess.SubprocessError:
+        record(mode, number, f"The {ended} made a change, but pushing `{branch}` or opening its pull request failed.")
         raise
     record(mode, number, f"The {ended} opened #{pull['number']}.")
     summarize(f"Opened {pull['html_url']}")

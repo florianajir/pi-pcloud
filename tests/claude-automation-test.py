@@ -73,6 +73,7 @@ def issue_answers():
         "issues/7/comments": [],
         "pulls": [],
         "deployments": [],
+        "actions/workflows/claude.yml/runs": {"workflow_runs": []},
     }
 
 
@@ -102,9 +103,15 @@ def repair_answers():
         "actions/runs/5/jobs": {"jobs": [
             {"id": 1, "name": "Contract", "conclusion": "failure"}, {"id": 2, "name": "Lint", "conclusion": "success"},
         ]},
-        "log of 1": "Contract\tRun\t2027-01-01T00:00:00.0Z \x1b[31mboom\n"
+        "--log of 1": "Contract\tRun\t2027-01-01T00:00:01.0Z ##[error]exit 1\n"
+        "Contract\tCollect\t2027-01-01T00:00:02.0Z ##[error]not healthy: app\n"
+        "Contract\tCollect\t2027-01-01T00:00:02.0Z pi-app | unknown setting\n"
+        "Contract\tCollect\t2027-01-01T00:00:02.0Z ##[group]Every service's logs\n"
+        "Contract\tCollect\t2027-01-01T00:00:02.0Z pi-other | fine",
+        "--log-failed of 1": "Contract\tRun\t2027-01-01T00:00:00.0Z \x1b[31mboom\n"
         "Contract\tRun\t2027-01-01T00:00:01.0Z ##[error]exit 1\nContract\tRun\t2027-01-01T00:00:02.0Z cleanup",
         "deployments": [],
+        "actions/workflows/claude.yml/runs": {"workflow_runs": []},
     }  # fmt: skip
 
 
@@ -136,7 +143,7 @@ def guarded(name, change=lambda event, answers: None, **values):
     event, answers = copy.deepcopy(event_of()), answers_of()
     change(event, answers)
     script.gh = github = GitHub(answers)
-    script.job_log = lambda job: answers[f"log of {job}"]
+    script.job_log = lambda job, part="--log-failed": answers[f"{part} of {job}"]
     with tempfile.TemporaryDirectory() as folder:
         environment(folder, **{"GITHUB_EVENT_NAME": name, "GITHUB_ACTOR_ID": str(actor), **values})
         Path(folder, "event.json").write_text(json.dumps(event))
@@ -149,7 +156,7 @@ def guarded(name, change=lambda event, answers: None, **values):
         files = {path.name: path.read_text() for path in Path(folder, "session").rglob("*") if path.is_file()}
         return {
             "status": status, "started": outputs(folder).get("eligible") == "true", "files": files,
-            "writes": github.writes, "summary": Path(folder, "summary").read_text(),
+            "outputs": outputs(folder), "writes": github.writes, "summary": Path(folder, "summary").read_text(),
         }  # fmt: skip
 
 
@@ -197,6 +204,13 @@ for name in EVENTS:
     spent = [{"created_at": now}] * script.SESSIONS_PER_DAY
     refused(name, "in the last 24 hours", answering("deployments", to=spent))
     check(guarded(name, answering("deployments", to=spent[1:]))["started"], f"{name}: the last session of a day starts")
+    ahead = [{"id": number, "status": "in_progress"} for number in range(1, script.SESSIONS_PER_DAY)]
+    lately = answering("actions/workflows/claude.yml/runs", "workflow_runs", to=ahead)
+    check(guarded(name, lately)["started"], f"{name}: so does the last one of a burst")
+    ahead.append({"id": 999, "status": "queued"})
+    refused(name, "in the last 24 hours", lately)
+    ahead[:] = [{"id": 999, "status": "completed"}, {"id": 1001, "status": "queued"}] * 9
+    check(guarded(name, lately)["started"], f"{name}: runs that ended, or came after, do not count")
     old = [{"created_at": "2026-01-01T00:00:00Z"}] * 50
     check(guarded(name, answering("deployments", to=old))["started"], f"{name}: old sessions do not count")
 
@@ -242,8 +256,14 @@ check("Do that" in task and "Evil" not in task, f"only the maintainer's words re
 seen = guarded("workflow_run")
 check(seen["started"], f"a failed bump of Dependabot's starts a session: {seen['summary']}")
 check([path for path, _ in seen["writes"]] == ["issues/8/comments"], "which the pull request records")
+handed = json.loads(seen["files"]["session.json"])
+check(seen["outputs"]["session"] == script.digest_of(handed), "the later jobs can tell the session from another")
 failures = seen["files"]["failures.md"]
-check(failures == "## Contract\n\nboom\n##[error]exit 1", f"with the failure alone: {failures!r}")
+told = "## Contract\n\nboom\n##[error]exit 1\n\n##[error]not healthy: app\npi-app | unknown setting"
+check(failures == told, f"with the failure and the containers behind it alone: {failures!r}")
+check(script.unhealthy_in("a\n##[error]exit 1") == "", "a job without containers adds nothing")
+ci = (ROOT / script.CI_WORKFLOW).read_text(encoding="utf-8")
+check(re.search(r'echo "::error::not healthy: .*\n(.*\n){1,6}.*echo "::group::', ci), "ci.yml prints them so")
 refused("workflow_run", "not the CI run", setting("workflow_run", "path", to=".github/workflows/other.yml"))
 refused("workflow_run", "not the CI run", setting("workflow_run", "event", to="push"))
 refused("workflow_run", "did not fail", setting("workflow_run", "conclusion", to="success"))
@@ -313,6 +333,8 @@ check(script.sanitize("x" * 50, 10).startswith("x" * 10 + "\n"), "a long text is
 check(script.sanitize("a" * 50 + "end", 3, keep_end=True).endswith("\nend"), "by its start for a log")
 quiet = script.inert("@user closes #12, closes https://github.com/o/r/issues/1 ![x](http://e) <img src=x>")
 check(not re.search(r"@user|#12|github\.com|!\[|<img", quiet), f"the model's words trigger nothing: {quiet}")
+quiet = script.inert("closes GH-12, closes https://GitHub.com/o/r/issues/1 [skip ci] [CI skip]")
+check(not re.search(r"GH-12|GitHub\.com|\[skip|\[CI", quiet), f"in any spelling: {quiet}")
 
 # --- what a session may change --------------------------------------------------
 
@@ -351,10 +373,12 @@ def session_ending_with(session, edit, report=REPORT, between=lambda change: Non
         (work / "session.json").write_text(json.dumps(session))
         environment(
             folder, GITHUB_SERVER_URL=f"file://{folder}", GITHUB_SHA=sha, CLAUDE_CODE_OAUTH_TOKEN=TOKEN,
-            REPORT=json.dumps(report), MODE=session["mode"], NUMBER=str(session["number"]),
+            EXECUTION_FILE=f"{folder}/execution.json", MODE=session["mode"], NUMBER=str(session["number"]),
             AGENT_RESULT="success", VERIFY_RESULT="success", LINT="success", TEST="success",
         )  # fmt: skip
-        os.environ.update(results)
+        os.environ.update({"SESSION_DIGEST": script.digest_of(session), **results})
+        messages = [{"type": "system"}, {"type": "result", "structured_output": report}]
+        (folder / "execution.json").write_text(json.dumps(messages))
         result = {"refusal": None, "settings": None}
         try:
             for step in ("agent", "publish"):
@@ -427,7 +451,10 @@ for path in (
 ):  # fmt: skip
     for session in (ISSUE, REPAIR):
         unpublished(session_ending_with(session, write(path, "x\n")), "is protected", path)
-for path in ("tests/app-test.sh", "compose.test.yaml", "Makefile"):
+for path in (
+    "tests/app-test.sh", "compose.test.yaml", "Makefile", "ruff.toml", ".ruff.toml", "scripts/ruff.toml",
+    ".shellcheckrc", "config/x/.shellcheckrc", ".hadolint.yml", "zizmor.yml",
+):  # fmt: skip
     unpublished(session_ending_with(REPAIR, write(path, "y\n")), "is protected", f"{path} in a repair")
 check(session_ending_with(ISSUE, write("tests/app-test.sh", "y\n"))["pulls"], "an issue may change a test")
 deleting = {**REPORT, "delete": [".github/workflows/ci.yml"]}
@@ -440,6 +467,13 @@ for text in ("image: o/app:1.2", "image: o/app:1.0", "image: o/app:latest"):
     edit = write(COMPOSE, f"services:\n    {text}\n    mem_limit: 1g\n")
     unpublished(session_ending_with(REPAIR, edit), "changes a version", text)
 unpublished(session_ending_with(REPAIR, write("config/a/requirements.txt", "x==1\n")), "changes a version", "a new pin")
+for line in (
+    "  image : o/app:2", '  "image": o/app:2', "  - image: o/app:2", "from python:3.15", "ARG PIPER_VERSION=1.8.0",
+    '        "fastapi==0.142.0" \\', 'RUN pip install "x[a,b]>=2"', '"x==${V}"', "x == 2", "x[a]~=2.1",
+):  # fmt: skip
+    check(script.PIN.search(f"+{line}"), f"a version: {line}")
+for line in ("from json import loads", 'if version == "2":', "    mem_limit: 2g", "ARG QUANTIZATION=int8"):
+    check(not script.PIN.search(f"+{line}"), f"not a version: {line}")
 
 scoped = {**ISSUE, "scope": ["docs", "scripts/app-*.sh"]}
 check(session_ending_with(scoped, write("docs/AI.md", "new\n"))["pulls"], "a path in scope is accepted")
@@ -476,6 +510,25 @@ def replaced_by_the_agent_job(change):
 seen = session_ending_with(ISSUE, write("a.txt", "x\n"), between=replaced_by_the_agent_job)
 unpublished(seen, "is protected", "a change that skipped its first check")
 
+
+def another_session(**values):
+    def replace(change):
+        held = json.loads(change.read_text())
+        held["session"] |= values
+        change.write_text(json.dumps(held))
+        os.environ["DIGEST"] = hashlib.sha256(change.read_bytes()).hexdigest()
+
+    return replace
+
+
+widened = (
+    BUMP
+    + "diff --git a/.github/a b/.github/a\nnew file mode 100644\n--- /dev/null\n+++ b/.github/a\n@@ -0,0 +1 @@\n+x\n"
+)
+for values in ({"bump": widened}, {"mode": "issue"}):
+    seen = session_ending_with(REPAIR, mended, between=another_session(**values))
+    unpublished(seen, "not the one the guard job started", f"a session with another {next(iter(values))}")
+
 seen = session_ending_with(ISSUE, write("a.txt", "x\n"), TEST="failure")
 check(
     seen["pulls"][0]["draft"] and "`make test`: **failed**" in seen["pulls"][0]["body"], "a failed test makes a draft"
@@ -493,6 +546,17 @@ seen = session_ending_with(ISSUE, write("a.txt", "x\n"), {**REPORT, "title": "x\
 check(
     seen["pulls"][0]["title"] == "feat: x y @\u200bbob" and "#12" not in seen["pulls"][0]["body"], "a report is inert"
 )
+
+with contextlib.suppress(subprocess.CalledProcessError):
+    seen = None
+    reported, record = [], script.record
+    script.record = lambda mode, number, line: reported.append(line)
+    try:
+        # A server that is not there: the push fails.
+        seen = session_ending_with(ISSUE, write("a.txt", "x\n"), GITHUB_SERVER_URL="file:///nonexistent")
+    finally:
+        script.record = record
+check(seen is None and "pushing `claude/issue-7-1000`" in "".join(reported), f"a failed push is reported: {reported}")
 
 # --- the workflow ----------------------------------------------------------------
 
@@ -518,6 +582,9 @@ check([job for job in jobs if "secrets." in jobs[job]] == ["agent"], "and any se
 check("    environment: claude\n" in jobs["agent"], "through the environment that only main may enter")
 check(permissions("agent") == permissions("verify") == {"contents": "read"}, "neither it nor the tests can write")
 check([job for job in jobs if permissions(job).get("contents") == "write"] == ["publish"], "one job can push")
+check("structured_output" not in jobs["agent"], "the report is in no step's environment, which the log shows")
+steps = [jobs["verify"].index(step) for step in ("automation.py apply", "pip install -r", "make lint")]
+check(steps == sorted(steps), "the change is linted by the linters it asks for")
 check("make " not in jobs["publish"] + jobs["agent"] + jobs["guard"], "and the change runs in none that can")
 check(all("github.run_attempt == 1" in jobs[job].split("steps:")[0] for job in jobs), "no job can be run again")
 check("vars.CLAUDE_AUTOMATION" in jobs["guard"], "it is off without its variable")
@@ -539,7 +606,9 @@ check(len(steps) == 1 and kept in steps[0], "a bump of the action that holds the
 for path in workflows.glob("*.yml"):
     if path.name in ("ci.yml", "claude.yml"):
         continue
-    for name in re.findall(r"\bscripts/[\w.-]+\.(?:py|sh)", path.read_text(encoding="utf-8")):
+    text = path.read_text(encoding="utf-8")
+    check(not re.search(r"python3 scripts/", text), f"{path.name}: python3 without -I imports what sits in scripts/")
+    for name in re.findall(r"\bscripts/[\w.-]+\.(?:py|sh)", text):
         check(script.matches(name, script.PROTECTED), f"{name} runs in {path.name}, whose token can write: protect it")
 
 finish()
