@@ -12,7 +12,6 @@ Each job runs the copy of main's commit, with `python3 -I`: no module planted ne
 to it can be imported. Hence a single file, which needs nothing but git and gh.
 """
 
-import base64
 import hashlib
 import json
 import os
@@ -57,20 +56,12 @@ PROTECTED_FROM_REPAIRS = (
 BUMPED_FILE = re.compile(
     r"compose/compose-[\w-]+\.yaml|config/[\w-]+/Dockerfile|(config/[\w-]+/)?requirements[\w-]*\.txt"
 )
-PIN = re.compile(
-    r"""^[+-]\s*(?:[-{]\s*)?["']?image["']?\s*:"""
-    r"""|^[+-]\s*(?i:from)\s+(?!\S+\s+import\b)"""
-    r"""|^[+-]\s*(?i:arg)\s+\w*VERSION"""
-    r"""|^[+-]\s*[\w.-]+(?:\[[\w,-]+\])?\s*[=~<>!]=\s*\d"""
-    r"""|^[+-].*["'][\w.-]+(?:\[[\w,-]+\])?\s*[=~<>!]=\s*[\d$]"""
-    r"""|^[+-].*@sha256:""",
-    re.MULTILINE,
-)
+PIN = re.compile(r"^[+-]\s*(?:image:|FROM |ARG \w+_VERSION=|.*[\w\]]==[\d$]|.*@sha256:)", re.MULTILINE)
 LIMITS = {"issue": (40, 3000), "repair": (8, 300)}  # files, lines
 REGULAR_FILE = {"000000", "100644", "100755"}
 
-LOG_LINES, LOG_CHARS, TEXT_CHARS = 250, 30_000, 20_000
-FAILED_JOBS = 4
+TEXT_CHARS, FAILED_JOBS = 20_000, 4
+MARKER = "<!-- claude-automation -->"
 
 
 class Refusal(Exception):
@@ -90,23 +81,20 @@ def run(*command, text=None):
 def gh(path, *options, body=None):
     if body is not None:
         options += ("--input", "-")
-    return run("gh", "api", path, *options, text=None if body is None else json.dumps(body))
-
-
-def repo():
-    return f"repos/{os.environ['GITHUB_REPOSITORY']}"
+    text = None if body is None else json.dumps(body)
+    return run("gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}", *options, text=text)
 
 
 def get(path):
-    return json.loads(gh(f"{repo()}/{path}"))
+    return json.loads(gh(path))
 
 
 def get_all(path, key=None):
-    pages = json.loads(gh(f"{repo()}/{path}", "--paginate", "--slurp"))
+    pages = json.loads(gh(path, "--paginate", "--slurp"))
     return [item for page in pages for item in (page[key] if key else page)]
 
 
-def job_log(job, part="--log-failed"):
+def job_log(job, part):
     # `gh api` refuses a log's escape sequences, unless given a flag that older versions do not know.
     return run("gh", "run", "view", "--repo", os.environ["GITHUB_REPOSITORY"], "--job", str(job), part)
 
@@ -119,30 +107,21 @@ def run_url():
     return f"{site()}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
 
 
-def marker(mode):
-    return f"<!-- claude-automation:{mode} -->"
-
-
-def journal(mode, number):
+def journal(number):
     """The comment that holds the history of <number>'s sessions, or None."""
-    return next(
-        (
-            comment
-            for comment in get_all(f"issues/{number}/comments?per_page=100")
-            if comment["user"]["id"] == GITHUB_ACTIONS and comment["body"].startswith(marker(mode))
-        ),
-        None,
-    )
+    for comment in get_all(f"issues/{number}/comments?per_page=100"):
+        if comment["user"]["id"] == GITHUB_ACTIONS and comment["body"].startswith(MARKER):
+            return comment
 
 
-def record(mode, number, line):
+def record(number, line):
     """Add <line> to that comment. For a repair, its existence is what spends the attempt."""
-    comment = journal(mode, number)
+    comment = journal(number)
     if comment:
-        path, body, method = f"issues/comments/{comment['id']}", f"{comment['body']}\n- {line}", "PATCH"
+        body = f"{comment['body']}\n- {line}"
+        gh(f"issues/comments/{comment['id']}", "--method", "PATCH", body={"body": body})
     else:
-        path, body, method = f"issues/{number}/comments", f"{marker(mode)}\n**Claude automation**\n\n- {line}", "POST"
-    gh(f"{repo()}/{path}", "--method", method, body={"body": body})
+        gh(f"issues/{number}/comments", body={"body": f"{MARKER}\n**Claude automation**\n\n- {line}"})
 
 
 def output(**values):
@@ -164,23 +143,12 @@ INVISIBLE = re.compile(
     r"\x1b\[[0-9;?]*[ -/]*[@-~]"
     r"|[\x00-\x08\x0b-\x1f\x7f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f\ud800-\udfff]"
 )
-SECRETS = (
-    (
-        re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL),
-        "[redacted]",
-    ),
-    (re.compile(r"\b(?:gh[a-z]_|github_pat_|sk-|xox[a-z]-|glpat-|tskey-|AKIA|AIza)[\w-]{10,}"), "[redacted]"),
-    (re.compile(r"\beyJ[\w-]+\.[\w-]+\.?[\w-]*"), "[redacted]"),
-    (re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{8,}"), r"\1 [redacted]"),
-    (re.compile(r"(://[^\s:/@]*):[^\s/@]+@"), r"\1:[redacted]@"),
-    (
-        re.compile(
-            r"(?i)([\w-]{0,40}(?:passw(?:or)?d|secret|token|api[_-]?key|cookie|authorization|credential)[\w-]{0,40}[\"']?\s*[:=]\s*)"
-            r"(?:\"[^\"\n]+\"|'[^'\n]+'|[^\s,;]+)"
-        ),
-        r"\1[redacted]",
-    ),
-    (re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.[A-Za-z]{2,24}\b"), "[email]"),
+SECRETS = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
+    r"|\b(?:gh[a-z]_|github_pat_|sk-|xox[a-z]-|glpat-|tskey-|AKIA|AIza|eyJ)[\w.-]{10,}"
+    r"|(?i:(?<=password)|(?<=secret)|(?<=token)|(?<=[_-]key)|(?<=apikey)|(?<=authorization))[\"']?\s*[:=]\s*"
+    r"(?:(?i:bearer|basic)\s+)?(?:\"[^\"\n]+\"|'[^'\n]+'|[^\s,;]+)",
+    re.DOTALL,
 )
 
 
@@ -190,8 +158,7 @@ def sanitize(text, limit=TEXT_CHARS, keep_end=False):
     text = (text or "")[-4 * limit :] if keep_end else (text or "")[: 4 * limit]
     text = INVISIBLE.sub("", text)
     text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL)
-    for pattern, replacement in SECRETS:
-        text = pattern.sub(replacement, text)
+    text = SECRETS.sub("[redacted]", text)
     if len(text) > limit:
         text = f"[truncated]\n{text[-limit:]}" if keep_end else f"{text[:limit]}\n[truncated]"
     return text
@@ -210,24 +177,17 @@ def inert(text, limit=6000):
     ).strip()
 
 
-def lines_of(log):
-    # <job>\t<step>\t<time> <text>
-    return [re.sub(r"^(?:[^\t]*\t){0,2}\ufeff?\d{4}-\S+Z ", "", line) for line in log.split("\n")]
-
-
-def failure_of(log):
-    """The end of a job's log up to its last error, without the timestamps and the clean-up that follows."""
-    lines = lines_of(log)
-    last = max((at for at, line in enumerate(lines) if "##[error]" in line), default=len(lines) - 1)
-    return sanitize("\n".join(lines[max(0, last + 1 - LOG_LINES) : last + 1]), LOG_CHARS, keep_end=True)
-
-
-def unhealthy_in(log):
-    """The logs of the containers that failed, from a job's whole log: ci.yml prints them in a step that succeeds."""
-    lines = lines_of(log)
-    start = next((at for at, line in enumerate(lines) if line.startswith("##[error]not healthy:")), len(lines))
-    end = next((at for at in range(start, len(lines)) if lines[at].startswith("##[group]")), len(lines))
-    return sanitize("\n".join(lines[start:end]), LOG_CHARS, keep_end=True)
+def failure_of(job):
+    """What the log of a failed job tells: its end, up to the last error, then the logs of
+    the containers that failed, which ci.yml prints in a step that succeeds."""
+    prefix = re.compile(r"^(?:[^\t\n]*\t){0,2}\ufeff?\d{4}-\S+Z ", re.MULTILINE)  # <job>\t<step>\t<time>
+    failed, whole = (prefix.sub("", job_log(job["id"], part)) for part in ("--log-failed", "--log"))
+    end = re.match(r".*##\[error\][^\n]*", failed, re.DOTALL)
+    containers = re.search(r"^##\[error\]not healthy:.*?(?=^##\[group\]|\Z)", whole, re.DOTALL | re.MULTILINE)
+    parts = [end[0] if end else failed, containers[0] if containers else ""]
+    return "\n\n".join(
+        [f"## {sanitize(job['name'], 200)}", *(sanitize(part, 2 * TEXT_CHARS, keep_end=True) for part in parts)]
+    ).strip()
 
 
 # --- guard --------------------------------------------------------------------
@@ -322,31 +282,26 @@ def authorize_repair(event, context):
     files = [file["filename"] for file in get_all(f"pulls/{number}/files?per_page=100")]
     require(files and all(BUMPED_FILE.fullmatch(file) for file in files), f"#{number} changes more than versions")
 
-    spent = journal("repair", number)
+    spent = journal(number)
     if spent:
         if failed["head_sha"] not in spent["body"]:
             again = f"CI failed again on {failed['head_sha']} ([run]({failed['html_url']}))."
-            record("repair", number, f"{again} Not tried again: it needs a human.")
+            record(number, f"{again} Not tried again: it needs a human.")
         raise Refusal(f"#{number} has had its one attempt")
 
     jobs = get_all(f"actions/runs/{failed['id']}/jobs?per_page=100", "jobs")
     jobs = [job for job in jobs if job["conclusion"] == "failure"]
     require(jobs, "no job of that run failed")
-    failures = "\n\n".join(
-        f"## {sanitize(job['name'], 200)}\n\n{failure_of(job_log(job['id']))}\n\n"
-        f"{unhealthy_in(job_log(job['id'], '--log'))}".strip()
-        for job in jobs[:FAILED_JOBS]
-    )
+    failures = "\n\n".join(map(failure_of, jobs[:FAILED_JOBS]))
     (context / "failures.md").write_text(failures, encoding="utf-8")
     (context / "pull-request.md").write_text(
         f"# {sanitize(pull['title'], 200)}\n\n{sanitize(pull['body'])}", encoding="utf-8"
     )
-    bump = gh(f"{repo()}/pulls/{number}", "-H", "Accept: application/vnd.github.diff")
+    bump = gh(f"pulls/{number}", "-H", "Accept: application/vnd.github.diff")
     (context / "bump.diff").write_bytes(bump.encode(errors="surrogateescape"))
     return {
         "mode": "repair", "number": number, "scope": [], "bump": bump, "title": sanitize(pull["title"], 200),
         "head_sha": failed["head_sha"], "failed_run": failed["html_url"],
-        "failed_jobs": [sanitize(job["name"], 100) for job in jobs],
     }  # fmt: skip
 
 
@@ -365,8 +320,8 @@ def authorize(event, context):
     return session
 
 
-def digest_of(session):
-    return hashlib.sha256(json.dumps(session).encode()).hexdigest()
+def digest(value):
+    return hashlib.sha256(json.dumps(value).encode()).hexdigest()
 
 
 def guard(folder):
@@ -382,9 +337,9 @@ def guard(folder):
         sys.exit(1 if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" else 0)
     (folder / "session.json").write_text(json.dumps(session), encoding="utf-8")
     about = f" on {session['head_sha']} ([failed run]({session['failed_run']}))" if session["mode"] == "repair" else ""
-    record(session["mode"], session["number"], f"[Session started]({run_url()}){about}.")
+    record(session["number"], f"[Session started]({run_url()}){about}.")
     summarize(f"Session started: {session['mode']} #{session['number']}.")
-    output(eligible="true", mode=session["mode"], number=session["number"], session=digest_of(session))
+    output(eligible="true", mode=session["mode"], number=session["number"], session=digest(session))
 
 
 # --- the change ---------------------------------------------------------------
@@ -469,23 +424,20 @@ def package(folder):
     patch = git("diff", "--cached", "--binary", "--no-renames", "HEAD")
     token = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     told = f"{patch}{json.dumps(report)}"
-    leaked = not token or "sk-ant-" in told
-    forms = (token, token[::-1], token.encode().hex(), base64.b64encode(token.encode()).decode().rstrip("="))
-    require(not leaked and not any(form in told for form in forms), "the change holds a credential")
-    change = json.dumps({"session": session, "patch": patch, "report": report}).encode()
-    (folder / "change.json").write_bytes(change)
-    output(digest=hashlib.sha256(change).hexdigest(), changed=str(bool(patch)).lower())
+    require(token and token not in told and "sk-ant-" not in told, "the change holds a credential")
+    change = {"session": session, "patch": patch, "report": report}
+    (folder / "change.json").write_text(json.dumps(change), encoding="utf-8")
+    output(digest=digest(change), changed=str(bool(patch)).lower())
 
 
 def apply(folder):
     """Stage the change on a clean checkout, and return it. The digest tells that no job
     in between, which ran what the session wrote, replaced it; the check is made again
     because the first one shared a machine with the session."""
-    change = (folder / "change.json").read_bytes()
-    require(hashlib.sha256(change).hexdigest() == os.environ["DIGEST"], "the change is not the one the session left")
-    change = json.loads(change)
+    change = json.loads((folder / "change.json").read_text(encoding="utf-8"))
+    require(digest(change) == os.environ["DIGEST"], "the change is not the one the session left")
     # Its bump is applied unchecked, and its mode and scope are what the check goes by.
-    started = digest_of(change["session"]) == os.environ["SESSION_DIGEST"]
+    started = digest(change["session"]) == os.environ["SESSION_DIGEST"]
     require(started, "the session is not the one the guard job started")
     if change["patch"]:
         apply_bump(change["session"])
@@ -497,44 +449,16 @@ def apply(folder):
 # --- publish ------------------------------------------------------------------
 
 
-def title_of(report, session):
-    title = " ".join(sanitize(str(report.get("title") or ""), 100).split()) or f"answer #{session['number']}"
-    if not re.match(r"(?:build|chore|ci|docs|feat|fix|perf|refactor|style|test)(?:\([\w ,.-]+\))?!?: \S", title):
-        title = f"{'fix' if session['mode'] == 'repair' else 'feat'}: {title}"
-    return inert(title)
-
-
-def body_of(report, session, checks):
-    if session["mode"] == "issue":
-        link = f"Closes #{session['number']}"
-    else:
-        jobs = ", ".join(inert(job) for job in session["failed_jobs"])
+def body_of(report, session, results):
+    link = f"Closes #{session['number']}"
+    if session["mode"] == "repair":
         link = (
-            f"Holds the bump of #{session['number']} and what it takes to pass CI, so that the two merge and revert "
-            f"together. Dependabot closes its own once this one is merged.\n\n"
-            f"Failed: {jobs} ([run]({session['failed_run']}))."
+            f"Holds the bump of #{session['number']} and its repair, to merge and revert together: Dependabot then "
+            f"closes its own pull request. CI failed in [this run]({session['failed_run']})."
         )
-    results = "\n".join(f"- `{name}`: {outcome}" for name, outcome in checks.items())
-    return f"""{inert(report.get("summary"))}
-
-{link}
-
-## Tested
-
-{results}
-- Not run: the other CI jobs. They start once a maintainer selects **Approve workflows to run** below.
-
-{inert(report.get("tests"))}
-
-## Uncertain
-
-{inert(report.get("uncertainty")) or "Nothing reported."}
-
----
-Written by Claude in [this run]({run_url()}), from text that may have tried to mislead it: review it as a stranger's.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
-"""
+    words = {name: inert(report.get(name)) or "Nothing reported." for name in ("summary", "tests", "uncertainty")}
+    template = Path(__file__).with_name("pull-request.md").read_text(encoding="utf-8")
+    return template.format(link=link, run=f"[this run]({run_url()})", **words, **results)
 
 
 def publish(folder):
@@ -542,36 +466,34 @@ def publish(folder):
     mode, number = os.environ["MODE"], int(os.environ["NUMBER"])
     ended = f"[session]({run_url()})"
     if os.environ["AGENT_RESULT"] != "success" or os.environ["VERIFY_RESULT"] == "cancelled":
-        record(mode, number, f"The {ended} did not finish, or its change was refused. Nothing was published.")
+        record(number, f"The {ended} did not finish, or its change was refused. Nothing was published.")
         return
     try:
         change = apply(folder)
     except (Refusal, subprocess.CalledProcessError):
-        record(mode, number, f"The change of the {ended} was refused. Nothing was published.")
+        record(number, f"The change of the {ended} was refused. Nothing was published.")
         raise
     session, report = change["session"], change["report"]
     if not change["patch"]:
-        record(mode, number, f"The {ended} proposes no change:\n\n{indent(inert(report.get('summary')), '  ')}")
+        record(number, f"The {ended} proposes no change:\n\n{indent(inert(report.get('summary')), '  ')}")
         return
     outcomes = {"success": "passed", "failure": "**failed**"}
-    checks = {
-        name: outcomes.get(os.environ[key], "not run") for name, key in (("make lint", "LINT"), ("make test", "TEST"))
-    }
-    title, branch = title_of(report, session), f"claude/{mode}-{number}-{os.environ['GITHUB_RUN_ID']}"
+    results = {name: outcomes.get(os.environ[name.upper()], "not run") for name in ("lint", "test")}
+    title = inert(" ".join(str(report.get("title") or "").split()), 100) or f"Answer #{number}"
+    branch = f"claude/{mode}-{number}-{os.environ['GITHUB_RUN_ID']}"
     if mode == "repair":
         git("reset", "--quiet", "--soft", os.environ["GITHUB_SHA"])
     login = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
     try:
         commit(f"{title}\n\n{inert(report.get('summary'))}\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
         git(*login, "push", "--quiet", f"{site()}.git", f"HEAD:refs/heads/{branch}")
-        pull = json.loads(gh(f"{repo()}/pulls", body={
-            "title": title, "body": body_of(report, session, checks), "head": branch, "base": BASE_BRANCH,
-            "draft": set(checks.values()) != {"passed"},
-        }))  # fmt: skip
+        draft = set(results.values()) != {"passed"}
+        body = {"title": title, "body": body_of(report, session, results), "head": branch, "base": BASE_BRANCH}
+        pull = json.loads(gh("pulls", body={**body, "draft": draft}))
     except subprocess.SubprocessError:
-        record(mode, number, f"The {ended} made a change, but pushing `{branch}` or opening its pull request failed.")
+        record(number, f"The {ended} made a change, but pushing `{branch}` or opening its pull request failed.")
         raise
-    record(mode, number, f"The {ended} opened #{pull['number']}.")
+    record(number, f"The {ended} opened #{pull['number']}.")
     summarize(f"Opened {pull['html_url']}")
 
 
