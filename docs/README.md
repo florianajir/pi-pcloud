@@ -16,6 +16,7 @@
 | **[Architecture](ARCHITECTURE.md)** | What each service is for, where the data lives, how CPU and memory are rationed |
 | **[Security](SECURITY.md)** | Login flows, OIDC clients, per-service protection, secrets, sessions |
 | **[Networking](NETWORKING.md)** | The DNS pipeline, Docker networks, exposed ports, IPv6, Cloudflare records |
+| **[Automation with AI](adr/0001-separate-repository-automation-from-production-operations.md)** | Why repository automation and production operations share nothing (decision record) |
 
 ## Using it
 
