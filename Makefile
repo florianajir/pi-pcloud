@@ -180,6 +180,7 @@ test: ## Run the test suites against temporary copies (no host changes)
 	@sh tests/sarif-merge-test.sh
 	@python3 tests/image-staleness-test.py
 	@python3 tests/security-release-test.py
+	@python3 tests/claude-automation-test.py
 
 # Needs a running stack, which is why it is not part of `test`: it asks Traefik
 # for the routing table it actually loaded, then checks each router answers a

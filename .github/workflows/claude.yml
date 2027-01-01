@@ -1,0 +1,241 @@
+name: Claude
+
+# Claude Code implements an issue that a maintainer hands over, or tries once to
+# repair a dependency bump whose CI failed, and opens a pull request. It merges
+# and deploys nothing. Setup, limits and how to stop it: docs/CLAUDE-AUTOMATION.md.
+#
+# The jobs share no credential. Only `agent` holds the Claude token, and there the
+# model has file tools alone; only `verify` runs what it wrote, with no secret; only
+# `publish` may push, and it runs nothing of it. .github/claude/automation.py
+# decides what starts and what gets out.
+on:
+  # A token that can only write issues, as the production host may hold, cannot
+  # dispatch a workflow. It could set a label or post a comment.
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Number of the issue to implement
+        required: true
+        type: string
+      paths:
+        description: "Paths it may change, separated by spaces; empty: all but the protected ones"
+        required: false
+        type: string
+  # Runs main's copy of this file, and checks out nothing but main.
+  workflow_run:  # zizmor: ignore[dangerous-triggers] the guard job admits Dependabot's own signed bumps alone
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: >-
+    claude-${{ github.event_name }}-${{ github.event.workflow_run.head_repository.id }}-${{
+    github.event.workflow_run.head_branch || inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Check the trigger
+    # Off until the repository variable CLAUDE_AUTOMATION is set. The script checks
+    # the rest again, and more: this spares a runner for every other CI run.
+    if: >-
+      github.run_attempt == 1 && (
+      (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all", "issues"]'), vars.CLAUDE_AUTOMATION)) ||
+      (github.event_name == 'workflow_run' && contains(fromJSON('["all", "repairs"]'), vars.CLAUDE_AUTOMATION) &&
+      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.id == 49699333))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read  # the failed jobs' logs
+      contents: read
+      deployments: read  # the sessions of the last day
+      issues: write  # the comment that records the attempt
+      pull-requests: write  # the same, on a pull request
+    outputs:
+      eligible: ${{ steps.guard.outputs.eligible }}
+      mode: ${{ steps.guard.outputs.mode }}
+      number: ${{ steps.guard.outputs.number }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Decide whether a session may start
+        id: guard
+        run: python3 -I .github/claude/automation.py guard "$RUNNER_TEMP/session"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Hand over the session's context
+        if: steps.guard.outputs.eligible == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: session
+          path: ${{ runner.temp }}/session
+          retention-days: 7
+
+  agent:
+    name: Run Claude
+    needs: guard
+    if: github.run_attempt == 1 && needs.guard.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Holds the Claude token, and lets main alone have it.
+    environment: claude
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+      changed: ${{ steps.package.outputs.changed }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Fetch the session's context
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: session
+          path: ${{ runner.temp }}/session
+
+      # The copy is out of the session's reach, and is what runs after it.
+      - name: Prepare the checkout
+        id: prepare
+        run: |
+          cp -r .github/claude "$RUNNER_TEMP/automation"
+          python3 -I "$RUNNER_TEMP/automation/automation.py" prepare "$RUNNER_TEMP/session"
+
+      # --restricted confines the file tools to the checkout and the context, and
+      # leaves out the repository's hooks, plugins and MCP servers.
+      - name: Run Claude Code
+        id: claude
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23  # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # Who started the failed CI run. The guard job has checked the rest.
+          allowed_bots: dependabot[bot]
+          prompt: ${{ steps.prepare.outputs.prompt }}
+          claude_args: |
+            --restricted
+            --strict-mcp-config
+            --settings ${{ runner.temp }}/settings.json
+            --permission-mode acceptEdits
+            --tools Read,Edit,Write,Glob,Grep
+            --add-dir ${{ runner.temp }}/context
+            --max-turns 120
+            --json-schema '{
+              "type": "object", "additionalProperties": false,
+              "required": ["title", "summary", "tests", "uncertainty"],
+              "properties": {
+                "title": {"type": "string"}, "summary": {"type": "string"},
+                "tests": {"type": "string"}, "uncertainty": {"type": "string"},
+                "delete": {"type": "array", "items": {"type": "string"}}
+              }}'
+
+      # The token is there to check that the change does not hold it.
+      - name: Check and package the change
+        id: package
+        run: python3 -I "$RUNNER_TEMP/automation/automation.py" package "$RUNNER_TEMP/session"
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          REPORT: ${{ steps.claude.outputs.structured_output }}
+
+      - name: Hand over the change
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: change
+          path: ${{ runner.temp }}/session/change.json
+          retention-days: 7
+
+  verify:
+    name: Lint and test the change
+    needs: agent
+    if: github.run_attempt == 1 && needs.agent.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      lint: ${{ steps.lint.outcome }}
+      test: ${{ steps.test.outcome }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0  # the gitleaks gate refuses a shallow clone
+
+      - name: Fetch the change
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: change
+          path: ${{ runner.temp }}/session
+
+      - name: Install linters
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck
+          python3 -m pip install -r requirements-lint.txt
+
+      - name: Apply the change
+        run: python3 -I .github/claude/automation.py apply "$RUNNER_TEMP/session"
+        env:
+          DIGEST: ${{ needs.agent.outputs.digest }}
+
+      # A failure is told in the pull request, which is then a draft.
+      - name: Lint
+        id: lint
+        continue-on-error: true
+        run: make lint
+        env:
+          LINT_STRICT: "1"
+
+      - name: Test
+        id: test
+        continue-on-error: true
+        run: make test
+
+  publish:
+    name: Open the pull request
+    needs: [guard, agent, verify]
+    if: always() && github.run_attempt == 1 && needs.guard.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write  # push the branch
+      issues: write  # report on the issue
+      pull-requests: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Fetch the change
+        if: needs.agent.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: change
+          path: ${{ runner.temp }}/session
+
+      - name: Publish the change, or report why there is none
+        run: python3 -I .github/claude/automation.py publish "$RUNNER_TEMP/session"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ needs.guard.outputs.mode }}
+          NUMBER: ${{ needs.guard.outputs.number }}
+          DIGEST: ${{ needs.agent.outputs.digest }}
+          AGENT_RESULT: ${{ needs.agent.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          LINT: ${{ needs.verify.outputs.lint }}
+          TEST: ${{ needs.verify.outputs.test }}

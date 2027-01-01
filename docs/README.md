@@ -34,4 +34,4 @@
 
 ---
 
-Contributing to the project itself? See [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md). Reporting a vulnerability? See the [security policy](../.github/SECURITY.md).
+Contributing to the project itself? See [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md), and [Claude on GitHub](CLAUDE-AUTOMATION.md) for the workflow that answers issues and failed bumps. Reporting a vulnerability? See the [security policy](../.github/SECURITY.md).
