@@ -27,7 +27,7 @@ Track B is a plan, in two steps:
 
 ### The only bridge: a GitHub issue, carried over by a human
 
-Track B may open a redacted issue. That starts nothing. A session on an issue needs a maintainer to run the workflow, and this is enforced on the Track A side:
+Track B could open a redacted issue. That would start nothing. A session on an issue needs a maintainer to run the workflow, and this is enforced on the Track A side:
 
 - The workflow is started by hand (`workflow_dispatch`), and [`automation.py`](../../.github/claude/automation.py) accepts only an account whose numeric ID is in `MAINTAINERS` and that still has write access.
 - The token that starts it needs the `actions` permission. A token that can only write issues, as a monitoring tool's would, cannot start a session, whatever it writes or labels.
@@ -50,7 +50,7 @@ No agent that develops code, such as OpenHands, runs on the Pi. Such an agent ru
 ## How each track is stopped
 
 - **Track A**, on its own: delete the `CLAUDE_AUTOMATION` variable, cancel the run, delete the token or disable the workflow ([stopping it](../CLAUDE-AUTOMATION.md#stopping-it)). CI, Dependabot and its auto-merge do not depend on it.
-- **Track B**, on its own, and without touching Track A: its model key can be revoked and its notifications muted. Before any maintenance can run, a global emergency stop is required: one switch that makes the engine refuse every operation, whatever the model proposes. Until it exists, step 2 is not to be built.
+- **Track B**, on its own, and without touching Track A: its model key can be revoked and its notifications muted. Before any maintenance can run, a global emergency stop is required: one switch that makes the engine refuse every operation, whatever the model proposes. Until it exists and has been tested, no maintenance operation is to be enabled.
 
 ## Limits on cost and on data sent out
 
@@ -61,5 +61,5 @@ No agent that develops code, such as OpenHands, runs on the Pi. Such an agent ru
 
 - Two mechanisms to maintain, with no shared code or credential to lean on. A fix to one is not a fix to the other.
 - A manual step stands between an incident and its fix: Track B reports, a human decides to open or carry over an issue, a maintainer starts a session, and a maintainer reviews and merges the pull request. The fix is slower than an automatic one, and that delay is the price of the separation.
-- A compromise of one track does not give the other's authority: the repository's token reaches no install, and a key on the Pi reaches no repository.
+- A compromise of one track does not give the other's authority: the repository's tokens reach no install, and the GitHub token that Track B needs to open issues must be able to do nothing else: neither change the code nor start a session.
 - The Pi keeps its memory and CPU for the services, and holds no tool that writes and runs code.
