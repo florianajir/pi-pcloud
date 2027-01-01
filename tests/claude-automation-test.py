@@ -378,7 +378,7 @@ def session_ending_with(session, edit, report=REPORT, between=lambda change: Non
         environment(
             folder, GITHUB_SERVER_URL=f"file://{folder}", GITHUB_SHA=sha, CLAUDE_CODE_OAUTH_TOKEN=TOKEN,
             EXECUTION_FILE=f"{folder}/execution.json", MODE=session["mode"], NUMBER=str(session["number"]),
-            AGENT_RESULT="success", VERIFY_RESULT="success", LINT="success", TEST="success",
+            AGENT_RESULT="success", REASON="", VERIFY_RESULT="success", LINT="success", TEST="success",
         )  # fmt: skip
         os.environ.update({"SESSION_DIGEST": script.digest(session), **results})
         messages = [{"type": "system"}, {"type": "result", "structured_output": report}]
@@ -542,6 +542,37 @@ check(seen["pulls"][0]["draft"] and "`make lint`: not run" in seen["pulls"][0]["
 for results in ({"AGENT_RESULT": "failure"}, {"AGENT_RESULT": "cancelled"}, {"VERIFY_RESULT": "cancelled"}):
     seen = session_ending_with(ISSUE, write("a.txt", "x\n"), **results)
     check(not seen["branch"] and "did not finish" in seen["comments"][-1], f"{results} publishes nothing, and says so")
+seen = session_ending_with(ISSUE, lambda: None, AGENT_RESULT="failure", REASON="a\n- b @bob is protected")
+check(
+    "session](" in seen["comments"][-1] and seen["comments"][-1].endswith(": a - b @\u200bbob is protected."),
+    "why, inert",
+)
+for ending, reason in (
+    ({"subtype": "success", "is_error": True, "api_error_status": 401, "result": "private"}, "token was refused"),
+    ({"subtype": "success", "is_error": True, "api_error_status": 429}, "usage limit"),
+    ({"subtype": "success", "is_error": True, "api_error_status": 529}, "API failed (HTTP 529)"),
+    ({"subtype": "error_max_turns", "is_error": True}, "all its turns"),
+    ({"subtype": "success", "is_error": True, "structured_output": REPORT}, "without a report"),
+    ({"subtype": "success", "is_error": False}, "without a report"),
+    (None, "without a report"),
+):
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        environment(folder, EXECUTION_FILE=f"{folder}/execution.json")
+        (folder / "session.json").write_text(json.dumps(ISSUE))
+        messages = [{"type": "system"}] + ([{"type": "result", **ending}] if ending else [])
+        (folder / "execution.json").write_text(json.dumps(messages))
+        # Away from this checkout, which packaging would stage.
+        before = os.getcwd()
+        os.chdir(folder)
+        try:
+            with contextlib.suppress(script.Refusal):
+                script.package(folder)
+        finally:
+            os.chdir(before)
+        told = outputs(folder)
+        check(list(told) == ["reason"] and reason in told["reason"], f"{ending}: expected '{reason}', got {told}")
+        check("private" not in told["reason"], "the error's own text is not published")
 seen = session_ending_with(
     REPAIR, lambda: None, {**REPORT, "summary": "The registry was down"}, VERIFY_RESULT="skipped"
 )
@@ -587,6 +618,7 @@ check([job for job in jobs if permissions(job).get("contents") == "write"] == ["
 check("structured_output" not in jobs["agent"], "the report is in no step's environment, which the log shows")
 steps = [jobs["verify"].index(step) for step in ("automation.py apply", "pip install -r", "make lint")]
 check(steps == sorted(steps), "the change is linted by the linters it asks for")
+check("needs.agent.result == 'success'" in jobs["publish"], "a failed session's change is not even fetched")
 check("make " not in jobs["publish"] + jobs["agent"] + jobs["guard"], "and the change runs in none that can")
 check(all("github.run_attempt == 1" in jobs[job].split("steps:")[0] for job in jobs), "no job can be run again")
 check("vars.CLAUDE_AUTOMATION" in jobs["guard"], "it is off without its variable")

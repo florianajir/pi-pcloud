@@ -411,12 +411,35 @@ def prepare(folder):
     output(prompt=prompt.replace("__CONTEXT__", str(temp / "context")))
 
 
+def report_of(messages):
+    """The report a session ended with. Of an error, only its kind is told: the log and the comment are public."""
+    result = next((message for message in reversed(messages) if message["type"] == "result"), {})
+    status = result.get("api_error_status")
+    require(status not in (401, 403), f"the Claude token was refused (HTTP {status})")
+    require(status != 429, "a usage limit of the Claude subscription was reached (HTTP 429)")
+    require(not status, f"the Claude API failed (HTTP {status})")
+    require(result.get("subtype") != "error_max_turns", "the session used all its turns")
+    require(not result.get("is_error") and result.get("structured_output"), "the session ended without a report")
+    return result["structured_output"]
+
+
 def package(folder):
-    """Write <folder>/change.json: the session, its patch and its report."""
+    """Write <folder>/change.json, or tell the publish job why there is none."""
+    try:
+        change = collect(folder)
+    except Refusal as refusal:
+        output(reason=refusal)
+        raise
+    (folder / "change.json").write_text(json.dumps(change), encoding="utf-8")
+    output(digest=digest(change), changed=str(bool(change["patch"])).lower())
+
+
+def collect(folder):
+    """The session, its patch and its report."""
     session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     # Not from the environment, which the runner prints in the public log before this check.
     messages = json.loads(Path(os.environ["EXECUTION_FILE"]).read_text(encoding="utf-8"))
-    report = next(message["structured_output"] for message in reversed(messages) if message["type"] == "result")
+    report = report_of(messages)
     for path in report.pop("delete", []):
         git("rm", "--quiet", "--force", "--", path)
     git("add", "--all")
@@ -425,9 +448,7 @@ def package(folder):
     token = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     told = f"{patch}{json.dumps(report)}"
     require(token and token not in told and "sk-ant-" not in told, "the change holds a credential")
-    change = {"session": session, "patch": patch, "report": report}
-    (folder / "change.json").write_text(json.dumps(change), encoding="utf-8")
-    output(digest=digest(change), changed=str(bool(patch)).lower())
+    return {"session": session, "patch": patch, "report": report}
 
 
 def apply(folder):
@@ -466,7 +487,9 @@ def publish(folder):
     mode, number = os.environ["MODE"], int(os.environ["NUMBER"])
     ended = f"[session]({run_url()})"
     if os.environ["AGENT_RESULT"] != "success" or os.environ["VERIFY_RESULT"] == "cancelled":
-        record(number, f"The {ended} did not finish, or its change was refused. Nothing was published.")
+        # It may name a file, and the session chose that name.
+        reason = inert(" ".join(os.environ["REASON"].split()), 300) or "it did not finish"
+        record(number, f"Nothing was published from the {ended}: {reason}.")
         return
     try:
         change = apply(folder)

@@ -22,7 +22,7 @@ Claude reads what the maintainers wrote on the issue, and nothing of what others
 
 **On a failed bump.** Nothing to do. Claude gets the bump, its description, the end of the failed jobs' logs and those of the containers that failed. It opens a pull request of its own, which holds the bump and the repair; Dependabot closes its own once that one is merged. Claude never pushes to Dependabot's branch, where [auto-merge](../CONTRIBUTING.md) would take the repair in without a review.
 
-**Then.** A comment on the issue or the bump tells when a session started and how it ended: a pull request, a diagnosis without a change, or a failure, each with a link to the run. In the pull request:
+**Then.** A comment on the issue or the bump tells when a session started and how it ended: a pull request, a diagnosis without a change, or a failure and its reason, each with a link to the run. In the pull request:
 
 1. Read the change as you would a stranger's. Its text may have been steered by an issue, a log or a release note.
 2. Select **Approve workflows to run**: GitHub holds the CI of what a workflow opened until a maintainer does. The description already gives the result of `make lint` and `make test`; a draft means that one of them did not pass.
