@@ -272,13 +272,16 @@ refused("workflow_run", "not the CI run", setting("workflow_run", "event", to="p
 refused("workflow_run", "did not fail", setting("workflow_run", "conclusion", to="success"))
 refused("workflow_run", "comes from a fork", setting("workflow_run", "head_repository", to={"id": 1}))
 refused("workflow_run", "comes from a fork", setting("workflow_run", "head_repository", to=None))
-# The automation's own runs, and a maintainer's: neither may loop.
+# The automation's own runs may not loop, nor does a maintainer's own pull request start a repair.
 for actor in (script.GITHUB_ACTIONS, MAINTAINER, STRANGER):
-    refused("workflow_run", "Dependabot did not start", setting("workflow_run", "actor", to=user(actor)))
-    refused("workflow_run", "Dependabot did not start", setting("workflow_run", "triggering_actor", to=user(actor)))
+    refused("workflow_run", "is not Dependabot's", setting("workflow_run", "actor", to=user(actor)))
     refused("workflow_run", "is not Dependabot's", answering("pulls", 0, "user", to=user(actor)))
     for role in ("author", "committer"):
         refused("workflow_run", "did not sign", answering("pulls/8/commits", 0, role, to=user(actor)))
+for actor in (script.GITHUB_ACTIONS, STRANGER):
+    refused("workflow_run", "no maintainer started", setting("workflow_run", "triggering_actor", to=user(actor)))
+again = guarded("workflow_run", setting("workflow_run", "triggering_actor", to=user(MAINTAINER)))
+check(again["started"] and again["outputs"]["mode"] == "repair", "a maintainer may start Dependabot's failed run again")
 refused("workflow_run", "did not sign", answering("pulls/8/commits", 0, "author", to=None))
 refused("workflow_run", "did not sign", answering("pulls/8/commits", 0, "commit", "verification", "verified", to=False))
 refused("workflow_run", "did not sign", answering("pulls/8/commits", 0, "commit", "message", to="bump"))

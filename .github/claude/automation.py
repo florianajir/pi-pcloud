@@ -256,8 +256,9 @@ def authorize_repair(event, context):
     require(failed["path"] == CI_WORKFLOW and failed["event"] == "pull_request", "not the CI run of a pull request")
     require(failed["conclusion"] == "failure", "the CI run did not fail")
     require(failed["head_repository"] and failed["head_repository"]["id"] == REPOSITORY_ID, "the run comes from a fork")
-    actors = {failed["actor"]["id"], failed["triggering_actor"]["id"]}
-    require(actors == {DEPENDABOT}, "Dependabot did not start the CI run")
+    require(failed["actor"]["id"] == DEPENDABOT, "the CI run is not Dependabot's")
+    # Who started it again, or Dependabot: a run started again keeps its first actor and commit.
+    require(failed["triggering_actor"]["id"] in {DEPENDABOT, *MAINTAINERS}, "no maintainer started the CI run again")
 
     head = quote(f"{os.environ['GITHUB_REPOSITORY_OWNER']}:{failed['head_branch']}")
     pulls = get(f"pulls?state=open&head={head}")
