@@ -46,7 +46,7 @@ The model's instructions ask it to behave. These do not depend on them:
 - **One attempt.** The comment is written before the session starts, and a bump that has one gets no other, rebased or not: a new failure adds a line to it. Claude's own pull requests are not Dependabot's, so they start nothing.
 - **What Claude can do.** Read and edit files in the checkout. It has no shell, no network tool and no MCP server, so neither the token nor a file outside the checkout is within its reach. Hidden characters, HTML comments and whatever looks like a credential are removed from what it reads.
 - **What gets out.** A change is refused whole if it touches `.github/`, `CODEOWNERS`, the agents' instructions, the linters' entry point or a script that a workflow runs with a token that can write; if it holds the Claude token, a binary file or a link; or if it exceeds 40 files or 3000 lines. A repair is also refused if it changes a version, a test or the linters' settings, or exceeds 8 files or 300 lines. GitHub itself refuses a push that changes a workflow with this token.
-- **How much.** Six sessions a day for both cases together, 120 turns and 45 minutes each.
+- **How much.** Six sessions a day for both cases together, 120 turns and 45 minutes each. They run Claude Opus 5.6 at high effort, set in `claude.yml`.
 
 What remains is the change itself: wrong, or harmful in a way that passes the tests. The review is what stops it.
 
