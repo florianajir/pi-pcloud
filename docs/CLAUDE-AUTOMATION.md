@@ -7,7 +7,7 @@ Claude Code works on the repository in two cases, on GitHub's own runners, and a
 - **An issue**, when a maintainer starts the workflow on it.
 - **A dependency bump whose CI failed**, once per pull request of Dependabot's, on its own.
 
-It never merges, deploys or releases, and it reaches nothing outside GitHub: no credential of a running install exists there, and nothing runs on the Pi. It is off until [set up](#setting-it-up).
+It never merges, deploys or releases, and it reaches nothing outside GitHub: no credential of a running install exists there, and nothing runs on the Pi. It is off until [set up](#setting-it-up). It is one of two tracks that share nothing with a running install, as [the decision record](adr/0001-separate-repository-automation-from-production-operations.md) explains.
 
 ## Using it
 
