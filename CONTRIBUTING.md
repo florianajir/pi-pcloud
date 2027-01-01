@@ -72,6 +72,10 @@ Follow the [add-service checklist](.agents/skills/add-service/SKILL.md): Compose
 
 A re-rendered icon takes effect immediately; a *new* filename needs `docker compose up -d homepage`, because Homepage indexes `public/` only at boot.
 
+### Pull requests written by Claude
+
+A maintainer can hand an issue to Claude Code, which also tries once to repair a dependency bump whose CI failed. Both end with a pull request from `github-actions[bot]`, on a `claude/` branch, that a maintainer reviews and merges like any other: see [Claude on GitHub](docs/CLAUDE-AUTOMATION.md).
+
 ### Releases
 
 `.github/workflows/release.yml` tags `main` every day as `vYYYY.MM.DD`, with notes generated from the merged pull requests, when something was merged since the last release and main's last push CI run passed. It is scheduled at 00:17 UTC, which GitHub often runs hours late, waits for a CI run in progress, and fails while main is red. `install.sh` is attached to each release. To ship a fix the same day, run it by hand (`gh workflow run release.yml`): a second release of the day is `vYYYY.MM.DD.1`.

@@ -51,6 +51,9 @@ jobs:
       # stack relies on is for the contract checks to stop, required like the
       # others, as jobs of their own or steps of the smoke test.
       #
+      # The action that receives the Claude token is: a maintainer reads what changed
+      # in it first (docs/CLAUDE-AUTOMATION.md).
+      #
       # An image's minor release waits longer than its patches, which carry the
       # security fixes, and GitHub allows a Docker entry of dependabot.yml only
       # one delay for both: the job below adds the difference. A minor whose notes
@@ -70,7 +73,7 @@ jobs:
           steps.metadata.outputs.update-type == 'version-update:semver-minor' &&
           startsWith(github.head_ref, 'dependabot/docker')
         run: |
-          fixes="$(python3 scripts/security-release.py "$PR_URL")"
+          fixes="$(python3 -I scripts/security-release.py "$PR_URL")"
           echo "Vulnerabilities cited: ${fixes:-none}"
           echo "fixes=$fixes" >> "$GITHUB_OUTPUT"
         env:
@@ -79,9 +82,10 @@ jobs:
 
       - name: Enable auto-merge for patch and minor bumps
         if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+          !contains(steps.metadata.outputs.dependency-names, 'anthropics/claude-code-action') &&
+          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
           (steps.metadata.outputs.update-type == 'version-update:semver-minor' &&
-          (!startsWith(github.head_ref, 'dependabot/docker') || steps.security.outputs.fixes))
+          (!startsWith(github.head_ref, 'dependabot/docker') || steps.security.outputs.fixes)))
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
