@@ -746,6 +746,7 @@ services:
       # qBittorrent.
       - QBITTORRENT_CATEGORY_AUDIOBOOK=shelfmark-audiobooks
       - CALIBRE_WEB_URL=https://kavita.${HOST_NAME:-pi.lan}
+      - AUDIOBOOK_LIBRARY_URL=https://audiobooks.${HOST_NAME:-pi.lan}
       # Rewrites each imported EPUB's series, title and authors into the shape
       # Kavita groups by. It always exits 0: a failing hook fails the download.
       - CUSTOM_SCRIPT=/hooks/epub-metadata-hook.py
