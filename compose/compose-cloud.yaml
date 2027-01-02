@@ -542,7 +542,7 @@ services:
   yuvomi:
     <<: *service-defaults
     # Not on Docker Hub.
-    image: ghcr.io/ulsklyc/yuvomi:2.104.0@sha256:2948d84590f81700af509dfee350cfdd0351307722a268bba814600a6cc7b7d8
+    image: ghcr.io/ulsklyc/yuvomi:2.105.0@sha256:dd0b35ba765671b67285b859423cce343be6e54e62d04a9410aa1d130d99dbcc
     container_name: pi-yuvomi
     profiles: ["yuvomi", "all"]
     networks:
