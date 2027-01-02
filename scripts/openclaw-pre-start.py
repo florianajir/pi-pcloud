@@ -613,9 +613,9 @@ def render_config(
         "attachments": {"ttlHours": 168},
         **({"tts": voice_replies()} if piper else {}),
         # Reminders a person asks for, and no other background work: no
-        # dreaming (plugins), no heartbeat - an automation job only an
-        # interactive setup provisions, which never runs here - and no
-        # triggers, which run scripts, watch streams and admit events.
+        # heartbeat - an automation job only an interactive setup provisions,
+        # which never runs here - and no triggers, which run scripts, watch
+        # streams and admit events.
         # config/openclaw/plugins/reminder-guard keeps each job in the
         # conversation that created it, or a family member's DM.
         "cron": {"enabled": True, "triggers": {"enabled": False}},
@@ -746,7 +746,6 @@ def render_config(
                 "reminder-guard": reminder_guard_plugin(people, server_name, timezone),
                 **({"room-threads": room_threads} if room_threads else {}),
                 "matrix": {"enabled": True},
-                "memory-core": {"config": {"dreaming": {"enabled": False}}},
                 # Skills are saved when asked, never by a background review of
                 # the conversation.
                 "skill-workshop": {"config": {"autonomous": {"mode": "off"}}},

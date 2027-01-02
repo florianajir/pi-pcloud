@@ -188,7 +188,7 @@ An update can be one-way: a gateway may refuse to start on a database a newer ve
 
 ## The family assistant (OpenClaw)
 
-`@assistant:chat.<HOST_NAME>` is a bot account on the stack's Matrix server, driven by [OpenClaw](https://github.com/openclaw/openclaw). The members of LLDAP's `household` group, and nobody else, can talk to it from Element, in a direct chat, encrypted or not, or by mentioning it in the family room the bootstrap creates. It sets the reminders people ask for; its other background features — the heartbeat, triggers and memory consolidation ("dreaming") — are off.
+`@assistant:chat.<HOST_NAME>` is a bot account on the stack's Matrix server, driven by [OpenClaw](https://github.com/openclaw/openclaw). The members of LLDAP's `household` group, and nobody else, can talk to it from Element, in a direct chat, encrypted or not, or by mentioning it in the family room the bootstrap creates. It sets the reminders people ask for; its other background features, the heartbeat and triggers, are off.
 
 | What it does | Tools | Needs |
 |--------------|-------|-------|
@@ -313,7 +313,7 @@ The assistant searches through the stack's SearXNG with OpenClaw's built-in `web
 - **Snippets, not pages.** `web_search` returns a title, a URL and a snippet per result, each wrapped by OpenClaw in an `EXTERNAL_UNTRUSTED_CONTENT` envelope with a random id a result cannot close. `web_fetch` stays denied: it reads any URL, a request that can carry private data out in its query string.
 - **The query is what leaves**, from the Pi, to the engines SearXNG asks; OpenClaw only reaches SearXNG on `ai`.
 
-What a planted instruction can still do: mislead the reply, suggest a link (nothing leaves unless it is clicked: Tuwunel, with empty URL-preview allowlists, fetches no preview), add something to [the household's lists](#the-households-lists), or write a false note into that person's memory, which the [Forgejo sync](#memory-and-knowledge-in-forgejo) commits within a quarter hour, visible and revertible. Dreaming stays off so such a note is never consolidated into `MEMORY.md`.
+What a planted instruction can still do: mislead the reply, suggest a link (nothing leaves unless it is clicked: Tuwunel, with empty URL-preview allowlists, fetches no preview), add something to [the household's lists](#the-households-lists), or write a false note into that person's memory, which the [Forgejo sync](#memory-and-knowledge-in-forgejo) commits within a quarter hour, visible and revertible.
 
 ### Photos and documents
 
