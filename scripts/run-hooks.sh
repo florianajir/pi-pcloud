@@ -149,6 +149,8 @@ n8n,n8n-runners:n8n-pre-start.sh
 # or delete there until its folder changes.
 # lidarr-bootstrap.py after prowlarr-bootstrap.sh and qbittorrent-bootstrap.sh:
 # it registers Lidarr in the one and the other in Lidarr.
+# shelfmark-settings-bootstrap.sh after audiobookshelf-bootstrap.sh, whose key
+# creates the account Shelfmark reads Audiobookshelf with.
 # immich-server-bootstrap.py after openclaw-bootstrap.py, which caches the
 # people it mints keys for, and before openclaw-morning-photos-bootstrap.py,
 # which gives whoever has a key their morning job. paperless-bootstrap.py after
@@ -179,8 +181,8 @@ lidarr,@qbittorrent:lidarr-bootstrap.py
 uptime-kuma,@change,@ntfy:uptime-kuma-bootstrap.sh
 kavita:kavita-oidc-bootstrap.sh
 kavita:kavita-library-bootstrap.sh
-shelfmark:shelfmark-settings-bootstrap.sh
 audiobookshelf:audiobookshelf-bootstrap.sh
+shelfmark:shelfmark-settings-bootstrap.sh
 navidrome:navidrome-bootstrap.py
 trackhop,@people:trackhop-bootstrap.py
 digarr,@people:digarr-bootstrap.py
