@@ -138,8 +138,10 @@ jobs:
               "type": "object", "additionalProperties": false,
               "required": ["title", "summary", "tests", "uncertainty"],
               "properties": {
-                "title": {"type": "string"}, "summary": {"type": "string"},
-                "tests": {"type": "string"}, "uncertainty": {"type": "string"},
+                "title": {"type": "string", "maxLength": 100},
+                "summary": {"type": "string", "maxLength": 900},
+                "tests": {"type": "string", "maxLength": 400},
+                "uncertainty": {"type": "string", "maxLength": 400},
                 "delete": {"type": "array", "items": {"type": "string"}}
               }}'
 

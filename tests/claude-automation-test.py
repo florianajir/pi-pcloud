@@ -359,6 +359,13 @@ def sh(*command, cwd=None):
     return subprocess.run(command, check=True, capture_output=True, text=True, cwd=cwd).stdout.strip()
 
 
+def no_source(image, tag):
+    raise script.Refusal("the image does not name its source")
+
+
+source_of, script.source_of = script.source_of, no_source
+
+
 def session_ending_with(session, edit, report=REPORT, between=lambda change: None, **results):
     """Prepare a checkout, <edit> it as the session would, then package and publish it."""
     script.gh = github = GitHub({f"issues/{session['number']}/comments": []})
@@ -392,7 +399,8 @@ def session_ending_with(session, edit, report=REPORT, between=lambda change: Non
                 sh("git", "clone", "-q", str(origin), str(folder / step))
                 os.chdir(folder / step)
                 if step == "agent":
-                    script.prepare(work)
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        script.prepare(work)
                     result["settings"] = json.loads((folder / "settings.json").read_text())
                     edit()
                     script.package(work)
@@ -593,6 +601,67 @@ with contextlib.suppress(subprocess.CalledProcessError):
     finally:
         script.record = record
 check(seen is None and "pushing `claude/issue-7-1000`" in "".join(reported), f"a failed push is reported: {reported}")
+
+# --- upstream's source ------------------------------------------------------------
+
+LABEL = "org.opencontainers.image"
+
+
+def source_named(labels, **built):
+    config = {"config": {"Labels": labels}}
+    printed = json.dumps({"linux/arm64": config, **built} if built else config)
+    run, script.run = script.run, lambda *command, **options: printed
+    try:
+        return source_of("o/app:1.0", "1.0")
+    except script.Refusal:
+        return None
+    finally:
+        script.run = run
+
+
+github, commit = "https://github.com/o/app", "a" * 40
+check(source_named({f"{LABEL}.source": github, f"{LABEL}.revision": commit}) == (github, [commit]), "a labelled commit")
+tags = (github, ["refs/tags/1.0", "refs/tags/v1.0"])
+check(source_named({f"{LABEL}.source": f"{github}/tree/x"}, other={}) == tags, "or else the version's tag")
+check(source_named({f"{LABEL}.source": github, f"{LABEL}.revision": "--upload-pack=x"}) == tags, "never an option")
+for source in ("https://example.org/o/app", "ext::sh -c x", "file:///etc", "", None):
+    check(source_named({f"{LABEL}.source": source}) is None, f"not a source: {source}")
+check(source_named(None) is None, "an image without labels")
+
+with tempfile.TemporaryDirectory() as folder:
+    folder = Path(folder)
+    environment(folder)
+    upstream = folder / "upstream.git"
+    sh("git", "init", "-q", str(upstream))
+    for version, text in (("1.0", "old"), ("v1.1", "new")):
+        for path in ("schema.ts", "CLAUDE.md", "sub/AGENTS.md", ".claude/settings.json", "same.txt"):
+            (upstream / path).parent.mkdir(exist_ok=True)
+            (upstream / path).write_text("same" if path == "same.txt" else text)
+        if version == "v1.1":
+            (upstream / "link").symlink_to("/etc/passwd")
+        sh("git", "add", "-A", cwd=upstream)
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", version, cwd=upstream)
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-am", version, version, cwd=upstream)
+    script.source_of = lambda image, tag: (str(upstream), [f"refs/tags/{tag}", f"refs/tags/v{tag}"])
+    with contextlib.redirect_stdout(io.StringIO()):
+        script.fetch_upstream(BUMP, folder / "got")
+        script.source_of = no_source
+        script.fetch_upstream(BUMP, folder / "missing")
+        script.fetch_upstream("no image", folder / "none")
+    app = folder / "got/app"
+    check([(app / side / "schema.ts").read_text() for side in ("old", "new")] == ["old", "new"], "both versions")
+    found = sorted(str(path.relative_to(app / "new")) for path in (app / "new").rglob("*") if not path.is_dir())
+    check(found == ["link", "same.txt", "schema.ts"], f"without what instructs an agent, nor git's files: {found}")
+    check(not (app / "new/link").is_symlink(), "and no link leads out of it")
+    check(not (app / "git").exists(), "the clone is not kept")
+    changed = (app / "changed-files.txt").read_text()
+    check("M\tschema.ts" in changed and "same.txt" not in changed, f"with the files that differ: {changed}")
+    check(f"{app}/new" in (folder / "got/README.md").read_text(), "and the session is told where")
+    check("no source (the image" in (folder / "missing/README.md").read_text(), "a missing source is told")
+    check("No image" in (folder / "none/README.md").read_text(), "so is a bump without an image")
+check(script.IMAGE.findall(BUMP) == [("-", "o/app", "1.0", ""), ("+", "o/app", "1.1", "")], "a Compose image")
+pinned = f"ghcr.io/o/app:1.0@sha256:{'a' * 64}"
+check(script.IMAGE.findall(f"-FROM {pinned} AS x")[0][1:3] == ("ghcr.io/o/app", "1.0"), "a Dockerfile's")
 
 # --- the workflow ----------------------------------------------------------------
 
