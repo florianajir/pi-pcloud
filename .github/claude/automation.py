@@ -3,15 +3,16 @@
 security rests on: nothing here relies on what the model was told.
 
   guard    decides whether the event may start a session, and records the attempt
-  prepare  lays out the files the session reads and the rules it runs under
+  prepare  lays out what the session reads, upstream's source included, and its rules
   package  turns what the session left in the checkout into one checked file
   apply    checks that file again and applies it to a clean checkout
   publish  does the same, then opens the pull request or reports why there is none
 
 Each job runs the copy of main's commit, with `python3 -I`: no module planted next
-to it can be imported. Hence a single file, which needs nothing but git and gh.
+to it can be imported. Hence a single file, which needs nothing but git, gh and docker.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -57,10 +58,14 @@ BUMPED_FILE = re.compile(
     r"compose/compose-[\w-]+\.yaml|config/[\w-]+/Dockerfile|(config/[\w-]+/)?requirements[\w-]*\.txt"
 )
 PIN = re.compile(r"^[+-]\s*(?:image:|FROM |ARG \w+_VERSION=|.*[\w\]]==[\d$]|.*@sha256:)", re.MULTILINE)
+IMAGE = re.compile(r"^([+-])\s*(?:image:|FROM)\s+((?:[\w.-]+/)*[\w.-]+):([\w.-]+)(@sha256:[0-9a-f]{64})?", re.MULTILINE)
+SOURCE = re.compile(r"https://(?:github\.com|codeberg\.org)/[\w.-]+/[\w.-]+")
+# Left out of upstream's source: written to instruct an agent.
+INSTRUCTIONS = ("CLAUDE*.md", "AGENTS*.md", ".claude/**", ".agents/**", ".mcp.json")
 LIMITS = {"issue": (40, 3000), "repair": (8, 300)}  # files, lines
 REGULAR_FILE = {"000000", "100644", "100755"}
 
-TEXT_CHARS, FAILED_JOBS = 20_000, 4
+TEXT_CHARS, FAILED_JOBS, BUMPED_IMAGES = 20_000, 4, 2
 MARKER = "<!-- claude-automation -->"
 
 
@@ -71,10 +76,10 @@ class Refusal(Exception):
 # --- GitHub ------------------------------------------------------------------
 
 
-def run(*command, text=None):
+def run(*command, text=None, env=None):
     """What <command> prints, given <text>. Not in text mode, which would rewrite a patch's line endings."""
     data = None if text is None else text.encode(errors="surrogateescape")
-    done = subprocess.run(command, check=True, capture_output=True, timeout=120, input=data)
+    done = subprocess.run(command, check=True, capture_output=True, timeout=120, input=data, env=env)
     return done.stdout.decode(errors="surrogateescape")
 
 
@@ -397,12 +402,78 @@ def apply_bump(session):
         commit(session["title"])
 
 
+# --- upstream's source ----------------------------------------------------------
+
+
+def source_of(image, tag):
+    """The repository <image> says it was built from, and the refs that may name its version there."""
+    platforms = json.loads(run("docker", "buildx", "imagetools", "inspect", image, "--format", "{{json .Image}}"))
+    built = platforms if "config" in platforms else platforms["linux/arm64"]
+    labels = built["config"].get("Labels") or {}
+    source = SOURCE.match(labels.get("org.opencontainers.image.source") or "")
+    require(source, "the image does not name its source")
+    revision = labels.get("org.opencontainers.image.revision") or ""
+    if re.fullmatch(r"[0-9a-f]{40}", revision):
+        return source[0], [revision]
+    return source[0], [f"refs/tags/{name}" for name in (tag, f"v{tag}")]
+
+
+def fetch_source(images, folder):
+    """Write under <folder> the source of both <images>, given as (image, tag), and which files differ."""
+    store = folder / "git"
+    # Without the machine's settings, whose LFS filter would run on what it fetches, nor any link.
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
+    store.mkdir(parents=True)
+    run("git", "init", "--quiet", str(store), env=env)
+    left_out = [f":(exclude,glob)**/{pattern}" for pattern in INSTRUCTIONS]
+    commits = []
+    for side, (image, tag) in zip(("old", "new"), images, strict=True):
+        source, refs = source_of(image, tag)
+        for ref in refs:
+            with contextlib.suppress(subprocess.CalledProcessError):
+                run("git", "-C", str(store), "fetch", "--quiet", "--depth=1", "--no-tags", source, ref, env=env)
+                break
+        else:
+            raise Refusal(f"{source} has no tag for {tag}")
+        commits.append(run("git", "-C", str(store), "rev-parse", "FETCH_HEAD^{commit}", env=env).strip())
+        (folder / side).mkdir()
+        worktree = ("-c", "core.symlinks=false", f"--git-dir={store}/.git", f"--work-tree={folder / side}")
+        run("git", *worktree, "checkout", "--quiet", "--force", commits[-1], "--", ":/", *left_out, env=env)
+    changed = run("git", "-C", str(store), "diff", "--name-status", "--no-renames", *commits, env=env)
+    (folder / "changed-files.txt").write_text(changed, encoding="utf-8", errors="replace")
+    shutil.rmtree(store)
+    return source
+
+
+def fetch_upstream(bump, folder):
+    """Lay out the source of the images <bump> moves. A session can do without: what is missing is told."""
+    sides = {"-": {}, "+": {}}
+    for side, name, tag, pinned in IMAGE.findall(bump):
+        sides[side][name] = (f"{name}:{tag}{pinned}", tag)
+    lines = []
+    for name in sorted(sides["-"].keys() & sides["+"].keys())[:BUMPED_IMAGES]:
+        images = sides["-"][name], sides["+"][name]
+        place = folder / name.rpartition("/")[2]
+        try:
+            source = fetch_source(images, place)
+            lines.append(f"- {name}: {source} at {images[0][1]} in {place}/old, at {images[1][1]} in {place}/new")
+        except (Refusal, KeyError, ValueError, subprocess.SubprocessError) as error:
+            shutil.rmtree(place, ignore_errors=True)
+            lines.append(f"- {name}: no source ({error if isinstance(error, Refusal) else type(error).__name__})")
+    folder.mkdir(exist_ok=True)
+    told = "\n".join(lines) or "No image moved."
+    (folder / "README.md").write_text(f"{told}\n", encoding="utf-8")
+    summarize(f"Upstream's source:\n\n{told}")
+
+
 def prepare(folder):
     """Set up the checkout, and the files the session reads apart from those read after it."""
     session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
     temp = Path(os.environ["RUNNER_TEMP"])
     shutil.copytree(folder / "context", temp / "context")
     apply_bump(session)
+    if session["mode"] == "repair":
+        fetch_upstream(session["bump"], temp / "context/upstream")
     root = Path.cwd()
     # Spares the session an edit that package would refuse.
     deny = [f"Edit(/{root}/{pattern})" for pattern in protected_from(session)]

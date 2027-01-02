@@ -21,7 +21,7 @@ How to work:
   agents' instructions (`AGENTS.md`, `.agents/`, `.claude/`), `scripts/lint.sh`, `.gitignore` and the like, a
   binary file, more than 40 files or 3000 lines. If the issue needs one, change nothing and say what a human has to do.
 
-Finish with the structured report, in English:
+Finish with the structured report, in English. Keep it short, a few sentences per field: the diff shows the rest.
 
 - `title`: the commit's subject, `type(scope): summary`, under 72 characters.
 - `summary`: what changes and why, and the choices you settled. When you change nothing, why.
