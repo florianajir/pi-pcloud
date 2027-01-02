@@ -10,7 +10,7 @@ Photos, files, documents, passwords, a family chat with its own assistant, VPN, 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Dependabot](https://badgen.net/badge/icon/dependabot?icon=dependabot&label)](https://github.com/florianajir/pi-pcloud/actions/workflows/dependabot/dependabot-updates)
 
-[Quick start](#quick-start) · [What you get](#what-you-get) · [The assistant](#a-family-assistant-in-your-chat) · [Documentation](docs/README.md)
+[Website](https://florianajir.github.io/pi-pcloud/) · [Quick start](#quick-start) · [What you get](#what-you-get) · [The assistant](#a-family-assistant-in-your-chat) · [Documentation](docs/README.md)
 
 </div>
 
@@ -29,6 +29,8 @@ Then open `https://lldap.<HOST_NAME>` as `admin` to create your users and add th
 Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 
 ## What you get
+
+<img src="docs/assets/map.png" alt="The stack drawn as a house on a Raspberry Pi 5, one room per function: sign-in, VPN and DNS, photos, files and notes, music, chat, AI, books, films, downloads, web, code, backups, monitoring" width="820">
 
 - **One login for everything.** Authelia SSO + LLDAP directory, with 2FA on the admin surfaces. Services speak OIDC where they can, forward-auth where they can't.
 - **Real HTTPS, everywhere.** Traefik terminates TLS with wildcard Let's Encrypt certificates issued over the Cloudflare DNS challenge, so nothing but `443` (TCP, plus UDP for HTTP/3) ever has to reach the internet.

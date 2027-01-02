@@ -68,7 +68,7 @@ Follow the [add-service checklist](.agents/skills/add-service/SKILL.md): Compose
 
 ### Brand assets
 
-`docs/assets/banner.png` (the README header) and `docs/assets/logo.png` (the mark) are the only sources for the project's artwork. Everything in `config/homepage/icons/` is generated from `logo.png` — re-render with `scripts/homepage-favicon.sh` (needs ImageMagick) and commit the result. `logo-mask.svg`, the monochrome silhouette Safari needs, is the one hand-maintained exception.
+`docs/assets/banner.png` (the README header) and `docs/assets/logo.png` (the mark) are the only sources for the project's artwork. `docs/assets/map.png`, the README's drawing of the stack, names every container: redraw it when one is added or removed. Everything in `config/homepage/icons/` is generated from `logo.png` — re-render with `scripts/homepage-favicon.sh` (needs ImageMagick) and commit the result. `logo-mask.svg`, the monochrome silhouette Safari needs, is the one hand-maintained exception.
 
 A re-rendered icon takes effect immediately; a *new* filename needs `docker compose up -d homepage`, because Homepage indexes `public/` only at boot.
 
