@@ -586,6 +586,12 @@ ok "  and so does a missing one"             "$(get_oidc_secret missing || echo 
 IN_CONTAINER="$AWKWARD"
 ok "  unless the container can read it"      "$(get_oidc_secret missing || echo failed)" "$AWKWARD"
 
+# --- new_audiobookshelf_api_key -------------------------------------------------
+
+err="$(new_audiobookshelf_api_key http://pi-audiobookshelf token reader "" 2>&1)" && rc=0 || rc=$?
+ok "no account to create a key for is refused, not replaced by the caller's" "$rc" 1
+contains "  with an error that says so" "$err" "no Audiobookshelf account to create the API key 'reader' for"
+
 # --- arr_api_key_from_xml ------------------------------------------------------
 
 ok "an *arr config.xml yields its key" \

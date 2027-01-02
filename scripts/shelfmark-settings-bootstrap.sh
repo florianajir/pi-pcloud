@@ -31,6 +31,9 @@ PLUGINS_DIR="/config/plugins"
 SETTINGS_FILE="/config/settings.json"
 OIDC_ADMIN_GROUP="admin"
 GLUETUN_HTTP_PROXY="http://gluetun:8888"
+# As Shelfmark reaches it, over the network the two share.
+ABS_URL="http://audiobookshelf"
+ABS_ACCOUNT="shelfmark"
 
 CHANGED=0
 
@@ -135,7 +138,7 @@ configure_proxy() {
     host_name="${host_name:-pi.lan}"
     # Matched with fnmatch: the glob keeps the OIDC calls to auth off the tunnel.
     # Merged, so the hosts an admin added stay.
-    no_proxy="gluetun,prowlarr,ntfy,*.${host_name}"
+    no_proxy="gluetun,prowlarr,ntfy,audiobookshelf,*.${host_name}"
 
     apply network \
         --arg proxy "$GLUETUN_HTTP_PROXY" \
@@ -250,7 +253,93 @@ seed_book_language() {
         'if (.BOOK_LANGUAGE // []) == [] then .BOOK_LANGUAGE = [$lang] else . end'
 }
 
+# Echo the id of the account Shelfmark reads Audiobookshelf with, created when
+# missing. Nobody signs in to it: its password is thrown away.
+# Usage: audiobookshelf_reader <administrator's token>
+audiobookshelf_reader() {
+    local users="" account="" password=""
+
+    users="$(docker_curl -H "Authorization: Bearer $1" "$ABS_URL/api/users" 2>/dev/null)" || users=""
+    # `input` fails on an empty answer, which jq would pass over.
+    account="$(printf '%s' "$users" | jq -nce --arg name "$ABS_ACCOUNT" \
+        'input.users | map(select(.username == $name)) | .[0] // {}' 2>/dev/null)" || {
+        log_error "could not list Audiobookshelf's accounts"
+        return 1
+    }
+    if [ "$account" = "{}" ]; then
+        password="$(generate_secret)"
+        account="$(ABS_PASSWORD="$password" jq -cn --arg name "$ABS_ACCOUNT" \
+            '{username: $name, password: $ENV.ABS_PASSWORD, type: "user", isActive: true,
+              permissions: {download: false, accessExplicitContent: true}}' |
+            docker_curl_stdin -X POST -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
+                "$ABS_URL/api/users" 2>/dev/null | jq -nce 'input.user' 2>/dev/null)" || {
+            log_error "could not create the Audiobookshelf account '$ABS_ACCOUNT'"
+            return 1
+        }
+        log "Created the Audiobookshelf account '$ABS_ACCOUNT', which can only read"
+    fi
+    printf '%s' "$account" | jq -nre 'input | select(.type == "user") | .id' || {
+        log_error "the Audiobookshelf account '$ABS_ACCOUNT' is not a plain user's: Shelfmark gets no key to it"
+        return 1
+    }
+}
+
+# Shelfmark marks the audiobooks Audiobookshelf already has, and its automatic
+# downloads skip them. It handles third-party pages and archives, so it gets a key
+# to an account that can only read, never the stack's own, an administrator's.
+configure_audiobookshelf() {
+    local current="" url="" token="" admin_token="" reader="" status=401
+
+    if ! service_selected audiobookshelf; then
+        # Left on, the check would hold automatic downloads back.
+        apply general --arg url "$ABS_URL" \
+            'if .AUDIOBOOKSHELF_URL == $url
+             then del(.AUDIOBOOKSHELF_URL, .AUDIOBOOKSHELF_TOKEN, .LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED)
+             else . end'
+        return 0
+    fi
+
+    container_is_running pi-audiobookshelf || {
+        log "Audiobookshelf is not running; leaving Shelfmark's check of it alone"
+        return 0
+    }
+
+    current="$(container_json "$SHELFMARK_CONTAINER" "$SETTINGS_FILE")" || return 1
+    url="$(printf '%s' "$current" | jq -r '.AUDIOBOOKSHELF_URL // ""')"
+    case "$url" in
+        "" | "$ABS_URL") ;;
+        *) log_debug "Shelfmark checks another Audiobookshelf; leaving it"; return 0 ;;
+    esac
+
+    token="$(printf '%s' "$current" | jq -r '.AUDIOBOOKSHELF_TOKEN // ""')"
+    # Only a refused key is replaced: a server that timed out may still hold it.
+    [ -z "$token" ] || status="$(docker_curl_raw -sS -o /dev/null -w '%{http_code}' \
+        -H "Authorization: Bearer $token" "$ABS_URL/api/me" 2>/dev/null)" || status=000
+    case "$status" in
+        200) ;;
+        401 | 403)
+            admin_token="$(audiobookshelf_token "$ABS_URL")" && [ -n "$admin_token" ] || {
+                log_error "Audiobookshelf takes neither the stack's API key nor ADMIN_USER's password"
+                return 1
+            }
+            reader="$(audiobookshelf_reader "$admin_token")" || return 1
+            token="$(new_audiobookshelf_api_key "$ABS_URL" "$admin_token" "$ABS_ACCOUNT" "$reader")" || return 1
+            ;;
+        *)
+            log_error "could not check Shelfmark's Audiobookshelf key, Audiobookshelf answered HTTP $status"
+            return 1
+            ;;
+    esac
+
+    # Turned on once: an admin who turns the check off keeps it off.
+    ABS_TOKEN="$token" apply general --arg url "$ABS_URL" \
+        'if (.AUDIOBOOKSHELF_URL // "") == "" then .LIBRARY_CHECK_AUDIOBOOKSHELF_ENABLED = true else . end
+         | . + {AUDIOBOOKSHELF_URL: $url, AUDIOBOOKSHELF_TOKEN: $ENV.ABS_TOKEN}'
+}
+
 main() {
+    local failed=0
+
     log_debug "=== Shelfmark Settings Bootstrap ==="
 
     [ -f "$ENV_FILE" ] || die ".env missing at $ENV_FILE"
@@ -263,16 +352,18 @@ main() {
     configure_hardcover
     configure_googlebooks
     seed_book_language
+    configure_audiobookshelf || failed=1
 
     if [ "$CHANGED" = "0" ]; then
         log_debug "Shelfmark settings already configured; nothing to do"
-        exit 0
+        return "$failed"
     fi
 
     log "Restarting Shelfmark to apply"
     compose restart shelfmark >/dev/null || die "Failed to restart Shelfmark"
     wait_for_http_endpoint "$SHELFMARK_URL_DOCKER/api/health" "Shelfmark HTTP API" "$MAX_RETRIES" "$RETRY_INTERVAL" || true
     log_debug "Shelfmark settings bootstrap complete"
+    return "$failed"
 }
 
 main "$@"

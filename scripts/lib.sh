@@ -927,9 +927,16 @@ audiobookshelf_accepts() {
 # Echo a new Audiobookshelf API key called <name>, in place of any it already has:
 # a key's value is shown once, at creation, so one whose copy is lost or refused is
 # dead, and each run would leave another behind in the settings page.
-# Usage: new_audiobookshelf_api_key <base_url> <token> <name>
+# It acts as <user_id>, by default the account <token> belongs to.
+# Usage: new_audiobookshelf_api_key <base_url> <token> <name> [user_id]
 new_audiobookshelf_api_key() {
-    local base_url="$1" token="$2" name="$3" dead_ids="" id="" user_id="" key=""
+    local base_url="$1" token="$2" name="$3" user_id="${4:-}" dead_ids="" id="" key=""
+
+    # An empty one must not fall back to <token>'s account, an administrator's.
+    [ "$#" -lt 4 ] || [ -n "$user_id" ] || {
+        log_error "no Audiobookshelf account to create the API key '$name' for"
+        return 1
+    }
 
     # Strict on purpose: `input` fails on an empty answer, `map` on one without
     # the list, where a laxer filter would find no key and add one on every run.
@@ -943,7 +950,7 @@ new_audiobookshelf_api_key() {
             log_warn "could not remove the dead '$name' API key from Audiobookshelf"
     done
 
-    user_id="$(docker_curl -H "Authorization: Bearer $token" "$base_url/api/me" 2>/dev/null |
+    [ -n "$user_id" ] || user_id="$(docker_curl -H "Authorization: Bearer $token" "$base_url/api/me" 2>/dev/null |
         jq -r '.id // empty' 2>/dev/null)" || user_id=""
     [ -n "$user_id" ] || {
         log_error "could not read the Audiobookshelf user id"

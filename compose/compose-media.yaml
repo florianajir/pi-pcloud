@@ -766,9 +766,9 @@ services:
       - "homepage.href=https://shelfmark.${HOST_NAME:-pi.lan}"
       - "homepage.description=Book and audiobook search"
       # scripts/shelfmark-pre-start.sh writes the release source and the torrent
-      # client, and shelfmark-settings-bootstrap.sh the gluetun proxy, only while
-      # each is enabled.
-      - "pi-pcloud.reconfigure-on=prowlarr qbittorrent gluetun"
+      # client, and shelfmark-settings-bootstrap.sh the gluetun proxy and the check
+      # of the audiobooks already owned, only while each is enabled.
+      - "pi-pcloud.reconfigure-on=prowlarr qbittorrent gluetun audiobookshelf"
       - "traefik.enable=true"
       - "traefik.docker.network=shelfmark"
       # No authelia@docker: own accounts, fed by OIDC.
@@ -791,6 +791,7 @@ services:
     profiles: ["audiobookshelf", "all"]
     networks:
       - frontend
+      - shelfmark
     expose:
       - 80
     environment:
