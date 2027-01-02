@@ -357,8 +357,8 @@ def check_yuvomi_later(admin):
     yuvomi.pilib.get_env_value = lambda key: "en-US" if key == "DEFAULT_LANGUAGE" else setting(key)
     status, messages = exit_and_stderr(yuvomi.main)
     accounts = {account["username"]: account for account in admin.json(f"{YUVOMI}/auth/users")["data"]}
-    seen = (status, accounts["ben"]["role"], accounts["ann"]["role"])
-    check(seen == (0, "admin", "member"), f"Yuvomi's hook makes ben an administrator, not ann: {seen} {messages}")
+    seen = (status, [name for name in accounts if f"{name} is an administrator in LLDAP" in messages])
+    check(seen == (0, ["ben"]), f"Yuvomi's hook names ben, whom an administrator has yet to appoint: {seen} {messages}")
     seen = [name for name, account in accounts.items() if account["avatar_data"]]
     check(seen == ["ben"], f"and gives ben the photo they have in LLDAP: {seen}")
     [account] = admin.json(f"{YUVOMI}/contacts/cardav/accounts")["data"]

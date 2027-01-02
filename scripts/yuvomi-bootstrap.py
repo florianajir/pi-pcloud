@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Post-start for Yuvomi: creates its first administrator, through the endpoint
-its setup page posts to, then makes LLDAP's administrators its own, brings
-everyone's photo from there, and connects what else the stack runs: a quick link
+its setup page posts to, then names LLDAP's administrators who are not its own,
+brings everyone's photo from there, and connects what else the stack runs: a quick link
 to each service of the hub, the Family calendar and tasks, the contacts people
 share, an Immich album for the screensaver, Paperless, the assistant, and the
 public holidays of DEFAULT_LANGUAGE's country.
@@ -14,8 +14,8 @@ copy of PASSWORD is left there for a rotation to miss.
 
 Nobody has signed in to anything when a new install first runs this. Hence the
 token it keeps, with an administrator's rights: each later run, every morning
-too, promotes and connects whoever has signed in since, and finds what they share. The assistant alone is
-connected at the first run, since Yuvomi lets no token make another.
+too, connects whoever has signed in since, and finds what they share. The
+assistant alone is connected at the first run, since Yuvomi lets no token make another.
 """
 
 import json
@@ -152,17 +152,19 @@ def people_signed_in(auth: tuple[str, ...]) -> dict[tuple[str, str], dict]:
     }
 
 
-def promote_administrators(auth: tuple[str, ...], administrators: list[dict]) -> None:
-    """Yuvomi reads no group from Authelia, and makes a member of whoever signs
-    in."""
+def name_waiting_administrators(auth: tuple[str, ...], administrators: list[dict]) -> None:
+    """Yuvomi reads no group from Authelia, makes a member of whoever signs in,
+    and lets no token appoint an administrator."""
     wanted = {(user["id"].lower(), user["email"].lower()) for user in administrators}
     names, addresses = ({user[key].lower() for user in administrators} for key in ("id", "email"))
     for (name, address), account in people_signed_in(auth).items():
         if account["role"] == "admin":
             continue
         if (name, address) in wanted:
-            docker_curl(*auth, "-X", "PATCH", f"{API}/auth/users/{account['id']}", body='{"system_admin": true}')
-            log(f"Made {name} an administrator of Yuvomi, as in LLDAP")
+            log_warn(
+                f"{name} is an administrator in LLDAP and a member in Yuvomi: to make them one there too, an "
+                "administrator of Yuvomi turns on System admin, under Settings > Household > Members"
+            )
         elif name in names or address in addresses:
             log_warn(
                 f"{name} has the username or the address of one of LLDAP's administrators in Yuvomi, not both: "
@@ -530,7 +532,7 @@ def bring_up_to_date(token: str, record: Path) -> bool:
     auth = (*JSON, "-H", f"Authorization: Bearer {token}")
     administrators, photos = read_lldap()
     done = [
-        attempt(promote_administrators, auth, administrators)[0],
+        attempt(name_waiting_administrators, auth, administrators)[0],
         attempt(give_photos, auth, photos, record)[0],
         attempt(add_quick_links, auth, record)[0],
         attempt(find_address_books, auth)[0],
@@ -555,7 +557,6 @@ def main() -> int:
             token = (read_if_exists(token_file) or "").strip()
             if token:
                 all_well = bring_up_to_date(token, record) and all_well
-            # Once it has promoted someone, which may have closed it.
             takes_passwords = docker_curl_json(f"{API}/auth/oidc/config")["password_login_enabled"]
             if not token and takes_passwords:
                 die(
@@ -564,11 +565,11 @@ def main() -> int:
                     "with an empty DATA_LOCATION/yuvomi"
                 )
             if not token:
-                log_warn(f"This hook has no token of Yuvomi's to promote or connect anything with: {TOKEN_BY_HAND}")
+                log_warn(f"This hook has no token of Yuvomi's to connect anything with: {TOKEN_BY_HAND}")
             if takes_passwords:
                 log_warn(
                     "Yuvomi takes passwords until one of its administrators has signed in through Authelia: "
-                    "open it with an account of LLDAP's admin group"
+                    "open it with EMAIL's account"
                 )
         except CurlError as exc:
             die(f"Yuvomi or LLDAP: {exc}")
