@@ -211,7 +211,7 @@ docker exec pi-qbittorrent curl -sS -H "Referer: http://127.0.0.1:8080" \
 
 ## Yuvomi
 
-**The start log says that its hook has no token, or that Yuvomi refuses it.** `scripts/yuvomi-bootstrap.py` makes itself one at Yuvomi's first start. Without it, nobody else becomes an administrator and nothing more is [connected](ARCHITECTURE.md#the-household-organiser); the rest works. The token is gone if someone revoked it, or removed the account of LLDAP's `admin` in Yuvomi, or its administrator's role. The [assistant's](AI.md#the-households-lists) goes with that account too, and the hook makes no other. To give it another, as an administrator of Yuvomi, create one under **Settings → Household → API access**, with full access and no expiration date, then on the Pi, in the project directory:
+**The start log says that its hook has no token, or that Yuvomi refuses it.** `scripts/yuvomi-bootstrap.py` makes itself one at Yuvomi's first start. Without it, nothing more is [connected](ARCHITECTURE.md#the-household-organiser); the rest works. The token is gone if someone revoked it, or removed the account of LLDAP's `admin` in Yuvomi, or its administrator's role. The [assistant's](AI.md#the-households-lists) goes with that account too, and the hook makes no other. To give it another, as an administrator of Yuvomi, create one under **Settings → Household → API access**, with full access and no expiration date, then on the Pi, in the project directory:
 
 ```bash
 data=$(sed -n 's/^DATA_LOCATION=//p' .env)
@@ -221,7 +221,9 @@ make people
 
 When no administrator has signed in yet, `EMAIL`'s account is one: open Yuvomi with it first. If it opens as a member instead, the first start broke off half-way: stop Yuvomi, empty `${DATA_LOCATION}/yuvomi`, which erases everything it holds, and start the stack again.
 
-**The start log says that someone has the username or the address of an administrator, not both.** The hook promotes nobody it is not sure of. Yuvomi names an account after its LLDAP username at the first sign-in, unless that name is taken or shorter than three characters, and people can change their address there. If the account is that administrator's, turn on **System admin** for it under **Settings → Household → Members**.
+**The start log says that someone is an administrator in LLDAP and a member in Yuvomi.** Yuvomi lets only an administrator who is signed in appoint another: turn on **System admin** for them under **Settings → Household → Members**. If nobody was appointed yet, LLDAP's `admin` is the only one: sign in with that account.
+
+**The start log says that someone has the username or the address of an administrator, not both.** Make sure that the account is theirs before you appoint them. Yuvomi names an account after its LLDAP username at the first sign-in, unless that name is taken or shorter than three characters, and people can change their address there.
 
 ## Music
 

@@ -127,9 +127,7 @@ class Yuvomi:
                 return {"data": self.accounts}
             return {"user": self.add_account(sent["username"], sso_only=False) | {"password": len(sent["password"])}}
         if account := re.fullmatch(r"/auth/users/(\d+)", route):
-            if sent == {"system_admin": True}:
-                sent = {"role": "admin"}
-            elif [*sent] != ["avatar_data"]:
+            if [*sent] != ["avatar_data"]:
                 raise REFUSED
             self.accounts[int(account[1]) - 1] |= sent
             return {}
@@ -339,8 +337,8 @@ def check_later_runs(yuvomi):
     administrators += [{"id": name, "email": f"{name}@example.com"} for name in ("gus", "ida")]
     everyone = [person["email"] for person in administrators]
     status, log = run(yuvomi, administrators=administrators, signed_in=everyone)
-    promoted = [name for name, role in yuvomi.roles().items() if role == "admin"]
-    check((status, promoted) == (0, ["admin", "ben"]), f"LLDAP's administrators become Yuvomi's: {promoted} {log}")
+    waiting = [name for name in yuvomi.roles() if f"{name} is an administrator in LLDAP" in log]
+    check((status, waiting) == (0, ["ben"]), f"it names LLDAP's administrators who are not Yuvomi's: {waiting} {log}")
     doubtful = [name for name in yuvomi.roles() if f"{name} has the username or the address" in log]
     check(doubtful == ["eve", "gus"], f"  and it names who may be one, under another name or address: {doubtful}")
     [account] = yuvomi.dms
@@ -574,14 +572,6 @@ def check_failures():
     yuvomi.refused = {}
     status, log = run(yuvomi)
     check(status == 1 and "start over" in log, f"  at each run until an administrator signs in: {status} {log}")
-
-    yuvomi = Yuvomi()
-    run(yuvomi)
-    yuvomi.add_account("ben", "ben@example.com")
-    yuvomi.refused = {"/auth/users/3": REFUSED}
-    status, log = run(yuvomi, administrators=(ADMIN, BEN), signed_in=[BEN["email"]])
-    done = (status, yuvomi.links())
-    check(done == (1, [*bootstrap.LINKS]), f"a promotion Yuvomi refuses does not cost the links: {done} {log}")
 
     for name, broken, options in (
         ("a member Yuvomi refuses", {"/auth/users": REFUSED}, {}),

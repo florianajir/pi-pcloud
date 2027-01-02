@@ -279,7 +279,7 @@ Four consequences of the groups:
 
 - **LLDAP's own `lldap_*` groups never reach a client.** They are the directory's permission model, not application roles, so `groups_filter` is `(&(member={dn})(!(cn=lldap_*)))`. Keep regular accounts out of `lldap_strict_readonly`, which grants read access to the whole directory.
 - **`admin` is Nextcloud's superuser group.** Group provisioning maps it onto Nextcloud's built-in `admin`, so making someone admin anywhere makes them a Nextcloud server administrator, with write access to the library tree.
-- **Yuvomi keeps an administrator who left `admin`**, until another one takes the role back ([why](ARCHITECTURE.md#the-household-organiser)).
+- **Yuvomi keeps an administrator who left `admin`**, until one takes the role back ([why](ARCHITECTURE.md#the-household-organiser)).
 - **In Immich, any group but `admin` makes a regular user.** An Immich administrator has to be in `admin`: in `household` alone, the next sign-in demotes them.
 
 ### Who sees which document
@@ -375,7 +375,7 @@ Authelia mounts that directory whole, so the secrets other containers need live 
 | `${DATA_LOCATION}/openclaw/secrets/forgejo_token` | The assistant bot's `write:repository` token, mounted only into the throwaway container that syncs its repositories: the agent holds no Forgejo credential | `openclaw-sync.py` |
 | `${DATA_LOCATION}/digarr/digarr.env` | The key that encrypts the credentials in digarr's database, never rotated and backed up beside its dump; the password of its `pi-pcloud` account; the OIDC client secret | `digarr-pre-start.sh` |
 | `${DATA_LOCATION}/yuvomi/data/.secrets/` | The key that encrypts Yuvomi's database and its copies, never rotated and backed up beside them: that database holds two app passwords of the family assistant's Nextcloud account, which open the Family calendar and tasks and what people share with it, and a key to Immich and a token to Paperless of an administrator's account; the one that signs its sessions | Yuvomi, on its first start |
-| `${DATA_LOCATION}/yuvomi/secrets/` | A token with an administrator's rights in Yuvomi, to promote its administrators and connect it to the other services. Yuvomi's container does not mount it; revoked with it, or with the account of LLDAP's `admin` there ([another](TROUBLESHOOTING.md#yuvomi)) | `yuvomi-bootstrap.py` |
+| `${DATA_LOCATION}/yuvomi/secrets/` | A token with an administrator's rights in Yuvomi, to connect it to the other services. Yuvomi lets no token appoint an administrator, nor change how one signs in. Yuvomi's container does not mount it; revoked with it, or with the account of LLDAP's `admin` there ([another](TROUBLESHOOTING.md#yuvomi)) | `yuvomi-bootstrap.py` |
 | `${DATA_LOCATION}/qbittorrent/ntfy-authorization` | qBittorrent's ntfy token, for the command it runs on each completed torrent | `qbittorrent-bootstrap.sh` |
 | `config/homepage/secrets/` | Widget API keys | `homepage-pre-start.sh`, `homepage-widgets-bootstrap.sh` |
 | `config/lldap/lldap.env` | `LLDAP_JWT_SECRET` | `lldap-pre-start.sh` |
