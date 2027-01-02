@@ -30,7 +30,7 @@ Prefer doing it by hand? See the [Installation guide](docs/INSTALLATION.md).
 
 ## What you get
 
-<img src="docs/assets/map.png" alt="The stack drawn as a house: a front door with Traefik, Authelia, LLDAP, the VPN and Pi-hole, then one room per kind of service, on a Raspberry Pi 5" width="820">
+<img src="docs/assets/map.png" alt="The stack drawn as a house on a Raspberry Pi 5, one room per function: sign-in, VPN and DNS, photos and files, music, chat, AI, books, films, downloads, web, notes and code, backups, monitoring" width="820">
 
 - **One login for everything.** Authelia SSO + LLDAP directory, with 2FA on the admin surfaces. Services speak OIDC where they can, forward-auth where they can't.
 - **Real HTTPS, everywhere.** Traefik terminates TLS with wildcard Let's Encrypt certificates issued over the Cloudflare DNS challenge, so nothing but `443` (TCP, plus UDP for HTTP/3) ever has to reach the internet.
