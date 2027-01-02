@@ -343,7 +343,7 @@ h1{font-size:clamp(42px,5.4vw,68px)}
 <h2><span lang="en">Under the hood, for self-hosters</span><span lang="fr">Sous le capot, pour les initiés</span></h2>
 <p class="lead"><span lang="en">One Docker Compose project you can read from end to end, reproducible from Git.</span><span lang="fr">Un projet Docker Compose lisible de bout en bout, reproductible depuis Git.</span></p>
 <div class="nums">
-<div><div class="big">61</div><p><span lang="en">containers, 46 of them optional</span><span lang="fr">conteneurs, dont 46 au choix</span></p></div>
+<div><div class="big">60+</div><p><span lang="en">containers, most of them optional</span><span lang="fr">conteneurs, la plupart au choix</span></p></div>
 <div><div class="big">1</div><p><span lang="en">web port to open, 443</span><span lang="fr">port web à ouvrir, le 443</span></p></div>
 <div><div class="big">24</div><p><span lang="en">OIDC clients on your own sign-in</span><span lang="fr">clients OIDC sur votre propre portail</span></p></div>
 <div><div class="big">8<small style="font-size:.5em"> <span lang="en">GB</span><span lang="fr">Go</span></small></div><p><span lang="en">of RAM for everyday use</span><span lang="fr">de RAM pour le quotidien</span></p></div>
@@ -363,7 +363,7 @@ h1{font-size:clamp(42px,5.4vw,68px)}
 <div class="sub" style="font-size:inherit"></div><details class="more"><summary><span lang="en">Security: what limits the damage, and the risks we accept</span><span lang="fr">Sécurité : ce qui limite les dégâts, et les risques acceptés</span></summary>
 <div class="two hard">
 <div><h3><span lang="en">What limits the damage</span><span lang="fr">Ce qui limite les dégâts</span></h3><ul>
-<li><b><span lang="en">Containers on a short leash</span><span lang="fr">Des conteneurs tenus court</span></b><span lang="en">All 61 run with no-new-privileges and a memory ceiling.</span><span lang="fr">Les 61 tournent avec no-new-privileges et un plafond de mémoire.</span></li>
+<li><b><span lang="en">Containers on a short leash</span><span lang="fr">Des conteneurs tenus court</span></b><span lang="en">All of them run with no-new-privileges and a memory ceiling.</span><span lang="fr">Tous tournent avec no-new-privileges et un plafond de mémoire.</span></li>
 <li><b><span lang="en">The Docker socket, guarded</span><span lang="fr">Le socket Docker, gardé</span></b><span lang="en">Traefik and the dashboards go through a proxy that refuses every write. Five services hold the socket itself, and a test rejects a sixth.</span><span lang="fr">Traefik et les tableaux de bord passent par un proxy qui refuse toute écriture. Cinq services ont le socket lui-même, et un test en rejette un sixième.</span></li>
 <li><b><span lang="en">Secrets made on your machine</span><span lang="fr">Des secrets créés chez vous</span></b><span lang="en">Generated at first start, never in Git or in an image. One command rotates the main password after a leak.</span><span lang="fr">Générés au premier démarrage, jamais dans Git ni dans une image. Une commande renouvelle le mot de passe principal après une fuite.</span></li>
 <li><b><span lang="en">Watched images and sign-ins</span><span lang="fr">Images et connexions surveillées</span></b><span lang="en">Versions are pinned and scanned for known flaws every week. Failed sign-ins and bans reach your phone.</span><span lang="fr">Les versions sont figées et passées au crible des failles connues chaque semaine. Connexions refusées et blocages arrivent sur votre téléphone.</span></li>
@@ -393,7 +393,7 @@ h1{font-size:clamp(42px,5.4vw,68px)}
 </ul></div></div>
 
 </details>
-<details class="more"><summary><span lang="en">The 61 containers, by role</span><span lang="fr">Les 61 conteneurs, par rôle</span></summary><dl class="stack" id="stack"></dl></details>
+<details class="more"><summary><span lang="en">All the containers, by role</span><span lang="fr">Tous les conteneurs, par rôle</span></summary><dl class="stack" id="stack"></dl></details>
 </div></section>
 
 <style>
