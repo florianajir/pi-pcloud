@@ -153,9 +153,10 @@ def guarded(name, change=lambda event, answers: None, **values):
                 script.guard(Path(folder, "session"))
             except SystemExit as stop:
                 status = stop.code
-        files = {path.name: path.read_text() for path in Path(folder, "session").rglob("*") if path.is_file()}
+        handed = Path(folder, "session/session.json")
+        session = json.loads(handed.read_text()) if handed.exists() else {}
         return {
-            "status": status, "started": outputs(folder).get("eligible") == "true", "files": files,
+            "status": status, "started": outputs(folder).get("eligible") == "true", "session": session,
             "outputs": outputs(folder), "writes": github.writes, "summary": Path(folder, "summary").read_text(),
         }  # fmt: skip
 
@@ -248,17 +249,17 @@ def others_issue(*comments):
 
 
 refused("workflow_dispatch", "no maintainer wrote anything", others_issue((STRANGER, "Evil comment")))
-task = guarded("workflow_dispatch", others_issue((STRANGER, "Evil comment"), (MAINTAINER, "Do that")))["files"][
-    "task.md"
-]
+task = guarded("workflow_dispatch", others_issue((STRANGER, "Evil comment"), (MAINTAINER, "Do that")))["session"][
+    "context"
+]["task.md"]
 check("Do that" in task and "Evil" not in task, f"only the maintainer's words reach the session: {task}")
 
 seen = guarded("workflow_run")
 check(seen["started"], f"a failed bump of Dependabot's starts a session: {seen['summary']}")
 check([path for path, _ in seen["writes"]] == ["issues/8/comments"], "which the pull request records")
-handed = json.loads(seen["files"]["session.json"])
+handed = seen["session"]
 check(seen["outputs"]["session"] == script.digest(handed), "the later jobs can tell the session from another")
-failures = seen["files"]["failures.md"]
+failures = handed["context"]["failures.md"]
 told = "## Contract\n\nboom\n##[error]exit 1\n\n##[error]not healthy: app\npi-app | unknown setting"
 check(failures == told, f"with the failure and the containers behind it alone: {failures!r}")
 script.job_log = lambda job, part: "a\n##[error]exit 1"
@@ -345,9 +346,9 @@ check(not re.search(r"GH-12|GitHub\.com|\[skip|\[CI", quiet), f"in any spelling:
 
 # --- what a session may change --------------------------------------------------
 
-ISSUE = {"mode": "issue", "number": 7, "scope": []}
-REPAIR = {"mode": "repair", "number": 8, "scope": [], "bump": BUMP, "title": "bump", "failed_jobs": ["Contract"],
-          "failed_run": "https://github.test/run"}  # fmt: skip
+ISSUE = {"mode": "issue", "number": 7, "scope": [], "context": {"task.md": "Do that"}}
+REPAIR = {"mode": "repair", "number": 8, "scope": [], "bump": BUMP, "title": "bump",
+          "context": {"failures.md": "boom", "bump.diff": BUMP}, "failed_run": "https://github.test/run"}  # fmt: skip
 REPORT = {"title": "fix(app): follow the new setting", "summary": "Why", "tests": "None", "uncertainty": ""}
 FILES = {
     COMPOSE: "services:\n    image: o/app:1.0\n    mem_limit: 1g\n", "docs/AI.md": "text\n", "tests/app-test.sh": "x\n",
@@ -383,12 +384,13 @@ def session_ending_with(session, edit, report=REPORT, between=lambda change: Non
         sha = sh("git", "rev-parse", "HEAD", cwd=origin)
         sh("git", "push", "-q", f"{folder}/o/r.git", "main", cwd=origin)
         work = folder / "session"
-        (work / "context").mkdir(parents=True)
+        work.mkdir()
         (work / "session.json").write_text(json.dumps(session))
         environment(
             folder, GITHUB_SERVER_URL=f"file://{folder}", GITHUB_SHA=sha, CLAUDE_CODE_OAUTH_TOKEN=TOKEN,
             EXECUTION_FILE=f"{folder}/execution.json", MODE=session["mode"], NUMBER=str(session["number"]),
             AGENT_RESULT="success", REASON="", VERIFY_RESULT="success", LINT="success", TEST="success",
+            REVIEW_RESULT="success", APPROVED="true", REVIEW="Checked",
         )  # fmt: skip
         os.environ.update({"SESSION_DIGEST": script.digest(session), **results})
         messages = [{"type": "system"}, {"type": "result", "structured_output": report}]
@@ -602,6 +604,86 @@ with contextlib.suppress(subprocess.CalledProcessError):
         script.record = record
 check(seen is None and "pushing `claude/issue-7-1000`" in "".join(reported), f"a failed push is reported: {reported}")
 
+# --- the review of a repair -------------------------------------------------------
+
+seen = session_ending_with(REPAIR, mended)
+body = seen["pulls"][0]["body"]
+check("**Approved.** Checked" in body and not seen["pulls"][0]["draft"], f"an approved repair is ready: {body}")
+check("second session approved" in seen["comments"][-1], "and the bump's pull request says so")
+for outcome in ({"APPROVED": "false"}, {"APPROVED": ""}, {"REVIEW_RESULT": "failure"}, {"REVIEW_RESULT": "skipped"}):
+    seen = session_ending_with(REPAIR, mended, **outcome)
+    body = seen["pulls"][0]["body"]
+    check("**Not approved.**" in body and seen["pulls"][0]["draft"], f"{outcome}: a draft, not approved: {body}")
+seen = session_ending_with(REPAIR, mended, REVIEW_RESULT="cancelled")
+check(not seen["pulls"] and not seen["branch"], "a run cancelled during the review publishes nothing")
+seen = session_ending_with(ISSUE, write("a.txt", "x\n"), REVIEW_RESULT="skipped", APPROVED="", REVIEW="")
+body = seen["pulls"][0]["body"]
+check("second session" not in body and not seen["pulls"][0]["draft"], "the answer to an issue has no such review")
+
+
+def reviewed(change, **values):
+    """What script.review lays out for <change>, on a clean checkout."""
+    before = os.getcwd()
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder).resolve()
+        digests = {"DIGEST": script.digest(change), "SESSION_DIGEST": script.digest(change["session"])}
+        environment(folder, **{**digests, **values})
+        (folder / "change.json").write_text(json.dumps(change))
+        for path, text in FILES.items():
+            (folder / "checkout" / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / "checkout" / path).write_bytes(text.encode())
+        os.chdir(folder / "checkout")
+        try:
+            sh("git", "init", "-q")
+            sh("git", "add", "-A")
+            sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+            with contextlib.redirect_stdout(io.StringIO()):
+                script.review(folder)
+        except script.Refusal as refusal:
+            return str(refusal)
+        finally:
+            os.chdir(before)
+        files = {path.name: path.read_text() for path in (folder / "context").iterdir() if path.is_file()}
+        return files, outputs(folder)["prompt"], (folder / "checkout" / COMPOSE).read_text()
+
+
+patch = f"""\
+diff --git a/{COMPOSE} b/{COMPOSE}
+--- a/{COMPOSE}
++++ b/{COMPOSE}
+@@ -1,3 +1,3 @@
+ services:
+     image: o/app:1.1
+-    mem_limit: 1g
++    mem_limit: 2g
+"""
+change = {"session": REPAIR, "patch": patch, "report": {**REPORT, "summary": "Trust me"}}
+files, prompt, compose = reviewed(change)
+check({"repair.diff", "bump.diff", "failures.md"} <= set(files), f"it reads the change and the failure: {set(files)}")
+check("Trust me" not in "".join(files.values()) + prompt, "not what the first session says of it")
+check("__CONTEXT__" not in prompt and "app:1.1" in compose and "2g" in compose, "on main with the bump and the repair")
+check("not the one the session left" in reviewed(change, DIGEST="0"), "a replaced change is not reviewed")
+
+
+def decided(report):
+    with tempfile.TemporaryDirectory() as folder:
+        environment(folder, EXECUTION_FILE=f"{folder}/execution.json", CLAUDE_CODE_OAUTH_TOKEN=TOKEN)
+        messages = [{"type": "result", "structured_output": report}]
+        Path(folder, "execution.json").write_text(json.dumps(messages))
+        try:
+            script.verdict(Path(folder))
+        except script.Refusal as refusal:
+            return str(refusal)
+        return outputs(folder)
+
+
+check(
+    decided({"approved": True, "review": "See @bob"}) == {"approved": "true", "review": "See @\u200bbob"}, "a verdict"
+)
+for value in (False, "true", 1, None):
+    check(decided({"approved": value, "review": "x"})["approved"] == "false", f"{value!r} is no approval")
+check("credential" in decided({"approved": True, "review": TOKEN}), "a verdict cannot carry the token out")
+
 # --- upstream's source ------------------------------------------------------------
 
 LABEL = "org.opencontainers.image"
@@ -678,32 +760,38 @@ def permissions(job):
     return dict(re.findall(r"([a-z-]+): (\w+)", block))
 
 
-check(list(jobs) == ["guard", "agent", "verify", "publish"], f"the jobs are known: {list(jobs)}")
+check(list(jobs) == ["guard", "agent", "verify", "review", "publish"], f"the jobs are known: {list(jobs)}")
 check("\npermissions: {}\n" in head, "no permission is given to every job")
 triggers = re.findall(r"(?m)^  (\w+):", head[head.index("\non:") : head.index("\npermissions:")])
 check(triggers == ["workflow_dispatch", "workflow_run"], f"nothing else starts it: {triggers}")
-check([job for job in jobs if "CLAUDE_CODE_OAUTH_TOKEN" in jobs[job]] == ["agent"], "one job holds the Claude token")
-check([job for job in jobs if "secrets." in jobs[job]] == ["agent"], "and any secret at all")
-check("    environment: claude\n" in jobs["agent"], "through the environment that only main may enter")
-check(permissions("agent") == permissions("verify") == {"contents": "read"}, "neither it nor the tests can write")
+sessions = ["agent", "review"]
+check([job for job in jobs if "CLAUDE_CODE_OAUTH_TOKEN" in jobs[job]] == sessions, "two jobs hold the Claude token")
+check([job for job in jobs if "secrets." in jobs[job]] == sessions, "and any secret at all")
+check(all("    environment: claude\n" in jobs[job] for job in sessions), "through the environment of main alone")
+check(all(permissions(job) == {"contents": "read"} for job in (*sessions, "verify")), "none of them can write")
 check([job for job in jobs if permissions(job).get("contents") == "write"] == ["publish"], "one job can push")
 check("structured_output" not in jobs["agent"], "the report is in no step's environment, which the log shows")
 steps = [jobs["verify"].index(step) for step in ("automation.py apply", "pip install -r", "make lint")]
 check(steps == sorted(steps), "the change is linted by the linters it asks for")
 check("needs.agent.result == 'success'" in jobs["publish"], "a failed session's change is not even fetched")
-check("make " not in jobs["publish"] + jobs["agent"] + jobs["guard"], "and the change runs in none that can")
+check(
+    "make " not in jobs["publish"] + jobs["agent"] + jobs["review"] + jobs["guard"],
+    "and the change runs in none that can",
+)
 check(all("github.run_attempt == 1" in jobs[job].split("steps:")[0] for job in jobs), "no job can be run again")
 check("vars.CLAUDE_AUTOMATION" in jobs["guard"], "it is off without its variable")
 check(
     all("runs-on: ubuntu-latest" in job and "timeout-minutes:" in job for job in jobs.values()), "hosted, and bounded"
 )
 check(all(ref == "github.sha" for ref in re.findall(r"ref: \$\{\{ (.*?) \}\}", body)), "only main is checked out")
-check(body.count("actions/checkout@") == body.count("persist-credentials: false") == 4, "and no token stays in it")
+check(body.count("actions/checkout@") == body.count("persist-credentials: false") == 5, "and no token stays in it")
 uses = re.findall(r"uses: (\S+)", body)
 check(all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", use) for use in uses), f"every action is pinned: {uses}")
 scripts = re.findall(r"run: (?:\|\n((?:          .*\n)+)|(.*))", body)
 check(not any("${{" in "".join(run) for run in scripts), "no expression is pasted into a shell")
 check("--restricted\n" in jobs["agent"] and "--tools Read,Edit,Write,Glob,Grep\n" in jobs["agent"], "file tools alone")
+check("--restricted\n" in jobs["review"] and "--tools Read,Glob,Grep\n" in jobs["review"], "the review only reads")
+check("outputs.lint == 'success'" in jobs["review"] and "mode == 'repair'" in jobs["review"], "a repair that passed")
 check(not re.search(r"gh pr merge|--auto\b|merge", code.replace("workflow_run", "")), "nothing merges")
 merging = (workflows / "dependabot-auto-merge.yml").read_text(encoding="utf-8")
 steps = [step for step in merging.split("- name: ") if "gh pr merge" in step and "PR_URL" in step]

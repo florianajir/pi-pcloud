@@ -6,6 +6,8 @@ security rests on: nothing here relies on what the model was told.
   prepare  lays out what the session reads, upstream's source included, and its rules
   package  turns what the session left in the checkout into one checked file
   apply    checks that file again and applies it to a clean checkout
+  review   does the same, then lays out what a second session reads to judge a repair
+  verdict  hands over what that one decided
   publish  does the same, then opens the pull request or reports why there is none
 
 Each job runs the copy of main's commit, with `python3 -I`: no module planted next
@@ -221,8 +223,8 @@ def check_quota():
     require(sessions < SESSIONS_PER_DAY, f"{sessions} sessions in the last 24 hours, the most allowed")
 
 
-def authorize_issue(event, context):
-    """The session a maintainer asked for by hand, its task written under <context>."""
+def authorize_issue(event):
+    """The session a maintainer asked for by hand."""
     actors = {int(os.environ["GITHUB_ACTOR_ID"]), event["sender"]["id"]}
     require(actors <= MAINTAINERS, "only a listed maintainer may start a session")
     permission = get(f"collaborators/{quote(event['sender']['login'])}/permission")
@@ -247,16 +249,13 @@ def authorize_issue(event, context):
     require(texts, f"no maintainer wrote anything on #{number}: say in a comment what to do")
     title = sanitize(issue["title"], 200) if issue["user"]["id"] in MAINTAINERS else "(written by someone else)"
     scope = (asked.get("paths") or "").split()
-    (context / "task.md").write_text(
-        f"# Issue #{number}: {title}\n\nPaths you may change: {' '.join(scope) or 'any but the protected ones'}\n\n"
-        + "\n\n---\n\n".join(texts),
-        encoding="utf-8",
-    )
-    return {"mode": "issue", "number": number, "scope": scope}
+    paths = " ".join(scope) or "any but the protected ones"
+    task = f"# Issue #{number}: {title}\n\nPaths you may change: {paths}\n\n" + "\n\n---\n\n".join(texts)
+    return {"mode": "issue", "number": number, "scope": scope, "context": {"task.md": task}}
 
 
-def authorize_repair(event, context):
-    """The session a failed bump of Dependabot's calls for, what failed written under <context>."""
+def authorize_repair(event):
+    """The session a failed bump of Dependabot's calls for."""
     failed = event["workflow_run"]
     require(failed["path"] == CI_WORKFLOW and failed["event"] == "pull_request", "not the CI run of a pull request")
     require(failed["conclusion"] == "failure", "the CI run did not fail")
@@ -298,20 +297,20 @@ def authorize_repair(event, context):
     jobs = get_all(f"actions/runs/{failed['id']}/jobs?per_page=100", "jobs")
     jobs = [job for job in jobs if job["conclusion"] == "failure"]
     require(jobs, "no job of that run failed")
-    failures = "\n\n".join(map(failure_of, jobs[:FAILED_JOBS]))
-    (context / "failures.md").write_text(failures, encoding="utf-8")
-    (context / "pull-request.md").write_text(
-        f"# {sanitize(pull['title'], 200)}\n\n{sanitize(pull['body'])}", encoding="utf-8"
-    )
+    title = sanitize(pull["title"], 200)
     bump = gh(f"pulls/{number}", "-H", "Accept: application/vnd.github.diff")
-    (context / "bump.diff").write_bytes(bump.encode(errors="surrogateescape"))
+    context = {
+        "failures.md": "\n\n".join(map(failure_of, jobs[:FAILED_JOBS])),
+        "pull-request.md": f"# {title}\n\n{sanitize(pull['body'])}",
+        "bump.diff": bump,
+    }
     return {
-        "mode": "repair", "number": number, "scope": [], "bump": bump, "title": sanitize(pull["title"], 200),
+        "mode": "repair", "number": number, "scope": [], "context": context, "bump": bump, "title": title,
         "head_sha": failed["head_sha"], "failed_run": failed["html_url"],
     }  # fmt: skip
 
 
-def authorize(event, context):
+def authorize(event):
     """What the session is about; raises Refusal unless every condition is met."""
     require(
         event["repository"]["id"] == REPOSITORY_ID == int(os.environ["GITHUB_REPOSITORY_ID"]), "not this repository"
@@ -321,7 +320,7 @@ def authorize(event, context):
     authorizers = {"workflow_dispatch": authorize_issue, "workflow_run": authorize_repair}
     name = os.environ["GITHUB_EVENT_NAME"]
     require(name in authorizers, "no such trigger")
-    session = authorizers[name](event, context)
+    session = authorizers[name](event)
     check_quota()
     return session
 
@@ -331,12 +330,11 @@ def digest(value):
 
 
 def guard(folder):
-    """Write the session and its context under <folder>, once the attempt is recorded."""
+    """Write the session under <folder>, once the attempt is recorded."""
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    context = folder / "context"
-    context.mkdir(parents=True)
+    folder.mkdir(parents=True)
     try:
-        session = authorize(event, context)
+        session = authorize(event)
     except Refusal as refusal:
         summarize(f"No session: {refusal}.")
         # Someone is waiting for the one they asked for.
@@ -466,25 +464,34 @@ def fetch_upstream(bump, folder):
     summarize(f"Upstream's source:\n\n{told}")
 
 
-def prepare(folder):
-    """Set up the checkout, and the files the session reads apart from those read after it."""
-    session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+def lay_out(session, files, prompt):
+    """Write what Claude reads apart from the checkout, its settings, and its <prompt>."""
     temp = Path(os.environ["RUNNER_TEMP"])
-    shutil.copytree(folder / "context", temp / "context")
-    apply_bump(session)
+    context = temp / "context"
+    context.mkdir()
+    for name, text in files.items():
+        (context / name).write_bytes(text.encode(errors="surrogateescape"))
     if session["mode"] == "repair":
-        fetch_upstream(session["bump"], temp / "context/upstream")
-    root = Path.cwd()
+        fetch_upstream(session["bump"], context / "upstream")
     # Spares the session an edit that package would refuse.
-    deny = [f"Edit(/{root}/{pattern})" for pattern in protected_from(session)]
-    settings = {"permissions": {"deny": [*deny, f"Edit(/{temp}/context/**)", "Read(//proc/**)"]}}
+    deny = [f"Edit(/{Path.cwd()}/{pattern})" for pattern in protected_from(session)]
+    settings = {"permissions": {"deny": [*deny, f"Edit(/{context}/**)", "Read(//proc/**)"]}}
     (temp / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
-    prompt = Path(__file__).with_name(f"{session['mode']}.md").read_text(encoding="utf-8")
-    output(prompt=prompt.replace("__CONTEXT__", str(temp / "context")))
+    text = Path(__file__).with_name(f"{prompt}.md").read_text(encoding="utf-8")
+    output(prompt=text.replace("__CONTEXT__", str(context)))
 
 
-def report_of(messages):
+def prepare(folder):
+    """Set up the checkout and the files of the session that makes the change."""
+    session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    apply_bump(session)
+    lay_out(session, session["context"], session["mode"])
+
+
+def report_of_session():
     """The report a session ended with. Of an error, only its kind is told: the log and the comment are public."""
+    # Not from the environment, which the runner prints in the public log before the check for a credential.
+    messages = json.loads(Path(os.environ["EXECUTION_FILE"]).read_text(encoding="utf-8"))
     result = next((message for message in reversed(messages) if message["type"] == "result"), {})
     status = result.get("api_error_status")
     require(status not in (401, 403), f"the Claude token was refused (HTTP {status})")
@@ -493,6 +500,11 @@ def report_of(messages):
     require(result.get("subtype") != "error_max_turns", "the session used all its turns")
     require(not result.get("is_error") and result.get("structured_output"), "the session ended without a report")
     return result["structured_output"]
+
+
+def check_credential(told):
+    token = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
+    require(token and token not in told and "sk-ant-" not in told, "the session's output holds a credential")
 
 
 def package(folder):
@@ -509,17 +521,13 @@ def package(folder):
 def collect(folder):
     """The session, its patch and its report."""
     session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
-    # Not from the environment, which the runner prints in the public log before this check.
-    messages = json.loads(Path(os.environ["EXECUTION_FILE"]).read_text(encoding="utf-8"))
-    report = report_of(messages)
+    report = report_of_session()
     for path in report.pop("delete", []):
         git("rm", "--quiet", "--force", "--", path)
     git("add", "--all")
     check_change(session)
     patch = git("diff", "--cached", "--binary", "--no-renames", "HEAD")
-    token = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
-    told = f"{patch}{json.dumps(report)}"
-    require(token and token not in told and "sk-ant-" not in told, "the change holds a credential")
+    check_credential(f"{patch}{json.dumps(report)}")
     return {"session": session, "patch": patch, "report": report}
 
 
@@ -539,10 +547,32 @@ def apply(folder):
     return change
 
 
+def review(folder):
+    """Set up the checkout and the files of the session that judges a repair, without the first one's explanations."""
+    change = apply(folder)
+    session = change["session"]
+    lay_out(session, {**session["context"], "repair.diff": change["patch"]}, "review")
+
+
+def verdict(folder):
+    report = report_of_session()
+    check_credential(json.dumps(report))
+    output(approved=str(report["approved"] is True).lower(), review=inert(report["review"], 700))
+
+
 # --- publish ------------------------------------------------------------------
 
 
-def body_of(report, session, results):
+def review_of(mode):
+    """What the pull request tells of the second session's review, and whether it approves the change."""
+    if mode != "repair":
+        return "", True
+    approved = os.environ["REVIEW_RESULT"] == "success" and os.environ["APPROVED"] == "true"
+    told = os.environ["REVIEW"] or "There was none: the tests failed, or the session did not finish."
+    return f"## Review by a second session\n\n**{'Approved' if approved else 'Not approved'}.** {told}\n", approved
+
+
+def body_of(report, session, results, review):
     link = f"Closes #{session['number']}"
     if session["mode"] == "repair":
         link = (
@@ -551,14 +581,15 @@ def body_of(report, session, results):
         )
     words = {name: inert(report.get(name)) or "Nothing reported." for name in ("summary", "tests", "uncertainty")}
     template = Path(__file__).with_name("pull-request.md").read_text(encoding="utf-8")
-    return template.format(link=link, run=f"[this run]({run_url()})", **words, **results)
+    return template.format(link=link, run=f"[this run]({run_url()})", review=review, **words, **results)
 
 
 def publish(folder):
     # From the guard job's outputs: an artifact could have been replaced since.
     mode, number = os.environ["MODE"], int(os.environ["NUMBER"])
     ended = f"[session]({run_url()})"
-    if os.environ["AGENT_RESULT"] != "success" or os.environ["VERIFY_RESULT"] == "cancelled":
+    cancelled = "cancelled" in (os.environ["VERIFY_RESULT"], os.environ["REVIEW_RESULT"])
+    if os.environ["AGENT_RESULT"] != "success" or cancelled:
         # It may name a file, and the session chose that name.
         reason = inert(" ".join(os.environ["REASON"].split()), 300) or "it did not finish"
         record(number, f"Nothing was published from the {ended}: {reason}.")
@@ -582,18 +613,23 @@ def publish(folder):
     try:
         commit(f"{title}\n\n{inert(report.get('summary'))}\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
         git(*login, "push", "--quiet", f"{site()}.git", f"HEAD:refs/heads/{branch}")
-        draft = set(results.values()) != {"passed"}
-        body = {"title": title, "body": body_of(report, session, results), "head": branch, "base": BASE_BRANCH}
+        told, approved = review_of(mode)
+        draft = set(results.values()) != {"passed"} or not approved
+        body = {"title": title, "body": body_of(report, session, results, told), "head": branch, "base": BASE_BRANCH}
         pull = json.loads(gh("pulls", body={**body, "draft": draft}))
     except subprocess.SubprocessError:
         record(number, f"The {ended} made a change, but pushing `{branch}` or opening its pull request failed.")
         raise
-    record(number, f"The {ended} opened #{pull['number']}.")
+    judged = f", which a second session {'approved' if approved else 'did not approve'}" if mode == "repair" else ""
+    record(number, f"The {ended} opened #{pull['number']}{judged}.")
     summarize(f"Opened {pull['html_url']}")
 
 
 def main():
-    commands = {"guard": guard, "prepare": prepare, "package": package, "apply": apply, "publish": publish}
+    commands = {
+        "guard": guard, "prepare": prepare, "package": package, "apply": apply, "review": review,
+        "verdict": verdict, "publish": publish,
+    }  # fmt: skip
     if len(sys.argv) != 3 or sys.argv[1] not in commands:
         sys.exit(f"usage: automation.py {'|'.join(commands)} <folder>")
     try:
