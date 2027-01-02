@@ -290,6 +290,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: write  # start CI on it
       contents: write  # push the branch
       issues: write  # report on the issue
       pull-requests: write

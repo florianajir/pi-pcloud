@@ -54,7 +54,7 @@ No agent that develops code, such as OpenHands, runs on the Pi. Such an agent ru
 
 ## Limits on cost and on data sent out
 
-- **Track A, today:** six sessions a day for issues and repairs together, 120 turns and 45 minutes each, on the maintainer's own Claude subscription. It reads the repository, an issue's maintainer-written text and, for a bump, the end of the failed logs, with hidden characters and whatever looks like a credential removed. It sends nothing from an install.
+- **Track A, today:** twelve sessions a day for issues and repairs together, 120 turns and 45 minutes at most, on the maintainer's own Claude subscription. It reads the repository, an issue's maintainer-written text and, for a bump, the end of the failed logs, with hidden characters and whatever looks like a credential removed. It sends nothing from an install.
 - **Track B, required:** a daily cap on model requests and on the size of each one, on the key of its own, so that a runaway loop stops at a known cost. Context is redacted and minimal, and its contents are listed in the repository. Anything it newly sends off the Pi gets a row in the README's "What leaves your network" table when it is built.
 
 ## Consequences

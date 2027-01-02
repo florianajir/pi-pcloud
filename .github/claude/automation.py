@@ -39,7 +39,7 @@ BASE_BRANCH = "main"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 WORKFLOW = "claude.yml"
 ENVIRONMENT = "claude"
-SESSIONS_PER_DAY = 6
+SESSIONS_PER_DAY = 12
 GUARD_TO_AGENT = timedelta(minutes=10)
 
 # No session changes these: what runs with a token, what reviews the code, what
@@ -69,6 +69,7 @@ REGULAR_FILE = {"000000", "100644", "100755"}
 
 TEXT_CHARS, FAILED_JOBS, BUMPED_IMAGES = 20_000, 4, 2
 MARKER = "<!-- claude-automation -->"
+HELD = "They start once a maintainer selects **Approve workflows to run** below."
 
 
 class Refusal(Exception):
@@ -572,6 +573,15 @@ def review_of(mode):
     return f"## Review by a second session\n\n**{'Approved' if approved else 'Not approved'}.** {told}\n", approved
 
 
+def start_ci(branch):
+    """Start CI on <branch>, and tell whether it did: GitHub holds the run that the pull request itself starts."""
+    try:
+        gh(f"actions/workflows/{Path(CI_WORKFLOW).name}/dispatches", body={"ref": branch})
+    except subprocess.SubprocessError:
+        return False
+    return True
+
+
 def body_of(report, session, results, review):
     link = f"Closes #{session['number']}"
     if session["mode"] == "repair":
@@ -615,6 +625,7 @@ def publish(folder):
         git(*login, "push", "--quiet", f"{site()}.git", f"HEAD:refs/heads/{branch}")
         told, approved = review_of(mode)
         draft = set(results.values()) != {"passed"} or not approved
+        results["ci"] = HELD if draft or not start_ci(branch) else "They run on this branch."
         body = {"title": title, "body": body_of(report, session, results, told), "head": branch, "base": BASE_BRANCH}
         pull = json.loads(gh("pulls", body={**body, "draft": draft}))
     except subprocess.SubprocessError:

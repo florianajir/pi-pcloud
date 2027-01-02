@@ -422,6 +422,7 @@ def session_ending_with(session, edit, report=REPORT, between=lambda change: Non
             result["parents"] = sh("git", "rev-list", "--count", f"main..{branches}", cwd=bare)
             result["diff"] = sh("git", "diff", "--binary", "main", branches, cwd=bare)
         result["comments"] = [body["body"] for path, body in github.writes if "comments" in path]
+        result["ci"] = [body["ref"] for path, body in github.writes if path == "actions/workflows/ci.yml/dispatches"]
         result["pulls"] = [body for path, body in github.writes if path == "pulls"]
         return result
 
@@ -446,7 +447,7 @@ pull = seen["pulls"][0]
 check(
     pull["base"] == "main" and not pull["draft"] and "Closes #7" in pull["body"], f"its pull request links it: {pull}"
 )
-check("`make lint`: passed" in pull["body"] and "Approve workflows" in pull["body"], "and says what was tested")
+check("`make lint`: passed" in pull["body"] and "They run on this" in pull["body"], "and says what was tested")
 check("#99" in seen["comments"][-1], "the issue gets the link")
 check(
     f"Edit(/{'/'}" in str(seen["settings"]) and "/agent/.github/**)" in str(seen["settings"]),
@@ -603,6 +604,30 @@ with contextlib.suppress(subprocess.CalledProcessError):
     finally:
         script.record = record
 check(seen is None and "pushing `claude/issue-7-1000`" in "".join(reported), f"a failed push is reported: {reported}")
+
+# --- CI on what was published ------------------------------------------------------
+
+check(session_ending_with(REPAIR, mended)["ci"] == ["claude/repair-8-1000"], "CI starts on the branch of a repair")
+check(session_ending_with(ISSUE, write("a.txt", "x\n"))["ci"] == ["claude/issue-7-1000"], "and of an issue's answer")
+for outcome in ({"LINT": "failure"}, {"APPROVED": "false"}):
+    seen = session_ending_with(REPAIR, mended, **outcome)
+    check(not seen["ci"] and "Approve workflows" in seen["pulls"][0]["body"], f"{outcome}: a draft waits for a human")
+start_ci, script.start_ci = script.start_ci, lambda branch: False
+body = session_ending_with(REPAIR, mended)["pulls"][0]["body"]
+check("Approve workflows" in body, "a CI that could not be started is told, and the pull request still opens")
+script.start_ci = start_ci
+
+
+def unreachable(*arguments, **options):
+    raise subprocess.CalledProcessError(1, ["gh"], stderr=b"403")
+
+
+script.gh = unreachable
+check(script.start_ci("x") is False, "which is no failure of the publication")
+check("\n  workflow_dispatch:\n" in ci, "ci.yml can be started so")
+check("event_name == 'pull_request'" not in ci.partition("\njobs:\n")[2], "and skips no job then: skipped is a pass")
+bases = re.findall(r"BASE_SHA: (.*)", ci)
+check(set(bases) == {"${{ github.event.pull_request.base.sha || 'origin/main' }}"}, f"with main to compare to: {bases}")
 
 # --- the review of a repair -------------------------------------------------------
 
@@ -770,6 +795,7 @@ check([job for job in jobs if "secrets." in jobs[job]] == sessions, "and any sec
 check(all("    environment: claude\n" in jobs[job] for job in sessions), "through the environment of main alone")
 check(all(permissions(job) == {"contents": "read"} for job in (*sessions, "verify")), "none of them can write")
 check([job for job in jobs if permissions(job).get("contents") == "write"] == ["publish"], "one job can push")
+check([job for job in jobs if permissions(job).get("actions") == "write"] == ["publish"], "the same can start CI")
 check("structured_output" not in jobs["agent"], "the report is in no step's environment, which the log shows")
 steps = [jobs["verify"].index(step) for step in ("automation.py apply", "pip install -r", "make lint")]
 check(steps == sorted(steps), "the change is linted by the linters it asks for")
