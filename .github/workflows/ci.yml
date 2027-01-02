@@ -6,6 +6,9 @@ on:
   # No base-branch filter: stacked PRs (a feature branch targeting another
   # feature branch) must run CI too.
   pull_request:
+  # How claude.yml starts it on its pull requests: GitHub would hold their own run
+  # until a maintainer approves it.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -103,7 +106,7 @@ jobs:
     timeout-minutes: 10
     # Nothing to compare against on a push. Skipped is a pass for a required
     # check, so listing this one alongside the others does not wedge main.
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     steps:
       - name: Checkout code
         # The diff is taken against the base commit, which a shallow clone does
@@ -123,7 +126,7 @@ jobs:
             compose.yaml compose.test.yaml compose/ ':(glob)config/*/Dockerfile' \
             | python3 tests/image-architectures.py
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
 
   # OpenClaw reads its config read-only, so the migrations a release applies
   # with `doctor --fix` never run. A moved setting either stops the gateway at
@@ -136,7 +139,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Nothing to compare against on a push; skipped passes a required check.
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -156,7 +159,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
 
       - name: Check the rendered config against the pinned image
         if: steps.scope.outputs.changed == 'true'
@@ -171,7 +174,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Nothing to compare against on a push; skipped passes a required check.
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -191,7 +194,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
 
       - name: Drive the scan API of the pinned image
         if: steps.scope.outputs.changed == 'true'
@@ -202,7 +205,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Nothing to compare against on a push; skipped passes a required check.
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -228,7 +231,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
 
       - name: Run qBittorrent's two hooks against the pinned image
         if: steps.scope.outputs.changed == 'true'
@@ -253,7 +256,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     # Nothing to compare against on a push; skipped passes a required check.
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -273,7 +276,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
 
       - name: Build both images and have one transcribe the other
         if: steps.scope.outputs.changed == 'true'
@@ -293,7 +296,7 @@ jobs:
       fail-fast: false
       matrix:
         group: >-
-          ${{ fromJSON(github.event_name == 'pull_request'
+          ${{ fromJSON(github.event_name != 'push'
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && '["assistant", "others"]' || '["all"]') }}
     env:

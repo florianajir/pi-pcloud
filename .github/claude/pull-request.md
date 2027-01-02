@@ -6,7 +6,7 @@
 
 - `make lint`: {lint}
 - `make test`: {test}
-- Not run: the other CI jobs. They start once a maintainer selects **Approve workflows to run** below.
+- The other CI jobs: not run yet when this was written. {ci}
 
 {tests}
 
